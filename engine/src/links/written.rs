@@ -5,7 +5,9 @@
 //! rewrite can change: `[words](address)`, with `<…>` around an address that
 //! needs it and a title after it. A reference link, an autolink and a bare
 //! web address are not links to documents, and neither is anything in code,
-//! in an html block or in a picture's words.
+//! in an html block or in a picture's words. A picture is no link, except a
+//! Drive file put into a note: `![name](its Copy link)` links to the file as
+//! a chip does (docs/drive.md, *Files in notes*).
 //!
 //! The two parsers (pulldown-cmark here, marked there) are held to each
 //! other where an editor writes. They differ where none does: an entity in
@@ -15,6 +17,8 @@
 use std::ops::Range;
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+
+use super::rule::drive_link;
 
 /// Where a link's words and its address are in the text, in bytes.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,8 +45,9 @@ pub fn links_in(md: &str) -> Vec<Written> {
     let placeable = !md.contains('\r');
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut out = Vec::new();
-    // The link being read: its address, where it is, its words so far.
-    let mut open: Option<(String, Range<usize>, String)> = None;
+    // The link being read: its address, where it is, its words so far, and
+    // whether it is a Drive file's picture.
+    let mut open: Option<(String, Range<usize>, String, bool)> = None;
     // How deep in quotes and list items, in pictures, and in a table.
     let (mut held, mut pictured, mut tabled) = (0usize, 0usize, false);
     for (event, range) in Parser::new_ext(md, options).into_offset_iter() {
@@ -51,13 +56,26 @@ pub fn links_in(md: &str) -> Vec<Written> {
             Event::End(TagEnd::BlockQuote(_) | TagEnd::Item) => held = held.saturating_sub(1),
             Event::Start(Tag::Table(_)) => tabled = true,
             Event::End(TagEnd::Table) => tabled = false,
-            Event::Start(Tag::Image { .. }) => pictured += 1,
-            Event::End(TagEnd::Image) => pictured = pictured.saturating_sub(1),
-            Event::Start(Tag::Link { link_type: LinkType::Inline, dest_url, .. }) if pictured == 0 => {
-                open = Some((dest_url.into_string(), range, String::new()));
+            Event::Start(Tag::Image { link_type, dest_url, .. }) => {
+                if pictured == 0 && open.is_none() && link_type == LinkType::Inline && drive_link(&dest_url).is_some() {
+                    open = Some((dest_url.into_string(), range, String::new(), true));
+                }
+                pictured += 1;
             }
-            Event::End(TagEnd::Link) => {
-                let Some((href, range, words)) = open.take() else { continue };
+            Event::Start(Tag::Link { link_type: LinkType::Inline, dest_url, .. }) if pictured == 0 => {
+                open = Some((dest_url.into_string(), range, String::new(), false));
+            }
+            Event::End(end @ (TagEnd::Link | TagEnd::Image)) => {
+                let picture = matches!(end, TagEnd::Image);
+                if picture {
+                    pictured = pictured.saturating_sub(1);
+                }
+                if picture != open.as_ref().is_some_and(|o| o.3) || (picture && pictured > 0) {
+                    continue;
+                }
+                let Some((href, range, words, _)) = open.take() else { continue };
+                // A picture's place is its link's, past the `!`.
+                let range = if picture { range.start + 1..range.end } else { range };
                 let raw = &md[range.clone()];
                 // Any other kind of link is none of these.
                 let Some(parts) = inline_parts(raw) else { continue };
@@ -68,12 +86,12 @@ pub fn links_in(md: &str) -> Vec<Written> {
                 out.push(Written { href, words, at: found.then(|| Place { label: shift(parts.label), dest: shift(parts.dest) }) });
             }
             Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) => {
-                if let Some((_, _, words)) = open.as_mut() {
+                if let Some((_, _, words, _)) = open.as_mut() {
                     words.push_str(&text);
                 }
             }
             Event::SoftBreak => {
-                if let Some((_, _, words)) = open.as_mut() {
+                if let Some((_, _, words, _)) = open.as_mut() {
                     words.push('\n');
                 }
             }

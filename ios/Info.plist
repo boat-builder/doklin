@@ -28,5 +28,9 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Doklin uses the camera when you take a photo or a video to add to a note.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Doklin uses the microphone when you record a video to add to a note.</string>
 </dict>
 </plist>

@@ -473,6 +473,7 @@ await page.evaluate(() =>
     prefix: null,
     naming: false,
     tags: [],
+    drive: null,
   }),
 );
 await page.waitForSelector(`${EDITOR} li`, { timeout: 20000 });

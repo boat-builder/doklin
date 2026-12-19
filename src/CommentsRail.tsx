@@ -649,8 +649,9 @@ function EntryRow({
 // What a comment says (src/commentWords.ts): each mention of a person as a
 // pill with their name now (a removed person's greyed), each link to a
 // document by its words, followed on a click (greyed when its file can't
-// be opened here).
-function Said({ body, people, links }: { body: string; people?: RailPeople; links?: RailLinks }) {
+// be opened here). The Drive's comments are said by it too
+// (src/DriveComments.tsx), and their boxes open the list below.
+export function Said({ body, people, links }: { body: string; people?: RailPeople; links?: RailLinks }) {
   if (!people && !links) return <>{body}</>;
   return (
     <>
@@ -693,7 +694,7 @@ type BoxOpen = { at: number; query: string; index: number };
 // is written as words in place of the `@`, as the note writes it; a
 // document as a link to it (`wordsLink`), which is its words until the
 // comment is posted.
-function useAtBox(
+export function useAtBox(
   people: RailPeople | undefined,
   links: RailLinks | undefined,
   ref: RefObject<HTMLTextAreaElement | null>,
@@ -921,14 +922,14 @@ function ReplyComposer({
   );
 }
 
-function autoGrow(el: HTMLTextAreaElement) {
+export function autoGrow(el: HTMLTextAreaElement) {
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight}px`;
 }
 
 /* ---------- Presentation helpers ---------- */
 
-function formatWhen(at: number): string {
+export function formatWhen(at: number): string {
   if (!at) return "";
   const now = Date.now();
   const delta = now - at;

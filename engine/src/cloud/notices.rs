@@ -27,7 +27,7 @@ use super::manifest::Unread;
 use super::remote::{Meta, NotificationKind, NotificationRecord, Remote, RemoteError};
 use super::scan::{read_json, write_json};
 use super::space::split_name;
-use super::status::{emit_statuses, Events, Notification, Notifications, StatusTable};
+use super::status::{emit_statuses, Events, Notification, NotificationDrive, Notifications, StatusTable};
 use super::unit::lock;
 
 /// The newest notification this device has shown (`Shown`), beside the
@@ -177,13 +177,29 @@ impl Notices {
 /// whichever section it is now. What is not here yet has no path, and a
 /// document no name: the row says its section until a pass has brought it.
 /// A private library left with nobody is not here at all, and is named by
-/// the row itself. None for a kind this app does not know. A browser names
-/// one the same way (`named`, src/web/workspace.ts): change both.
+/// the row itself. None for a kind this app does not know. A mention on a
+/// Drive file, and a person tag of one, are named by the row: "Sherin
+/// mentioned you on logo.svg", "Sherin made you Owner of “logo.svg”"
+/// (`notificationText`, `onFile`, cloud-worker/src/notificationWords.ts).
+/// So is a Drive share, which the poll never lists: "Sherin shared
+/// “logo.svg” with you", opening in the Drive. A browser names one the same
+/// way (`named`, src/web/workspace.ts): change both.
 pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord) -> Option<Notification> {
     let kind = row.kind()?;
     let section = naming.sections.get(&row.space);
     let library = section.is_some_and(|section| section.library);
+    // A mention in a comment on a Drive file, or a person tag of one: its
+    // `file` a `d-` id, its name the worker's (docs/drive.md,
+    // *Comments* and *Tags, descriptions and search*).
+    let on_file = matches!(kind, NotificationKind::Mention | NotificationKind::Tagged)
+        && row.file.as_deref().is_some_and(super::link::is_drive_file);
+    let drive_share = kind == NotificationKind::Shared && row.drive.is_some();
+    let drive = (on_file || drive_share).then(|| NotificationDrive {
+        space: row.space.clone(),
+        file: row.file.clone().filter(|file| super::link::is_drive_file(file)),
+    });
     let (name, path, dir) = match kind {
+        _ if drive.is_some() => (row.name.clone(), None, false),
         NotificationKind::Unowned => (row.name.clone(), None, false),
         NotificationKind::Shared => {
             let item = section.and_then(|section| section.item.clone());
@@ -201,6 +217,12 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
     // A `tagged` one says its tag; the worker always gives one.
     let made = row.tag.as_deref().map_or_else(|| "named you on".to_string(), |tag| format!("made you {tag} of"));
     let text = match (kind, &name, &section) {
+        (NotificationKind::Tagged, Some(name), _) if on_file => format!("{by} {made} “{name}”"),
+        (NotificationKind::Tagged, None, Some(section)) if on_file => format!("{by} {made} a file in {section}"),
+        (NotificationKind::Tagged, None, None) if on_file => format!("{by} {made} a file"),
+        (_, Some(name), _) if on_file => format!("{by} mentioned you on {name}"),
+        (_, None, Some(section)) if on_file => format!("{by} mentioned you on a file in {section}"),
+        (_, None, None) if on_file => format!("{by} mentioned you on a file"),
         (NotificationKind::Shared, Some(name), _) if library => format!("{by} added you to “{name}”"),
         (NotificationKind::Shared, Some(name), _) => format!("{by} shared “{name}” with you"),
         (NotificationKind::Unowned, Some(name), _) => format!("“{name}” has nobody in it now: {by} was removed"),
@@ -224,6 +246,7 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
         dir,
         section,
         library: library || kind == NotificationKind::Unowned,
+        drive,
         at: row.at,
         read: row.read,
     })

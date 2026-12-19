@@ -24,6 +24,7 @@
 // change both there too.
 
 import type { LinkRecord, PersonRecord } from "./metaFile";
+import { driveDestinationOf, driveDestinationUrl } from "./pageLink";
 
 // Fold "." and ".." out of a slash path, the way the filesystem would. A ".."
 // that walks past an absolute root is dropped; on a relative path it is kept,
@@ -119,14 +120,41 @@ function splitDestination(href: string): { path: string; rest: string } {
   return at < 0 ? { path: href, rest: "" } : { path: href.slice(0, at), rest: href.slice(at) };
 }
 
+/* ---------- Links to Drive files ---------- */
+
+// A note links a Drive file with the file's *Copy link* as the destination,
+// `[logo.svg](https://doklin.cc/open#…&f=d-…)`, written by a paste or by a
+// drag from the Drive. Its sidecar files it as a document's link is filed:
+// `{"t":"link","id":<the link as Copy link writes it>,"file":"d-…"}`, the
+// file being the one the link names; a pinned link (`&v=`) is another
+// destination, so another record. No path leads to a Drive file, so a
+// Drive link's key leads to the file (`keyTarget`'s `drive`), never to a
+// path, and opens no document (`resolveLink`): the app opens it in the
+// Drive. docs/drive.md, *Links*.
+
+/** Where a Drive link's key leads: the file's section as the link says it
+ *  ("" for Library; the file is looked for in every section, this one
+ *  first), its id, and the version it pins (null: the newest). */
+export type DriveKeyTarget = { drive: { space: string; file: string; version: number | null } };
+
+/** The Drive file a key names; null for any other key. */
+export function driveOfKey(key: string): DriveKeyTarget["drive"] | null {
+  const link = driveDestinationOf(key);
+  return link ? { space: link.space, file: link.file, version: link.version } : null;
+}
+
 /**
  * The key a link's record is filed under: its destination's path, decoded,
- * with `.` and `..` folded (`./a.md` and `a.md` are one). Null when the link
- * is not to a document of the workspace: an address with a scheme (the web,
- * a *Copy link*, `file:`), a `#heading` of this note, a path from a disk's
- * root, or a file that is not a document.
+ * with `.` and `..` folded (`./a.md` and `a.md` are one); for a Drive file's
+ * *Copy link*, the link as Copy link writes it (`driveDestinationUrl`). Null when
+ * the link is not to a document of the workspace or a Drive file: another
+ * address with a scheme (the web, a page's *Copy link*, `file:`), a
+ * `#heading` of this note, a path from a disk's root, or a file that is not
+ * a document.
  */
 export function linkKey(href: string): string | null {
+  const drive = driveDestinationOf(href);
+  if (drive) return driveDestinationUrl(drive);
   const raw = href.trim();
   if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) return null;
   let path = splitDestination(raw).path;
@@ -140,9 +168,19 @@ export function linkKey(href: string): string | null {
   return key && isDocumentPath(key) ? key : null;
 }
 
-/** Where a key leads from the note at `from`, workspace-relative; null when
- *  it climbs out of the workspace. */
-export function keyTarget(key: string, from: string): string | null {
+/** Where a key leads from the note at `from`: a path, workspace-relative,
+ *  or for a Drive link's key the Drive file (never a path); null when it
+ *  climbs out of the workspace. */
+export function keyTarget(key: string, from: string): string | DriveKeyTarget | null {
+  const drive = driveOfKey(key);
+  return drive ? { drive } : keyPath(key, from);
+}
+
+/** Where a key leads from the note at `from` as a path, workspace-relative:
+ *  `keyTarget` for the callers that follow a path alone. Null when it climbs
+ *  out of the workspace, and for a Drive link's key. */
+export function keyPath(key: string, from: string): string | null {
+  if (driveOfKey(key)) return null;
   const folder = folderOf(from);
   const path = normalizePath(folder ? `${folder}/${key}` : key);
   return path === "" || path === ".." || path.startsWith("../") ? null : path;
@@ -343,13 +381,14 @@ export type ResolvedLink =
   | { by: "path"; key: string; path: string | null; doc: WorkspaceDocument | null };
 
 /** What the link `href` in the note at `from` opens; null for a link that is
- *  not to a document (`linkKey`), which goes as it always did. */
+ *  not to a document (`linkKey`), which goes as it always did, and for a
+ *  Drive file's link, which the app opens in the Drive. */
 export function resolveLink(href: string, from: string, records: LinkRecord[], docs: DocumentIndex): ResolvedLink | null {
   const key = linkKey(href);
-  if (key === null) return null;
+  if (key === null || driveOfKey(key)) return null;
   const record = records.find((r) => r.id === key);
   if (record) return { by: "record", key, doc: docs.byId.get(record.file) ?? null };
-  const path = keyTarget(key, from);
+  const path = keyPath(key, from);
   return { by: "path", key, path, doc: path === null ? null : (docs.byPath.get(path.toLowerCase()) ?? null) };
 }
 
@@ -369,7 +408,7 @@ export function shownWords(words: string, resolved: ResolvedLink): string {
  *  leads there), and a named link's words the document's name now. */
 export function shownLink(from: string, link: { href: string; words: string }, doc: WorkspaceDocument): { href: string; words: string } {
   const key = linkKey(link.href);
-  if (key === null) return link;
+  if (key === null || driveOfKey(key)) return link;
   const now = relativePath(from, doc.path);
   return {
     href: now === key ? link.href : hrefOf(now) + splitDestination(link.href.trim()).rest,
@@ -500,7 +539,8 @@ export function wordsRecord(from: string, doc: WorkspaceDocument): LinkRecord | 
  * (`note`, as its editor said them) and one for each document a comment on
  * it links (`bodies`), found by the record there is (`records`), else by its
  * path where that is the same file for everyone who reads it (rule 3 of
- * `linksToSave`: in the document's own section or in Library). A comment
+ * `linksToSave`: in the document's own section or in Library); a Drive
+ * file's link files the file it names. A comment
  * keeps the words it was written with, so its record stays under the
  * destination it says, through a rename or a move.
  *
@@ -521,9 +561,10 @@ export function linksForSidecar(
     for (const link of linksInWords(body)) {
       const key = linkKey(link.href);
       if (key === null || kept.has(key)) continue;
-      let file = filed.get(key);
+      // A Drive file's link names its file itself.
+      let file = driveOfKey(key)?.file ?? filed.get(key);
       if (file === undefined) {
-        const path = keyTarget(key, from.path);
+        const path = keyPath(key, from.path);
         const doc = path === null ? undefined : docs?.byPath.get(path.toLowerCase());
         if (doc?.fileId && opensForReaders(doc, from.section)) file = doc.fileId;
       }
@@ -614,6 +655,9 @@ export type SavedLinks = { links: { href: string; words: string }[]; records: Li
  *    unless it was made in this editor just now. So a move into something
  *    shared, or a rename there, never puts its new name or folder into notes
  *    that people who cannot open it read.
+ *
+ * A Drive file's link is written back as it was, and its record is the file
+ * its link names: the link itself says that file to whoever reads it.
  */
 export function linksToSave(
   note: { path: string; section: string | null },
@@ -642,6 +686,14 @@ export function linksToSave(
       out.links.push({ href: link.href, words: link.words });
       continue;
     }
+    // A Drive file's link names its file: written as it is, its record that
+    // file's.
+    const drive = driveOfKey(key);
+    if (drive) {
+      out.links.push({ href: link.href, words: link.words });
+      record(key, drive.file);
+      continue;
+    }
     const made = link.made !== undefined ? docs.byId.get(link.made) : undefined;
     const file = link.made ?? filed.get(key);
     if (file !== undefined) {
@@ -665,7 +717,7 @@ export function linksToSave(
  * (src/linkMark.ts), so it follows a rename like any other from then on.
  */
 export function fileByPath(note: { path: string; section: string | null }, key: string, docs: DocumentIndex): string | null {
-  const path = keyTarget(key, note.path);
+  const path = keyPath(key, note.path);
   const doc = path === null ? undefined : docs.byPath.get(path.toLowerCase());
   return doc?.fileId && opensForReaders(doc, note.section) ? doc.fileId : null;
 }

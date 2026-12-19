@@ -173,7 +173,8 @@ const NOTE = "/Users/me/notes/projects/plan.md";
 {
   const fx = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/links-fixture.json"), "utf8"));
   for (const c of fx.key) assert.equal(linkKey(c.href), c.key, `linkKey ${JSON.stringify(c.href)}`);
-  for (const c of fx.target) assert.equal(keyTarget(c.key, c.from), c.path, `keyTarget ${c.key} from ${c.from}`);
+  assert.ok(fx.target.some((c) => c.drive), "the cases of a Drive link were not read");
+  for (const c of fx.target) assert.deepEqual(keyTarget(c.key, c.from), c.drive ? { drive: c.drive } : c.path, `keyTarget ${c.key} from ${c.from}`);
   for (const c of fx.written) {
     const links = linksIn(c.md);
     assert.deepEqual(
@@ -571,6 +572,11 @@ const NOTE_IN = "Library/Roadmap/q1.md";
   for (const not of ["https://doklin.cc/open", "https://doklin.cc/open#w=w-1&f=f-2", "https://doklin.cc/other#d=x&w=w-1&f=f-2", "https://doklin.cc:8443/open#d=x&w=w-1&f=f-2", "https://example.com/open#d=x&w=w-1&f=f-2", "ftp://doklin.cc/open#d=x", "../plan.md", "not a url"]) {
     assert.equal(pageLinkOf(not), null, not);
   }
+  // A Drive file's link: the same link with a `d-` id, and `v` pinning a version.
+  const logo = { ...deal, file: "d-0a1b2c3d4e5f", version: 5 };
+  assert.equal(pageLinkUrl(logo), "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=5");
+  assert.deepEqual(pageLinkOf(pageLinkUrl(logo)), logo, "it reads back what it wrote, its version too");
+  assert.deepEqual(pageLinkOf(`${pageLinkUrl(deal)}&v=0`), deal, "a v that is no version's number pins none");
 }
 
 console.log("PASS doclinks.test.mjs");

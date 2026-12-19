@@ -7,6 +7,8 @@
 //   GET /                        the root page when the map names one, else the landing page
 //   GET /<slug>                  a published document (html rendition when it has one; ?v=md the markdown)
 //   GET /<slug>/raw              the html rendition verbatim, sandboxed (what the framed page loads)
+//   GET /<slug>/f/<id>/<n>/<name> a Drive file the page shows, version n (pageFiles.ts; `/f/…` for the root page)
+//   GET /<slug>/p/<id>/<n>       its larger thumbnail
 //
 // The files pages ask for never reach the worker: Cloudflare serves them
 // from the web directory deployed beside it (scripts/bundle-worker.mjs),
@@ -28,7 +30,8 @@ import { WEB_TAG } from "./assets";
 import type { Env } from "./env";
 import { pageAt } from "./files";
 import { RESERVED_SLUGS, SLUG_RE } from "./layout";
-import { notePage, rawRendition, type Linked } from "./pages";
+import { STAMP, fileRequestOf, servePageFile, stampHolds } from "./pageFiles";
+import { driveSpacesOf, noteBody, notePage, rawRendition, type Linked } from "./pages";
 import { PublicMap, type Page } from "./publicMap";
 import { flowchartModulePath, tablesModulePath } from "./render";
 import { landingPage, notFoundPage } from "./static";
@@ -48,7 +51,7 @@ import { dbOf, openWorkspace, type Workspace } from "./workspace";
 const CACHE_TTL_S = 86400;
 
 type CacheLike = {
-  match(key: string): Promise<Response | undefined>;
+  match(key: string | Request): Promise<Response | undefined>;
   put(key: string, response: Response): Promise<void>;
 };
 
@@ -111,6 +114,7 @@ const pagePolicy = (origin: string): string =>
 /** A response on its way out: under the page policy unless it brought its own, and its headers alone for HEAD. */
 function deliver(res: Response, request: Request, url: URL): Response {
   const headers = new Headers(res.headers);
+  headers.delete(STAMP);
   if (!headers.has(POLICY)) headers.set(POLICY, pagePolicy(url.origin));
   return new Response(request.method === "HEAD" ? null : res.body, { status: res.status, headers });
 }
@@ -134,13 +138,27 @@ export async function handlePublic(
   const ws = await serving(env, shared, url);
   if (!ws) return deliver(notFoundPage(), request, url);
 
+  // D1 is read only by what needs it: a page without Drive files, or the
+  // landing page, is served from the cache as before.
+  const db = (): Promise<D1Database> => dbOf(env);
   const cache = cacheStore();
+  const segs = decodeSegments(url.pathname);
+  // A Drive file a page shows: checked against the page each time, and
+  // never kept under the page's key.
+  const fileAt = segs === null ? -1 : FILE_ROUTES.has(segs[0] ?? "") ? 0 : FILE_ROUTES.has(segs[1] ?? "") ? 1 : -1;
+  if (segs !== null && fileAt >= 0) return deliver(await pageFile(env, request, ctx, db, ws, shared, segs, fileAt, url, cache), request, url);
+
   const key = cacheKey(ws, shared, url);
   if (cache) {
     const hit = await cache.match(key);
-    if (hit) return deliver(withCacheControl(hit, "no-cache"), request, url);
+    // A page that shows Drive files is served from the cache only while
+    // they read as they did (pageFiles.ts, `STAMP`).
+    const stamp = hit?.headers.get(STAMP) ?? null;
+    if (hit && (stamp === null || (await stampHolds(await db(), driveSpacesOf(ws), stamp)))) {
+      return deliver(withCacheControl(hit, "no-cache"), request, url);
+    }
   }
-  const res = await route(ws, shared, url);
+  const res = await route(ws, shared, db, url);
   if (cache && cacheable(res)) {
     const put = cache.put(key, withCacheControl(res.clone(), `public, max-age=${CACHE_TTL_S}`));
     if (ctx) ctx.waitUntil(put);
@@ -191,7 +209,7 @@ function decodeSegments(pathname: string): string[] | null {
   return out;
 }
 
-async function route(ws: Workspace, shared: Workspace, url: URL): Promise<Response> {
+async function route(ws: Workspace, shared: Workspace, db: () => Promise<D1Database>, url: URL): Promise<Response> {
   const pub = await PublicMap.of(ws);
   const linked: Linked = {
     ws,
@@ -199,6 +217,7 @@ async function route(ws: Workspace, shared: Workspace, url: URL): Promise<Respon
     library: ws.space === "" ? null : { ws: shared, pub: await PublicMap.of(shared) },
     workspace: shared.record?.id ?? null,
     host: url.host.toLowerCase(),
+    db,
   };
   const segs = decodeSegments(url.pathname);
   if (!segs) return notFoundPage();
@@ -213,6 +232,34 @@ async function route(ws: Workspace, shared: Workspace, url: URL): Promise<Respon
   const page = pub.page(segs[0]);
   if (!page) return notFoundPage();
   return pageResponse(linked, page, segs.slice(1), url, view, false);
+}
+
+/** The two routes under a page that serve its Drive files: never a slug (SLUG_RE). */
+const FILE_ROUTES: ReadonlySet<string> = new Set(["f", "p"]);
+
+/** A Drive file the page at `segs` shows (`segs[at]` is `f` or `p`; `at` 0
+ *  for the root page). Its 404 is the page's. */
+async function pageFile(
+  env: Env,
+  request: Request,
+  ctx: ExecutionContext | undefined,
+  db: () => Promise<D1Database>,
+  ws: Workspace,
+  shared: Workspace,
+  segs: string[],
+  at: number,
+  url: URL,
+  cache: CacheLike | null,
+): Promise<Response> {
+  const asked = fileRequestOf(segs.slice(at), url);
+  if (!asked) return notFoundPage();
+  const pub = await PublicMap.of(ws);
+  const page = at === 0 ? pub.root : pub.page(segs[0]);
+  const loc = page ? await ws.file(page.entry.file) : null;
+  const md = loc ? await noteBody(ws, loc) : null;
+  if (md === null) return notFoundPage();
+  const note = { md, host: url.host.toLowerCase(), workspace: shared.record?.id ?? null };
+  return servePageFile(env, request, ctx, await db(), driveSpacesOf(ws), asked, note, cache);
 }
 
 /** A page at `/<slug>` (or at `/`, when it is the root page), plus whatever comes after. */

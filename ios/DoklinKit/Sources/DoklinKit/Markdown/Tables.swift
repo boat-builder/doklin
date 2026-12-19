@@ -77,7 +77,7 @@ public enum TableWidths {
                     walk(inner)
                 case .list(let list):
                     for item in list.items { walk(item.blocks) }
-                case .heading, .paragraph, .code, .image, .html, .thematicBreak:
+                case .heading, .paragraph, .code, .image, .driveEmbed, .html, .thematicBreak:
                     break
                 }
             }

@@ -43,7 +43,8 @@ struct TagSheetView: View {
         }
     }
 
-    /// The rest of a rename: every note on this iPhone that has the tag.
+    /// The rest of a rename: every note on this iPhone that has the tag,
+    /// then the Drive's files, which the domain renames.
     private func renameInNotes(_ edit: TagEdit) {
         let (workspace, toaster) = (self.workspace, self.toaster)
         Task {
@@ -51,8 +52,8 @@ struct TagSheetView: View {
             let done = await workspace.renameInNotes(edit) { count in
                 toaster.show("Changing notes: \(count) so far…", tone: .info)
             }
-            let ok = done.failed.isEmpty && done.listLeft == nil
-            toaster.show([done.words, done.listLeft].compactMap { $0 }.joined(separator: " "), tone: ok ? .done : .error)
+            let ok = done.failed.isEmpty && done.listLeft == nil && done.driveLeft == nil
+            toaster.show([done.words, done.driveLeft, done.listLeft].compactMap { $0 }.joined(separator: " "), tone: ok ? .done : .error)
         }
     }
 }

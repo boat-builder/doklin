@@ -146,3 +146,219 @@
 .doc-mention-menu.for-comment {
   min-width: 200px;
 }
+
+/* ---------- A Drive link in a note (src/driveLinkChip.ts) ---------- */
+
+/* The chip: the link's words with the icon of the file's kind before them
+   and, when it pins a version, "v1" after. Drawn over the link's own text,
+   which stays a link in the note. */
+.milkdown a:has(.drive-chip) {
+  text-decoration: none;
+  color: inherit;
+}
+
+/* Never a link's underline, hovered or not (the class said twice outweighs
+   the editor's own rule for a hovered link, App.css). */
+.milkdown.milkdown .ProseMirror a:has(.drive-chip):hover {
+  text-decoration-line: none;
+}
+
+.milkdown .drive-chip {
+  padding: 0.08em 0;
+  background: var(--hover);
+  color: var(--text-1);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.milkdown .drive-chip.is-first {
+  padding-left: 0.3em;
+  border-top-left-radius: 5px;
+  border-bottom-left-radius: 5px;
+}
+
+.milkdown .drive-chip.is-last {
+  padding-right: 0.35em;
+  border-top-right-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+
+.milkdown a:hover .drive-chip,
+.milkdown .drive-chip:hover {
+  background: var(--accent-wash);
+  color: var(--link);
+}
+
+.milkdown .drive-chip.is-first::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.28em;
+  vertical-align: -0.14em;
+  background: currentColor;
+  opacity: 0.72;
+  -webkit-mask: var(--drive-chip-icon) center / contain no-repeat;
+  mask: var(--drive-chip-icon) center / contain no-repeat;
+}
+
+/* A link pinned to a version says which. */
+.milkdown .drive-chip.is-last[data-version]::after {
+  content: attr(data-version);
+  margin-left: 0.4em;
+  padding: 0 0.3em;
+  border-radius: 4px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-2);
+  font-size: 0.8em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A file that was deleted, or that this person cannot open: its words as
+   they were saved, greyed, as a document's link is. */
+.milkdown .drive-chip.is-gone {
+  color: var(--text-3);
+}
+
+/* The card a chip shows when the pointer rests on it. */
+.drive-link-card {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(340px, calc(100vw - 16px));
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-1);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.drive-link-card[hidden] {
+  display: none;
+}
+
+.drive-link-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drive-link-card-thumb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--text-2);
+}
+
+.drive-link-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.drive-link-card-thumb .drive-ic {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.drive-link-card-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.drive-link-card-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-link-card-line {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.drive-link-card-line.is-said {
+  color: var(--text-1);
+  font-size: var(--fs-md);
+}
+
+.drive-link-card-line.is-error {
+  color: var(--error-ink);
+}
+
+.drive-link-card-newer {
+  color: var(--warn-ink);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.drive-link-card-acts {
+  display: flex;
+  gap: 6px;
+}
+
+.drive-link-card-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text-1);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.drive-link-card-btn:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.drive-link-card-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.drive-link-card-btn:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+/* Where a file dragged from the Drive would be linked in the note. */
+.drive-link-caret {
+  position: fixed;
+  z-index: 59;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}

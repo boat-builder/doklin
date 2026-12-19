@@ -4,7 +4,8 @@
 //
 //   GET    /api/agent/tree?dir=&deep=1[&where=][&after=]
 //   GET    /api/agent/doc?path=&v=md|html[&clean=1][&info=1]
-//   GET    /api/agent/search?q=&dir=&limit=[&where=][&after=]
+//   GET    /api/agent/search?q=&dir=&limit=[&where=][&after=][&only=docs|drive][&kind=][&type=]
+//                                    documents, and Drive files (`drive`, `driveMore`, agentDrive.ts)
 //   PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //   DELETE /api/agent/doc?path=&v=[&dry=1]
 //   POST   /api/agent/move                                 {from, to, dryRun?, wait?}
@@ -73,12 +74,15 @@ import {
 import type { Env } from "./env";
 import { PersonDocs, linksWritten, movedOf, relinker, sectionOfCall, shownNote } from "./agentLinks";
 import { notesOn } from "./agentNotes";
+import { findDrive, searchForAgent } from "./agentDrive";
+import { asksSomething, driveAskOf } from "./driveTags";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
 import { indexBeforeMove, linksAfterMove, movedAgain } from "./linkRewrite";
 import { moveNotes } from "./moves";
 import {
+  DRIVE_FILE_ID_RE,
   ID_RE,
   MAX_FILE_BYTES,
   SHARED_FOLDER,
@@ -91,7 +95,7 @@ import type { PublicEntry } from "./manifest";
 import { listDirectory } from "./members";
 import { tellAfter, type Tagged } from "./notifications";
 import { shownPath, storedPath } from "./mount";
-import { askOf, catchUpOpen, mirrorAfter, pairsIn, searchIn, type HeldPair, type OpenSection } from "./search";
+import { askOf, catchUpOpen, limitOf, mirrorAfter, pairsIn, searchIn, type HeldPair, type OpenSection } from "./search";
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
 import type { DirectoryEntry } from "./wire";
 import { filtersOf, listedFilters, peopleKept, readTagList, readyFilters, tagsKept, todayOf } from "./tagList";
@@ -402,6 +406,11 @@ export async function getFind(c: Call): Promise<Response> {
   const bound = await readWorkspace(c.env);
   if (!bound) return notBound();
   if (bound.id !== workspace) return nothing;
+  // A Drive file's id (`d-`): the Drive's, in whichever section holds it now.
+  if (DRIVE_FILE_ID_RE.test(fid)) {
+    const found = await findDrive(c, fid, q.get("v"));
+    return found ? json(found) : nothing;
+  }
   const all = await c.places.all();
   if (all === null) return noDatabase();
   // A file keeps its id when it moves to another section — and something
@@ -451,12 +460,27 @@ export async function getSearch(c: Call): Promise<Response> {
   const dir = (url.searchParams.get("dir") ?? "").replace(/^\/+|\/+$/g, "");
   const asked = filtersOf(url.searchParams, "where");
   if (asked instanceof Refusal) return refuse(asked);
+  const list = asked.length > 0 || url.searchParams.has("sort") ? await readTagList(env) : [];
   let where: TagFilter[] = [];
   if (asked.length > 0) {
-    const list = await readTagList(env);
     const listed = listedFilters(asked, list, todayOf(url.searchParams));
     if (listed instanceof Refusal) return refuse(listed);
     where = await readyFilters(env, c.auth, url.searchParams, listed, list);
+  }
+  // Documents, Drive files or both: a kind or a type is the Drive's alone.
+  const q = url.searchParams;
+  const only = q.get("kind") || q.get("type") ? "drive" : q.get("only") === "docs" || q.get("only") === "drive" ? q.get("only") : null;
+  const first = cursorOf(url) === 0;
+  const driveAsk = only !== "docs" && first ? driveAskOf(q, where, list) : null;
+  if (driveAsk instanceof Refusal) return refuse(driveAsk);
+  // The Drive's files, on the first page: the Drive's search reads D1 alone, all of it at once.
+  const driveOf = async (): Promise<{ drive: Record<string, unknown>[]; driveMore: number } | Refusal | null> =>
+    driveAsk === null ? null : searchForAgent(c, dir, { ...driveAsk, limit: limitOf(q), after: 0 });
+  if (only === "drive") {
+    if (driveAsk !== null && !asksSomething(driveAsk)) return refuse(new Refusal(400, "say what to search for"));
+    const drive = await driveOf();
+    if (drive instanceof Refusal) return refuse(drive);
+    return json({ query: (q.get("q") ?? "").trim(), dir, ...(where.length > 0 ? { where: where.map(said) } : {}), results: [], total: 0, ...(drive ?? { drive: [], driveMore: 0 }) });
   }
   const ask = askOf(url.searchParams, dir, where);
   if (ask instanceof Refusal) return refuse(ask);
@@ -472,6 +496,8 @@ export async function getSearch(c: Call): Promise<Response> {
   const found = await searchIn(env, sections, ask);
   if (found instanceof Refusal) return refuse(found);
   if ("indexing" in found) return json({ indexing: true, pending: found.indexing }, 202);
+  const drive = await driveOf();
+  if (drive instanceof Refusal) return refuse(drive);
   const names = found.hits.length > 0 ? await namesOf(env) : new Map<string, string>();
   const results = found.hits.map((hit) => ({
     path: nameOf(hit.path).stem,
@@ -493,6 +519,7 @@ export async function getSearch(c: Call): Promise<Response> {
     ...(found.notSearched.length > 0 ? { notSearched: found.notSearched.map(({ path }) => nameOf(path).stem) } : {}),
     // More sections than one request opens: the rest are the next request's.
     ...(found.left.length > 0 ? { next: after + sections.length - found.left.length } : {}),
+    ...(drive ?? {}),
   });
 }
 

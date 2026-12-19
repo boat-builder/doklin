@@ -1,0 +1,1693 @@
+/* ---------- The Drive ----------
+   The Drive view (DriveView.tsx and its friends) and its places in the sidebar
+   (DriveSidebar.tsx). Rules here consume tokens (tokens.css); a
+   theme-specific literal is a bug. Meta text people read takes --text-2;
+   --text-3 is for decoration alone. */
+
+/* ---------- Shared pieces: marks, buttons, the bar, the dot ---------- */
+
+.drive-ic {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.drive-ic.is-thin {
+  stroke-width: 1;
+}
+
+.drive-muted {
+  color: var(--text-2);
+}
+
+.drive-t2 {
+  color: var(--text-2);
+}
+
+.drive-sm {
+  font-size: var(--fs-sm);
+}
+
+.drive-error-ink {
+  color: var(--error-ink);
+}
+
+.drive-warn-ink {
+  color: var(--warn-ink);
+}
+
+.drive-nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.drive-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    opacity var(--dur-fast) var(--ease);
+}
+
+.drive-btn:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.drive-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.drive-btn:focus-visible,
+.drive-seg button:focus-visible,
+.drive-crumb:focus-visible,
+.drive-side-go:focus-visible,
+.drive-side-fold:focus-visible,
+.drive-version-go:focus-visible,
+.drive-sha:focus-visible,
+.drive-gone-open:focus-visible,
+.drive-share-pick:focus-visible,
+.drive-note-act:focus-visible,
+.drive-note-x:focus-visible,
+.drive-tray-chip:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+.drive-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-fill);
+}
+
+.drive-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent);
+  opacity: 0.9;
+}
+
+.drive-btn.is-ghost {
+  border-color: transparent;
+  background: none;
+}
+
+.drive-btn.is-ghost:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.drive-btn.is-danger {
+  color: var(--error-ink);
+}
+
+.drive-btn.is-icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.drive-btn.is-compact {
+  height: 24px;
+  padding: 0 8px;
+}
+
+.drive-btn.is-compact.is-icon {
+  width: 24px;
+  padding: 0;
+}
+
+.drive-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.drive-seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.drive-seg button.is-on {
+  background: var(--raised);
+  color: var(--text-1);
+  box-shadow: var(--shadow-card);
+}
+
+.drive-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--link);
+}
+
+.drive-pill {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-wash);
+  color: var(--link);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.drive-av {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.drive-bar {
+  display: flex;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.drive-bar i {
+  display: block;
+  height: 100%;
+  background: var(--link);
+  transition: width var(--dur-slow) linear;
+}
+
+.drive-hr {
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--border);
+}
+
+.drive-cap {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.drive-field {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--sheet);
+  color: var(--text-1);
+  font: inherit;
+}
+
+.drive-field:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 0;
+}
+
+/* ---------- The switch and the places, in the sidebar ---------- */
+
+.sidebar-switch {
+  display: flex;
+  margin: 0 8px 8px;
+}
+
+.sidebar-switch button {
+  flex: 1;
+}
+
+.drive-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 2px 8px 10px;
+  overflow-y: auto;
+}
+
+.drive-side-places {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drive-side-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.drive-side-section:first-child {
+  margin-top: 0;
+}
+
+.drive-side-section [role="group"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drive-side-note {
+  margin: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.drive-side-row {
+  display: flex;
+  align-items: center;
+  min-height: var(--row-h);
+  padding: 0 8px 0 8px;
+  border-radius: 6px;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.drive-side-row:hover {
+  background: var(--hover);
+}
+
+.drive-side-row.is-on {
+  background: var(--selection);
+}
+
+.drive-side-row.is-foot {
+  flex: none;
+  margin-top: 8px;
+}
+
+.drive-side-go {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--row-h);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drive-side-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-side-row.is-section .drive-side-name {
+  font-weight: 600;
+}
+
+.drive-side-count {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.drive-side-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.drive-side-fold svg {
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.drive-side-fold.is-open svg {
+  transform: rotate(90deg);
+}
+
+/* Somewhere a move may be dropped: the row, the tile or the crumb under it. */
+[data-drive-over] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--accent-wash);
+}
+
+body.is-drive-moving {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* ---------- The view ---------- */
+
+.drive {
+  grid-area: main;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--sheet-edge);
+  border-left: 1px solid var(--sheet-edge);
+  background: var(--sheet);
+  color: var(--text-1);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.app:not(.with-sidebar) .drive {
+  border-left: none;
+}
+
+/* The documents stay mounted behind the Drive, out of sight. */
+.editor-area.is-behind-drive {
+  display: none;
+}
+
+.drive-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.drive-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drive-trail {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 160px;
+  font-size: var(--fs-lg);
+}
+
+.drive-trail-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.drive-trail strong {
+  font-weight: 600;
+}
+
+.drive-crumb {
+  padding: 2px 4px;
+  margin: 0 -4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.drive-crumb:hover {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+.drive-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 16px 24px;
+  overflow: auto;
+  outline: none;
+}
+
+.drive-body > p {
+  margin: 0;
+}
+
+.drive-lead {
+  margin: 0;
+}
+
+.drive-more {
+  padding: 8px 0;
+  text-align: center;
+  font-size: var(--fs-sm);
+}
+
+.drive-blank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: auto;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.drive-blank strong {
+  color: var(--text-1);
+}
+
+/* ---------- The grid ---------- */
+
+.drive-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 6px;
+}
+
+.drive-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 10px;
+  cursor: default;
+  user-select: none;
+  transition:
+    background var(--dur-fast) var(--ease),
+    opacity var(--dur-fast) var(--ease);
+}
+
+.drive-tile:hover {
+  background: var(--hover);
+}
+
+.drive-tile.is-on {
+  background: var(--selection);
+}
+
+.drive-body:focus-visible .drive-tile.is-cursor,
+.drive-body:focus-visible .drive-lrow.is-cursor {
+  box-shadow: inset 0 0 0 2px var(--accent-ring);
+}
+
+.drive-tile.is-moving,
+.drive-lrow.is-moving {
+  opacity: 0.45;
+}
+
+.drive-tile.is-arriving,
+.drive-lrow.is-arriving {
+  cursor: default;
+}
+
+.drive-tile.is-arriving:hover,
+.drive-lrow.is-arriving:hover {
+  background: none;
+}
+
+.drive-tile.is-drop .drive-thumb {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.drive-tile-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.drive-tile-name .drive-nm {
+  flex: 1;
+}
+
+.drive-shared-mark {
+  color: var(--link);
+}
+
+.drive-thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--text-2);
+}
+
+.drive-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: drive-fade var(--dur) var(--ease);
+}
+
+.drive-thumb.is-small {
+  flex: none;
+  width: 32px;
+  border-radius: 4px;
+}
+
+.drive-thumb.is-yours {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.drive-thumb-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.drive-ext {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.drive-thumb-play {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--scrim);
+  color: var(--on-fill);
+}
+
+.drive-thumb-play .drive-ic {
+  fill: currentColor;
+  stroke: none;
+}
+
+.drive-thumb-drop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: color-mix(in srgb, var(--accent) 88%, transparent);
+  color: var(--on-fill);
+  font-weight: 600;
+  text-align: center;
+  animation: drive-fade var(--dur-fast) var(--ease);
+}
+
+.drive-thumb-progress {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+}
+
+.drive-bar.is-over {
+  background: color-mix(in srgb, var(--on-fill) 45%, var(--scrim));
+}
+
+/* ---------- The list ---------- */
+
+.drive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 680px;
+}
+
+.drive-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.drive-lrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 48px 96px 92px 104px;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 6px;
+  cursor: default;
+  user-select: none;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.drive-list.is-shared .drive-lrow {
+  grid-template-columns: minmax(0, 1fr) 160px 110px;
+}
+
+.drive-lrow:hover {
+  background: var(--hover);
+}
+
+.drive-lrow.is-on {
+  background: var(--selection);
+}
+
+.drive-lrow.is-drop {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--accent-wash);
+}
+
+.drive-lrow.is-head {
+  min-height: 28px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.drive-lrow.is-head:hover {
+  background: none;
+}
+
+.drive-lrow > span {
+  white-space: nowrap;
+}
+
+/* A file on its way says so across the columns it has nothing for yet. */
+.drive-lrow.is-arriving > .drive-t2 {
+  grid-column: 2 / -1;
+}
+
+.drive-lrow-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.drive-lrow .drive-t2.drive-nm {
+  font-weight: 400;
+}
+
+/* ---------- Dropping files ---------- */
+
+.drive-drop {
+  position: absolute;
+  inset: 6px;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 20px;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  background: var(--accent-wash);
+  pointer-events: none;
+  animation: drive-fade var(--dur-fast) var(--ease);
+}
+
+.drive-drop .drive-btn {
+  height: 32px;
+}
+
+/* ---------- The panel ---------- */
+
+.drive-panel {
+  flex: none;
+  width: 300px;
+  padding: 14px;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--sheet);
+  animation: drive-panel-in var(--dur) var(--ease);
+}
+
+.drive-panel.is-several {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.drive-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.drive-details-name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.drive-details-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drive-details-error {
+  margin: 0;
+  color: var(--error-ink);
+}
+
+.drive-unseen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--accent-wash);
+}
+
+.drive-versions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  border-radius: 8px;
+}
+
+.drive-versions > .drive-btn {
+  align-self: flex-start;
+}
+
+.drive-versions > p {
+  margin: 0;
+}
+
+.drive-details-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.drive-details-head strong {
+  flex: 1;
+}
+
+.drive-version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drive-version {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.drive-version.is-showing {
+  background: var(--selection);
+}
+
+.drive-version-go {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drive-version-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.drive-version-by {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-facts {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.drive-facts dt {
+  color: var(--text-2);
+}
+
+.drive-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.drive-sha {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  cursor: copy;
+}
+
+.drive-sha:hover {
+  color: var(--link);
+}
+
+/* ---------- Uploads ---------- */
+
+.drive-tray {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+  max-height: min(420px, calc(100% - 32px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  animation: drive-rise var(--dur) var(--ease);
+}
+
+.drive-tray-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drive-tray-head strong {
+  flex: 1;
+}
+
+.drive-tray-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.drive-tray-job {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drive-tray-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.drive-tray-words {
+  flex: 1;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+.drive-tray-job.is-stopped .drive-sm {
+  overflow-wrap: anywhere;
+}
+
+.drive-tray-chip {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-1);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* ---------- Recently deleted ---------- */
+
+.drive-deleted {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.drive-deleted > p {
+  margin: 0;
+}
+
+.drive-deleted > .drive-btn {
+  align-self: flex-start;
+}
+
+.drive-gone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drive-gone {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 190px) 90px auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+.drive-gone:hover {
+  background: var(--hover);
+}
+
+.drive-gone-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.drive-gone-name .drive-sm {
+  font-weight: 400;
+}
+
+.drive-gone-open {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.drive-gone-open:hover {
+  color: var(--link);
+}
+
+.drive-gone .drive-t2.drive-nm {
+  font-weight: 400;
+}
+
+/* ---------- Questions ---------- */
+
+.drive-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--scrim);
+  animation: drive-fade var(--dur-fast) var(--ease);
+}
+
+.drive-dlg {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 440px;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 20px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-1);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  outline: none;
+  animation: drive-rise var(--dur) var(--ease);
+}
+
+.drive-dlg.is-wide {
+  width: 500px;
+}
+
+.drive-dlg h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.drive-dlg p {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.drive-dlg p.is-warn {
+  color: var(--warn-ink);
+}
+
+.drive-dlg p.is-error {
+  color: var(--error-ink);
+}
+
+.drive-dlg-foot {
+  font-size: var(--fs-sm);
+}
+
+.drive-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.drive-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drive-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.drive-versus {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.drive-versus-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.drive-versus-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drive-versus-words {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- Sharing ---------- */
+
+.drive-share-offer,
+.drive-share-people {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drive-share-offer {
+  gap: 1px;
+  max-height: 168px;
+  margin-top: -6px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.drive-share-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drive-share-pick:hover {
+  background: var(--hover);
+}
+
+.drive-share-people li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.drive-share-name {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- Notes ---------- */
+
+.drive-notes {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* A note stands off the page on every theme: the page's ink as its ground,
+   the page as its ink. */
+.drive-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--text-1);
+  box-shadow: var(--shadow-pop);
+  color: var(--sheet);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  pointer-events: auto;
+  animation: drive-rise var(--dur) var(--ease);
+}
+
+.drive-note.is-error {
+  border-color: var(--error);
+}
+
+.drive-note-act,
+.drive-note-x {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.drive-note-act {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.drive-note-x {
+  display: inline-flex;
+  opacity: 0.7;
+}
+
+.drive-note-x:hover {
+  opacity: 1;
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes drive-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes drive-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes drive-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive *,
+  .drive-scrim,
+  .drive-dlg,
+  .drive-note {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* What the Drive's places stand in for, while they do. */
+.sidebar-tools[hidden],
+.sidebar-body[hidden] {
+  display: none;
+}
+
+/* ---------- Links: a version's own link, Used in ---------- */
+
+/* A version's own link: offered while the pointer or the keys are on its
+   row, where its words make room for it; always where nothing hovers. */
+.drive-version-link {
+  display: none;
+  flex: none;
+}
+
+.drive-version:hover .drive-version-link,
+.drive-version:focus-within .drive-version-link {
+  display: inline-flex;
+}
+
+@media (hover: none) {
+  .drive-version-link {
+    display: inline-flex;
+  }
+}
+
+.drive-used {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+
+.drive-used p {
+  margin: 0;
+}
+
+/* Show the documents: where they are, marked for a moment. */
+.drive-used.is-shown {
+  animation: drive-used-shown 1.6s ease-out;
+}
+
+@keyframes drive-used-shown {
+  0%,
+  35% {
+    background: var(--accent-wash);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-used.is-shown {
+    animation: none;
+  }
+}
+
+.drive-used-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+
+.drive-used-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drive-used-row .drive-ic {
+  color: var(--text-2);
+}
+
+.drive-used-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.drive-used-row:disabled {
+  cursor: default;
+}
+
+.drive-used-row:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+.drive-used-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.drive-used-name,
+.drive-used-words .drive-muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-used-name {
+  font-weight: 500;
+}
+
+/* ---------- Tags, descriptions and the filter bar ---------- */
+
+/* The bar under a folder's header: the box, the four chips, and once a
+   filter is on, what was found and where. */
+.drive-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drive-filter-box {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--sheet);
+  cursor: text;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.drive-filter-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-wash);
+}
+
+.drive-filter-box input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  outline: none;
+}
+
+.drive-filter-box input::placeholder {
+  color: var(--text-2);
+}
+
+.drive-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.drive-fchip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text-1);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.drive-fchip button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  max-width: 240px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.drive-fchip button:hover {
+  background: var(--hover);
+}
+
+.drive-fchip button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+
+.drive-fchip button.drive-fchip-x {
+  padding: 0 8px 0 4px;
+}
+
+.drive-fchip.is-on {
+  border-color: transparent;
+  background: var(--accent-wash);
+  color: var(--link);
+}
+
+.drive-fchip.is-on button:first-child {
+  padding-right: 4px;
+}
+
+.drive-filter-said {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  animation: drive-fade var(--dur) var(--ease);
+}
+
+.drive-filter-said strong {
+  font-weight: 600;
+}
+
+.drive-filter-gap {
+  flex: 1;
+}
+
+.drive-blank-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* A found file says its place under its name. */
+.drive-lrow-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px 0;
+  line-height: 1.3;
+}
+
+.drive-lrow .drive-lrow-words .drive-muted.drive-nm {
+  font-weight: 400;
+}
+
+.drive-tile-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A file's description in its panel: words to click, or the box. */
+.drive-desc {
+  width: calc(100% + 12px);
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.drive-desc:hover {
+  background: var(--hover);
+}
+
+.drive-desc:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.drive-desc-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drive-desc-box {
+  width: 100%;
+  min-height: 76px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--text-1);
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+  outline: 2px solid var(--accent-wash);
+}
+
+.drive-desc-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drive-desc-acts > span {
+  flex: 1;
+}
+
+/* The documents' tags row (TagsRow.tsx), in the panel's measure: no page
+   margins, and *Add tag* always there to find. */
+.doc-tags.is-file {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+.doc-tags.is-file .doc-tags-row.is-empty .tag-add {
+  opacity: 1;
+  margin-left: -7px;
+}
+
+.drive-facts.is-info dd span {
+  display: block;
+}

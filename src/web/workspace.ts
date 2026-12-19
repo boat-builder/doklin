@@ -28,7 +28,7 @@
 // name it wears there. A path in none of those is in no section. What is
 // sent to the worker is the section's id and the path inside the section.
 
-import { LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
+import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { ManifestFile, Mount, PublicEntry } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
 import { notificationText } from "../../cloud-worker/src/notificationWords";
@@ -186,7 +186,7 @@ function indexOf(list: List): Map<string, Entry> {
 /** A new share's id (`share_id`, engine/src/cloud/engine.rs; `SHARE_ID_RE`,
  *  cloud-worker/src/layout.ts): the device mints it, so asking twice for one
  *  share makes one. */
-const shareId = (): string =>
+export const shareId = (): string =>
   `s-${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 
 type Listeners<T> = Set<(value: T) => void>;
@@ -297,6 +297,11 @@ export class Workspace {
     }
     await ws.take(poll);
     return ws;
+  }
+
+  /** The Drive's limits, as the domain last said them. */
+  driveLimits(): Limits["drive"] {
+    return this.limits.drive;
   }
 
   /* ---------- Names and places ---------- */
@@ -1231,7 +1236,17 @@ export class Workspace {
     let path: string | null = null;
     let dir = false;
     const library = row.kind === "unowned" || this.sections.get(row.space)?.space?.kind === "team";
-    if (row.kind === "unowned") {
+    // A mention in a comment on a Drive file, or a person tag of one: its
+    // `file` a `d-` id, its name the worker's (docs/drive.md,
+    // *Comments* and *Tags, descriptions and search*). A Drive share, which
+    // no list held names: the worker's name, and its file when it shares one.
+    const onFile = (row.kind === "mention" || row.kind === "tagged") && row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file);
+    const driveShare = row.kind === "shared" && row.drive !== undefined;
+    const drive =
+      onFile || driveShare
+        ? { space: row.space, file: row.file !== undefined && DRIVE_FILE_ID_RE.test(row.file) ? row.file : null }
+        : null;
+    if (row.kind === "unowned" || driveShare) {
       name = row.name ?? null;
     } else if (row.kind === "shared") {
       const section = this.sections.get(row.space);
@@ -1245,6 +1260,8 @@ export class Workspace {
         const file = files.find((p) => MD_EXT_RE.test(p)) ?? files[0];
         path = file === undefined ? null : shownPath(section.at, file);
       }
+    } else if (drive !== null) {
+      name = row.name ?? null;
     } else {
       const abs = row.file === undefined ? null : this.pathOfFile(row.space, row.file);
       path = abs === null ? null : this.relOf(abs);
@@ -1252,8 +1269,8 @@ export class Workspace {
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);
-    const text = notificationText(row.kind, by, name, section, library, row.tag ?? null);
-    return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, at: row.at, read: row.read };
+    const text = notificationText(row.kind, by, name, section, library, row.tag ?? null, onFile);
+    return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section, library, drive, at: row.at, read: row.read };
   }
 
   /** When the newest notification this browser has shown was written; null

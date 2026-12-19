@@ -1,19 +1,23 @@
 import DoklinKit
 import SwiftUI
 
-/// One workspace, in four tabs: Browse (its tree, the first), Recent (what
-/// changed), Notifications (what this person was told, its unread count the
-/// tab's badge) and Search — each with its own screens pushed over it. A
-/// followed link's page opens over Browse, whatever tab was showing, so Back
-/// always leads to the tree.
-/// What sync needs from this person, what was just done and what they were
-/// just told sit in one bar above the tabs.
+/// One workspace, in five tabs: Browse (its tree, the first), Recent (what
+/// changed), Drive (the files that are not documents: its places, then a
+/// folder's grid), Notifications (what this person was told, its unread
+/// count the tab's badge) and Search — each with its own screens pushed over
+/// it. A followed link's page opens over Browse, whatever tab was showing,
+/// so Back always leads to the tree; a followed link's Drive file opens in
+/// the viewer over the Drive tab, its folder under it.
+/// What sync needs from this person, what was just done, what they were
+/// just told and the Drive's uploads sit in one bar above the tabs; the
+/// Drive's questions and its list of uploads rise over any tab (`DriveRaised`).
 struct WorkspaceView: View {
     let workspace: Workspace
 
     @Environment(Workspaces.self) private var device
     @State private var shell = Shell()
     @State private var toaster = Toaster()
+    @State private var desk = DriveDesk()
 
     var body: some View {
         @Bindable var shell = shell
@@ -26,6 +30,14 @@ struct WorkspaceView: View {
                     RecentView(workspace: workspace)
                         .destinations(workspace, path: $shell.recent)
                 }
+            }
+            Tab(DriveWords.drive, systemImage: "externaldrive", value: Shell.Tab.drive) {
+                NavigationStack(path: $shell.drive) {
+                    DrivePlacesView(workspace: workspace)
+                        .destinations(workspace, path: $shell.drive)
+                }
+                // A followed link's Drive file opens over its folder.
+                .modifier(DriveLinkOpening(workspace: workspace, ask: $shell.driveLink))
             }
             Tab("Notifications", systemImage: "bell", value: Shell.Tab.notifications) {
                 NavigationStack(path: $shell.notifications) {
@@ -48,6 +60,9 @@ struct WorkspaceView: View {
         }
         .animation(.default, value: toaster.shown?.id)
         .modifier(SyncQuestions(workspace: workspace))
+        .modifier(DriveRaised(workspace: workspace))
+        // Uploads left from an earlier launch show above the tabs at once.
+        .task(id: workspace.root) { await workspace.drive.loadUploads() }
         .onChange(of: workspace.left) { _, left in
             if let left { close(left) }
         }
@@ -61,6 +76,14 @@ struct WorkspaceView: View {
             shell.tab = .browse
             shell.browse.removeAll { $0 == .arriving }
             if shell.browse.last != .document(opening.path) { shell.browse.append(.document(opening.path)) }
+        }
+        // A followed link's Drive file opens in the Drive, whatever tab
+        // was showing.
+        .onChange(of: device.openingDrive, initial: true) { _, asked in
+            guard let asked, asked.root == workspace.root else { return }
+            device.opened(asked)
+            shell.showDrive()
+            shell.driveLink = DriveLinkAsk(space: asked.space, file: asked.file, version: asked.version)
         }
         // …and while it is on its way, its place is held there.
         .onChange(of: device.arrivingPage?.id, initial: true) { _, _ in
@@ -106,6 +129,7 @@ struct WorkspaceView: View {
         // questions, the sheets — finds them.
         .environment(toaster)
         .environment(shell)
+        .environment(desk)
     }
 
     /// Say what is new. One notification is its own sentence, with the way
@@ -143,11 +167,12 @@ struct WorkspaceView: View {
     /// is about: the list shows meanwhile, the domain has just been asked
     /// (`Workspaces.chose`), and it opens once it is here, unless the
     /// person has gone somewhere else by then. A private library left with
-    /// nobody never comes, so nothing is waited for. What is further back
+    /// nobody never comes, and a Drive file is never on this iPhone, so
+    /// nothing is waited for. What is further back
     /// than the list's newest pages stays a row in the list.
     private func open(notification id: String) async {
         var item = await workspace.notification(id)
-        if let found = item, found.path == nil, found.kind != .unowned {
+        if let found = item, found.path == nil, found.kind != .unowned, found.drive == nil {
             _ = await device.synced(workspace.root, within: Workspaces.arrivalWait)
             item = await workspace.notification(id) ?? found
         }
@@ -245,6 +270,10 @@ struct RouteView: View {
             WorkerUpdateView(workspace: workspace)
         case .usage:
             UsageView(workspace: workspace)
+        case .driveLimits:
+            DriveLimitsView(workspace: workspace)
+        case .drive(let spot):
+            DriveSpotView(spot: spot, workspace: workspace)
         }
     }
 }

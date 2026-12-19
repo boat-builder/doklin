@@ -4,7 +4,7 @@
 //! types each one (src-tauri/src/cloud.rs, versions.rs). An app with no Tauri
 //! — the iPhone, through ffi/ — calls them here: the same names, the
 //! arguments the Mac's frontend sends (an object, camelCase keys) and the
-//! same answers. A command added to cloud/mod.rs or versions/mod.rs gets an
+//! same answers. A command added to cloud/mod.rs, cloud/drive.rs or versions/mod.rs gets an
 //! arm here; `every_command_has_an_arm` fails until it does.
 
 use std::sync::Arc;
@@ -152,6 +152,57 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_page_take_down" => json(cloud::cloud_page_take_down(core, a.get("root")?, a.get("slug")?).await?),
         "cloud_wipe" => json(cloud::cloud_wipe(core, a.get("root")?).await?),
 
+        // The Drive (cloud/drive.rs).
+        "cloud_drive_state" => json(cloud::cloud_drive_state(core, a.get("root")?)?),
+        "cloud_drive_places" => json(cloud::cloud_drive_places(core, a.get("root")?).await?),
+        "cloud_drive_folders" => json(cloud::cloud_drive_folders(core, a.get("root")?, a.get("space")?).await?),
+        "cloud_drive_list" => json(cloud::cloud_drive_list(core, a.get("root")?, a.get("space")?, a.get("folder")?, a.get("after")?).await?),
+        "cloud_drive_deleted" => json(cloud::cloud_drive_deleted(core, a.get("root")?, a.get("space")?, a.get("after")?).await?),
+        "cloud_drive_file" => json(cloud::cloud_drive_file(core, a.get("root")?, a.get("space")?, a.get("id")?).await?),
+        "cloud_drive_versions" => json(cloud::cloud_drive_versions(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("after")?).await?),
+        "cloud_drive_folder_new" => json(cloud::cloud_drive_folder_new(core, a.get("root")?, a.get("space")?, a.get("parent")?, a.get("name")?).await?),
+        "cloud_drive_folder_change" => json(cloud::cloud_drive_folder_change(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("name")?, a.get("parent")?).await?),
+        "cloud_drive_folder_delete" => json(cloud::cloud_drive_folder_delete(core, a.get("root")?, a.get("space")?, a.get("id")?).await?),
+        "cloud_drive_folder_restore" => json(cloud::cloud_drive_folder_restore(core, a.get("root")?, a.get("space")?, a.get("id")?).await?),
+        "cloud_drive_folder_move" => json(cloud::cloud_drive_folder_move(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("toSpace")?, a.get("toFolder")?).await?),
+        "cloud_drive_file_change" => json(cloud::cloud_drive_file_change(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("name")?, a.get("folder")?, a.get("description")?).await?),
+        "cloud_drive_tags" => json(cloud::cloud_drive_tags(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("set")?, a.get("today")?).await?),
+        "cloud_drive_search" => json(cloud::cloud_drive_search(core, a.get("root")?, a.get("q")?, a.get("where")?, a.get("kind")?, a.get("type")?, a.get("within")?, a.get("sort")?, a.get("limit")?, a.get("after")?, a.get("today")?, a.get("zone")?).await?),
+        "cloud_drive_rename_tag" => json(cloud::cloud_drive_rename_tag(core, a.get("root")?, a.get("from")?, a.get("to")?, a.get("value")?, a.get("toValue")?).await?),
+        "cloud_drive_file_delete" => json(cloud::cloud_drive_file_delete(core, a.get("root")?, a.get("space")?, a.get("id")?).await?),
+        "cloud_drive_file_restore" => json(cloud::cloud_drive_file_restore(core, a.get("root")?, a.get("space")?, a.get("id")?).await?),
+        "cloud_drive_file_move" => json(cloud::cloud_drive_file_move(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("toSpace")?, a.get("toFolder")?).await?),
+        "cloud_drive_make_current" => json(cloud::cloud_drive_make_current(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("ifRev")?).await?),
+        "cloud_drive_seen" => json(cloud::cloud_drive_seen(core, a.get("root")?, a.get("space")?, a.get("file")?, a.get("version")?).await?),
+        "cloud_drive_link_new" => json(cloud::cloud_drive_link_new(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("kind")?, a.get("version")?, a.get("hours")?).await?),
+        "cloud_drive_copy_link" => json(cloud::cloud_drive_copy_link(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?)?),
+        "cloud_drive_links_words" => json(cloud::cloud_drive_links_words(core, a.get("root")?, a.get("space")?, a.get("file")?, a.get("from")?, a.get("to")?, a.get("after")?).await?),
+        "cloud_drive_link_revoke" => json(cloud::cloud_drive_link_revoke(core, a.get("root")?, a.get("space")?, a.get("id")?).await?),
+        "cloud_drive_comments" => json(cloud::cloud_drive_comments(core, a.get("root")?, a.get("space")?, a.get("file")?).await?),
+        "cloud_drive_comment" => json(cloud::cloud_drive_comment(core, a.get("root")?, a.get("space")?, a.get("file")?, a.get("body")?, a.get("thread")?, a.get("people")?).await?),
+        "cloud_drive_resolve" => json(cloud::cloud_drive_resolve(core, a.get("root")?, a.get("space")?, a.get("thread")?, a.get("resolved")?).await?),
+        "cloud_drive_remove_thread" => json(cloud::cloud_drive_remove_thread(core, a.get("root")?, a.get("space")?, a.get("thread")?).await?),
+        "cloud_drive_storage" => json(cloud::cloud_drive_storage(core, a.get("root")?).await?),
+        "cloud_drive_set_limits" => json(cloud::cloud_drive_set_limits(core, a.get("root")?, a.get("maxFileBytes")?, a.get("capBytes")?).await?),
+        "cloud_drive_share" => json(cloud::cloud_drive_share(core, a.get("root")?, a.get("parent")?, a.get("folder")?, a.get("file")?, a.get("members")?).await?),
+        "cloud_drive_share_member" => json(cloud::cloud_drive_share_member(core, a.get("root")?, a.get("id")?, a.get("memberId")?, a.get("add")?).await?),
+        "cloud_drive_share_rename" => json(cloud::cloud_drive_share_rename(core, a.get("root")?, a.get("id")?, a.get("name")?).await?),
+        "cloud_drive_share_place" => json(cloud::cloud_drive_share_place(core, a.get("root")?, a.get("id")?, a.get("folder")?, a.get("parent")?).await?),
+        "cloud_drive_share_delete" => json(cloud::cloud_drive_share_delete(core, a.get("root")?, a.get("id")?).await?),
+        "cloud_drive_share_restore" => json(cloud::cloud_drive_share_restore(core, a.get("root")?, a.get("id")?).await?),
+        "cloud_drive_upload" => json(cloud::cloud_drive_upload(core, a.get("root")?, a.get("space")?, a.get("path")?, a.get("file")?, a.get("folder")?, a.get("name")?, a.get("ifRev")?, a.get("keepBoth")?, a.get("restore")?, a.get("reserve")?).await?),
+        "cloud_drive_hold" => json(cloud::cloud_drive_hold(core, a.get("root")?, a.get("name")?, &a.get::<Vec<u8>>("bytes")?)?),
+        "cloud_drive_uploads" => json(cloud::cloud_drive_uploads(core, a.get("root")?)?),
+        "cloud_drive_upload_pause" => json(cloud::cloud_drive_upload_pause(core, a.get("root")?, a.get("id")?, a.get("paused")?)?),
+        "cloud_drive_upload_cancel" => json(cloud::cloud_drive_upload_cancel(core, a.get("root")?, a.get("id")?).await?),
+        "cloud_drive_upload_answer" => json(cloud::cloud_drive_upload_answer(core, a.get("root")?, a.get("id")?, a.get("file")?, a.get("ifRev")?, a.get("keepBoth")?, a.get("restore")?)?),
+        "cloud_drive_open" => json(cloud::cloud_drive_open(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("name")?).await?),
+        "cloud_drive_preview" => json(cloud::cloud_drive_preview(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?).await?),
+        "cloud_drive_save" => json(cloud::cloud_drive_save(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("name")?, a.get("dest")?).await?),
+        "cloud_drive_read" => json(cloud::cloud_drive_read(core, a.get("root")?, a.get("space")?, a.get("id")?, a.get("version")?, a.get("name")?, a.get("start")?, a.get("end")?).await?),
+        "cloud_drive_cache" => json(cloud::cloud_drive_cache(core, a.get("root")?)?),
+        "cloud_drive_cache_clear" => json(cloud::cloud_drive_cache_clear(core, a.get("root")?)?),
+
         "versions_status" => json(versions::versions_status(core)?),
         "versions_snapshots" => json(versions::versions_snapshots(core, a.get("root")?).await?),
         "versions_capture_now" => {
@@ -235,7 +286,8 @@ mod tests {
     #[test]
     fn every_command_has_an_arm() {
         let here = include_str!("command.rs");
-        let cloud = declared(include_str!("cloud/mod.rs"), "cloud_");
+        let mut cloud = declared(include_str!("cloud/mod.rs"), "cloud_");
+        cloud.extend(declared(include_str!("cloud/drive.rs"), "cloud_drive_"));
         let versions = declared(include_str!("versions/mod.rs"), "versions_");
         assert!(cloud.len() > 30 && versions.len() > 10, "the command lists were not read");
         for name in cloud.iter().chain(versions.iter()) {

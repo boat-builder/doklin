@@ -59,6 +59,7 @@ Read a doc only when the change is in its area.
 | App shell, `src/backend.ts`, `src/web/`, saving, tabs, windows, editor, frontmatter, mentions, the Notifications list | `docs/architecture.md` |
 | `engine/` (not `versions/`), `src-tauri/src/engine.rs`, `src/cloud.ts`, sync | `docs/cloud.md` |
 | Publishing, public pages | `docs/cloud-publishing.md` |
+| The Drive (files that are not documents): its rules, tables, routes, `doklin drive`, uploads, replacing, sharing, file types, the apps' Drive and viewer, links, comments, tags, files in notes and on pages, the sweep | `docs/drive.md` |
 | People, spaces, leases, notifications, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
 | Worker routes, bucket, D1, the file list | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |

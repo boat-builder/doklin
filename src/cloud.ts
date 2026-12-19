@@ -6,7 +6,6 @@
 // change all three.
 
 import { COMPATIBILITY_DATE, LIBRARIES_FROM, WORKER_VERSION } from "virtual:cloud-worker-version";
-import type { Person } from "./docPeople";
 import { HTML_EXT_RE, META_SUFFIX } from "./metaFile";
 import type { TagDef } from "./tags";
 
@@ -268,6 +267,15 @@ export type CloudNotification = {
   /** What it is about is a private library: one this person was added to,
    *  or one left with nobody. */
   library: boolean;
+  /** What in the Drive it opens. A mention in a comment on a Drive file
+   *  ("Maya mentioned you on logo.svg") or a person tag of one: the file, in
+   *  the viewer (`space` the section it is in now, "" Library; `file` its
+   *  `d-` id). Something shared that is a Drive share ("Maya shared “Partner
+   *  kit” with you"): `space` the share, `file` its file when it shares one,
+   *  null for a folder. Null for every other row, whose `path` says where it
+   *  is. Mirrors `NotificationDrive` (engine/src/cloud/status.rs,
+   *  Payloads.swift): change all three. */
+  drive: { space: string; file: string | null } | null;
   at: number;
   read: boolean;
 };
@@ -400,6 +408,21 @@ export type CloudDeviceCode = { code: string; blob: string; expiresAt: number };
  *  Payloads.swift): change all three. */
 export type CloudPageLink = { url: string; who: string };
 
+/** `cloud_link_target`: which workspace a link is in, its folder on this
+ *  device (null: not connected), the page's absolute path when it is here,
+ *  and for a Drive file's link (its `f` starts `d-`) the file it names,
+ *  which opens in the Drive and never has a path. Mirrors `LinkTarget`
+ *  (engine/src/cloud/status.rs ⇄ `PageLinkTarget`, Payloads.swift): change
+ *  all three. */
+export type CloudLinkTarget = {
+  domain: string;
+  wsId: string;
+  root: string | null;
+  path: string | null;
+  /** `space` "" is Library; `version` null opens the newest. */
+  drive: { space: string; file: string; version: number | null } | null;
+};
+
 /** `cloudRecent`: a workspace's documents by when their content last
  *  changed, newest first, across its sections, with the directory their
  *  `by`s are read with — what the iPhone's Home lists. Mirrors `RecentFiles`
@@ -424,16 +447,6 @@ export type DirectoryPerson = {
   workspaceAgent: boolean;
   gone: boolean;
 };
-
-/** The people of a directory, for mentions (src/docPeople.ts): no agent is
- *  one. */
-export const peopleOf = (directory: DirectoryPerson[]): Person[] =>
-  directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
-
-/** The agents of a directory: whom Created by and Edited by can name
- *  beside the people (`personFilters`, src/tags.ts). */
-export const agentsOf = (directory: DirectoryPerson[]): Person[] =>
-  directory.filter((row) => row.person !== null || row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
 
 export type CloudRecentFile = {
   /** Workspace-relative. */

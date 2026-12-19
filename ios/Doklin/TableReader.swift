@@ -135,6 +135,12 @@ extension NSAttributedString.Key {
 
 /// A cell's text as UIKit draws it: what `InlineText.attributed` makes for
 /// SwiftUI (MarkdownView.swift: change both).
+///
+/// A link to a Drive file is a chip, as `InlineText` draws one: washed, and
+/// its file's icon before its words. `kinds` is what the note's Drive knows
+/// of each file, by id; a file it doesn't know yet is a plain file's. The
+/// icon is as wide as the face is tall whatever the kind, so a cell measures
+/// the same before its file is known as after.
 enum TableText {
     /// A paragraph of a cell: every line as tall as the look says. One that
     /// fits its column is never wrapped, whatever a part of a point says.
@@ -147,10 +153,15 @@ enum TableText {
         return style
     }
 
-    static func attributed(_ runs: [MarkedRun], look: TableLook, head: Bool, paragraph: NSParagraphStyle) -> NSAttributedString {
+    static func attributed(
+        _ runs: [MarkedRun], look: TableLook, head: Bool, paragraph: NSParagraphStyle, kinds: [String: DriveKind] = [:]
+    ) -> NSAttributedString {
         let out = NSMutableAttributedString()
+        var last: String?
         for marked in runs {
             let run = marked.run
+            defer { last = run.link }
+            let drive = run.link.flatMap { DocLinks.driveLink($0) }
             var set: [NSAttributedString.Key: Any] = [
                 .font: look.face(run, head: head),
                 .foregroundColor: Ink.text1,
@@ -161,6 +172,10 @@ enum TableText {
             if let href = run.link, let url = NoteLink.url(href: href) {
                 set[.noteLink] = url
                 set[.foregroundColor] = Ink.accent
+            }
+            if drive != nil {
+                set[.backgroundColor] = Ink.accentWash
+                set[.foregroundColor] = Ink.link
             }
             if run.closed {
                 set[.noteLink] = NoteLink.closed
@@ -192,9 +207,45 @@ enum TableText {
             case nil:
                 break
             }
+            if let drive, run.link != last {
+                out.append(chipIcon(kinds[drive.file] ?? .file, font: look.face(run, head: head), attributes: set))
+            }
             out.append(NSAttributedString(string: run.text, attributes: set))
         }
         return out
+    }
+
+    /// A Drive chip's icon and the space after it, in its link's attributes,
+    /// so a tap on it follows the link.
+    private static func chipIcon(_ kind: DriveKind, font: UIFont, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let side = font.pointSize
+        let attachment = NSTextAttachment()
+        if let image = UIImage(systemName: DriveLook.symbol(kind), withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)) {
+            attachment.image = image.withTintColor(Ink.link, renderingMode: .alwaysOriginal)
+            let tall = image.size.width > 0 ? side * image.size.height / image.size.width : side
+            attachment.bounds = CGRect(x: 0, y: (font.capHeight - tall) / 2, width: side, height: tall)
+        } else {
+            attachment.bounds = CGRect(x: 0, y: 0, width: side, height: 0)
+        }
+        let out = NSMutableAttributedString(attachment: attachment)
+        out.append(NSAttributedString(string: "\u{00A0}"))
+        out.addAttributes(attributes, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    /// The Drive files a table's links lead to, by id: what its chips' icons
+    /// are asked of the note's Drive by.
+    static func driveRefs(_ table: TableBlock) -> [DriveDestination] {
+        var refs: [DriveDestination] = []
+        for row in -1..<table.rows.count {
+            for cell in table.cells(row) {
+                for run in cell.runs {
+                    guard let href = run.link, let ref = DocLinks.driveLink(href), !refs.contains(ref) else { continue }
+                    refs.append(ref)
+                }
+            }
+        }
+        return refs
     }
 }
 
@@ -263,7 +314,7 @@ final class TableMeasure {
     /// measured as text, a line at a time; anything more is laid out.
     private static func measure(_ runs: [InlineRun], look: TableLook, head: Bool) -> (CGFloat, Int) {
         if runs.isEmpty { return (0, 1) }
-        if runs.allSatisfy({ !$0.bold && !$0.italic && !$0.code }) {
+        if runs.allSatisfy({ !$0.bold && !$0.italic && !$0.code && $0.link.flatMap(DocLinks.driveLink) == nil }) {
             let font = head ? look.head : look.font
             var widest: CGFloat = 0
             var lines = 0
@@ -377,7 +428,7 @@ final class TableLayout {
         return table.colours.isStriped(row: row + 1) ? Ink.stripe : nil
     }
 
-    func text(row: Int, column: Int, marks: [(range: Range<Int>, mark: RunMark)]) -> NSAttributedString {
+    func text(row: Int, column: Int, marks: [(range: Range<Int>, mark: RunMark)], kinds: [String: DriveKind]) -> NSAttributedString {
         let wraps = wrapped.contains((row + 1) * columns + column)
         let side: NSTextAlignment
         switch column < table.alignments.count ? table.alignments[column] : .leading {
@@ -389,7 +440,8 @@ final class TableLayout {
         let paragraph = paragraphs[key] ?? TableText.paragraph(side, wraps: wraps, line: look.line)
         paragraphs[key] = paragraph
         return TableText.attributed(
-            RunMarks.apply(measure.runs(row: row, column: column), marks: marks), look: look, head: row < 0, paragraph: paragraph
+            RunMarks.apply(measure.runs(row: row, column: column), marks: marks), look: look, head: row < 0, paragraph: paragraph,
+            kinds: kinds
         )
     }
 
@@ -441,6 +493,7 @@ final class TableLayout {
 /// What a search found in one table's cells (`ReaderMarks.find`), by cell:
 /// asked for cell by cell as cells come into view. What changed since a
 /// note was read is marked on a table as a whole, by the bar beside it.
+/// `kinds` is what its Drive chips' icons are drawn from (`TableText`).
 struct TableMarks: Equatable {
     struct Mark: Equatable {
         let range: Range<Int>
@@ -448,6 +501,7 @@ struct TableMarks: Equatable {
     }
 
     private var cells: [String: [Mark]] = [:]
+    var kinds: [String: DriveKind] = [:]
 
     init() {}
 
@@ -473,6 +527,7 @@ final class TableDrawing {
     private var layout: TableLayout?
     private var fitted: (saved: [Double]?, most: CGFloat)?
     private var marked: (find: FindResult?, current: Int?, marks: TableMarks)?
+    private var linked: (table: TableBlock, refs: [DriveDestination])?
 
     func layout(_ table: TableBlock, saved: [Double]?, look: TableLook, most: CGFloat) -> TableLayout {
         let measure: TableMeasure
@@ -490,9 +545,28 @@ final class TableDrawing {
         return made
     }
 
-    func marks(_ marks: ReaderMarks, table: Int) -> TableMarks {
-        if let marked, marked.find == marks.find, marked.current == marks.current { return marked.marks }
-        let made = TableMarks(marks.find, current: marks.current, table: table)
+    /// The Drive files the table's links lead to (`TableText.driveRefs`),
+    /// and the kind of each its note's Drive knows.
+    func drive(_ table: TableBlock, chips: DriveChips?) -> (refs: [DriveDestination], kinds: [String: DriveKind]) {
+        guard let chips else { return ([], [:]) }
+        let refs: [DriveDestination]
+        if let linked, linked.table == table {
+            refs = linked.refs
+        } else {
+            refs = TableText.driveRefs(table)
+            linked = (table, refs)
+        }
+        var kinds: [String: DriveKind] = [:]
+        for ref in refs {
+            if let kind = chips.drive.linked[ref.file]?.kind { kinds[ref.file] = kind }
+        }
+        return (refs, kinds)
+    }
+
+    func marks(_ marks: ReaderMarks, table: Int, kinds: [String: DriveKind]) -> TableMarks {
+        if let marked, marked.find == marks.find, marked.current == marks.current, marked.marks.kinds == kinds { return marked.marks }
+        var made = TableMarks(marks.find, current: marks.current, table: table)
+        made.kinds = kinds
         marked = (marks.find, marks.current, made)
         return made
     }
@@ -762,7 +836,9 @@ final class TableGrid: UIScrollView, UIScrollViewDelegate, UIContextMenuInteract
             cell.frame = frame
             cell.contentScaleFactor = sharp
             cell.show(
-                layout.text(row: at.row, column: at.column, marks: marks.marks(table: block, row: at.row, column: at.column)),
+                layout.text(
+                    row: at.row, column: at.column, marks: marks.marks(table: block, row: at.row, column: at.column), kinds: marks.kinds
+                ),
                 in: layout.look.room(in: frame.size), row: at.row, column: at.column,
                 tint: layout.tint(row: at.row, column: at.column)
             )
@@ -1105,6 +1181,7 @@ struct TableBlockView: View {
     @Environment(\.tableOnScreen) private var onScreen
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
+    @Environment(\.driveChips) private var chips
     @State private var drawing = TableDrawing()
     @State private var pair = TablePair()
     @State private var near: Range<Int>?
@@ -1116,6 +1193,18 @@ struct TableBlockView: View {
     private static let clearLeft: CGFloat = 20
 
     var body: some View {
+        let drive = drawing.drive(table, chips: chips)
+        // Its Drive chips' files are asked for once, when it first shows,
+        // as a paragraph's are (`InlineText`).
+        drawn(kinds: drive.kinds)
+            .task(id: drive.refs) {
+                let ours = drive.refs.filter { $0.workspace == chips?.wsId }
+                if !ours.isEmpty { await chips?.drive.know(ours) }
+            }
+    }
+
+    @ViewBuilder
+    private func drawn(kinds: [String: DriveKind]) -> some View {
         // In a room with no width for text there is nothing to fit to.
         if column > 0 {
             let side = grows ? max(0, (room.width - column) / 2) : 0
@@ -1128,12 +1217,12 @@ struct TableBlockView: View {
             if grows {
                 // In the text's column for everything around it, and drawn
                 // as far into the margins as it grows.
-                grids(layout, shown: shown)
+                grids(layout, shown: shown, kinds: kinds)
                     .frame(width: shown)
                     .offset(x: -CGFloat(grown.left))
                     .frame(width: column, alignment: .leading)
             } else {
-                grids(layout, shown: nil)
+                grids(layout, shown: nil, kinds: kinds)
                     .frame(maxWidth: layout.width, alignment: .leading)
             }
         }
@@ -1141,8 +1230,8 @@ struct TableBlockView: View {
 
     /// The header row over the rows. `shown`: how much of the table shows
     /// across, where that is known before it is laid out.
-    private func grids(_ layout: TableLayout, shown: CGFloat?) -> some View {
-        let marks = drawing.marks(self.marks, table: id)
+    private func grids(_ layout: TableLayout, shown: CGFloat?, kinds: [String: DriveKind]) -> some View {
+        let marks = drawing.marks(self.marks, table: id, kinds: kinds)
         let rowTops = layout.rowTops
         let limit = layout.bodyHeight
         let runsOff = shown.map { layout.width > $0 + 0.5 } ?? false
@@ -1277,6 +1366,7 @@ private struct TableScreen: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.driveChips) private var chips
     @State private var drawing = TableDrawing()
     @State private var width: CGFloat = 0
 
@@ -1311,7 +1401,7 @@ private struct TableScreen: View {
                 if width > 0 {
                     TableScreenGrid(
                         layout: drawing.layout(table, saved: saved, look: .screen(typeSize), most: width), block: id,
-                        marks: drawing.marks(marks, table: id), touch: touch
+                        marks: drawing.marks(marks, table: id, kinds: drawing.drive(table, chips: chips).kinds), touch: touch
                     )
                 } else {
                     Color.clear

@@ -28,6 +28,7 @@ import { build } from "vite";
 import { withAssets } from "./assets.mjs";
 import { FakeCache, FakeR2 } from "./fake-r2.mjs";
 import { FakeD1, brokenD1, reads } from "./fake-d1.mjs";
+import { FakeImages, FakeMedia } from "./fake-media.mjs";
 import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, WIDE_TABLE, changeFor, fidOf, readList, same, seedThroughApi } from "./seed.mjs";
 
 /* ---------- The worker under test: compiled from src/, or a bundle ---------- */
@@ -89,12 +90,25 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 22;
+const D1_SCHEMA = 23;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
   "agents",
   "cut_offs",
+  "drive_comments",
+  "drive_files",
+  "drive_folders",
+  "drive_guard",
+  "drive_leftovers",
+  "drive_links",
+  "drive_mounts",
+  "drive_parts",
+  "drive_sections",
+  "drive_seen",
+  "drive_thumbs",
+  "drive_uploads",
+  "drive_versions",
   "files",
   "guard_fail",
   "invites",
@@ -127,6 +141,8 @@ const D1_TABLES = [
 /** The numbers of the two plans (cloud-worker/src/limits.ts), as the plan
  *  fixes them. `fleetToday`, `cutOffsToday` and `cutOffsWeek` are whatever
  *  was reported (`reported`). */
+/** What the Drive takes until the superadmin sets it (limits.ts). */
+const DRIVE_DEFAULTS = { maxFileBytes: 10_000_000_000, capBytes: 100_000_000_000, partBytes: 50_000_000 };
 const FREE_LIMITS = {
   plan: "free",
   cap: 100_000,
@@ -137,6 +153,7 @@ const FREE_LIMITS = {
   fleetSlow: 85_000,
   cliDaily: 5_000,
   manyNew: 200,
+  drive: DRIVE_DEFAULTS,
 };
 const PAID_LIMITS = {
   plan: "paid",
@@ -148,6 +165,7 @@ const PAID_LIMITS = {
   fleetSlow: null,
   cliDaily: 50_000,
   manyNew: 200,
+  drive: DRIVE_DEFAULTS,
 };
 /** `limits` without what was reported, and what was. */
 const reported = ({ fleetToday, cutOffsToday, cutOffsWeek, ...plan }) => ({ plan, counts: { fleetToday, cutOffsToday, cutOffsWeek } });
@@ -3312,7 +3330,12 @@ await test(`the browser version: ${bundlePath ? "its page, scripts and frame pag
   assert.equal(page.headers.get("cache-control"), "no-cache", "one Cache-Control rule matches, and it is not kept");
   const policy = page.headers.get("content-security-policy");
   assert.ok(!policy.includes(","), "one policy: two rules matching would be two, both enforced");
-  assert.match(policy, /(^|; )script-src 'self'(;|$)/, "script from this domain's files only");
+  assert.match(
+    policy,
+    /(^|; )script-src 'self' 'wasm-unsafe-eval'(;|$)/,
+    "script from this domain's files only, and WebAssembly that ships with them",
+  );
+  assert.match(policy, /(^|; )media-src 'self'(;|$)/, "a Drive video from a view link of this domain");
   assert.match(policy, /(^|; )frame-ancestors 'none'(;|$)/, "framed by nobody");
   assert.equal(page.headers.get("x-content-type-options"), "nosniff");
   assert.equal(page.headers.get("x-robots-tag"), "noindex");
@@ -5990,6 +6013,8 @@ await test("search: nothing is mirrored until somebody searches; the first searc
     dir: "",
     results: [{ path: "Library/Lib/doc-07", version: "md", matches: [{ line: 4, text: "Only this one says needle-07." }] }],
     total: 1,
+    drive: [],
+    driveMore: 0,
   });
   assert.equal(third.reads, 1, "the mirror said which document; one blob was read, to cut the line");
   assert.equal(db.value("SELECT COUNT(*) FROM search_text"), total, "one row a document");
@@ -6027,12 +6052,12 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   assert.equal((await found("shared", "&dir=Library/lib")).total, 50, "a folder in whatever case");
   const away = await found("shared", "&dir=/Library/Other/");
   assert.deepEqual([away.dir, away.total], ["Library/Other", 1]);
-  assert.deepEqual(await found("shared", "&dir=Library/Nowhere"), { query: "shared", dir: "Library/Nowhere", results: [], total: 0 });
+  assert.deepEqual(await found("shared", "&dir=Library/Nowhere"), { query: "shared", dir: "Library/Nowhere", results: [], total: 0, drive: [], driveMore: 0 });
   assert.equal((await api(searchUrl("shared", "&dir=Library/.git"))).status, 400);
   assert.equal((await api("/api/agent/search")).status, 400, "say what to search for");
   assert.equal((await api(searchUrl("   "))).status, 400);
   assert.equal((await api(searchUrl("two\nlines"))).status, 400);
-  assert.deepEqual(await found("nothing says this"), { query: "nothing says this", dir: "", results: [], total: 0 });
+  assert.deepEqual(await found("nothing says this"), { query: "nothing says this", dir: "", results: [], total: 0, drive: [], driveMore: 0 });
 });
 
 await test("search: an agent's change is mirrored in the request that made it; a Mac's by the next search; comments are searched, a move rewrites nothing, and what cannot be mirrored is said", async () => {
@@ -9540,7 +9565,7 @@ await test("sweep: the cron deletes every copy its file list does not name once 
   });
 });
 
-await test("sweep: a run makes at most 40 calls to the bucket (Workers Free allows 50), and starts each day at another section, so a bucket too big for one run is swept over the days that follow", async () => {
+await test("sweep: a run makes at most 28 calls to the bucket for the documents (the Drive has 16 more, and Workers Free allows 50), and starts each day at another section, so a bucket too big for one run is swept over the days that follow", async () => {
   const DAY = 24 * 60 * 60 * 1000;
   const bucket = new FakeR2();
   let calls = 0;
@@ -9580,7 +9605,7 @@ await test("sweep: a run makes at most 40 calls to the bucket (Workers Free allo
     console.log = log;
     db.run("DELETE FROM sections WHERE space_id LIKE 's-000000%'");
   }
-  assert.ok(perRun.every((n) => n <= 40), `every run within 40 calls: ${perRun}`);
+  assert.ok(perRun.every((n) => n <= 28), `every run within 28 calls: ${perRun}`);
   assert.ok(perRun.length > 1, "one run could not reach them all");
   assert.equal(left(), 0, `all swept within ${perRun.length} days`);
 });
@@ -11923,6 +11948,3067 @@ await test("boards: a browser reads the tags of a whole folder in one request �
   assert.ok(Object.values(unlisted).every((pairs) => pairs.length === 0));
 });
 
+/* ---------- The Drive ---------- */
+
+// The store for files that are not documents (docs/drive.md): Library's
+// Drive, as a person's device, a browser and an agent reach it. "An app" in
+// these tests is what one is to the worker: an upload started, its parts
+// PUT each as a request, and committed with the SHA-256 it computed.
+
+// `drive_guard` holds no row: it is what fails a batch (`guard_fail`).
+const DRIVE_TABLES = D1_TABLES.filter((t) => t.startsWith("drive_") && t !== "drive_guard");
+const DRIVE_PART = 50_000_000;
+const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const bytesOf = (text) => new TextEncoder().encode(text);
+const sameBytes = (a, b) => Buffer.from(a).equals(Buffer.from(b));
+/** The Drive as a person's device asks it, and as an agent's machine does. */
+const driveAs = (token) => (p, opts = {}) => call(`/api/drive${p}`, { token, ...opts });
+const agentDriveAs = (agent) => (p, opts = {}) => call(`/api/agent/drive${p}`, { token: agent.token, device: null, ...opts });
+const sentAgainHeader = { "x-doklin-again": "1" };
+/** Send an upload's parts, all of them or the ones named. */
+async function sendParts(ask, upload, bytes, only) {
+  for (let n = 1; n <= upload.parts; n += 1) {
+    if (only && !only.includes(n)) continue;
+    const part = bytes.subarray((n - 1) * upload.partBytes, n * upload.partBytes);
+    const sent = await ask(`/uploads/${upload.id}/parts/${n}`, { method: "PUT", body: part, headers: { "content-length": String(part.length) } });
+    assert.equal(sent.status, 200, sent.text);
+  }
+}
+const driveCommit = (ask, id, bytes, answers = {}, headers = {}) =>
+  ask(`/uploads/${id}/commit`, { method: "POST", body: { sha256: hashOf(bytes), ...answers }, headers });
+/** Upload a file as an app does. The start's answer when it is not an
+ *  upload (a refusal, or `unchanged`); else the commit's, with the upload's id. */
+async function drivePut(ask, start, bytes, answers = {}) {
+  const started = await ask("/uploads", { method: "POST", body: { size: bytes.length, ...start } });
+  if (started.status !== 201) return started;
+  await sendParts(ask, started.json.upload, bytes);
+  const done = await driveCommit(ask, started.json.upload.id, bytes, answers);
+  return Object.assign(done, { upload: started.json.upload.id });
+}
+/** Everything the Drive holds: its rows, its objects and the uploads R2 has open. */
+const driveState = () =>
+  JSON.stringify([
+    DRIVE_TABLES.map((t) => db.rows(`SELECT * FROM ${t} ORDER BY 1, 2`)),
+    [...fake.store.keys()].filter((k) => k.startsWith("drive")).sort(),
+    [...fake.uploads.keys()].sort(),
+  ]);
+const storedOf = (file, n) => db.value("SELECT stored FROM drive_versions WHERE file = ? AND n = ?", file, n);
+const usedNow = () => db.value("SELECT COALESCE(SUM(bytes), 0) FROM drive_sections");
+/** A time as the worker says one to an agent, in UTC. */
+const utcClock = (at) => new Date(at).toISOString().slice(11, 16);
+
+let SHERIN; // the superadmin, as the directory names them
+let BRAND; // Library/Brand
+let LOGO; // Library/Brand/logo.svg
+const owner = (p, opts) => driveAs(OWNER)(p, opts);
+const alice = (p, opts) => driveAs(MEMBER)(p, opts);
+
+await test("drive: folders are made, listed, renamed and moved inside Library; a name is one folder's or one file's whatever its case; a folder never goes into itself or deeper than a path does", async () => {
+  SHERIN = (await call("/api/meta", { token: OWNER })).json.you;
+  assert.deepEqual((await owner("/folders")).json, { folders: [] }, "an empty Drive");
+  assert.deepEqual((await owner("/list?folder=")).json, { folder: { id: "", name: "Library", trail: [] }, folders: [], files: [], shares: [] });
+
+  const made = await owner("/folders", { method: "POST", body: { parent: "", name: " Brand " } });
+  assert.equal(made.status, 201, made.text);
+  BRAND = made.json.folder;
+  assert.match(BRAND.id, /^g-[a-f0-9]{12}$/);
+  assert.deepEqual(BRAND, { id: BRAND.id, parent: "", name: "Brand", by: SHERIN.memberId, at: BRAND.at });
+
+  // The name is taken, whatever its case: asked anew it is a 409, asked again it is the folder made.
+  const taken = await owner("/folders", { method: "POST", body: { parent: "", name: "brand" } });
+  assert.equal(taken.status, 409);
+  assert.deepEqual(taken.json, { error: "A folder named Brand is already in Library.", code: "exists" });
+  const again = await owner("/folders", { method: "POST", body: { parent: "", name: "Brand" }, headers: sentAgainHeader });
+  assert.equal(again.status, 201, "sent again by its maker a moment later");
+  assert.equal(again.json.folder.id, BRAND.id);
+  assert.equal((await alice("/folders", { method: "POST", body: { parent: "", name: "Brand" }, headers: sentAgainHeader })).status, 409, "never somebody else's");
+
+  // Any person may; a name is one a file can carry.
+  const year = await alice("/folders", { method: "POST", body: { parent: BRAND.id, name: "2026" } });
+  assert.equal(year.status, 201, year.text);
+  assert.equal(year.json.folder.by, ALICE.id);
+  for (const name of ["a/b", "a:b", ".hidden", "", "x".repeat(201), 7]) {
+    const bad = await owner("/folders", { method: "POST", body: { parent: "", name } });
+    assert.equal(bad.status, 400, `${name}`);
+    assert.equal(bad.json.error, "A name in the Drive is one a file can carry: no slashes or colons, not starting with a dot, and at most 200 characters.");
+  }
+  assert.equal((await owner("/folders", { method: "POST", body: { parent: "g-000000000000", name: "Lost" } })).status, 404, "in a folder that is not there");
+  assert.equal((await owner("/folders", { method: "POST", body: { parent: "nonsense", name: "Lost" } })).status, 404, "an id that never was");
+  assert.equal((await owner("/folders", { method: "POST", body: "not json" })).status, 400);
+
+  const tree = (await owner("/folders")).json.folders;
+  assert.deepEqual(tree.map((f) => [f.name, f.parent]), [["Brand", ""], ["2026", BRAND.id]], "the whole tree is one answer");
+  const inBrand = (await owner(`/list?folder=${BRAND.id}`)).json;
+  assert.deepEqual(inBrand.folder, { id: BRAND.id, name: "Brand", trail: [] });
+  assert.deepEqual(inBrand.folders.map((f) => f.name), ["2026"]);
+  assert.deepEqual((await owner(`/list?folder=${year.json.folder.id}`)).json.folder.trail, [{ id: BRAND.id, name: "Brand" }]);
+  assert.equal((await owner("/list?folder=g-000000000000")).status, 404);
+
+  // Rename, and move: the one row.
+  const renamed = await owner(`/folders/${year.json.folder.id}`, { method: "PATCH", body: { name: "Archive" } });
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.equal(renamed.json.folder.name, "Archive");
+  const other = (await owner("/folders", { method: "POST", body: { parent: "", name: "Press" } })).json.folder;
+  const moved = await owner(`/folders/${year.json.folder.id}`, { method: "PATCH", body: { parent: other.id } });
+  assert.equal(moved.json.folder.parent, other.id);
+  assert.deepEqual(db.rows("SELECT placed_by, name FROM drive_folders WHERE id = ?", year.json.folder.id), [{ placed_by: SHERIN.memberId, name: "Archive" }]);
+  assert.equal((await owner(`/folders/${year.json.folder.id}`, { method: "PATCH", body: { parent: other.id } })).status, 200, "asked again, the row already says so");
+  // Onto a name that is taken: nothing is renamed to make room.
+  const clash = await owner(`/folders/${other.id}`, { method: "PATCH", body: { name: "BRAND" } });
+  assert.deepEqual([clash.status, clash.json], [409, { error: "A folder named Brand is already in Library.", code: "exists" }]);
+  // Into itself, or into something inside it.
+  for (const parent of [other.id, year.json.folder.id]) {
+    const into = await owner(`/folders/${other.id}`, { method: "PATCH", body: { parent } });
+    assert.deepEqual([into.status, into.json.error], [400, "A folder cannot be moved into itself."]);
+  }
+  assert.equal((await owner("/folders/g-000000000000", { method: "PATCH", body: { name: "x" } })).status, 404);
+  assert.equal((await owner(`/folders/${other.id}`, { method: "PATCH", body: { parent: "g-000000000000" } })).status, 404);
+  assert.equal((await owner(`/folders/${other.id}`, { method: "PUT" })).status, 405);
+
+  // A path has at most 12 names, the file's among them: a folder goes 11 deep.
+  let parent = "";
+  const chain = [];
+  for (let depth = 1; depth <= 11; depth += 1) {
+    const next = await owner("/folders", { method: "POST", body: { parent, name: `deep ${depth}` } });
+    assert.equal(next.status, 201, `depth ${depth}: ${next.text}`);
+    chain.push((parent = next.json.folder.id));
+  }
+  const tooDeep = await owner("/folders", { method: "POST", body: { parent, name: "deep 12" } });
+  assert.deepEqual([tooDeep.status, tooDeep.json.error], [400, "That is too deep: a path in the Drive has at most 12 names, the file's among them."]);
+  // …and a move counts what is beneath the folder it moves.
+  assert.equal((await owner(`/folders/${other.id}`, { method: "PATCH", body: { parent: chain[9] } })).status, 400, "Press holds Archive: two deep under ten");
+  assert.equal((await owner(`/folders/${year.json.folder.id}`, { method: "PATCH", body: { parent: chain[9] } })).status, 200, "Archive alone fits");
+  assert.equal((await owner(`/folders/${year.json.folder.id}`, { method: "PATCH", body: { parent: other.id } })).status, 200);
+});
+
+await test("drive: an upload is a new file — started, its bytes piped to R2 under drive/<file>/<version>, committed with the uploader's SHA-256; its row says its type by its name, and the listing, the info and the history show it", async () => {
+  const svg = bytesOf('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  const started = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "Logo.SVG", size: svg.length } });
+  assert.equal(started.status, 201, started.text);
+  const upload = started.json.upload;
+  assert.match(upload.id, /^v-[a-f0-9]{16}$/);
+  assert.match(upload.file, /^d-[a-f0-9]{12}$/);
+  assert.deepEqual(upload, { id: upload.id, file: upload.file, size: svg.length, partBytes: DRIVE_PART, parts: 1, received: [], state: "open" });
+  assert.equal((await owner(`/list?folder=${BRAND.id}`)).json.files.length, 0, "no file until the commit");
+
+  await sendParts(owner, upload, svg);
+  const done = await driveCommit(owner, upload.id, svg);
+  assert.equal(done.status, 201, done.text);
+  LOGO = done.json.file;
+  assert.deepEqual(done.json, {
+    file: {
+      id: upload.file,
+      space: "",
+      folder: BRAND.id,
+      name: "Logo.SVG",
+      size: svg.length,
+      type: "svg",
+      kind: "vector",
+      view: "svg",
+      version: 1,
+      sha256: hashOf(svg),
+      by: SHERIN.memberId,
+      at: LOGO.at,
+      createdBy: SHERIN.memberId,
+      createdAt: LOGO.at,
+      description: "",
+      tags: [],
+      thumb: { state: "self" },
+      seen: 1,
+    },
+    version: { id: upload.id, version: 1, size: svg.length, sha256: hashOf(svg), by: SHERIN.memberId, at: LOGO.at, thumb: { state: "self" } },
+    created: true,
+    usedIn: [],
+  });
+  // The bytes are where the upload was aimed, and nowhere a section's documents are.
+  assert.deepEqual([...fake.store.keys()].filter((k) => k.startsWith("drive")), [`drive/${LOGO.id}/${upload.id}`]);
+  assert.ok(sameBytes(fake.store.get(`drive/${LOGO.id}/${upload.id}`).bytes, svg));
+  assert.equal(storedOf(LOGO.id, 1), `${LOGO.id}/${upload.id}`);
+  assert.deepEqual(db.rows("SELECT * FROM drive_sections"), [{ space_id: "", bytes: svg.length, files: 1 }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_parts"), 0, "the parts' etags are done with");
+  assert.equal(db.value("SELECT state FROM drive_uploads WHERE id = ?", upload.id), "done");
+  assert.equal(db.value("SELECT COUNT(*) FROM files WHERE fid LIKE 'd-%'"), 0, "nothing of the Drive enters a file list");
+
+  const listed = (await owner(`/list?folder=${BRAND.id}`)).json;
+  assert.deepEqual(listed.files, [LOGO]);
+  assert.equal((await alice(`/list?folder=${BRAND.id}`)).json.files[0].seen, null, "somebody who has not opened it");
+  const info = (await owner(`/files/${LOGO.id}`)).json;
+  assert.deepEqual(info, { file: LOGO, trail: [{ id: BRAND.id, name: "Brand" }], usedIn: [], links: [] });
+  assert.deepEqual((await owner(`/files/${LOGO.id}/versions`)).json, { versions: [done.json.version] });
+  assert.equal((await owner("/files/d-000000000000")).status, 404);
+  assert.equal((await owner("/files/f-plan0001")).status, 404, "a document's id is not the Drive's");
+  assert.equal((await owner("/files/d-000000000000/versions")).status, 404);
+
+  // An empty file, one too large, and a Drive that is full, each in a sentence.
+  const empty = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "nothing.png", size: 0 } });
+  assert.deepEqual([empty.status, empty.json.error], [400, "nothing.png is empty, so there is nothing to upload."]);
+  const large = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "intro.mov", size: 12_400_000_000 } });
+  assert.equal(large.status, 413);
+  assert.deepEqual(large.json, {
+    error: `intro.mov is 12.4 GB. The largest file this workspace's Drive takes is 10 GB; its superadmin, ${SHERIN.name}, can change that.`,
+    code: "too_large",
+    size: 12_400_000_000,
+    maxFileBytes: 10_000_000_000,
+  });
+  db.run("UPDATE drive_sections SET bytes = 99200000000 WHERE space_id = ''");
+  const full = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "intro.mov", size: 900_000_000 } });
+  assert.equal(full.status, 413);
+  assert.deepEqual(full.json, {
+    error: `This workspace's Drive is full: it holds 99.2 GB of 100 GB. Its superadmin, ${SHERIN.name}, can raise the limit, and files in Recently deleted still count.`,
+    code: "full",
+    used: 99_200_000_000,
+    capBytes: 100_000_000_000,
+  });
+  // …and again at the commit, in its batch: the upload stays for when there is room.
+  const small = bytesOf("fits when it starts");
+  const fits = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "late.txt", size: small.length } })).json.upload;
+  await sendParts(owner, fits, small);
+  db.run("UPDATE drive_sections SET bytes = 100000000000 WHERE space_id = ''");
+  const late = await driveCommit(owner, fits.id, small);
+  assert.deepEqual([late.status, late.json.code], [413, "full"]);
+  db.run("UPDATE drive_sections SET bytes = ? WHERE space_id = ''", svg.length);
+  assert.equal((await driveCommit(owner, fits.id, small)).status, 201, "with room again the same commit lands, no byte sent twice");
+  assert.equal(fake.multipartCalls.filter(([what, key]) => what === "part" && key.endsWith(fits.id)).length, 1);
+
+  for (const body of [{ size: 5 }, { folder: BRAND.id, name: "a/b.png", size: 5 }, { folder: BRAND.id, name: "x.png" }, { folder: BRAND.id, name: "x.png", size: 1.5 }, { folder: BRAND.id, name: "x.png", size: 5, sha256: "nope" }, { folder: BRAND.id, name: "x.png", size: 5, ifRev: 0 }]) {
+    assert.equal((await owner("/uploads", { method: "POST", body })).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await owner("/uploads", { method: "POST", body: { folder: "g-000000000000", name: "x.png", size: 5 } })).status, 404);
+  assert.equal((await owner("/uploads", { method: "POST", body: { file: "d-000000000000", size: 5 } })).status, 404);
+});
+
+await test("drive: a new file's id is reserved at the start — a start over that names it keeps it while the person's earlier upload holds it, anybody else's and a held one get a new id, and the commit's file has it", async () => {
+  const bytes = bytesOf("a picture dropped into a note");
+  const first = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "shot.png", size: bytes.length, keepBoth: true } })).json.upload;
+  // Started over (the file changed on the device): the same id, then the first dropped.
+  const again = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "shot.png", size: bytes.length, keepBoth: true, id: first.file } });
+  assert.equal(again.status, 201, again.text);
+  assert.equal(again.json.upload.file, first.file);
+  assert.notEqual(again.json.upload.id, first.id);
+  const hers = (await alice("/uploads", { method: "POST", body: { folder: BRAND.id, name: "x.png", size: bytes.length, id: first.file } })).json.upload;
+  assert.notEqual(hers.file, first.file, "only its own person's upload keeps an id");
+  await alice(`/uploads/${hers.id}`, { method: "DELETE" });
+  assert.equal((await owner(`/uploads/${first.id}`, { method: "DELETE" })).status, 204);
+  await sendParts(owner, again.json.upload, bytes);
+  const done = await driveCommit(owner, again.json.upload.id, bytes);
+  assert.equal(done.status, 201, done.text);
+  assert.equal(done.json.file.id, first.file);
+  const held = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "other.png", size: bytes.length, id: first.file } })).json.upload;
+  assert.notEqual(held.file, first.file, "a file has it");
+  await owner(`/uploads/${held.id}`, { method: "DELETE" });
+  const gone = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "other.png", size: bytes.length, id: "d-0123456789ab" } })).json.upload;
+  assert.notEqual(gone.file, "d-0123456789ab", "an id nobody's upload holds is never taken");
+  await owner(`/uploads/${gone.id}`, { method: "DELETE" });
+  for (const body of [{ file: first.file, size: 5, id: first.file }, { folder: BRAND.id, name: "x.png", size: 5, id: "f-nope" }]) {
+    assert.equal((await owner("/uploads", { method: "POST", body })).status, 400, JSON.stringify(body));
+  }
+  await owner(`/files/${first.file}`, { method: "DELETE" });
+});
+
+await test("drive: files and folders of one folder share its names — an upload under a folder's name and a folder under a file's are 409, and “Keep both” takes the first number that is free", async () => {
+  const bytes = bytesOf("a file called as a folder is");
+  const onFolder = await owner("/uploads", { method: "POST", body: { folder: "", name: "BRAND", size: bytes.length } });
+  assert.deepEqual([onFolder.status, onFolder.json], [409, { error: "A folder named Brand is already here.", code: "exists" }]);
+  const onFile = await owner("/folders", { method: "POST", body: { parent: BRAND.id, name: "logo.svg" } });
+  assert.deepEqual([onFile.status, onFile.json], [409, { error: "A file named Logo.SVG is already in Brand.", code: "exists" }]);
+  const renamed = await owner(`/folders/${BRAND.id}`, { method: "PATCH", body: { name: "Brand" } });
+  assert.equal(renamed.status, 200);
+
+  // Keep both: beside the one named, under `<stem> 2<.ext>`, then 3…
+  const kept = await drivePut(owner, { folder: "", name: "Brand", keepBoth: true }, bytes, { keepBoth: true });
+  assert.equal(kept.status, 201, kept.text);
+  assert.deepEqual([kept.json.file.name, kept.json.keptBoth, kept.json.created], ["Brand 2", true, true]);
+  const second = await drivePut(owner, { folder: BRAND.id, name: "logo.svg", keepBoth: true }, bytes, { keepBoth: true });
+  assert.equal(second.json.file.name, "Logo 2.SVG");
+  const third = await drivePut(owner, { file: LOGO.id, keepBoth: true }, bytes, { keepBoth: true });
+  assert.deepEqual([third.json.file.name, third.json.file.folder, third.json.keptBoth], ["Logo 3.SVG", BRAND.id, true]);
+  assert.notEqual(third.json.file.id, LOGO.id);
+  // Its bytes stay under the file it was aimed at: a version row says where they are.
+  assert.equal(storedOf(third.json.file.id, 1), `${LOGO.id}/${third.upload}`);
+  assert.equal((await owner(`/files/${LOGO.id}`)).json.file.version, 1, "the file it sits beside is as it was");
+});
+
+await test("drive: replacing a file, for a person — asked only when the upload would bury a version they have not seen; each row of the rules at the start and again at the commit, with its code, its sentence and the version that is current", async () => {
+  const v1 = bytesOf("deck, as Sherin first exported it");
+  const v2 = bytesOf("deck, with Alice's slides");
+  const v3 = bytesOf("deck, as Sherin exported it again");
+  const names = (await call("/api/auth/members", { token: OWNER })).json.members;
+  const aliceName = names.find((m) => m.id === ALICE.id).name;
+
+  // Row 1: no live file has the name.
+  const made = await drivePut(owner, { folder: BRAND.id, name: "deck.pdf" }, v1);
+  assert.equal(made.status, 201, made.text);
+  const deck = made.json.file;
+  const current = (file) => ({ version: file.version, by: file.by, byName: file.by === ALICE.id ? aliceName : SHERIN.name, at: file.at, size: file.size });
+
+  // Row 2: a live file has it. A person is asked, with the file; Replace is the same upload aimed at it.
+  const exists = await alice("/uploads", { method: "POST", body: { folder: BRAND.id, name: "DECK.pdf", size: v2.length } });
+  assert.equal(exists.status, 409);
+  assert.deepEqual(exists.json, { error: "A file named deck.pdf is already here.", code: "exists", file: { ...deck, seen: null }, current: current(deck) });
+
+  // Row 9: no ifRev, and she neither uploaded the current version nor opened it.
+  const unseen = await alice("/uploads", { method: "POST", body: { file: deck.id, size: v2.length } });
+  assert.equal(unseen.status, 409);
+  assert.deepEqual(unseen.json, { error: `${SHERIN.name} uploaded a newer deck.pdf.`, code: "unseen", file: { ...deck, seen: null }, current: current(deck) });
+  // Row 5: `force` is an agent's word, and nothing from a person.
+  assert.equal((await alice("/uploads", { method: "POST", body: { file: deck.id, size: v2.length, force: true } })).json.code, "unseen");
+  // Row 7: ifRev names another version than the current one.
+  const stale = await alice("/uploads", { method: "POST", body: { file: deck.id, size: v2.length, ifRev: 7 } });
+  assert.deepEqual([stale.status, stale.json.code, stale.json.current.version], [409, "unseen", 1]);
+  // Row 4: the bytes are the current version's. Nothing is uploaded.
+  const sameBytesStart = await alice("/uploads", { method: "POST", body: { file: deck.id, size: v1.length, sha256: hashOf(v1) } });
+  assert.deepEqual([sameBytesStart.status, sameBytesStart.json], [200, { unchanged: true, file: { ...deck, seen: null } }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_uploads WHERE by_id = ?", ALICE.id), 0, "none of these made an upload");
+
+  // Sherin starts an upload while the current version is her own (row 8), and sends its bytes.
+  const third = (await owner("/uploads", { method: "POST", body: { file: deck.id, size: v3.length } })).json.upload;
+  await sendParts(owner, third, v3);
+
+  // Row 6: ifRev is the current version's number ("Make yours the newest").
+  const second = await drivePut(alice, { file: deck.id, ifRev: 1 }, v2, { ifRev: 1 });
+  assert.equal(second.status, 200, second.text);
+  assert.deepEqual([second.json.file.version, second.json.file.by, second.json.file.seen, second.json.created], [2, ALICE.id, 2, false]);
+  assert.deepEqual([second.json.file.createdBy, second.json.file.createdAt], [SHERIN.memberId, deck.createdAt], "version 1's maker stays the file's");
+  assert.equal(second.json.version.version, 2);
+
+  // Row 9 at the commit: Alice's version landed since Sherin's upload started, and the commit asks —
+  // with nothing dropped. The same commit with the answer settles it, no byte sent twice.
+  const asked = await driveCommit(owner, third.id, v3);
+  assert.equal(asked.status, 409, "Sherin has not opened version 2");
+  assert.deepEqual([asked.json.code, asked.json.error, asked.json.current], ["unseen", `${aliceName} uploaded a newer deck.pdf.`, current(second.json.file)]);
+  assert.deepEqual((await owner(`/uploads/${third.id}`)).json.upload.received, [1], "the upload stays, its part with it");
+  // Row 8: once she has opened it, the same commit passes with no answer in it.
+  assert.equal((await owner("/seen", { method: "POST", body: { file: deck.id, version: 2 } })).status, 204);
+  const settled = await driveCommit(owner, third.id, v3);
+  assert.equal(settled.status, 200, settled.text);
+  assert.equal(settled.json.file.version, 3);
+  assert.equal(fake.multipartCalls.filter(([what, key]) => what === "part" && key.endsWith(third.id)).length, 1, "its bytes went up once");
+  // Row 8 again: the caller uploaded the current version.
+  const fourth = await drivePut(owner, { file: deck.id }, v1);
+  assert.deepEqual([fourth.status, fourth.json.file.version], [200, 4]);
+  // Row 4 at the commit, when the start did not say the hash: nothing is written, and the bytes go.
+  const before = driveState();
+  const nothing = await drivePut(alice, { file: deck.id, ifRev: 4 }, v1, { ifRev: 4 });
+  assert.deepEqual([nothing.status, nothing.json], [200, { file: { ...fourth.json.file, seen: 2 }, created: false, unchanged: true, usedIn: [] }]);
+  assert.equal(fake.uploads.size, 0, "R2's upload was aborted");
+  assert.equal(db.value("SELECT state FROM drive_uploads WHERE id = ?", nothing.upload), "done");
+  db.run("DELETE FROM drive_uploads WHERE id = ?", nothing.upload);
+  assert.equal(driveState(), before, "no version, no byte, no row but the upload's own");
+  assert.deepEqual((await owner(`/files/${deck.id}/versions`)).json.versions.map((v) => [v.version, v.by]), [[4, SHERIN.memberId], [3, SHERIN.memberId], [2, ALICE.id], [1, SHERIN.memberId]], "every version is kept");
+
+  // Row 2 at the commit: two people upload the same new name; the second is asked, and Replace
+  // (the commit aimed at the file) then meets the rows above.
+  const [hers, his] = [bytesOf("hero, Alice's"), bytesOf("hero, Sherin's")];
+  const a = (await alice("/uploads", { method: "POST", body: { folder: BRAND.id, name: "hero.png", size: hers.length } })).json.upload;
+  const b = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "hero.png", size: his.length } })).json.upload;
+  await sendParts(alice, a, hers);
+  await sendParts(owner, b, his);
+  const first = await driveCommit(alice, a.id, hers);
+  assert.equal(first.status, 201);
+  const lost = await driveCommit(owner, b.id, his);
+  assert.deepEqual([lost.status, lost.json.code, lost.json.file.id], [409, "exists", a.file]);
+  const replace = await driveCommit(owner, b.id, his, { file: a.file });
+  assert.deepEqual([replace.status, replace.json.code], [409, "unseen"], "Alice's version, which Sherin has not opened");
+  const mine = await driveCommit(owner, b.id, his, { file: a.file, ifRev: 1 });
+  assert.deepEqual([mine.status, mine.json.file.id, mine.json.file.version], [200, a.file, 2]);
+  assert.equal(storedOf(a.file, 2), `${b.file}/${b.id}`, "the bytes stay at the key the upload was started at");
+  assert.ok(sameBytes((await owner(`/files/${a.file}/bytes`)).bytes, his));
+  // …or Keep both, at the commit.
+  const c = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "hero.png", size: his.length, keepBoth: true } })).json.upload;
+  await sendParts(owner, c, his);
+  const both = await driveCommit(owner, c.id, his, { keepBoth: true });
+  assert.deepEqual([both.status, both.json.file.name, both.json.keptBoth], [201, "hero 2.png", true]);
+
+  // Row 3: the file is in Recently deleted. Asked; with `restore` it is back, and this is its newest version.
+  const at = (await alice(`/files/${deck.id}`, { method: "DELETE" })).json.file.deletedAt;
+  const deleted = await owner("/uploads", { method: "POST", body: { file: deck.id, size: v2.length } });
+  assert.equal(deleted.status, 409);
+  assert.deepEqual([deleted.json.code, deleted.json.error, deleted.json.file.deletedAt, deleted.json.file.deletedBy], ["deleted", `${aliceName} deleted deck.pdf.`, at, ALICE.id]);
+  // A deleted file holds no name: the same name is a new file.
+  const fresh = await drivePut(owner, { folder: BRAND.id, name: "deck.pdf" }, v2);
+  assert.deepEqual([fresh.status, fresh.json.file.version], [201, 1]);
+  assert.notEqual(fresh.json.file.id, deck.id);
+  // …so the restored one comes back under a "Keep both" name.
+  const restored = await drivePut(owner, { file: deck.id, restore: true }, v2, { restore: true });
+  assert.equal(restored.status, 200, restored.text);
+  assert.deepEqual([restored.json.restored, restored.json.file.name, restored.json.file.version, restored.json.file.deletedAt], [true, "deck 2.pdf", 5, undefined]);
+  assert.deepEqual(db.rows("SELECT deleted_at, deleted_by, deleted_with FROM drive_files WHERE id = ?", deck.id), [{ deleted_at: null, deleted_by: null, deleted_with: null }]);
+  // One whose folders went with it never waits for them: each deleted folder above it is the live
+  // folder of that name in that place, or one made again, and the deleted ones stay where they are.
+  const gone = (await owner("/folders", { method: "POST", body: { parent: "", name: "Gone" } })).json.folder;
+  const inner = (await owner("/folders", { method: "POST", body: { parent: gone.id, name: "Inner" } })).json.folder;
+  const inGone = (await drivePut(owner, { folder: inner.id, name: "old.txt" }, v1)).json.file;
+  const stays = (await drivePut(owner, { folder: gone.id, name: "stays.txt" }, v1)).json.file;
+  assert.deepEqual((await alice(`/folders/${gone.id}`, { method: "DELETE" })).json, { deleted: { folders: 2, files: 2 } });
+  assert.equal((await owner("/uploads", { method: "POST", body: { folder: gone.id, name: "new.txt", size: 3 } })).status, 404, "nothing new goes into a deleted folder");
+  const asks = await owner("/uploads", { method: "POST", body: { file: inGone.id, size: v2.length } });
+  assert.deepEqual([asks.status, asks.json.code], [409, "deleted"]);
+  // A folder named Gone is there again by the time the upload lands: it is the one taken.
+  const again = (await owner("/folders", { method: "POST", body: { parent: "", name: "gone" } })).json.folder;
+  const back = await drivePut(owner, { file: inGone.id, restore: true }, v2, { restore: true });
+  assert.equal(back.status, 200, back.text);
+  assert.deepEqual([back.json.restored, back.json.file.id, back.json.file.name, back.json.file.version], [true, inGone.id, "old.txt", 2]);
+  const where = (await owner(`/files/${inGone.id}`)).json.trail;
+  assert.deepEqual(where.map((c) => c.name), ["gone", "Inner"]);
+  assert.equal(where[0].id, again.id, "the live folder of that name is taken");
+  assert.notEqual(where[1].id, inner.id, "the deleted Inner stays deleted: a new one is made");
+  assert.deepEqual(db.rows("SELECT by_id, deleted_at FROM drive_folders WHERE id = ?", where[1].id), [{ by_id: SHERIN.memberId, deleted_at: null }]);
+  assert.deepEqual(db.rows("SELECT deleted_with FROM drive_files WHERE id = ?", inGone.id), [{ deleted_with: null }]);
+  assert.deepEqual(db.rows("SELECT id, deleted_with FROM drive_folders WHERE id IN (?, ?) ORDER BY deleted_with", gone.id, inner.id), [{ id: gone.id, deleted_with: "" }, { id: inner.id, deleted_with: gone.id }]);
+  assert.deepEqual(db.rows("SELECT deleted_with FROM drive_files WHERE id = ?", stays.id), [{ deleted_with: gone.id }], "the rest stays in Recently deleted");
+  for (const id of [again.id, gone.id]) await owner(`/folders/${id}`, { method: "DELETE" });
+});
+
+let DRIVE_BOT; // Sherin's agent: read and edit
+let READER_BOT; // one that may only read
+
+await test("drive: replacing a file, for an agent — no *seen*: it replaces with ifRev or force, and is told why not in a sentence with the path, the version, who and when in UTC", async () => {
+  DRIVE_BOT = await addAgent("Drive bot", ["read", "edit"]);
+  READER_BOT = await addAgent("Reader bot", ["read"]);
+  const bot = agentDriveAs(DRIVE_BOT);
+  const path = "Library/Brand/guide.pdf";
+  const [v1, v2, v3] = [bytesOf("guide one"), bytesOf("guide two"), bytesOf("guide three")];
+
+  // Row 1: a new file — and with ifRev, a file that should have been there (A1).
+  const a1 = await bot("/uploads", { method: "POST", body: { path, size: v1.length, ifRev: 3 } });
+  assert.deepEqual([a1.status, a1.json], [404, { error: `${path} is not there: it was moved, renamed or deleted since you got it. Find it with doklin drive ls, or put without --if-rev to make a new file.` }]);
+  const dry = await bot("/uploads", { method: "POST", body: { path, size: v1.length, dryRun: true } });
+  assert.deepEqual([dry.status, dry.json], [200, { dryRun: true, created: true, path, version: 1 }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_uploads WHERE by_id = ?", DRIVE_BOT.id), 0, "a dry run starts nothing");
+  const made = await drivePut(bot, { path }, v1);
+  assert.equal(made.status, 201, made.text);
+  const guide = made.json.file;
+  assert.deepEqual([guide.path, guide.by, guide.byName, guide.createdByName, guide.version, "seen" in guide], [path, DRIVE_BOT.id, "Drive bot", "Drive bot", 1, false]);
+  assert.equal((await owner(`/files/${guide.id}`)).json.file.seen, null, "an agent's upload never moves its person's seen");
+
+  // Row 9: it exists, and the agent said neither which version it replaces nor to force (A2).
+  const a2 = await bot("/uploads", { method: "POST", body: { path: "library/brand/GUIDE.pdf", size: v2.length } });
+  assert.equal(a2.status, 409);
+  assert.equal(a2.json.error, `${path} already exists (version 1, Drive bot, today ${utcClock(guide.at)}). Put it again with --if-rev 1 to replace that version, or --force.`);
+  assert.deepEqual([a2.json.code, a2.json.current, a2.json.file.id], ["needs_rev", { version: 1, by: DRIVE_BOT.id, byName: "Drive bot", at: guide.at, size: v1.length }, guide.id]);
+  // Row 6: ifRev is the current version's.
+  const second = await drivePut(owner, { file: guide.id, ifRev: 1 }, v2, { ifRev: 1 });
+  assert.equal(second.json.file.version, 2);
+  // Row 7: ifRev names a version that is no longer the current one (A3).
+  const a3 = await bot("/uploads", { method: "POST", body: { path, size: v3.length, ifRev: 1 } });
+  assert.equal(a3.status, 409);
+  assert.equal(a3.json.error, `${path} moved on: ${SHERIN.name} uploaded version 2 at ${utcClock(second.json.file.at)}. Get theirs beside yours (doklin drive get ${path} -o <another name>), make your change on it, then put it with --if-rev 2.`);
+  assert.deepEqual([a3.json.code, a3.json.current.version, a3.json.current.byName], ["moved_on", 2, SHERIN.name]);
+  // A time on another day says its date.
+  const then = Date.UTC(2026, 0, 5, 10, 2);
+  db.run("UPDATE drive_files SET at = ? WHERE id = ?", then, guide.id);
+  assert.match((await bot("/uploads", { method: "POST", body: { path, size: v3.length, ifRev: 1 } })).json.error, / uploaded version 2 on 2026-01-05 at 10:02\. /);
+  assert.match((await bot("/uploads", { method: "POST", body: { path, size: v3.length } })).json.error, / already exists \(version 2, [^,]+, 2026-01-05 10:02\)\. /);
+  // Row 4: what it sends is what is there.
+  const same4 = await bot("/uploads", { method: "POST", body: { path, size: v2.length, sha256: hashOf(v2) } });
+  assert.equal(same4.status, 200);
+  assert.deepEqual([same4.json.unchanged, same4.json.message, same4.json.file.path], [true, `${path} is already this version (version 2). Nothing was uploaded.`, path]);
+  // The commit runs the rules again: started over version 2 with ifRev, and version 3 lands first.
+  const racing = (await bot("/uploads", { method: "POST", body: { path, size: v3.length, ifRev: 2 } })).json.upload;
+  await sendParts(bot, racing, v3);
+  assert.equal((await drivePut(owner, { file: guide.id }, v1)).json.file.version, 3);
+  const lost = await driveCommit(bot, racing.id, v3, { ifRev: 2 });
+  assert.deepEqual([lost.status, lost.json.code], [409, "moved_on"]);
+  assert.deepEqual([(await driveCommit(bot, racing.id, v3)).json.code, (await bot(`/uploads/${racing.id}`)).json.upload.received], ["needs_rev", [1]], "nothing dropped");
+  // Row 6, then row 5: the same commit with the answer in it; and force.
+  const won = await driveCommit(bot, racing.id, v3, { ifRev: 3 });
+  assert.deepEqual([won.status, won.json.file.version, won.json.file.path, won.json.created], [200, 4, path, false]);
+  const forced = await drivePut(bot, { path, force: true }, v1, { force: true });
+  assert.deepEqual([forced.status, forced.json.file.version], [200, 5]);
+  const unchanged = await drivePut(bot, { path, force: true }, v1, { force: true });
+  assert.deepEqual([unchanged.status, unchanged.json.unchanged, unchanged.json.message], [200, true, `${path} is already this version (version 5). Nothing was uploaded.`]);
+  // A person never forces, and an agent is never asked a person's questions.
+  assert.equal((await bot("/uploads", { method: "POST", body: { path, size: v2.length, keepBoth: true } })).json.code, "needs_rev");
+  // Where the folder is not there, it says so: nothing is made on the way.
+  const nowhere = await bot("/uploads", { method: "POST", body: { path: "Library/Brand/Nope/x.pdf", size: 3 } });
+  assert.deepEqual([nowhere.status, nowhere.json.error], [404, "There is no folder Library/Brand/Nope. Make it with doklin drive mkdir."]);
+  assert.equal((await bot("/uploads", { method: "POST", body: { path: "Library", size: 3 } })).status, 400);
+});
+
+await test("drive: an upload resumes — parts of exactly a part's length in any order, GET says which landed, a commit names the ones missing; only its maker reaches it, and dropping it aborts R2's upload", async () => {
+  // Two parts: a whole one and seven bytes. R2 takes no smaller part but the last.
+  const bytes = new Uint8Array(DRIVE_PART + 7);
+  for (let i = 0; i < bytes.length; i += 4099) bytes[i] = i % 251;
+  bytes.set(bytesOf("the end"), DRIVE_PART);
+  const upload = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "intro.mov", size: bytes.length } })).json.upload;
+  assert.deepEqual([upload.parts, upload.partBytes, upload.received], [2, DRIVE_PART, []]);
+  const part = (n, body, length = body.length) =>
+    owner(`/uploads/${upload.id}/parts/${n}`, { method: "PUT", body, headers: { "content-length": String(length) } });
+
+  // Anything but the part's own length is refused before a byte reaches R2.
+  const short = await part(1, bytes.subarray(0, 1000));
+  assert.deepEqual([short.status, short.json.error], [400, `Part 1 of this upload is exactly ${DRIVE_PART} bytes long, sent with its Content-Length.`]);
+  assert.equal((await part(2, bytes.subarray(0, 8))).status, 400, "the last one is what is left");
+  for (const n of [0, 3, "x", 1.5]) assert.equal((await part(n, bytes.subarray(DRIVE_PART))).status, 400, `part ${n}`);
+  assert.equal((await owner(`/uploads/${upload.id}/parts/2`, { method: "PUT" })).status, 400, "no body");
+  assert.equal(fake.multipartCalls.filter(([what, key]) => what === "part" && key.endsWith(upload.id)).length, 0);
+
+  // The second part first; then the connection is lost.
+  const sent = await part(2, bytes.subarray(DRIVE_PART));
+  assert.deepEqual([sent.status, sent.json], [200, { n: 2, received: [2] }]);
+  const resumed = await owner(`/uploads/${upload.id}`);
+  assert.deepEqual(resumed.json, { upload: { ...upload, received: [2] } });
+  const early = await driveCommit(owner, upload.id, bytes);
+  assert.deepEqual([early.status, early.json], [409, { error: "This upload is missing 1 of its 2 parts. Send them, then commit again.", code: "parts", missing: [1] }]);
+  // Only its maker: anybody else, and an id that never was, are told it is gone.
+  for (const res of [await alice(`/uploads/${upload.id}`), await alice(`/uploads/${upload.id}/parts/1`, { method: "PUT", body: bytes.subarray(0, DRIVE_PART) }), await driveCommit(alice, upload.id, bytes), await owner("/uploads/v-0000000000000000"), await owner("/uploads/nonsense")]) {
+    assert.deepEqual([res.status, res.json], [404, { error: "That upload is gone. Start it again.", code: "upload_gone" }]);
+  }
+  assert.equal((await alice(`/uploads/${upload.id}`, { method: "DELETE" })).status, 204, "dropping is the same answer whether or not it was there");
+  assert.equal((await owner(`/uploads/${upload.id}`)).status, 200, "…and somebody else's is untouched");
+
+  // The rest, and the same part again, which replaces it.
+  assert.deepEqual((await part(1, bytes.subarray(0, DRIVE_PART))).json, { n: 1, received: [1, 2] });
+  assert.deepEqual((await part(2, bytes.subarray(DRIVE_PART))).json, { n: 2, received: [1, 2] }, "sent again: the same answer");
+  const done = await driveCommit(owner, upload.id, bytes);
+  assert.equal(done.status, 201, done.text);
+  assert.deepEqual([done.json.file.size, done.json.file.kind, done.json.file.view], [bytes.length, "video", "video"]);
+  assert.equal(fake.store.get(`drive/${done.json.file.id}/${upload.id}`).bytes.length, bytes.length);
+  // A range across where the parts met.
+  const seam = await owner(`/files/${done.json.file.id}/bytes`, { headers: { range: `bytes=${DRIVE_PART - 3}-${DRIVE_PART + 6}` } });
+  assert.equal(seam.status, 206);
+  assert.equal(seam.headers.get("content-range"), `bytes ${DRIVE_PART - 3}-${DRIVE_PART + 6}/${bytes.length}`);
+  assert.ok(sameBytes(seam.bytes, bytes.subarray(DRIVE_PART - 3)));
+  // Once it is a version, dropping the upload drops nothing.
+  assert.equal((await owner(`/uploads/${upload.id}`, { method: "DELETE" })).status, 204);
+  assert.ok(fake.store.has(`drive/${done.json.file.id}/${upload.id}`));
+  assert.equal((await owner(`/uploads/${upload.id}/parts/1`, { method: "PUT", body: bytes.subarray(0, 5), headers: { "content-length": "5" } })).status, 200, "a part sent again after the commit changes nothing");
+
+  // Cancel: R2's upload aborted, the rows gone; and again, 204.
+  const small = bytesOf("never mind");
+  const dropped = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "never.txt", size: small.length } })).json.upload;
+  await sendParts(owner, dropped, small);
+  assert.equal(fake.uploads.size, 1);
+  assert.equal((await owner(`/uploads/${dropped.id}`, { method: "DELETE" })).status, 204);
+  assert.equal(fake.uploads.size, 0, "aborted");
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_uploads WHERE id = ?", dropped.id) + db.value("SELECT COUNT(*) FROM drive_parts WHERE upload = ?", dropped.id), 0);
+  assert.equal((await owner(`/uploads/${dropped.id}`)).status, 404);
+  assert.equal((await driveCommit(owner, dropped.id, small)).json.code, "upload_gone");
+  assert.equal((await owner(`/uploads/${dropped.id}`, { method: "DELETE", headers: sentAgainHeader })).status, 204);
+  assert.equal((await owner(`/list?folder=${BRAND.id}`)).json.files.some((f) => f.name === "never.txt"), false);
+});
+
+await test("drive: a commit sent again makes one version, marked or not — a done upload answers what it answered; one cut off after R2 made the object (`stored`) skips R2 and writes its batch", async () => {
+  const bytes = bytesOf("sent once, asked twice");
+  const upload = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "again.txt", size: bytes.length } })).json.upload;
+  await sendParts(owner, upload, bytes);
+  const first = await driveCommit(owner, upload.id, bytes);
+  assert.equal(first.status, 201);
+  const state = driveState();
+  for (const headers of [{}, sentAgainHeader]) {
+    const again = await driveCommit(owner, upload.id, bytes, {}, headers);
+    assert.deepEqual([again.status, again.json], [201, first.json], "the answer it stored");
+  }
+  assert.equal(driveState(), state, "nothing written twice");
+  assert.equal((await owner(`/files/${first.json.file.id}/versions`)).json.versions.length, 1);
+  assert.equal((await owner("/uploads/" + upload.id + "/commit", { method: "POST", body: {} })).status, 400, "a commit says the SHA-256");
+
+  // Cut off between R2's complete and the batch: the object is there, the upload `stored`, no version yet.
+  const cut = bytesOf("cut off after the bucket had it");
+  const second = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "cut.txt", size: cut.length } })).json.upload;
+  await sendParts(owner, second, cut);
+  const completes = () => fake.multipartCalls.filter(([what, key]) => what === "complete" && key.endsWith(second.id)).length;
+  await assert.rejects(call(`/api/drive/uploads/${second.id}/commit`, { method: "POST", token: OWNER, body: { sha256: hashOf(cut) }, bindings: { ...env, DB: failingPast(/INSERT INTO drive_versions/) } }));
+  assert.deepEqual([db.value("SELECT state FROM drive_uploads WHERE id = ?", second.id), completes()], ["stored", 1]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE name = 'cut.txt'"), 0);
+  assert.equal((await owner(`/uploads/${second.id}`)).json.upload.state, "stored");
+  const landed = await driveCommit(owner, second.id, cut, {}, sentAgainHeader);
+  assert.equal(landed.status, 201, landed.text);
+  assert.equal(completes(), 1, "R2 was not asked again");
+  assert.deepEqual((await driveCommit(owner, second.id, cut)).json, landed.json);
+  assert.ok(sameBytes((await owner(`/files/${landed.json.file.id}/bytes`)).bytes, cut));
+
+  // Cut off between R2's complete and the row saying so: the upload is gone from R2, its object there.
+  const third = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "cut 2.txt", size: cut.length } })).json.upload;
+  await sendParts(owner, third, cut);
+  await assert.rejects(call(`/api/drive/uploads/${third.id}/commit`, { method: "POST", token: OWNER, body: { sha256: hashOf(cut) }, bindings: { ...env, DB: failingPast(/SET state = 'stored'/) } }));
+  assert.equal(db.value("SELECT state FROM drive_uploads WHERE id = ?", third.id), "open");
+  const found = await driveCommit(owner, third.id, cut, {}, sentAgainHeader);
+  assert.deepEqual([found.status, found.json.file.name, found.json.file.version], [201, "cut 2.txt", 1]);
+
+  // A stored upload that is dropped takes its object with it.
+  const fourth = (await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "cut 3.txt", size: cut.length } })).json.upload;
+  await sendParts(owner, fourth, cut);
+  await assert.rejects(call(`/api/drive/uploads/${fourth.id}/commit`, { method: "POST", token: OWNER, body: { sha256: hashOf(cut) }, bindings: { ...env, DB: failingPast(/INSERT INTO drive_versions/) } }));
+  assert.ok(fake.store.has(`drive/${fourth.file}/${fourth.id}`));
+  assert.equal((await owner(`/uploads/${fourth.id}`, { method: "DELETE" })).status, 204);
+  assert.equal(fake.store.has(`drive/${fourth.file}/${fourth.id}`), false);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_leftovers"), 0, "nothing left to try again");
+});
+
+await test("drive: bytes are served with ranges, by the worker's own type for the extension, and so that nothing in them runs here — 206 for one range, 416 for anything else it cannot serve", async () => {
+  const one = bytesOf("0123456789abcdefghij");
+  const two = bytesOf("the second version of it");
+  const put = async (name, bytes) => (await drivePut(owner, { folder: "", name }, bytes)).json.file;
+  const svg = await put("mark.svg", one);
+  assert.equal((await drivePut(owner, { file: svg.id }, two)).json.file.version, 2);
+  const bytesAt = (file, opts = {}, v = "") => owner(`/files/${file.id}/bytes${v}`, opts);
+
+  const whole = await bytesAt(svg);
+  assert.equal(whole.status, 200);
+  assert.ok(sameBytes(whole.bytes, two), "the current version");
+  const version2 = db.value("SELECT version_id FROM drive_files WHERE id = ?", svg.id);
+  const expected = {
+    "content-type": "image/svg+xml",
+    "content-length": String(two.length),
+    "content-disposition": `inline; filename="mark.svg"; filename*=UTF-8''mark.svg`,
+    "content-security-policy": "sandbox; default-src 'none'",
+    "accept-ranges": "bytes",
+    etag: `"${version2}"`,
+    "cache-control": "private, no-cache",
+    vary: "Cookie, Authorization",
+    "x-doklin-version": "2",
+    "x-doklin-sha256": hashOf(two),
+    "x-content-type-options": "nosniff",
+  };
+  for (const [name, value] of Object.entries(expected)) assert.equal(whole.headers.get(name), value, name);
+  // A named version never changes, so its answer may be kept.
+  const old = await bytesAt(svg, {}, "?v=1");
+  assert.ok(sameBytes(old.bytes, one));
+  assert.deepEqual([old.headers.get("cache-control"), old.headers.get("x-doklin-version"), old.headers.get("x-doklin-sha256")], ["private, max-age=31536000, immutable", "1", hashOf(one)]);
+  for (const v of ["?v=3", "?v=0", "?v=x"]) assert.equal((await bytesAt(svg, {}, v)).status, 404, v);
+
+  // One range: from-to, from-, the last n, and an end past the end.
+  for (const [range, from, to] of [["bytes=0-3", 0, 3], ["bytes=5-", 5, 19], ["bytes=-4", 16, 19], ["bytes=18-999", 18, 19], ["bytes=-999", 0, 19], ["bytes=7-7", 7, 7]]) {
+    const res = await bytesAt(svg, { headers: { range } }, "?v=1");
+    assert.equal(res.status, 206, range);
+    assert.ok(sameBytes(res.bytes, one.subarray(from, to + 1)), range);
+    assert.deepEqual([res.headers.get("content-range"), res.headers.get("content-length")], [`bytes ${from}-${to}/20`, String(to - from + 1)], range);
+    assert.equal(res.headers.get("content-security-policy"), "sandbox; default-src 'none'");
+  }
+  for (const range of ["bytes=20-", "bytes=30-40", "bytes=5-2", "bytes=0-3,6-8", "bytes=-0", "bytes=-", "items=0-3", "nonsense"]) {
+    const res = await bytesAt(svg, { headers: { range } }, "?v=1");
+    assert.deepEqual([res.status, res.headers.get("content-range"), res.json.error], [416, "bytes */20", "That range is not in the file."], range);
+  }
+
+  // The type is the table's by the name's extension: what it views is shown inline, the rest downloaded.
+  for (const [name, type, how, policy] of [
+    ["photo.JPG", "image/jpeg", "inline", "sandbox; default-src 'none'"],
+    ["paper.pdf", "application/pdf", "inline", "default-src 'none'"],
+    ["clip.mp4", "video/mp4", "inline", "sandbox; default-src 'none'"],
+    ["scan.heic", "image/heic", "inline", "sandbox; default-src 'none'"],
+    ["page.html", "text/plain; charset=utf-8", "attachment", "sandbox; default-src 'none'"],
+    ["notes.md", "text/markdown; charset=utf-8", "attachment", "sandbox; default-src 'none'"],
+    ["song.mp3", "audio/mpeg", "inline", "sandbox; default-src 'none'"],
+    ["mock.fig", "application/octet-stream", "attachment", "sandbox; default-src 'none'"],
+    ["data.xyz", "application/octet-stream", "attachment", "sandbox; default-src 'none'"],
+    ["README", "application/octet-stream", "attachment", "sandbox; default-src 'none'"],
+  ]) {
+    const res = await bytesAt(await put(name, bytesOf(`<script>alert("${name}")</script>`)));
+    assert.deepEqual([res.status, res.headers.get("content-type"), res.headers.get("content-security-policy")], [200, type, policy], name);
+    assert.ok(res.headers.get("content-disposition").startsWith(`${how}; filename="${name}"`), name);
+  }
+  // Each row says the icon and the viewer, so no client holds the table.
+  const shown = Object.fromEntries((await owner("/list?folder=")).json.files.map((f) => [f.name, [f.type, f.kind, f.view]]));
+  assert.deepEqual(
+    [shown["photo.JPG"], shown["paper.pdf"], shown["clip.mp4"], shown["scan.heic"], shown["page.html"], shown["song.mp3"], shown["mock.fig"], shown["data.xyz"], shown.README],
+    [["jpg", "image", "image"], ["pdf", "pdf", "pdf"], ["mp4", "video", "video"], ["heic", "image", "preview"], ["html", "text", "none"], ["mp3", "audio", "audio"], ["fig", "design", "none"], ["xyz", "file", "none"], ["", "file", "none"]],
+  );
+  // A name that is not ASCII is said both ways.
+  const named = await bytesAt(await put("Entwürfe “final”.png", one));
+  assert.equal(named.headers.get("content-disposition"), `inline; filename="Entw_rfe _final_.png"; filename*=UTF-8''Entw%C3%BCrfe%20%E2%80%9Cfinal%E2%80%9D.png`);
+  assert.equal((await owner(`/files/${svg.id}/bytes`, { method: "POST" })).status, 405);
+  assert.equal((await owner("/files/d-000000000000/bytes")).status, 404);
+});
+
+await test("drive: a file is renamed and moved inside Library by its one row — its id, its versions and its bytes' key as they were, its type following its name; a name that is taken is 409 and nothing is renamed to make room", async () => {
+  const bytes = bytesOf("a picture, renamed");
+  const file = (await drivePut(owner, { folder: "", name: "draft.png" }, bytes)).json.file;
+  const key = storedOf(file.id, 1);
+  const press = db.value("SELECT id FROM drive_folders WHERE name = 'Press'");
+
+  const renamed = await alice(`/files/${file.id}`, { method: "PATCH", body: { name: "final.SVG" } });
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.deepEqual([renamed.json.file.id, renamed.json.file.name, renamed.json.file.type, renamed.json.file.kind, renamed.json.file.version, renamed.json.file.by], [file.id, "final.SVG", "svg", "vector", 1, SHERIN.memberId]);
+  assert.equal((await alice(`/files/${file.id}`, { method: "PATCH", body: { name: "final.SVG" } })).status, 200, "asked again: the row already says so");
+  const moved = await owner(`/files/${file.id}`, { method: "PATCH", body: { folder: press } });
+  assert.deepEqual([moved.status, moved.json.file.folder, moved.json.file.name], [200, press, "final.SVG"]);
+  const both = await owner(`/files/${file.id}`, { method: "PATCH", body: { folder: BRAND.id, name: "final.png" } });
+  assert.deepEqual([both.json.file.folder, both.json.file.name, both.json.file.type], [BRAND.id, "final.png", "png"]);
+  assert.deepEqual(db.rows("SELECT placed_by FROM drive_files WHERE id = ?", file.id), [{ placed_by: SHERIN.memberId }]);
+  assert.equal(storedOf(file.id, 1), key, "no byte moved");
+  assert.ok(sameBytes((await owner(`/files/${file.id}/bytes`)).bytes, bytes));
+  assert.deepEqual((await owner(`/files/${file.id}`)).json.trail, [{ id: BRAND.id, name: "Brand" }]);
+
+  // Onto a file's name, and onto a folder's, whatever the case.
+  const onFile = await owner(`/files/${file.id}`, { method: "PATCH", body: { name: "LOGO.svg" } });
+  assert.deepEqual([onFile.status, onFile.json], [409, { error: "A file named Logo.SVG is already in Brand.", code: "exists" }]);
+  const onFolder = await owner(`/files/${file.id}`, { method: "PATCH", body: { folder: "", name: "press" } });
+  assert.deepEqual([onFolder.status, onFolder.json], [409, { error: "A folder named Press is already in Library.", code: "exists" }]);
+  assert.equal((await owner(`/files/${file.id}`)).json.file.name, "final.png", "as it was");
+  for (const [body, status] of [[{ name: "a/b" }, 400], [{ name: ".png" }, 400], [{ folder: "g-000000000000" }, 404], [{ folder: 7 }, 400]]) {
+    assert.equal((await owner(`/files/${file.id}`, { method: "PATCH", body })).status, status, JSON.stringify(body));
+  }
+  assert.equal((await owner("/files/d-000000000000", { method: "PATCH", body: { name: "x" } })).status, 404);
+
+  // A file renamed and moved meanwhile takes a new version where it is now.
+  const next = await drivePut(owner, { file: file.id }, bytesOf("its second version"));
+  assert.deepEqual([next.status, next.json.file.version, next.json.file.name, next.json.file.folder], [200, 2, "final.png", BRAND.id]);
+});
+
+await test("drive: Make current adds an older version as the newest, naming its bytes again — it needs the current number the history showed, and asked again it is the one version", async () => {
+  const [v1, v2] = [bytesOf("the first cut"), bytesOf("the second cut")];
+  const file = (await drivePut(owner, { folder: "", name: "cut.mov" }, v1)).json.file;
+  await drivePut(owner, { file: file.id }, v2);
+  const used = usedNow();
+  const current = (body, opts = {}) => alice(`/files/${file.id}/current`, { method: "POST", body, ...opts });
+
+  const stale = await current({ version: 1, ifRev: 1 });
+  assert.equal(stale.status, 409);
+  assert.deepEqual([stale.json.code, stale.json.error, stale.json.current.version], ["moved_on", `cut.mov moved on: ${SHERIN.name} uploaded version 2. Look at its versions again.`, 2]);
+  const made = await current({ version: 1, ifRev: 2 });
+  assert.equal(made.status, 200, made.text);
+  assert.deepEqual([made.json.file.version, made.json.file.by, made.json.file.sha256, made.json.file.size, made.json.file.seen], [3, ALICE.id, hashOf(v1), v1.length, 3]);
+  const versions = (await owner(`/files/${file.id}/versions`)).json.versions;
+  assert.deepEqual(versions.map((v) => [v.version, v.madeFrom, v.sha256]), [[3, 1, hashOf(v1)], [2, undefined, hashOf(v2)], [1, undefined, hashOf(v1)]]);
+  assert.equal(storedOf(file.id, 3), storedOf(file.id, 1), "the same object, named again");
+  assert.equal(usedNow(), used, "…which counts once");
+  assert.ok(sameBytes((await owner(`/files/${file.id}/bytes`)).bytes, v1));
+  assert.ok(sameBytes((await owner(`/files/${file.id}/bytes?v=2`)).bytes, v2));
+
+  // Sent again, it is answered with the version it made; asked anew, the history has moved on.
+  const again = await current({ version: 1, ifRev: 2 }, { headers: sentAgainHeader });
+  assert.deepEqual([again.status, again.json.file.version], [200, 3]);
+  assert.equal((await current({ version: 1, ifRev: 2 })).status, 409);
+  assert.equal((await owner(`/files/${file.id}/current`, { method: "POST", body: { version: 1, ifRev: 2 }, headers: sentAgainHeader })).status, 409, "never somebody else's");
+  assert.equal((await owner(`/files/${file.id}/versions`)).json.versions.length, 3);
+  assert.equal((await current({ version: 9, ifRev: 3 })).status, 404);
+  assert.equal((await current({ version: 1 })).status, 400);
+  assert.deepEqual((await current({ version: 3, ifRev: 3 })).json.file.version, 3, "the current one is current already");
+
+  // The history comes a page at a time, newest first.
+  db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) SELECT '', ?1, value + 100, 'v-' || printf('%016x', value), 1, 'x', 'x', 0, 'm-x', 1 FROM json_each(?2)", file.id, JSON.stringify(Array.from({ length: 150 }, (_, i) => i)));
+  const page = (await owner(`/files/${file.id}/versions`)).json;
+  assert.deepEqual([page.versions.length, page.versions[0].version, page.next], [100, 249, 150]);
+  const rest = (await owner(`/files/${file.id}/versions?after=${page.next}`)).json;
+  assert.deepEqual([rest.versions.length, rest.versions.at(-1).version, rest.next], [53, 1, undefined]);
+  db.run("DELETE FROM drive_versions WHERE file = ? AND n >= 100", file.id);
+});
+
+await test("drive: *seen* is a POST of its own — the newest version a person opened, on any device, never moved back; and a browser is answered on every Drive route, where no GET changes anything", async () => {
+  const [v1, v2] = [bytesOf("seen, one"), bytesOf("seen, two")];
+  const file = (await drivePut(owner, { folder: "", name: "seen.pdf" }, v1)).json.file;
+  await drivePut(owner, { file: file.id }, v2);
+  const seenBy = async (ask) => (await ask(`/files/${file.id}`)).json.file.seen;
+  assert.equal(await seenBy(alice), null);
+  const seen = (version, ask = alice) => ask("/seen", { method: "POST", body: { file: file.id, version } });
+  assert.equal((await seen(2)).status, 204);
+  assert.equal((await seen(1)).status, 204);
+  assert.equal(await seenBy(alice), 2, "never back");
+  assert.equal((await seen(3)).status, 404, "a version there is not");
+  assert.equal((await alice("/seen", { method: "POST", body: { file: "d-000000000000", version: 1 } })).status, 404);
+  assert.equal((await alice("/seen", { method: "GET" })).status, 405);
+  assert.equal(await seenBy(owner), 2, "her own, as its uploader");
+
+  // A browser: the same routes, by its cookie.
+  const web = (p, opts = {}) => browser(`/api/drive${p}`, { cookie: WEB, ...opts });
+  const webFolder = await web("/folders", { method: "POST", body: { parent: "", name: "From a browser" } });
+  assert.equal(webFolder.status, 201, webFolder.text);
+  const text = bytesOf("uploaded from a browser");
+  const viaWeb = await drivePut(web, { folder: webFolder.json.folder.id, name: "web.txt" }, text);
+  assert.equal(viaWeb.status, 201, viaWeb.text);
+  assert.equal((await web(`/files/${viaWeb.json.file.id}`, { method: "PATCH", body: { name: "web 2.txt" } })).status, 200);
+  const open = (await web("/uploads", { method: "POST", body: { folder: "", name: "open.txt", size: 4 } })).json.upload;
+
+  const before = driveState();
+  const gets = [
+    "/folders",
+    "/list?folder=",
+    `/list?folder=${webFolder.json.folder.id}`,
+    `/files/${viaWeb.json.file.id}`,
+    `/files/${viaWeb.json.file.id}/versions`,
+    `/files/${viaWeb.json.file.id}/bytes`,
+    `/files/${viaWeb.json.file.id}/bytes?v=1`,
+    `/files/${file.id}`,
+    `/files/${file.id}/bytes`,
+    `/uploads/${open.id}`,
+  ];
+  for (const p of gets) assert.equal((await web(p)).status, 200, p);
+  for (const p of ["/files/d-000000000000", "/uploads/v-0000000000000000", "/seen", "/nothing"]) assert.notEqual((await web(p)).status, 200, p);
+  assert.equal(driveState(), before, "a browser's GET changes nothing: not seen, not an upload's time");
+  assert.equal((await web(`/uploads/${open.id}`, { method: "DELETE" })).status, 204);
+  // The cookie counts only on a request the app's own script made: never an <img> or a link.
+  const img = await browser(`/api/drive/files/${file.id}/bytes`, { cookie: WEB, headers: { "sec-fetch-dest": "image", "sec-fetch-mode": "no-cors" } });
+  assert.equal(img.status, 401);
+});
+
+await test("drive: an agent works by path — ls of a folder or of everything beneath it, info, get with the file's headers, mkdir of every folder missing, mv by name or into a folder, Make current; a dry run changes nothing", async () => {
+  const bot = agentDriveAs(DRIVE_BOT);
+  const q = (path) => encodeURIComponent(path);
+  assert.deepEqual((await bot("/ls?dir=")).json.sections[0], { path: "Library", kind: "library" });
+
+  // mkdir: every folder of the path that is missing.
+  const dryMkdir = await bot("/folder", { method: "POST", body: { path: "Library/Agents/Reports/2026", dryRun: true } });
+  assert.deepEqual([dryMkdir.status, dryMkdir.json], [200, { dryRun: true, path: "Library/Agents/Reports/2026" }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE name = 'Agents'"), 0);
+  const made = await bot("/folder", { method: "POST", body: { path: "Library/Agents/Reports/2026" } });
+  assert.equal(made.status, 201, made.text);
+  assert.deepEqual([made.json.folder.path, made.json.folder.name, made.json.folder.by, made.json.folder.byName], ["Library/Agents/Reports/2026", "2026", DRIVE_BOT.id, "Drive bot"]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE by_id = ?", DRIVE_BOT.id), 3);
+  const exists = await bot("/folder", { method: "POST", body: { path: "library/agents/reports" } });
+  assert.deepEqual([exists.status, exists.json], [409, { error: "A folder named Reports is already in Agents.", code: "exists" }]);
+  assert.equal((await bot("/folder", { method: "POST", body: { path: "Library/Agents/Reports/2026" }, headers: sentAgainHeader })).status, 201, "sent again: the one it made");
+  const onFile = await bot("/folder", { method: "POST", body: { path: "Library/Brand/guide.pdf/inside" } });
+  assert.deepEqual([onFile.status, onFile.json.error], [409, "A file named guide.pdf is already in Brand."]);
+
+  const [a, b] = [bytesOf("report a"), bytesOf("report b")];
+  const put = async (path, bytes, answers = {}) => drivePut(bot, { path, ...answers }, bytes, answers);
+  const q1 = (await put("Library/Agents/Reports/2026/q1.csv", a)).json.file;
+  await put("Library/Agents/Reports/summary.pdf", a);
+  await put("Library/Agents/notes.txt", a);
+
+  // ls: what is directly in a folder, by name; or everything beneath it, by path.
+  const ls = (await bot(`/ls?dir=${q("Library/Agents")}`)).json;
+  assert.deepEqual([ls.dir, ls.folders.map((f) => f.path), ls.files.map((f) => [f.path, f.type, f.kind, f.byName])], ["Library/Agents", ["Library/Agents/Reports"], [["Library/Agents/notes.txt", "txt", "text", "Drive bot"]]]);
+  const deep = (await bot(`/ls?dir=${q("library/agents/")}&deep=1`)).json;
+  assert.deepEqual(deep.folders.map((f) => f.path), ["Library/Agents/Reports", "Library/Agents/Reports/2026"]);
+  assert.deepEqual(deep.files.map((f) => f.path), ["Library/Agents/notes.txt", "Library/Agents/Reports/2026/q1.csv", "Library/Agents/Reports/summary.pdf"]);
+  assert.equal(deep.next, undefined);
+  assert.ok((await bot("/ls?dir=Library")).json.folders.some((f) => f.path === "Library/Brand"));
+  const none = await bot(`/ls?dir=${q("Library/Agents/Nope")}`);
+  assert.deepEqual([none.status, none.json.error], [404, "Library/Agents/Nope is not there. See what is with doklin drive ls."]);
+
+  // info and get.
+  const info = (await bot(`/info?path=${q("Library/Agents/Reports/2026/q1.csv")}`)).json;
+  assert.deepEqual([info.file.id, info.file.path, info.file.version, info.versions.map((v) => [v.version, v.byName]), info.usedIn, info.links], [q1.id, "Library/Agents/Reports/2026/q1.csv", 1, [[1, "Drive bot"]], [], []]);
+  assert.equal((await bot(`/info?path=${q("Library/Agents/Reports")}`)).status, 400, "a folder is not a file");
+  const got = await bot(`/get?path=${q("Library/Agents/Reports/2026/Q1.CSV")}`);
+  assert.ok(sameBytes(got.bytes, a));
+  assert.deepEqual(
+    ["x-doklin-path", "x-doklin-file", "x-doklin-version", "x-doklin-sha256", "x-doklin-size", "x-doklin-name", "content-type"].map((h) => got.headers.get(h)),
+    [q("Library/Agents/Reports/2026/q1.csv"), q1.id, "1", hashOf(a), String(a.length), "q1.csv", "text/csv; charset=utf-8"],
+  );
+  assert.equal((await bot(`/get?path=${q("Library/Agents/Reports/2026/q1.csv")}`, { headers: { range: "bytes=0-5" } })).status, 206);
+  const noVersion = await bot(`/get?path=${q("Library/Agents/Reports/2026/q1.csv")}&v=4`);
+  assert.deepEqual([noVersion.status, noVersion.json.error], [404, "Library/Agents/Reports/2026/q1.csv has no version 4. Its newest is version 1."]);
+
+  // mv: to a name, or into a folder (a trailing slash, or a section's own folder).
+  const dry = await bot("/move", { method: "POST", body: { from: "Library/Agents/notes.txt", to: "Library/Agents/Reports/", dryRun: true } });
+  assert.deepEqual([dry.status, dry.json], [200, { kind: "file", from: "Library/Agents/notes.txt", to: "Library/Agents/Reports/notes.txt", dryRun: true }]);
+  assert.equal((await bot(`/info?path=${q("Library/Agents/notes.txt")}`)).status, 200, "a dry run moved nothing");
+  const into = await bot("/move", { method: "POST", body: { from: "Library/Agents/notes.txt", to: "Library/Agents/Reports/" } });
+  assert.deepEqual([into.status, into.json], [200, { kind: "file", from: "Library/Agents/notes.txt", to: "Library/Agents/Reports/notes.txt" }]);
+  // Asked anew it is not there; sent again, it is what this caller placed a moment ago.
+  assert.equal((await bot("/move", { method: "POST", body: { from: "Library/Agents/notes.txt", to: "Library/Agents/Reports/" } })).status, 404);
+  const again = await bot("/move", { method: "POST", body: { from: "Library/Agents/notes.txt", to: "Library/Agents/Reports/" }, headers: sentAgainHeader });
+  assert.deepEqual([again.status, again.json], [200, { kind: "file", from: "Library/Agents/notes.txt", to: "Library/Agents/Reports/notes.txt" }]);
+  const renamed = await bot("/move", { method: "POST", body: { from: "Library/Agents/Reports/notes.txt", to: "Library/Agents/Reports/Notes.md" } });
+  assert.deepEqual([renamed.json.to, (await bot(`/info?path=${q("Library/Agents/Reports/notes.md")}`)).json.file.type], ["Library/Agents/Reports/Notes.md", "md"]);
+  const taken = await bot("/move", { method: "POST", body: { from: "Library/Agents/Reports/Notes.md", to: "Library/Agents/Reports/summary.pdf" } });
+  assert.deepEqual([taken.status, taken.json], [409, { error: "A file named summary.pdf is already in Reports.", code: "exists" }]);
+  assert.equal((await bot("/move", { method: "POST", body: { from: "Library/Agents/Reports/Notes.md", to: "Library/Agents/Reports/summary.pdf", dryRun: true } })).status, 409, "a dry run says the same");
+  // A folder, with everything in it; never onto another.
+  const onto = await bot("/move", { method: "POST", body: { from: "Library/Agents/Reports/2026", to: "Library/Brand" } });
+  assert.deepEqual([onto.status, onto.json], [409, { error: "Library/Brand is a folder already. To move into it, end the path with a slash.", code: "exists" }]);
+  const folder = await bot("/move", { method: "POST", body: { from: "Library/Agents/Reports/2026", to: "Library/Agents/FY26" } });
+  assert.deepEqual([folder.status, folder.json], [200, { kind: "folder", from: "Library/Agents/Reports/2026", to: "Library/Agents/FY26" }]);
+  assert.equal((await bot(`/info?path=${q("Library/Agents/FY26/q1.csv")}`)).json.file.id, q1.id, "what was in it came with it");
+  const top = await bot("/move", { method: "POST", body: { from: "Library/Agents/FY26", to: "Library" } });
+  assert.deepEqual([top.status, top.json.to], [200, "Library/FY26"]);
+  assert.equal((await bot("/move", { method: "POST", body: { from: "Library/FY26", to: "Library/FY26/" } })).status, 400, "into itself");
+  assert.equal((await bot("/move", { method: "POST", body: { from: "Library/FY26", to: "Library/Nope/FY26" } })).status, 404);
+  assert.equal((await bot("/move", { method: "POST", body: { from: "Library", to: "Library/FY26/" } })).status, 400, "a section is not moved");
+
+  // Make current, by path.
+  await put("Library/FY26/q1.csv", b, { ifRev: 1 });
+  const current = await bot("/current", { method: "POST", body: { path: "Library/FY26/q1.csv", version: 1, ifRev: 2 } });
+  assert.deepEqual([current.status, current.json.file.version, current.json.file.path, current.json.file.sha256], [200, 3, "Library/FY26/q1.csv", hashOf(a)]);
+  assert.equal((await bot("/current", { method: "POST", body: { path: "Library/FY26/q1.csv", version: 1, ifRev: 2 } })).json.code, "moved_on");
+  assert.equal((await bot("/current", { method: "POST", body: { path: "Library/FY26/q1.csv", version: 7, ifRev: 3 } })).status, 404);
+
+  // A deep listing comes a page at a time.
+  db.run(
+    "INSERT INTO drive_files (space_id, id, folder, name, name_key, ext, n, version_id, size, sha256, by_id, at, created_by, created_at, placed_by, placed_at) SELECT '', 'd-' || printf('%012x', value), ?1, 'row ' || printf('%03d', value) || '.txt', 'row ' || printf('%03d', value) || '.txt', 'txt', 1, 'v-x', 1, 'x', 'm-x', 1, 'm-x', 1, 'm-x', 1 FROM json_each(?2)",
+    db.value("SELECT id FROM drive_folders WHERE name = 'FY26'"),
+    JSON.stringify(Array.from({ length: 130 }, (_, i) => i)),
+  );
+  for (const deepOrNot of ["", "&deep=1"]) {
+    const page = (await bot(`/ls?dir=${q("Library/FY26")}${deepOrNot}`)).json;
+    assert.equal(page.files.length, 100, deepOrNot);
+    const rest = (await bot(`/ls?dir=${q("Library/FY26")}${deepOrNot}&after=${q(String(page.next))}`)).json;
+    assert.deepEqual([rest.files.length, rest.next, rest.folders], [31, undefined, undefined], deepOrNot);
+    assert.equal(new Set([...page.files, ...rest.files].map((f) => f.path)).size, 131);
+  }
+  db.run("DELETE FROM drive_files WHERE id LIKE 'd-0000000000%'");
+});
+
+await test("drive: who is answered where — an agent's bearer is 403 on a device's routes and a person's on an agent's, an agent needs `read` to read and `edit` to change, a path starts with a section, and with D1 down the Drive is unavailable", async () => {
+  const bot = agentDriveAs(DRIVE_BOT);
+  const reader = agentDriveAs(READER_BOT);
+  // An agent's token works on /api/agent only; the Drive's device routes are no exception.
+  for (const [method, p] of [["GET", "/folders"], ["GET", "/list?folder="], ["POST", "/uploads"], ["GET", `/files/${LOGO.id}/bytes`]]) {
+    const res = await call(`/api/drive${p}`, { method, token: DRIVE_BOT.token, device: null });
+    assert.deepEqual([res.status, res.json.error], [403, "an agent's token works on the document API only — /api/agent"], p);
+  }
+  assert.equal((await call("/api/agent/drive/ls?dir=Library", { token: OWNER })).status, 403, "a person's token on an agent's route");
+  assert.equal((await call("/api/drive/folders", { token: KEY })).status, 403, "the key is nobody's sign-in");
+  assert.equal((await call("/api/drive/folders")).status, 401);
+  assert.equal((await call(`/api/drive/files/${LOGO.id}/bytes`)).status, 401, "bytes are never public");
+
+  // Scopes: the documents' own.
+  assert.equal((await reader("/ls?dir=Library")).status, 200);
+  assert.equal((await reader(`/get?path=${encodeURIComponent("Library/Brand/Logo.SVG")}`)).status, 200);
+  for (const [method, p, body] of [
+    ["POST", "/uploads", { path: "Library/x.txt", size: 3 }],
+    ["GET", "/uploads/v-0000000000000000"],
+    ["DELETE", "/uploads/v-0000000000000000"],
+    ["PUT", "/uploads/v-0000000000000000/parts/1", "abc"],
+    ["POST", "/uploads/v-0000000000000000/commit", { sha256: hashOf("abc") }],
+    ["POST", "/folder", { path: "Library/Mine" }],
+    ["POST", "/move", { from: "Library/Brand", to: "Library/Mine" }],
+    ["POST", "/current", { path: "Library/Brand/Logo.SVG", version: 1, ifRev: 1 }],
+  ]) {
+    const res = await reader(p, { method, body });
+    assert.deepEqual([res.status, res.json.need, res.json.scopes], [403, "edit", ["read"]], `${method} ${p}`);
+    assert.equal(res.json.error, "this agent may not change documents — its person can allow it in Doklin, under Agents");
+  }
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE name = 'Mine'"), 0);
+
+  // A path is literal and starts with its section; one in no section is told its choices.
+  const nowhere = await bot(`/info?path=${encodeURIComponent("Brand/Logo.SVG")}`);
+  assert.equal(nowhere.status, 400);
+  assert.match(nowhere.json.error, /^Brand is in no section\. Say which: /);
+  assert.equal((await bot("/info?path=")).status, 400);
+  // A share's Drive is not built yet, and nothing is at a path nothing was put at.
+  for (const path of ["My files/x.png", "Shared with me/Plans/x.png"]) {
+    assert.equal((await bot(`/info?path=${encodeURIComponent(path)}`)).status, 404, path);
+  }
+  assert.equal((await bot(`/info?path=${encodeURIComponent("Library/Brand/../x")}`)).status, 400);
+  // No route, and a method a route does not take.
+  for (const [p, status] of [["/nothing", 404], ["/ls/x", 404], ["/uploads/v-0000000000000000/parts", 404], ["", 404]]) {
+    assert.equal((await bot(p)).status, status, p);
+  }
+  assert.equal((await bot("/ls?dir=Library", { method: "POST", body: {} })).status, 405);
+  assert.equal((await bot("/folder")).status, 405);
+  for (const [p, status] of [["/nothing", 404], ["", 404], ["/folders/x/y/z", 404], [`/files/${LOGO.id}/preview`, 404], ["/deleted/x", 404]]) {
+    assert.equal((await owner(p)).status, status, p);
+  }
+  assert.equal((await owner("/list", { method: "POST", body: {} })).status, 405);
+
+  // D1 down: no credential can be read, so nobody is answered, the Drive included.
+  for (const bindings of [{ OWNER_TOKEN: KEY, DATA: fake }, { OWNER_TOKEN: KEY, DATA: fake, DB: brokenD1() }]) {
+    assert.equal((await call("/api/drive/folders", { token: OWNER, bindings })).status, 503);
+    assert.equal((await call("/api/agent/drive/ls?dir=Library", { token: DRIVE_BOT.token, device: null, bindings })).status, 503);
+  }
+});
+
+/* ---------- The Drive: every section's, deleting and restoring ---------- */
+
+let DANA; // two people who are neither the superadmin nor in anything yet
+let ELI;
+let STUDIO; // a private library of Dana's and Eli's: the superadmin is not in it
+let BOARD; // one of Sherin's and Dana's
+let DANA_BOT; // Dana's agent
+let ELI_BOT; // Eli's agent, made where Drive shares are
+/** A space's Drive, as a person's device asks it. */
+const driveIn = (token, space) => (p, opts = {}) => call(`/api/spaces/${space}/drive${p}`, { token, ...opts });
+const mkdir = async (ask, parent, name) => (await ask("/folders", { method: "POST", body: { parent, name } })).json.folder;
+const putFile = async (ask, folder, name, text) => {
+  const put = await drivePut(ask, { folder, name }, bytesOf(text));
+  assert.equal(put.status, 201, put.text);
+  return put.json.file;
+};
+const sectionCounts = (space) => db.rows("SELECT bytes, files FROM drive_sections WHERE space_id = ?", space)[0] ?? null;
+const driveKeys = () => [...fake.store.keys()].filter((k) => k.startsWith("drive")).sort();
+/** Make what was deleted in a section older, its versions with it. */
+const ageDeleted = (space, by) => {
+  for (const t of ["drive_files", "drive_folders"]) db.run(`UPDATE ${t} SET deleted_at = deleted_at - ? WHERE space_id = ? AND deleted_at IS NOT NULL`, by, space);
+  db.run("UPDATE drive_versions SET at = at - ? WHERE space_id = ? AND file IN (SELECT id FROM drive_files WHERE space_id = ? AND deleted_at IS NOT NULL)", by, space, space);
+};
+
+await test("drive: a private library and a My files each have a Drive behind the documents' gate — the same routes under /api/spaces/<id>/drive, 404 to whoever cannot open the section, the superadmin included; the first upload makes a My files; a document's share has none", async () => {
+  DANA = await joinAs("dana@example.com", "Dana", "DANADANADANADANADANA", "d-dana");
+  ELI = await joinAs("eli@example.com", "Eli", "EEEEEEEEEEEEEEEEEEE2", "d-eli");
+  STUDIO = (await library(DANA.token, { name: "Studio", members: [ELI.member.id] }, "d-dana")).json.space;
+  BOARD = (await library(OWNER, { name: "Board", members: [DANA.member.id] })).json.space;
+  const dana = driveIn(DANA.token, STUDIO.id);
+  const eli = driveIn(ELI.token, STUDIO.id);
+  const dev = { device: "d-dana" };
+
+  const work = await mkdir(dana, "", "Work");
+  assert.deepEqual(sectionCounts(STUDIO.id), { bytes: 0, files: 0 }, "a section's row is made with its first folder");
+  const brief = await putFile(eli, work.id, "brief.txt", "the brief");
+  assert.equal(brief.space, STUDIO.id);
+  assert.deepEqual((await dana(`/list?folder=${work.id}`)).json.files.map((f) => [f.id, f.name, f.by]), [[brief.id, "brief.txt", ELI.member.id]]);
+  assert.ok(sameBytes((await dana(`/files/${brief.id}/bytes`)).bytes, bytesOf("the brief")));
+  assert.deepEqual(sectionCounts(STUDIO.id), { bytes: 9, files: 1 });
+  assert.ok(fake.store.has(`drive/${storedOf(brief.id, 1)}`), "its bytes are under drive/, as every section's are");
+
+  // Whoever cannot open the section is told it is not there: the superadmin as anybody.
+  for (const token of [OWNER, MEMBER]) {
+    for (const [method, p] of [["GET", "/folders"], ["GET", `/list?folder=${work.id}`], ["GET", `/files/${brief.id}`], ["GET", `/files/${brief.id}/bytes`], ["DELETE", `/files/${brief.id}`], ["GET", "/deleted"]]) {
+      const res = await driveIn(token, STUDIO.id)(p, { method });
+      assert.deepEqual([res.status, res.json], [404, { error: "not found" }], `${method} ${p}`);
+    }
+  }
+  // A section's file is that section's: Library's routes do not find it, nor another section's.
+  assert.equal((await owner(`/files/${brief.id}`)).status, 404);
+  assert.equal((await driveIn(DANA.token, BOARD.id)(`/files/${brief.id}`, dev)).status, 404);
+  assert.equal((await dana(`/files/${LOGO.id}`)).status, 404);
+
+  // A My files: nobody has Dana's until her first upload makes it.
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", hers), 0);
+  assert.equal((await driveIn(DANA.token, hers)("/folders", dev)).status, 404);
+  assert.equal((await driveIn(ELI.token, hers)("/uploads", { method: "POST", body: { folder: "", name: "x.txt", size: 1 } })).status, 404, "never somebody else's");
+  const mine = driveIn(DANA.token, hers);
+  const note = await putFile(mine, "", "scan.pdf", "a scan of hers");
+  assert.equal(note.space, hers);
+  assert.deepEqual(db.rows("SELECT kind FROM spaces WHERE id = ?", hers), [{ kind: "private" }]);
+  assert.deepEqual((await mine("/list?folder=")).json.files.map((f) => f.name), ["scan.pdf"]);
+  for (const token of [OWNER, ELI.token]) assert.equal((await driveIn(token, hers)("/list?folder=")).status, 404);
+
+  // Something shared from the documents is a section with no Drive.
+  const shared = (await share(DANA.token, { name: "Handover", members: [ELI.member.id] })).json.space;
+  for (const who of [DANA.token, ELI.token]) assert.equal((await driveIn(who, shared.id)("/folders")).status, 404);
+  assert.equal((await driveIn(DANA.token, shared.id)("/uploads", { method: "POST", body: { folder: "", name: "x.txt", size: 1 } })).status, 404);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_sections WHERE space_id = ?", shared.id), 0);
+  assert.equal((await driveIn(DANA.token, "s-00000000")("/folders")).status, 404);
+
+  // A browser is answered on a space's Drive as it is on Library's.
+  const typedCode = await codeFor("WEBDANA0000000000001", DANA.token);
+  const session = await browser("/api/web/session", { method: "POST", body: { code: typedCode, deviceId: "d-dana-web", deviceName: "Safari" } });
+  const cookie = cookieOf(session);
+  const seen = await browser(`/api/spaces/${STUDIO.id}/drive/list?folder=${work.id}`, { cookie, device: "d-dana-web" });
+  assert.deepEqual([seen.status, seen.json.files.length], [200, 1]);
+
+  // An agent reaches what its person reaches, by the sections' names.
+  DANA_BOT = await addAgentFor(DANA.token, "Dana's helper", ["read", "edit"]);
+  const bot = agentDriveAs(DANA_BOT);
+  assert.deepEqual((await bot("/ls?dir=")).json.sections, [
+    { path: "Library", kind: "library" },
+    { path: "Board", kind: "team" },
+    { path: "Studio", kind: "team" },
+    { path: "My files", kind: "private" },
+  ]);
+  assert.deepEqual((await bot("/ls?dir=Studio/Work")).json.files.map((f) => [f.path, f.byName]), [["Studio/Work/brief.txt", "Eli"]]);
+  assert.ok(sameBytes((await bot(`/get?path=${encodeURIComponent("My files/scan.pdf")}`)).bytes, bytesOf("a scan of hers")));
+  const put = await drivePut(bot, { path: "Board/minutes.txt" }, bytesOf("minutes"));
+  assert.deepEqual([put.status, put.json.file.path, put.json.file.by], [201, "Board/minutes.txt", DANA_BOT.id]);
+  assert.deepEqual((await driveIn(OWNER, BOARD.id)("/list?folder=")).json.files.map((f) => f.name), ["minutes.txt"]);
+  // Sherin's agent is in Board and not in Studio: a path there starts with no section of its.
+  const sherins = agentDriveAs(DRIVE_BOT);
+  assert.equal((await sherins("/ls?dir=Board")).status, 200);
+  const nowhere = await sherins("/ls?dir=Studio/Work");
+  assert.equal(nowhere.status, 400);
+  assert.match(nowhere.json.error, /^Studio is in no section\. Say which: /);
+  assert.ok(!(await sherins("/ls?dir=")).json.sections.some((s) => s.path === "Studio"));
+  // A workspace agent is nobody's: Library, and the private libraries it was put on.
+  const crew = await addWorkspaceAgent(OWNER, "Drive crew", ["read", "edit"]);
+  const ops = agentDriveAs(crew);
+  assert.deepEqual((await ops("/ls?dir=")).json.sections, [{ path: "Library", kind: "library" }]);
+  assert.equal((await ops("/ls?dir=Board")).status, 400);
+  assert.equal((await call(`/api/spaces/${BOARD.id}/members/${crew.id}`, { method: "PUT", token: OWNER })).status < 300, true);
+  assert.deepEqual((await ops("/ls?dir=")).json.sections, [{ path: "Library", kind: "library" }, { path: "Board", kind: "team" }]);
+  assert.deepEqual((await ops("/ls?dir=Board")).json.files.map((f) => f.path), ["Board/minutes.txt"]);
+  assert.equal((await ops("/ls?dir=Studio")).status, 400);
+  assert.equal((await ops(`/ls?dir=${encodeURIComponent("My files")}`)).status, 400, "it has no My files");
+});
+
+let WORK; // Studio/Work
+await test("drive: a delete marks and removes nothing — a file, or a folder with everything live beneath it in one batch; Recently deleted lists what was deleted itself, newest first, and a deleted folder still lists what it took", async () => {
+  const dana = driveIn(DANA.token, STUDIO.id);
+  const eli = driveIn(ELI.token, STUDIO.id);
+  WORK = (await dana("/folders")).json.folders.find((f) => f.name === "Work");
+  const sub = await mkdir(dana, WORK.id, "Sub");
+  const deep = await mkdir(dana, sub.id, "Deep");
+  const a = await putFile(dana, WORK.id, "a.txt", "a");
+  const b = await putFile(dana, sub.id, "b.txt", "bb");
+  const c = await putFile(dana, deep.id, "c.txt", "ccc");
+  const top = await putFile(dana, "", "top.txt", "top!");
+  const counts = sectionCounts(STUDIO.id);
+  const keys = driveKeys();
+
+  // A file.
+  const gone = await eli(`/files/${top.id}`, { method: "DELETE" });
+  assert.equal(gone.status, 200, gone.text);
+  assert.deepEqual([gone.json.file.id, gone.json.file.deletedBy, typeof gone.json.file.deletedAt], [top.id, ELI.member.id, "number"]);
+  assert.deepEqual(db.rows("SELECT deleted_with FROM drive_files WHERE id = ?", top.id), [{ deleted_with: "" }]);
+  assert.deepEqual((await dana("/list?folder=")).json.files, []);
+  assert.equal((await dana(`/files/${top.id}`)).json.file.deletedAt, gone.json.file.deletedAt, "it is still a file, with its history");
+  // Sent again it is the delete it was, for its caller and for a moment; otherwise it is not there.
+  assert.equal((await eli(`/files/${top.id}`, { method: "DELETE" })).status, 404);
+  assert.equal((await dana(`/files/${top.id}`, { method: "DELETE", headers: sentAgainHeader })).status, 404, "another's delete is not hers sent again");
+  const again = await eli(`/files/${top.id}`, { method: "DELETE", headers: sentAgainHeader });
+  assert.deepEqual([again.status, again.json.file.deletedAt], [200, gone.json.file.deletedAt]);
+  // Its name is free.
+  const top2 = await putFile(dana, "", "top.txt", "another top");
+  assert.notEqual(top2.id, top.id);
+
+  // A folder, with everything in it.
+  const took = await dana(`/folders/${sub.id}`, { method: "DELETE" });
+  assert.deepEqual([took.status, took.json], [200, { deleted: { folders: 2, files: 2 } }]);
+  assert.deepEqual((await dana(`/folders/${sub.id}`, { method: "DELETE", headers: sentAgainHeader })).json, { deleted: { folders: 2, files: 2 } });
+  assert.equal((await dana(`/folders/${sub.id}`, { method: "DELETE" })).status, 404);
+  assert.equal((await eli(`/folders/${sub.id}`, { method: "DELETE", headers: sentAgainHeader })).status, 404);
+  assert.equal((await dana(`/folders/${deep.id}`, { method: "DELETE" })).status, 404, "what a delete took is deleted");
+  assert.deepEqual(
+    db.rows("SELECT id, deleted_with, deleted_by FROM drive_folders WHERE id IN (?, ?) ORDER BY deleted_with", sub.id, deep.id),
+    [{ id: sub.id, deleted_with: "", deleted_by: DANA.member.id }, { id: deep.id, deleted_with: sub.id, deleted_by: DANA.member.id }],
+  );
+  assert.deepEqual(db.rows("SELECT deleted_with FROM drive_files WHERE id IN (?, ?)", b.id, c.id), [{ deleted_with: sub.id }, { deleted_with: sub.id }]);
+  assert.deepEqual((await dana("/folders")).json.folders.map((f) => f.name), ["Work"], "the tree is of live folders");
+  assert.deepEqual((await dana(`/list?folder=${WORK.id}`)).json.files.map((f) => f.name), ["a.txt", "brief.txt"]);
+  assert.equal((await dana(`/files/${a.id}`)).json.file.deletedAt, undefined);
+
+  // Nothing was removed, and what is deleted still counts.
+  assert.deepEqual(sectionCounts(STUDIO.id), { bytes: counts.bytes + 11, files: counts.files + 1 });
+  assert.deepEqual(driveKeys().filter((k) => keys.includes(k)), keys);
+
+  // Recently deleted: what was deleted itself, never what a folder's delete took.
+  const listed = await eli("/deleted");
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.json.folders.map((f) => [f.id, f.name, f.parent, f.deletedBy]), [[sub.id, "Sub", WORK.id, DANA.member.id]]);
+  assert.deepEqual(listed.json.files.map((f) => [f.id, f.name, f.deletedBy]), [[top.id, "top.txt", ELI.member.id]]);
+  // …each with where it was, by the folder it sat in.
+  assert.deepEqual(listed.json.trails, { [WORK.id]: [{ id: WORK.id, name: WORK.name }], "": [] });
+  assert.equal(listed.json.next, undefined);
+  // …a page at a time, newest first, from where the last one ended.
+  const second = await eli(`/deleted?after=${listed.json.folders[0].deletedAt}.${sub.id}`);
+  assert.deepEqual([second.json.folders.length, second.json.files.map((f) => f.id)], [0, [top.id]]);
+  const bad = await eli("/deleted?after=yesterday");
+  assert.deepEqual([bad.status, bad.json.error], [400, "after is the next of the page before."]);
+  // A deleted folder lists what it took, as far down as it went.
+  const inSub = await dana(`/list?folder=${sub.id}`);
+  assert.equal(inSub.status, 200, inSub.text);
+  assert.deepEqual([inSub.json.folders.map((f) => f.id), inSub.json.files.map((f) => f.id)], [[deep.id], [b.id]]);
+  assert.deepEqual((await dana(`/list?folder=${deep.id}`)).json.files.map((f) => f.id), [c.id]);
+  // Nothing goes into one.
+  assert.equal((await dana("/folders", { method: "POST", body: { parent: sub.id, name: "New" } })).status, 404);
+  assert.equal((await dana(`/files/${a.id}`, { method: "PATCH", body: { folder: sub.id } })).status, 404);
+});
+
+await test("drive: a restore never needs its folder restored first — each deleted folder above is the live one of that name there or one made again; the thing leaves what it was deleted with (`rest` says what stays), and a taken name gets a “Keep both” name", async () => {
+  const dana = driveIn(DANA.token, STUDIO.id);
+  const eli = driveIn(ELI.token, STUDIO.id);
+  const idOf = (table, name, more = "") => db.value(`SELECT id FROM ${table} WHERE space_id = ? AND name = ? ${more}`, STUDIO.id, name);
+  const [sub, deep] = [idOf("drive_folders", "Sub"), idOf("drive_folders", "Deep")];
+  const [a, b, c, top] = ["a.txt", "b.txt", "c.txt"].map((n) => idOf("drive_files", n)).concat(idOf("drive_files", "top.txt", "AND deleted_at IS NOT NULL"));
+  const trailOf = async (file) => (await dana(`/files/${file}`)).json.trail;
+
+  // A file deleted itself comes back where it was; its name is taken now.
+  const backTop = await dana(`/files/${top}/restore`, { method: "POST" });
+  assert.equal(backTop.status, 200, backTop.text);
+  assert.deepEqual([backTop.json.file.name, backTop.json.file.folder, backTop.json.file.deletedAt, backTop.json.rest], ["top 2.txt", "", undefined, undefined]);
+  assert.deepEqual(db.rows("SELECT deleted_at, deleted_by, deleted_with FROM drive_files WHERE id = ?", top), [{ deleted_at: null, deleted_by: null, deleted_with: null }]);
+  // One that is not deleted is answered as it is: a restore asked twice is one restore.
+  const twice = await dana(`/files/${top}/restore`, { method: "POST" });
+  assert.deepEqual([twice.status, twice.json.file.name], [200, "top 2.txt"]);
+
+  // c.txt was in Work/Sub/Deep, and Sub's delete took it. A live Sub is in Work by now.
+  const sub2 = await mkdir(eli, WORK.id, "sub");
+  const b2 = await putFile(eli, sub2.id, "b.txt", "another b");
+  const backC = await eli(`/files/${c}/restore`, { method: "POST" });
+  assert.equal(backC.status, 200, backC.text);
+  assert.deepEqual(backC.json.rest, { folder: sub, files: 1 }, "b.txt stays in the deleted Sub");
+  const whereC = await trailOf(c);
+  assert.deepEqual(whereC.map((x) => x.name), ["Work", "sub", "Deep"]);
+  assert.deepEqual([whereC[0].id, whereC[1].id], [WORK.id, sub2.id], "the live folders of those names are taken");
+  assert.notEqual(whereC[2].id, deep);
+  assert.deepEqual(db.rows("SELECT by_id, deleted_at FROM drive_folders WHERE id = ?", whereC[2].id), [{ by_id: ELI.member.id, deleted_at: null }], "Deep is made again, by the restorer");
+  assert.deepEqual(db.rows("SELECT deleted_with FROM drive_folders WHERE id IN (?, ?) ORDER BY deleted_with", sub, deep), [{ deleted_with: "" }, { deleted_with: sub }], "the deleted folders stay in Recently deleted");
+  // b.txt comes back into the live sub, whose b.txt is another file.
+  const backB = await dana(`/files/${b}/restore`, { method: "POST" });
+  assert.deepEqual([backB.json.file.name, backB.json.file.folder, backB.json.rest], ["b 2.txt", sub2.id, { folder: sub, files: 0 }]);
+  assert.equal((await dana(`/files/${b2.id}`)).json.file.name, "b.txt");
+
+  // The deleted Sub itself: back with what is left of what it took, under a name that is free.
+  const backSub = await dana(`/folders/${sub}/restore`, { method: "POST" });
+  assert.equal(backSub.status, 200, backSub.text);
+  assert.deepEqual([backSub.json.folder.id, backSub.json.folder.name, backSub.json.folder.parent, backSub.json.restored, backSub.json.rest], [sub, "Sub 2", WORK.id, { folders: 2, files: 0 }, undefined]);
+  assert.deepEqual(db.rows("SELECT parent, deleted_at, deleted_with FROM drive_folders WHERE id = ?", deep), [{ parent: sub, deleted_at: null, deleted_with: null }]);
+  assert.deepEqual((await dana(`/folders/${sub}/restore`, { method: "POST" })).json.restored, { folders: 0, files: 0 }, "restored already");
+  assert.deepEqual((await dana("/deleted")).json, { folders: [], files: [], trails: {} });
+
+  // A folder another folder's delete took comes back with its own part of it; the rest stays.
+  const all = await dana(`/folders/${WORK.id}`, { method: "DELETE" });
+  assert.deepEqual(all.json, { deleted: { folders: 5, files: 5 } }, "Work, sub, Deep, Sub 2, Deep — a.txt, brief.txt, b.txt, b 2.txt, c.txt");
+  const backDeep = await eli(`/folders/${whereC[2].id}/restore`, { method: "POST" });
+  assert.equal(backDeep.status, 200, backDeep.text);
+  assert.deepEqual([backDeep.json.restored, backDeep.json.rest], [{ folders: 1, files: 1 }, { folder: WORK.id, files: 4 }]);
+  const whereNow = await trailOf(c);
+  assert.deepEqual(whereNow.map((x) => x.name), ["Work", "sub", "Deep"]);
+  assert.ok(whereNow[0].id !== WORK.id && whereNow[1].id !== sub2.id && whereNow[2].id === whereC[2].id, "Work and sub are made again above it");
+  // Then Work: its name is the new Work's, so it comes back beside it with the rest.
+  const backWork = await dana(`/folders/${WORK.id}/restore`, { method: "POST" });
+  assert.deepEqual([backWork.json.folder.name, backWork.json.restored, backWork.json.rest], ["Work 2", { folders: 4, files: 4 }, undefined]);
+  assert.deepEqual((await dana(`/list?folder=${WORK.id}`)).json.files.map((f) => f.name), ["a.txt", "brief.txt"]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE space_id = ? AND deleted_at IS NOT NULL", STUDIO.id), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE space_id = ? AND deleted_at IS NOT NULL", STUDIO.id), 0);
+
+  assert.equal((await dana("/folders/g-000000000000/restore", { method: "POST" })).status, 404);
+  assert.equal((await dana("/files/d-000000000000/restore", { method: "POST" })).status, 404);
+  assert.equal((await dana(`/files/${a}/restore`)).status, 405);
+  assert.equal((await driveIn(OWNER, STUDIO.id)(`/files/${a}/restore`, { method: "POST" })).status, 404);
+});
+
+await test("drive: an agent deletes and restores by path — rm with a dry run and a folder's count, ls --deleted with where each thing was and who deleted it, restore by the path it had or by id, told the name it came back under", async () => {
+  const bot = agentDriveAs(DANA_BOT);
+  const dana = driveIn(DANA.token, STUDIO.id);
+  const q = encodeURIComponent;
+  await bot("/folder", { method: "POST", body: { path: "Studio/Notes/2026" } });
+  for (const [path, text] of [["Studio/Notes/one.txt", "1"], ["Studio/Notes/2026/two.txt", "22"], ["Studio/Notes/2026/three.txt", "333"]]) {
+    assert.equal((await drivePut(bot, { path }, bytesOf(text))).status, 201);
+  }
+  const before = driveState();
+
+  // A dry run says what would go, and nothing does.
+  const dryFolder = await bot(`/item?path=${q("Studio/notes")}&dry=1`, { method: "DELETE" });
+  assert.deepEqual([dryFolder.status, dryFolder.json], [200, { kind: "folder", path: "Studio/Notes", files: 3, dryRun: true }]);
+  assert.deepEqual((await bot(`/item?path=${q("Studio/Notes/one.txt")}&dry=1`, { method: "DELETE" })).json, { kind: "file", path: "Studio/Notes/one.txt", dryRun: true });
+  assert.equal(driveState(), before);
+
+  const one = await bot(`/item?path=${q("Studio/Notes/ONE.txt")}`, { method: "DELETE" });
+  assert.deepEqual([one.status, one.json], [200, { kind: "file", path: "Studio/Notes/one.txt" }]);
+  const missing = await bot(`/item?path=${q("Studio/Notes/one.txt")}`, { method: "DELETE" });
+  assert.deepEqual([missing.status, missing.json.error], [404, "Studio/Notes/one.txt is not there. See what is with doklin drive ls."]);
+  assert.equal((await bot(`/item?path=${q("Studio/Notes/one.txt")}`, { method: "DELETE", headers: sentAgainHeader })).status, 200, "sent again: the delete it made");
+  const year = await bot(`/item?path=${q("Studio/Notes/2026")}`, { method: "DELETE" });
+  assert.deepEqual(year.json, { kind: "folder", path: "Studio/Notes/2026", files: 2 });
+  assert.deepEqual((await bot(`/item?path=${q("Studio/Notes/2026")}`, { method: "DELETE", headers: sentAgainHeader })).json, { kind: "folder", path: "Studio/Notes/2026", files: 2 });
+  const whole = await bot("/item?path=Studio", { method: "DELETE" });
+  assert.equal(whole.status, 400, "a section is not removed");
+
+  // Recently deleted, a section's: with the path each thing had.
+  const listed = await bot("/ls?dir=Studio&deleted=1");
+  assert.equal(listed.status, 200, listed.text);
+  assert.deepEqual(listed.json.folders.map((f) => [f.path, f.deletedBy, f.deletedByName]), [["Studio/Notes/2026", DANA_BOT.id, "Dana's helper"]]);
+  assert.deepEqual(listed.json.files.map((f) => [f.path, f.deletedByName, typeof f.deletedAt]), [["Studio/Notes/one.txt", "Dana's helper", "number"]]);
+  const inFolder = await bot(`/ls?dir=${q("Studio/Notes")}&deleted=1`);
+  assert.deepEqual([inFolder.status, inFolder.json.error], [400, "Recently deleted is a section's: doklin drive ls --deleted Studio"]);
+  assert.deepEqual((await bot("/ls?dir=Studio/Notes")).json.files, []);
+
+  // Restore by the path it had: a file a folder's delete took, its folder made again.
+  const dryBack = await bot("/restore", { method: "POST", body: { path: "Studio/Notes/2026/two.txt", dryRun: true } });
+  assert.equal(dryBack.status, 200, dryBack.text);
+  assert.deepEqual([dryBack.json.kind, dryBack.json.path, dryBack.json.rest.files, dryBack.json.dryRun], ["file", "Studio/Notes/2026/two.txt", 1, true]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE space_id = ? AND name = '2026'", STUDIO.id), 1, "a dry run makes no folder");
+  const two = await bot("/restore", { method: "POST", body: { path: "Studio/Notes/2026/two.txt" } });
+  assert.deepEqual([two.status, two.json.kind, two.json.path, two.json.rest.files], [200, "file", "Studio/Notes/2026/two.txt", 1]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE space_id = ? AND name = '2026'", STUDIO.id), 2);
+  assert.deepEqual((await bot("/restore", { method: "POST", body: { path: "Studio/Notes/2026/two.txt" } })).json, { kind: "file", path: "Studio/Notes/2026/two.txt" }, "there already: answered as it is");
+  // The folder, by path: its name is the new 2026's.
+  const folder = await bot("/restore", { method: "POST", body: { path: "Studio/Notes/2026" } });
+  assert.deepEqual([folder.status, folder.json], [200, { kind: "folder", path: "Studio/Notes/2026 2", renamedFrom: "2026" }]);
+  assert.deepEqual((await bot(`/ls?dir=${q("Studio/Notes/2026 2")}`)).json.files.map((f) => f.path), ["Studio/Notes/2026 2/three.txt"]);
+  // By id, as ls --deleted gave it.
+  const oneId = listed.json.files[0].id;
+  const byId = await bot("/restore", { method: "POST", body: { id: oneId } });
+  assert.deepEqual([byId.status, byId.json], [200, { kind: "file", path: "Studio/Notes/one.txt" }]);
+  const nothing = await bot("/restore", { method: "POST", body: { path: "Studio/Notes/never.txt" } });
+  assert.deepEqual([nothing.status, nothing.json.error], [404, "Studio/Notes/never.txt is not in Recently deleted. See what is with doklin drive ls --deleted Studio."]);
+  const noId = await bot("/restore", { method: "POST", body: { id: "d-000000000000" } });
+  assert.deepEqual([noId.status, noId.json.error], [404, "Nothing in the Drive has the id d-000000000000. doklin drive ls --deleted <section> lists what can be restored."]);
+  // An id of a section the agent cannot open is nothing's.
+  const libraryFile = (await owner(`/files/${LOGO.id}`, { method: "DELETE" })).json.file.id;
+  assert.equal((await agentDriveAs(DRIVE_BOT)("/restore", { method: "POST", body: { id: oneId } })).status, 404, "Sherin's agent is not in Studio");
+  assert.deepEqual((await agentDriveAs(DRIVE_BOT)("/restore", { method: "POST", body: { id: libraryFile } })).json.kind, "file");
+  assert.equal((await dana(`/files/${oneId}`)).json.file.deletedAt, undefined);
+
+  // Reading is `read`, changing is `edit`.
+  const reader = agentDriveAs(READER_BOT);
+  assert.equal((await reader("/ls?dir=Library&deleted=1")).status, 200);
+  for (const [method, p, body] of [["DELETE", `/item?path=${q("Library/Brand")}`], ["POST", "/restore", { path: "Library/Brand/x" }], ["DELETE", `/link?path=${q("Library/Brand/x")}&id=k-00000000`]]) {
+    const res = await reader(p, { method, body });
+    assert.deepEqual([res.status, res.json.need], [403, "edit"], `${method} ${p}`);
+  }
+  assert.equal((await bot("/item?path=Studio")).status, 405);
+  assert.equal((await bot("/restore")).status, 405);
+});
+
+await test("drive: a move to another section is one batch of rows and no byte — the file's id, versions, *seen* and links go with it and both sections' counts change; a folder takes what is live beneath it; a taken name is 409 before anything changes, and a section the caller cannot open is not there", async () => {
+  const dana = driveIn(DANA.token, STUDIO.id);
+  const eli = driveIn(ELI.token, STUDIO.id);
+  const board = driveIn(DANA.token, BOARD.id);
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const mine = driveIn(DANA.token, hers);
+  const to = (space, folder = "") => ({ method: "POST", body: { to: { space, folder } } });
+
+  const plan = await putFile(dana, "", "plan.txt", "the plan");
+  assert.equal((await drivePut(dana, { file: plan.id }, bytesOf("the plan, again"))).status, 200);
+  assert.equal((await eli("/seen", { method: "POST", body: { file: plan.id, version: 1 } })).status, 204);
+  const link = (await dana(`/files/${plan.id}/links`, { method: "POST", body: { kind: "download" } })).json.link;
+  const [studio, boardWas, objects] = [sectionCounts(STUDIO.id), sectionCounts(BOARD.id), driveKeys()];
+
+  // What cannot be: no destination, one that is not there, one the caller is not in.
+  const said = await dana(`/files/${plan.id}/move`, { method: "POST", body: {} });
+  assert.deepEqual([said.status, said.json.error], [400, 'Say where it goes: {to: {space, folder}}, space "" for Library and folder "" for the top.']);
+  assert.equal((await eli(`/files/${plan.id}/move`, to(BOARD.id))).status, 404, "Eli is not in Board");
+  assert.equal((await dana(`/files/${plan.id}/move`, to("s-00000000"))).status, 404);
+  assert.equal((await dana(`/files/${plan.id}/move`, to(BOARD.id, "g-000000000000"))).status, 404);
+  assert.equal((await dana(`/files/${plan.id}/move`)).status, 405);
+  // A name that is taken where it goes: asked first, nothing moved.
+  const other = await putFile(board, "", "plan.txt", "Board's own plan");
+  const before = driveState();
+  const taken = await dana(`/files/${plan.id}/move`, to(BOARD.id));
+  assert.deepEqual([taken.status, taken.json], [409, { error: "A file named plan.txt is already in Board.", code: "exists" }]);
+  assert.equal(driveState(), before);
+  assert.equal((await board(`/files/${other.id}`, { method: "PATCH", body: { name: "old plan.txt" } })).status, 200);
+  const otherSize = bytesOf("Board's own plan").length;
+
+  const moved = await dana(`/files/${plan.id}/move`, to(BOARD.id));
+  assert.equal(moved.status, 200, moved.text);
+  assert.deepEqual([moved.json.file.id, moved.json.file.space, moved.json.file.folder, moved.json.file.version], [plan.id, BOARD.id, "", 2]);
+  assert.deepEqual(driveKeys(), [...objects, `drive/${storedOf(other.id, 1)}`].sort(), "no byte moved");
+  assert.deepEqual(sectionCounts(STUDIO.id), { bytes: studio.bytes - 23, files: studio.files - 1 });
+  assert.deepEqual(sectionCounts(BOARD.id), { bytes: boardWas.bytes + otherSize + 23, files: boardWas.files + 2 });
+  for (const table of ["drive_versions", "drive_seen", "drive_links"]) {
+    assert.deepEqual(db.rows(`SELECT DISTINCT space_id FROM ${table} WHERE file = ?`, plan.id), [{ space_id: BOARD.id }], table);
+  }
+  assert.equal((await dana(`/files/${plan.id}`)).status, 404, "it is not in Studio");
+  assert.ok(sameBytes((await board(`/files/${plan.id}/bytes?v=1`)).bytes, bytesOf("the plan")));
+  assert.equal((await call(new URL(link.url).pathname, { device: null })).status, 200, "its link goes on: Dana can open Board");
+  // Asked again, it is where the rows say it went.
+  const again = await dana(`/files/${plan.id}/move`, to(BOARD.id));
+  assert.deepEqual([again.status, again.json.file.space], [200, BOARD.id]);
+  // To Library, into a folder; and back to a My files.
+  const toLibrary = await board(`/files/${plan.id}/move`, to("", BRAND.id));
+  assert.deepEqual([toLibrary.status, toLibrary.json.file.space, toLibrary.json.file.folder], [200, "", BRAND.id]);
+  assert.equal((await alice(`/files/${plan.id}`)).json.file.name, "plan.txt", "everyone has it now");
+  const home = await driveAs(DANA.token)(`/files/${plan.id}/move`, to(hers));
+  assert.deepEqual([home.status, home.json.file.space], [200, hers]);
+  assert.equal((await alice(`/files/${plan.id}`)).status, 404);
+
+  // A folder, with everything live beneath it. What was deleted from it stays where it was deleted.
+  const kit = await mkdir(dana, "", "Kit");
+  const parts = await mkdir(dana, kit.id, "Parts");
+  const k1 = await putFile(dana, kit.id, "k1.txt", "k1");
+  const k2 = await putFile(dana, parts.id, "k2.txt", "k2!");
+  const k3 = await putFile(dana, parts.id, "k3.txt", "gone");
+  assert.equal((await dana(`/files/${k3.id}`, { method: "DELETE" })).status, 200);
+  const [s2, m2] = [sectionCounts(STUDIO.id), sectionCounts(hers)];
+  assert.equal((await mkdir(mine, "", "kit")).name, "kit");
+  const clash = await dana(`/folders/${kit.id}/move`, to(hers));
+  assert.deepEqual([clash.status, clash.json], [409, { error: "A folder named kit is already in My files.", code: "exists" }]);
+  const inHers = (await mine("/folders")).json.folders.find((f) => f.name === "kit");
+  const went = await dana(`/folders/${kit.id}/move`, to(hers, inHers.id));
+  assert.equal(went.status, 200, went.text);
+  assert.deepEqual([went.json.folder.id, went.json.folder.parent, went.json.folder.name], [kit.id, inHers.id, "Kit"]);
+  assert.deepEqual((await mine("/folders")).json.folders.map((f) => [f.name, f.parent]).sort(), [["Kit", inHers.id], ["Parts", kit.id], ["kit", ""]].sort());
+  assert.deepEqual((await mine(`/list?folder=${parts.id}`)).json.files.map((f) => [f.id, f.space]), [[k2.id, hers]]);
+  assert.deepEqual((await mine(`/list?folder=${kit.id}`)).json.files.map((f) => f.id), [k1.id]);
+  assert.deepEqual(sectionCounts(STUDIO.id), { bytes: s2.bytes - 5, files: s2.files - 2 });
+  assert.deepEqual(sectionCounts(hers), { bytes: m2.bytes + 5, files: m2.files + 2 });
+  assert.equal((await dana("/folders")).json.folders.some((f) => f.id === kit.id || f.id === parts.id), false);
+  assert.deepEqual((await dana(`/folders/${kit.id}/move`, to(hers, inHers.id))).json.folder.id, kit.id, "asked again: where it is");
+  // The deleted file is still Studio's, and its restore lands at Studio's top: its folders left.
+  assert.deepEqual((await dana("/deleted")).json.files.map((f) => f.id), [k3.id]);
+  const back = await dana(`/files/${k3.id}/restore`, { method: "POST" });
+  assert.deepEqual([back.status, back.json.file.folder, back.json.file.space], [200, "", STUDIO.id]);
+  assert.equal((await dana("/folders/g-000000000000/move", to(hers))).status, 404);
+
+  // An agent moves by path, and is told who sees it where it went.
+  const bot = agentDriveAs(DANA_BOT);
+  const mv = (from, dest, more = {}) => bot("/move", { method: "POST", body: { from, to: dest, ...more } });
+  const dry = await mv("My files/plan.txt", "Board/", { dryRun: true });
+  assert.deepEqual([dry.status, dry.json], [200, { kind: "file", from: "My files/plan.txt", to: "Board/plan.txt", nowSeenBy: ["Dana", SHERIN.name].sort((a, b) => a.localeCompare(b)), dryRun: true }]);
+  assert.equal(db.value("SELECT space_id FROM drive_files WHERE id = ?", plan.id), hers);
+  const toBoard = await mv("My files/plan.txt", "Board/the plan.txt");
+  assert.deepEqual([toBoard.status, toBoard.json.to, toBoard.json.nowSeenBy.length], [200, "Board/the plan.txt", 2]);
+  assert.deepEqual((await mv("My files/plan.txt", "Board/the plan.txt", {})).status, 404);
+  const sent = await bot("/move", { method: "POST", body: { from: "My files/plan.txt", to: "Board/the plan.txt" }, headers: sentAgainHeader });
+  assert.deepEqual([sent.status, sent.json.to], [200, "Board/the plan.txt"], "sent again: the move it made");
+  assert.deepEqual((await mv("Board/the plan.txt", "Library/Brand/")).json, { kind: "file", from: "Board/the plan.txt", to: "Library/Brand/the plan.txt", nowSeenBy: "everyone" });
+  assert.deepEqual((await mv("Library/Brand/the plan.txt", "My files/kit/")).json.nowSeenBy, ["Dana"]);
+  const folder = await mv("My files/kit/Kit", "Studio/");
+  assert.deepEqual([folder.status, folder.json], [200, { kind: "folder", from: "My files/kit/Kit", to: "Studio/Kit", nowSeenBy: ["Dana", "Eli"] }]);
+  assert.deepEqual((await bot("/ls?dir=Studio/Kit&deep=1")).json.files.map((f) => f.path).sort(), ["Studio/Kit/Parts/k2.txt", "Studio/Kit/k1.txt"]);
+  const full = await mv("My files/kit/the plan.txt", "Studio/Kit/k1.txt");
+  assert.deepEqual([full.status, full.json.code], [409, "exists"]);
+});
+
+await test("drive: a link for another tool — an address that hands one version to whoever has it, with no sign-in, for 24 hours unless said and 72 at most; revoked by anyone in the section; gone with its time, its file's delete or its maker's access; listed by who made it and never by its address", async () => {
+  const guide = await putFile(owner, BRAND.id, "press kit.pdf", "kit, first");
+  assert.equal((await drivePut(owner, { file: guide.id }, bytesOf("kit, second"))).status, 200);
+  const links = (body, ask = owner, headers = {}) => ask(`/files/${guide.id}/links`, { method: "POST", body, headers });
+  const open = (link, { method = "GET", headers = {}, query = "" } = {}) => call(new URL(link.url).pathname + query, { method, device: null, headers });
+
+  const made = await links({ kind: "download" });
+  assert.equal(made.status, 201, made.text);
+  const link = made.json.link;
+  assert.deepEqual(Object.keys(link).sort(), ["at", "by", "file", "id", "kind", "until", "url", "version"]);
+  assert.deepEqual([link.kind, link.file, link.version, link.by, link.until - link.at], ["download", guide.id, 2, SHERIN.memberId, 24 * HOUR]);
+  assert.match(link.id, /^k-[a-f0-9]{8}$/);
+  assert.match(link.url, /^https:\/\/notes\.example\.com\/api\/drive\/open\/[A-Za-z0-9_-]{43}\/press%20kit\.pdf$/);
+  const secret = link.url.split("/").at(-2);
+  assert.deepEqual(db.rows("SELECT hash, kind, n FROM drive_links WHERE id = ?", link.id), [{ hash: sha256(secret), kind: "download", n: 2 }], "D1 holds its hash, never the secret");
+  assert.ok(!JSON.stringify(db.rows("SELECT * FROM drive_links")).includes(secret));
+
+  // No bearer: whoever has the address has the bytes.
+  const got = await open(link);
+  assert.equal(got.status, 200);
+  assert.ok(sameBytes(got.bytes, bytesOf("kit, second")));
+  assert.deepEqual([got.headers.get("cache-control"), got.headers.get("accept-ranges"), got.headers.get("x-content-type-options")], ["private, no-store", "bytes", "nosniff"]);
+  assert.match(got.headers.get("content-disposition"), /^inline; /);
+  assert.match((await open(link, { query: "?dl=1" })).headers.get("content-disposition"), /^attachment; /);
+  const head = await open(link, { method: "HEAD" });
+  assert.deepEqual([head.status, head.bytes.length, head.headers.get("content-length")], [200, 0, "11"]);
+  const range = await open(link, { headers: { range: "bytes=5-10" } });
+  assert.deepEqual([range.status, new TextDecoder().decode(range.bytes), range.headers.get("content-range")], [206, "second", "bytes 5-10/11"]);
+  assert.equal((await open(link, { method: "POST" })).status, 405);
+  for (const p of [`/api/drive/open/${"A".repeat(43)}/press%20kit.pdf`, "/api/drive/open/short/x.txt", `/api/drive/open/${secret}`]) {
+    assert.ok([401, 404].includes((await call(p, { device: null })).status), p);
+  }
+  assert.equal((await call(`/api/drive/open/${"A".repeat(43)}/x.txt`, { device: null })).status, 404);
+
+  // A version, and how long: one version always, whatever is uploaded after.
+  const first = (await links({ kind: "download", version: 1, hours: 72 })).json.link;
+  assert.deepEqual([first.version, first.until - first.at], [1, 72 * HOUR]);
+  assert.equal((await drivePut(owner, { file: guide.id }, bytesOf("kit, third"))).status, 200);
+  assert.ok(sameBytes((await open(first)).bytes, bytesOf("kit, first")));
+  assert.ok(sameBytes((await open(link)).bytes, bytesOf("kit, second")));
+  for (const body of [{ kind: "download", hours: 73 }, { kind: "download", hours: 0 }, { kind: "download", hours: 1.5 }, { kind: "download", hours: "24" }]) {
+    const res = await links(body);
+    assert.deepEqual([res.status, res.json.error], [400, "A download link lasts 1 to 72 hours."], JSON.stringify(body));
+  }
+  for (const kind of ["share", undefined, "public"]) {
+    const res = await links({ kind });
+    assert.deepEqual([res.status, res.json.error], [400, 'A link is of kind "download" or "view".']);
+  }
+  assert.equal((await links({ kind: "download", version: 9 })).status, 404);
+  assert.equal((await owner("/files/d-000000000000/links", { method: "POST", body: { kind: "download" } })).status, 404);
+  assert.equal((await owner(`/files/${guide.id}/links`)).status, 405);
+
+  // A `view` link is an app's own player's: shorter, and listed nowhere.
+  const view = (await links({ kind: "view", hours: 72 }, alice)).json.link;
+  assert.deepEqual([view.kind, view.version, view.until - view.at, view.by], ["view", 3, 6 * HOUR, ALICE.id]);
+  assert.equal((await open(view)).status, 200);
+  // Everyone who can open the section sees the download links, their makers, and no address.
+  const listed = (await alice(`/files/${guide.id}`)).json.links;
+  assert.deepEqual(listed, [link, first].map(({ url: _url, ...rest }) => rest));
+  const info = (await agentDriveAs(READER_BOT)(`/info?path=${encodeURIComponent("Library/Brand/press kit.pdf")}`)).json;
+  assert.deepEqual(info.links.map((l) => l.id), [link.id, first.id]);
+
+  // Revoked, by anyone in the section: one answer however often it is asked.
+  assert.equal((await alice(`/links/${link.id}`, { method: "DELETE" })).status, 204);
+  assert.equal((await owner(`/links/${link.id}`, { method: "DELETE" })).status, 204);
+  assert.equal((await open(link)).status, 404);
+  assert.deepEqual((await owner(`/files/${guide.id}`)).json.links.map((l) => l.id), [first.id]);
+  assert.equal((await owner("/links/k-00000000", { method: "DELETE" })).status, 404);
+  assert.equal((await owner("/links/nope", { method: "DELETE" })).status, 404);
+  assert.equal((await driveIn(DANA.token, STUDIO.id)(`/links/${first.id}`, { method: "DELETE" })).status, 404, "another section's link");
+  assert.equal((await owner(`/links/${first.id}`)).status, 405);
+  // Sent again: the link it made a moment ago, whose address nobody was told, is revoked with the new one made.
+  const lost = (await links({ kind: "download", version: 2 })).json.link;
+  const kept = (await links({ kind: "download", version: 2 }, owner, sentAgainHeader)).json.link;
+  assert.deepEqual([(await open(lost)).status, (await open(kept)).status], [404, 200]);
+  assert.deepEqual((await owner(`/files/${guide.id}`)).json.links.map((l) => l.id), [first.id, kept.id]);
+
+  // Its file in Recently deleted: not served, and back with the file.
+  assert.equal((await owner(`/files/${guide.id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await open(first)).status, 404);
+  assert.equal((await links({ kind: "download" })).status, 404, "none is made for a deleted file");
+  assert.equal((await owner(`/files/${guide.id}/restore`, { method: "POST" })).status, 200);
+  assert.equal((await open(first)).status, 200);
+  // Past its time: not served, not listed, nothing left to revoke.
+  db.run("UPDATE drive_links SET until = ? WHERE id = ?", Date.now() - 1, first.id);
+  assert.equal((await open(first)).status, 404);
+  assert.deepEqual((await owner(`/files/${guide.id}`)).json.links.map((l) => l.id), [kept.id]);
+  assert.equal((await owner(`/links/${first.id}`, { method: "DELETE" })).status, 404);
+
+  // Its maker's access: Eli's link to a Studio file stops with his place in Studio.
+  const dana = driveIn(DANA.token, STUDIO.id);
+  const brief = await putFile(dana, "", "for the printer.txt", "print this");
+  const elis = (await driveIn(ELI.token, STUDIO.id)(`/files/${brief.id}/links`, { method: "POST", body: { kind: "download" } })).json.link;
+  const danas = (await dana(`/files/${brief.id}/links`, { method: "POST", body: { kind: "download" } })).json.link;
+  assert.equal((await open(elis)).status, 200);
+  assert.equal((await call(`/api/spaces/${STUDIO.id}/members/${ELI.member.id}`, { method: "DELETE", token: DANA.token, device: "d-dana" })).status, 204);
+  assert.deepEqual([(await open(elis)).status, (await open(danas)).status], [404, 200]);
+  assert.equal((await call(`/api/spaces/${STUDIO.id}/members/${ELI.member.id}`, { method: "PUT", token: DANA.token, device: "d-dana" })).status < 300, true);
+  assert.equal((await open(elis)).status, 200, "back in, it is his link again");
+  // Somebody removed from the workspace: their links are revoked and what they had seen is forgotten.
+  const finn = await joinAs("finn@example.com", "Finn", "FFFFFFFFFFFFFFFFFFF2", "d-finn");
+  const finns = (await driveAs(finn.token)(`/files/${guide.id}/links`, { method: "POST", body: { kind: "download" }, device: "d-finn" })).json.link;
+  assert.equal((await driveAs(finn.token)("/seen", { method: "POST", body: { file: guide.id, version: 3 }, device: "d-finn" })).status, 204);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_seen WHERE member_id = ?", finn.member.id), 1);
+  assert.equal((await call(`/api/auth/members/${finn.member.id}`, { method: "DELETE", token: OWNER })).status, 204);
+  assert.equal((await open(finns)).status, 404);
+  assert.notEqual(db.value("SELECT revoked_at FROM drive_links WHERE id = ?", finns.id), null);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_seen WHERE member_id = ?", finn.member.id), 0);
+
+  // An agent makes download links by path, and removes one by its id.
+  const bot = agentDriveAs(DRIVE_BOT);
+  const path = "Library/Brand/press kit.pdf";
+  const mine = await bot("/link", { method: "POST", body: { path, hours: 2, version: 1 } });
+  assert.equal(mine.status, 201, mine.text);
+  assert.deepEqual([mine.json.link.path, mine.json.link.kind, mine.json.link.version, mine.json.link.by, mine.json.link.byName, mine.json.link.until - mine.json.link.at], [path, "download", 1, DRIVE_BOT.id, "Drive bot", 2 * HOUR]);
+  assert.ok(sameBytes((await open(mine.json.link)).bytes, bytesOf("kit, first")));
+  assert.equal((await agentDriveAs(READER_BOT)("/link", { method: "POST", body: { path } })).status, 201, "a link hands out what `read` reads");
+  const noVersion = await bot("/link", { method: "POST", body: { path, version: 9 } });
+  assert.deepEqual([noVersion.status, noVersion.json.error], [404, `${path} has no version 9. Its newest is version 3.`]);
+  assert.equal((await bot("/link", { method: "POST", body: { path, hours: 100 } })).status, 400);
+  const q = `/link?path=${encodeURIComponent(path)}&id=`;
+  assert.deepEqual((await bot(`${q}${mine.json.link.id}&dry=1`, { method: "DELETE" })).json, { removed: mine.json.link.id, path, dryRun: true });
+  assert.equal((await open(mine.json.link)).status, 200, "a dry run revokes nothing");
+  assert.deepEqual((await bot(`${q}${mine.json.link.id}`, { method: "DELETE" })).json, { removed: mine.json.link.id, path });
+  assert.equal((await open(mine.json.link)).status, 404);
+  const none = await bot(`${q}k-00000000`, { method: "DELETE" });
+  assert.deepEqual([none.status, none.json.error], [404, `${path} has no download link k-00000000 that still works. doklin drive info lists the ones it has.`]);
+  assert.equal((await bot(`/link?path=${encodeURIComponent("Library/Brand/hero.png")}&id=${kept.id}`, { method: "DELETE" })).status, 404, "another file's link");
+});
+
+await test("drive: what the Drive takes is the superadmin's to set — `limits.drive` wherever limits are answered, PUT /api/settings/drive within its bounds, and an upload refused by the numbers as they are now", async () => {
+  const drive = async (token = OWNER) => (await call("/api/meta", { token })).json.limits.drive;
+  assert.deepEqual(await drive(), DRIVE_DEFAULTS);
+  const put = (body, token = OWNER) => call("/api/settings/drive", { method: "PUT", token, body });
+
+  // The superadmin's alone.
+  const member = await put({ capBytes: 2_000_000_000 }, MEMBER);
+  assert.deepEqual([member.status, member.json.error], [403, "only the workspace's superadmin can do that"]);
+  assert.equal((await call("/api/settings/drive", { method: "PUT", token: DRIVE_BOT.token, device: null, body: { capBytes: 2_000_000_000 } })).status, 403);
+  assert.equal((await call("/api/settings/drive", { token: OWNER })).status, 405);
+  // Within bounds, each said in a sentence.
+  const between = "The largest file the Drive takes is set between 50 MB and 500 GB.";
+  const atLeast = "The Drive holds at least 1 GB: set its limit to that or more.";
+  for (const [body, error] of [
+    [{}, "Say maxFileBytes, capBytes or both, in bytes."],
+    [{ maxFileBytes: 49_999_999 }, between],
+    [{ maxFileBytes: 500_000_000_001 }, between],
+    [{ maxFileBytes: "60000000" }, between],
+    [{ maxFileBytes: 60_000_000.5 }, between],
+    [{ capBytes: 999_999_999 }, atLeast],
+    [{ capBytes: null }, atLeast],
+    [{ maxFileBytes: 60_000_000, capBytes: 5 }, atLeast],
+  ]) {
+    const res = await put(body);
+    assert.deepEqual([res.status, res.json], [400, { error }], JSON.stringify(body));
+  }
+  assert.deepEqual(await drive(), DRIVE_DEFAULTS, "a refused pair sets neither");
+
+  const set = await put({ maxFileBytes: 60_000_000 });
+  assert.equal(set.status, 200, set.text);
+  const now = { ...DRIVE_DEFAULTS, maxFileBytes: 60_000_000 };
+  assert.deepEqual(set.json.limits.drive, now);
+  assert.equal(set.json.limits.plan, (await call("/api/meta", { token: OWNER })).json.limits.plan, "the plan is as it was");
+  // Everywhere limits are answered.
+  assert.deepEqual(await drive(MEMBER), now);
+  assert.deepEqual((await call("/api/poll", { token: MEMBER })).json.limits.drive, now);
+  assert.deepEqual((await as(DRIVE_BOT)("/api/agent/me")).json.limits.drive, now);
+  // An upload meets the number as it is now, for a person and for an agent.
+  const large = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "reel.mov", size: 60_000_001 } });
+  assert.deepEqual([large.status, large.json], [413, {
+    error: `reel.mov is 60 MB. The largest file this workspace's Drive takes is 60 MB; its superadmin, ${SHERIN.name}, can change that.`,
+    code: "too_large",
+    size: 60_000_001,
+    maxFileBytes: 60_000_000,
+  }]);
+  const agents = await agentDriveAs(DRIVE_BOT)("/uploads", { method: "POST", body: { path: "Library/Brand/reel.mov", size: 70_000_000 } });
+  assert.deepEqual([agents.status, agents.json.code, agents.json.maxFileBytes], [413, "too_large", 60_000_000]);
+  const fits = await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: "reel.mov", size: 60_000_000 } });
+  assert.deepEqual([fits.status, fits.json.upload.parts], [201, 2]);
+  await owner(`/uploads/${fits.json.upload.id}`, { method: "DELETE" });
+
+  // The cap, both at once; one below what is stored is taken, and uploads wait.
+  const both = await put({ maxFileBytes: 50_000_000, capBytes: 1_000_000_000 });
+  assert.deepEqual(both.json.limits.drive, { maxFileBytes: 50_000_000, capBytes: 1_000_000_000, partBytes: 50_000_000 });
+  const used = usedNow();
+  const librarys = sectionCounts("").bytes;
+  db.run("UPDATE drive_sections SET bytes = bytes + ? WHERE space_id = ''", 1_200_000_000 - used);
+  const full = await driveIn(DANA.token, STUDIO.id)("/uploads", { method: "POST", body: { folder: "", name: "one more.txt", size: 10 } });
+  assert.deepEqual([full.status, full.json], [413, {
+    error: `This workspace's Drive is full: it holds 1.2 GB of 1 GB. Its superadmin, ${SHERIN.name}, can raise the limit, and files in Recently deleted still count.`,
+    code: "full",
+    used: 1_200_000_000,
+    capBytes: 1_000_000_000,
+  }], "every section's Drive counts against the one cap");
+  assert.equal((await put({ capBytes: 2_000_000_000 })).status, 200);
+  assert.equal((await driveIn(DANA.token, STUDIO.id)("/uploads", { method: "POST", body: { folder: "", name: "one more.txt", size: 10, sha256: hashOf("x") } })).status, 201);
+  db.run("UPDATE drive_sections SET bytes = ? WHERE space_id = ''", librarys);
+  db.run("DELETE FROM drive_uploads WHERE name = 'one more.txt'");
+  for (const id of fake.uploads.keys()) fake.uploads.delete(id);
+
+  // A value in `settings` nobody could have set is the default.
+  db.run("UPDATE settings SET value = 'lots' WHERE key = 'drive.cap'");
+  assert.equal((await drive()).capBytes, DRIVE_DEFAULTS.capBytes);
+  assert.equal((await put({ maxFileBytes: DRIVE_DEFAULTS.maxFileBytes, capBytes: DRIVE_DEFAULTS.capBytes })).status, 200);
+  assert.deepEqual(await drive(), DRIVE_DEFAULTS);
+});
+
+await test("drive: the storage view is the superadmin's — what the Drive holds against its cap, by state, by section and by who uploaded; everybody's My files are one line, and a private library the superadmin is not in is one number with no name, no count and no people", async () => {
+  for (const token of [MEMBER, DANA.token]) {
+    const res = await call("/api/drive/storage", { token });
+    assert.deepEqual([res.status, res.json.error], [403, "only the workspace's superadmin can do that"]);
+  }
+  assert.equal((await call("/api/drive/storage", { token: DRIVE_BOT.token, device: null })).status, 403);
+  assert.equal((await call("/api/drive/storage", { method: "POST", token: OWNER, body: {} })).status, 405);
+
+  // Something of each state in Board, which Sherin is in: a current version, an older one, a deleted file.
+  const board = driveIn(OWNER, BOARD.id);
+  const paper = await putFile(board, "", "paper.txt", "older");
+  assert.equal((await drivePut(board, { file: paper.id }, bytesOf("current!"))).status, 200);
+  const binned = await putFile(board, "", "binned.txt", "deleted..");
+  assert.equal((await board(`/files/${binned.id}`, { method: "DELETE" })).status, 200);
+
+  const res = await call("/api/drive/storage", { token: OWNER });
+  assert.equal(res.status, 200, res.text);
+  const view = res.json;
+  assert.deepEqual(Object.keys(view).sort(), ["capBytes", "hidden", "myFiles", "people", "sections", "states", "used"]);
+  const sum = (where, ...args) => db.value(`SELECT COALESCE(SUM(bytes), 0) FROM drive_sections WHERE ${where}`, ...args);
+  const count = (where, ...args) => db.value(`SELECT COALESCE(SUM(files), 0) FROM drive_sections WHERE ${where}`, ...args);
+  assert.equal(view.used, usedNow());
+  assert.equal(view.capBytes, DRIVE_DEFAULTS.capBytes);
+  // The sections named: Library, and the private libraries the superadmin is in.
+  const mine = db.rows("SELECT s.id, s.name FROM spaces s JOIN space_members m ON m.space_id = s.id WHERE s.kind = 'team' AND m.member_id = ? AND s.id IN (SELECT space_id FROM drive_sections)", SHERIN.memberId);
+  assert.ok(mine.some((s) => s.id === BOARD.id) && !mine.some((s) => s.id === STUDIO.id));
+  assert.deepEqual(view.sections[0], { space: "", kind: "library", name: "Library", bytes: sum("space_id = ''"), files: count("space_id = ''") });
+  assert.deepEqual(
+    view.sections.slice(1).map((s) => [s.space, s.kind, s.name, s.bytes, s.files]).sort(),
+    mine.map((s) => [s.id, "team", s.name, sum("space_id = ?", s.id), count("space_id = ?", s.id)]).sort(),
+  );
+  // Everybody's My files: one line, whose they are unsaid.
+  const privates = "space_id IN (SELECT id FROM spaces WHERE kind = 'private')";
+  assert.deepEqual(view.myFiles, { bytes: sum(privates), files: count(privates) });
+  assert.ok(view.myFiles.bytes > 0);
+  // What she is not in: one number.
+  const shown = view.sections.reduce((n, s) => n + s.bytes, 0) + view.myFiles.bytes;
+  assert.deepEqual(view.hidden, { bytes: view.used - shown });
+  assert.ok(view.hidden.bytes >= sectionCounts(STUDIO.id).bytes && sectionCounts(STUDIO.id).bytes > 0);
+  assert.ok(!res.text.includes(STUDIO.id) && !res.text.includes("Studio"), "neither its id nor its name");
+  // The split by state and by uploader covers everything but that.
+  assert.equal(view.states.current + view.states.older + view.states.deleted, shown);
+  assert.ok(view.states.older >= 5 && view.states.deleted >= 9 && view.states.current >= 8);
+  assert.equal(view.people.reduce((n, p) => n + p.bytes, 0), shown);
+  assert.ok(view.people.every((p, i) => i === 0 || view.people[i - 1].bytes >= p.bytes), "largest first");
+  const elisOwn = db.value("SELECT COALESCE(SUM(bytes), 0) FROM drive_versions WHERE by_id = ? AND space_id <> ?", ELI.member.id, STUDIO.id);
+  assert.equal(view.people.find((p) => p.id === ELI.member.id)?.bytes ?? 0, elisOwn, "what Eli put in Studio is not told");
+  // Make current names an older version's bytes again: they are current, and counted once.
+  const older = view.states.older;
+  assert.equal((await board(`/files/${paper.id}/current`, { method: "POST", body: { version: 1, ifRev: 2 } })).status, 200);
+  const after = (await call("/api/drive/storage", { token: OWNER })).json;
+  assert.deepEqual([after.used, after.states.older - older, after.states.current - view.states.current], [view.used, 8 - 5, 5 - 8]);
+});
+
+await test("drive: the daily sweep removes what was deleted thirty days ago — a file once every version of it is that old, a folder with what its delete took; bucket first, rows after, the section's bytes down; uploads nobody touched are dropped, links past their time forgotten, and a key the bucket refuses is kept and tried again", async () => {
+  const dana = driveIn(DANA.token, STUDIO.id);
+  const eli = driveIn(ELI.token, STUDIO.id);
+  const rowsOf = (file) => ["drive_files", "drive_versions", "drive_seen", "drive_links"].map((t) => db.value(`SELECT COUNT(*) FROM ${t} WHERE ${t === "drive_files" ? "id" : "file"} = ?`, file));
+  const keyOf = (file, n) => `drive/${storedOf(file, n)}`;
+
+  // old.txt: two uploads, and Make current naming the first one's bytes again; opened, and linked.
+  const old = await putFile(dana, "", "old.txt", "old one");
+  assert.equal((await drivePut(dana, { file: old.id }, bytesOf("old two!"))).status, 200);
+  assert.equal((await dana(`/files/${old.id}/current`, { method: "POST", body: { version: 1, ifRev: 2 } })).status, 200);
+  assert.equal((await eli("/seen", { method: "POST", body: { file: old.id, version: 3 } })).status, 204);
+  assert.equal((await dana(`/files/${old.id}/links`, { method: "POST", body: { kind: "download" } })).status, 201);
+  const oldKeys = [keyOf(old.id, 1), keyOf(old.id, 2)];
+  assert.equal(keyOf(old.id, 3), oldKeys[0]);
+  // young.txt: its newest version is not thirty days old.
+  const young = await putFile(dana, "", "young.txt", "young 1");
+  assert.equal((await drivePut(dana, { file: young.id }, bytesOf("young two"))).status, 200);
+  const youngKeys = [keyOf(young.id, 1), keyOf(young.id, 2)];
+  // A folder with a folder in it, a file in each.
+  const bin = await mkdir(dana, "", "Bin");
+  const inner = await mkdir(dana, bin.id, "Inner");
+  const b1 = await putFile(dana, bin.id, "b1.txt", "b1");
+  const b2 = await putFile(dana, inner.id, "b2.txt", "b2!");
+  const binKeys = [keyOf(b1.id, 1), keyOf(b2.id, 1)];
+  const fresh = await putFile(dana, "", "fresh.txt", "deleted today");
+  const kept = await putFile(dana, "", "kept.txt", "never deleted");
+  for (const id of [old.id, young.id, fresh.id]) assert.equal((await dana(`/files/${id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await dana(`/folders/${bin.id}`, { method: "DELETE" })).status, 200);
+
+  // Nothing is thirty days old: a run takes nothing of these.
+  await dailyRun();
+  const counts = sectionCounts(STUDIO.id);
+  for (const key of [...oldKeys, ...youngKeys, ...binKeys]) assert.ok(fake.store.has(key), key);
+  assert.deepEqual(rowsOf(old.id), [1, 3, 2, 1]);
+
+  // Thirty-one days on — but young.txt's second version is twenty-nine days old.
+  ageDeleted(STUDIO.id, 31 * DAY);
+  db.run("UPDATE drive_files SET deleted_at = deleted_at + ? WHERE id = ?", 31 * DAY, fresh.id);
+  db.run("UPDATE drive_versions SET at = ? WHERE file = ? AND n = 2", Date.now() - 29 * DAY, young.id);
+  await dailyRun();
+  assert.deepEqual(rowsOf(old.id), [0, 0, 0, 0], "its rows, its versions, who had seen it and its links");
+  for (const key of [...oldKeys, ...binKeys]) assert.ok(!fake.store.has(key), `${key} is out of the bucket`);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE id IN (?, ?)", bin.id, inner.id), 0, "the folder and the one its delete took");
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id IN (?, ?)", b1.id, b2.id), 0);
+  assert.deepEqual(sectionCounts(STUDIO.id), { bytes: counts.bytes - (7 + 8 + 2 + 3), files: counts.files - 3 });
+  // What stays: a version younger than that keeps its whole file, and a delete of today.
+  assert.deepEqual(rowsOf(young.id).slice(0, 2), [1, 2]);
+  for (const key of youngKeys) assert.ok(fake.store.has(key));
+  assert.deepEqual((await dana("/deleted")).json.files.map((f) => f.id).sort(), [fresh.id, young.id].sort());
+  assert.equal((await dana(`/files/${kept.id}`)).status, 200);
+  assert.equal((await dana(`/files/${old.id}`)).status, 404);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_leftovers"), 0);
+  // Two days on its newest version is that old too.
+  db.run("UPDATE drive_versions SET at = at - ? WHERE file = ?", 2 * DAY, young.id);
+  await dailyRun();
+  assert.deepEqual([rowsOf(young.id).slice(0, 2), youngKeys.some((k) => fake.store.has(k))], [[0, 0], false]);
+
+  // A bucket lock the worker cannot see: the rows go, the key is noted, and every run tries it again.
+  const locked = await putFile(dana, "", "locked.txt", "under a lock");
+  const lockedKey = keyOf(locked.id, 1);
+  assert.equal((await dana(`/files/${locked.id}`, { method: "DELETE" })).status, 200);
+  ageDeleted(STUDIO.id, 31 * DAY);
+  db.run("UPDATE drive_files SET deleted_at = deleted_at + ? WHERE id = ?", 31 * DAY, fresh.id);
+  fake.locked = (key) => key === lockedKey;
+  try {
+    for (let run = 0; run < 2; run += 1) {
+      await dailyRun();
+      assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", locked.id), 0);
+      assert.deepEqual(db.rows("SELECT key FROM drive_leftovers").map((r) => r.key).filter((k) => k.startsWith("drive/")), [lockedKey]);
+      assert.ok(fake.store.has(lockedKey));
+    }
+  } finally {
+    fake.locked = null;
+  }
+  await dailyRun();
+  assert.deepEqual([db.value("SELECT COUNT(*) FROM drive_leftovers"), fake.store.has(lockedKey)], [0, false], "once the lock lets go");
+
+  // A lock by age, over one file's six versions: R2 passes over a held key
+  // among several without a word, so the youngest goes alone first, the
+  // line is found by halving, the older ones go and the held ones are noted
+  // with their age.
+  const ages = await putFile(dana, "", "ages.txt", "age 1");
+  for (let n = 2; n <= 6; n += 1) assert.equal((await drivePut(dana, { file: ages.id }, bytesOf(`age ${n}`))).status, 200);
+  const ageKeys = [1, 2, 3, 4, 5, 6].map((n) => keyOf(ages.id, n));
+  assert.equal((await dana(`/files/${ages.id}`, { method: "DELETE" })).status, 200);
+  ageDeleted(STUDIO.id, 31 * DAY);
+  db.run("UPDATE drive_files SET deleted_at = deleted_at + ? WHERE id = ?", 31 * DAY, fresh.id);
+  const madeAt = Date.now();
+  const madeOf = (n) => madeAt - (40 - n) * DAY;
+  for (let n = 1; n <= 6; n += 1) db.run("UPDATE drive_versions SET at = ? WHERE file = ? AND n = ?", madeOf(n), ages.id, n);
+  const line = madeOf(4) + DAY / 2;
+  fake.locked = (key) => {
+    const n = ageKeys.indexOf(key) + 1;
+    return n > 0 && madeOf(n) > line;
+  };
+  try {
+    await dailyRun();
+  } finally {
+    fake.locked = null;
+  }
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", ages.id), 0);
+  assert.deepEqual(ageKeys.map((k) => fake.store.has(k)), [false, false, false, false, true, true]);
+  assert.deepEqual(
+    db.rows("SELECT key, made FROM drive_leftovers WHERE key LIKE 'drive/%' ORDER BY made"),
+    [5, 6].map((n) => ({ key: ageKeys[n - 1], made: madeOf(n) })),
+  );
+  await dailyRun();
+  assert.deepEqual([db.value("SELECT COUNT(*) FROM drive_leftovers"), ageKeys.some((k) => fake.store.has(k))], [0, false]);
+
+  // Uploads: one nobody touched for two days is dropped with R2's own; a finished one's row goes a day on.
+  const start = async (name) => (await dana("/uploads", { method: "POST", body: { folder: "", name, size: 3 } })).json.upload;
+  const [stale, recent] = [await start("stale.txt"), await start("recent.txt")];
+  await sendParts(dana, stale, bytesOf("abc"));
+  db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE id = ?", 2 * DAY + 1000, stale.id);
+  db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE id = ?", DAY, recent.id);
+  const done = db.rows("SELECT id FROM drive_uploads WHERE state = 'done' AND space_id = ? ORDER BY id", STUDIO.id).map((r) => r.id);
+  assert.ok(done.length >= 2);
+  db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE id = ?", DAY + 1000, done[0]);
+  const openBefore = fake.uploads.size;
+  await dailyRun();
+  assert.deepEqual(db.rows("SELECT id FROM drive_uploads WHERE id IN (?, ?) ORDER BY id", stale.id, recent.id), [{ id: recent.id }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_parts WHERE upload = ?", stale.id), 0);
+  assert.equal(fake.uploads.size, openBefore - 1, "R2's upload is aborted");
+  assert.equal((await dana(`/uploads/${stale.id}`)).json.code, "upload_gone");
+  assert.equal((await dana(`/uploads/${recent.id}`)).status, 200);
+  assert.deepEqual(db.rows("SELECT id FROM drive_uploads WHERE id IN (?, ?)", done[0], done[1]), [{ id: done[1] }]);
+  assert.equal((await dana(`/uploads/${recent.id}`, { method: "DELETE" })).status, 204);
+
+  // Links: a row goes when its time is up, revoked or not; never before.
+  const make = async () => (await dana(`/files/${kept.id}/links`, { method: "POST", body: { kind: "download" } })).json.link;
+  const [over, revoked, live] = [await make(), await make(), await make()];
+  db.run("UPDATE drive_links SET until = ? WHERE id = ?", Date.now() - 1000, over.id);
+  assert.equal((await dana(`/links/${revoked.id}`, { method: "DELETE" })).status, 204);
+  await dailyRun();
+  assert.deepEqual(db.rows("SELECT id FROM drive_links WHERE id IN (?, ?, ?) ORDER BY at, id", over.id, revoked.id, live.id).map((r) => r.id).sort(), [revoked.id, live.id].sort());
+});
+
+await test("drive: a run of the sweep asks the bucket at most 16 times for the Drive (with the documents' 28, under Workers Free's 50) — each duty leaves the next a call or two, and a purge too big for one run goes on with the next", async () => {
+  const at = Date.now() - 40 * DAY;
+  const sections = Array.from({ length: 14 }, (_, i) => `s-7700${String(i).padStart(4, "0")}`);
+  const objects = [];
+  sections.forEach((space, i) => {
+    const [file, version] = [`d-7700${String(i).padStart(8, "0")}`, `v-7700${String(i).padStart(12, "0")}`];
+    db.run("INSERT INTO drive_sections (space_id, bytes, files) VALUES (?, 3, 1)", space);
+    db.run(
+      `INSERT INTO drive_files (space_id, id, folder, name, name_key, ext, n, version_id, size, sha256, by_id, at, created_by, created_at, placed_by, placed_at, deleted_at, deleted_by, deleted_with)
+       VALUES (?, ?, '', 'x.txt', 'x.txt', 'txt', 1, ?, 3, ?, 'm-x', ?, 'm-x', ?, 'm-x', ?, ?, 'm-x', '')`,
+      space, file, version, hashOf("xyz"), at, at, at, at,
+    );
+    // Each stored a second after the last, as uploads are.
+    db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) VALUES (?, ?, 1, ?, 3, ?, ?, 3, 'm-x', ?)", space, file, version, hashOf("xyz"), `${file}/${version}`, at + i * 1000);
+    objects.push(`drive/${file}/${version}`);
+  });
+  for (const key of objects) await fake.put(key, "xyz");
+  // …and nine uploads nobody came back to.
+  const opened = fake.uploads.size;
+  for (let i = 0; i < 9; i += 1) assert.equal((await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: `left ${i}.txt`, size: 3 } })).status, 201);
+  db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE name LIKE 'left %'", 5 * DAY);
+
+  const real = fake.delete;
+  let removals = 0;
+  fake.delete = (keys) => {
+    if ([keys].flat().some((key) => key.startsWith("drive"))) removals += 1;
+    return real.call(fake, keys);
+  };
+  const runs = [];
+  try {
+    for (let run = 0; run < 6 && (db.value("SELECT COUNT(*) FROM drive_files WHERE id LIKE 'd-7700%'") > 0 || fake.uploads.size > opened); run += 1) {
+      removals = 0;
+      fake.calls.length = 0;
+      await dailyRun();
+      runs.push({ calls: removals + fake.calls.filter((c) => c === "abort").length, files: db.value("SELECT COUNT(*) FROM drive_files WHERE id LIKE 'd-7700%'"), uploads: fake.uploads.size - opened });
+    }
+  } finally {
+    fake.delete = real;
+  }
+  assert.ok(runs.every((r) => r.calls <= 16), JSON.stringify(runs));
+  // Each round's object is younger than the last, so it goes on its own
+  // first (a lock would hold the youngest), and its thumbnail in a call after.
+  assert.deepEqual(runs[0], { calls: 14, files: 9, uploads: 5 }, "the purge stops with six calls left, the uploads with two");
+  assert.deepEqual(runs.at(-1), { calls: runs.at(-1).calls, files: 0, uploads: 0 });
+  assert.equal(runs.length, 3, JSON.stringify(runs));
+  assert.equal(objects.some((key) => fake.store.has(key)), false);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_uploads WHERE name LIKE 'left %'"), 0);
+  assert.deepEqual(db.rows("SELECT DISTINCT bytes, files FROM drive_sections WHERE space_id LIKE 's-7700%'"), [{ bytes: 0, files: 0 }]);
+  db.run("DELETE FROM drive_sections WHERE space_id LIKE 's-7700%'");
+});
+
+await test("sweep: a run at its worst makes at most 50 queries to D1, documents' and Drive's together, in an isolate that has not checked the schema yet — each duty stops with what it may use spent, and the next runs finish it", async () => {
+  const ago = (ms) => Date.now() - ms;
+  const marks = (ids) => ids.map(() => "?").join(", ");
+  // Nothing else is over when it starts.
+  const pending = () =>
+    db.value("SELECT COUNT(*) FROM spaces WHERE deleted_at < ?", ago(30 * DAY)) +
+    db.value("SELECT COUNT(*) FROM spaces s JOIN sections c ON c.space_id = s.id WHERE s.kind = 'document' AND s.deleted_at IS NULL AND s.created_at < ? AND c.files = 0", ago(DAY)) +
+    db.value("SELECT COUNT(*) FROM drive_leftovers");
+  for (let i = 0; i < 20 && pending() > 0; i += 1) await dailyRun();
+  assert.equal(pending(), 0);
+
+  // The documents' sweep, past what its caps let one run do: shares deleted
+  // thirty-one days ago, each where its section says it sits…
+  const over = [];
+  for (let i = 0; i < 12; i += 1) {
+    const made = await share(MEMBER, { name: `Over ${i}` });
+    assert.equal(made.status, 201, made.text);
+    over.push(made.json.space.id);
+  }
+  db.run(`UPDATE spaces SET deleted_at = ? WHERE id IN (${marks(over)})`, ago(31 * DAY), ...over);
+  // …shared documents that never got their document…
+  const unfilled = [];
+  for (let i = 0; i < 12; i += 1) {
+    const made = await share(MEMBER, { name: `Never ${i}`, kind: "document" });
+    assert.equal(made.status, 201, made.text);
+    unfilled.push(made.json.space.id);
+  }
+  db.run(`UPDATE spaces SET created_at = created_at - ? WHERE id IN (${marks(unfilled)})`, 2 * DAY, ...unfilled);
+  const erased = [...over, ...unfilled];
+  const mounted = () => db.value(`SELECT COUNT(*) FROM mounts WHERE id IN (${marks(erased)})`, ...erased);
+  assert.equal(mounted(), 24, "each where its section says it sits: erasing one is a change to that section too");
+  // …and sections whose every copy is old and named: each a list to read.
+  const listed = Array.from({ length: 40 }, (_, i) => `s-7800${String(i).padStart(4, "0")}`);
+  const copyOf = (id) => `spaces/${id}/blobs/f-kept/${blobHash(id)}`;
+  for (const id of listed) {
+    layList(id, [["f-kept", "Kept.md", id]]);
+    await fake.put(copyOf(id), id);
+    fake.store.get(copyOf(id)).uploaded = new Date(ago(2 * DAY));
+  }
+
+  // The Drive's, past its sixteen calls: a purge over fourteen sections,
+  // each stored before the last, so that after the first round's object
+  // went on its own a round is one call; uploads nobody came back to; and
+  // leftovers, one under a lock.
+  const at = ago(40 * DAY);
+  const purged = Array.from({ length: 14 }, (_, i) => `s-7900${String(i).padStart(4, "0")}`);
+  const objects = [];
+  for (const [i, space] of purged.entries()) {
+    const [file, version] = [`d-7900${String(i).padStart(8, "0")}`, `v-7900${String(i).padStart(12, "0")}`];
+    db.run("INSERT INTO drive_sections (space_id, bytes, files) VALUES (?, 3, 1)", space);
+    db.run(
+      `INSERT INTO drive_files (space_id, id, folder, name, name_key, ext, n, version_id, size, sha256, by_id, at, created_by, created_at, placed_by, placed_at, deleted_at, deleted_by, deleted_with)
+       VALUES (?, ?, '', 'x.txt', 'x.txt', 'txt', 1, ?, 3, ?, 'm-x', ?, 'm-x', ?, 'm-x', ?, ?, 'm-x', '')`,
+      space, file, version, hashOf("xyz"), at, at, at, at,
+    );
+    db.run("INSERT INTO drive_versions (space_id, file, n, id, size, sha256, stored, bytes, by_id, at) VALUES (?, ?, 1, ?, 3, ?, ?, 3, 'm-x', ?)", space, file, version, hashOf("xyz"), `${file}/${version}`, at - i * 1000);
+    objects.push(`drive/${file}/${version}`);
+    await fake.put(objects.at(-1), "xyz");
+  }
+  const opened = fake.uploads.size;
+  for (let i = 0; i < 9; i += 1) assert.equal((await owner("/uploads", { method: "POST", body: { folder: BRAND.id, name: `worst ${i}.txt`, size: 3 } })).status, 201);
+  db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE name LIKE 'worst %'", 5 * DAY);
+  const leftovers = ["drive/d-7900leftover/a", "drive/d-7900leftover/b"];
+  for (const [i, key] of leftovers.entries()) {
+    await fake.put(key, "x");
+    db.run("INSERT INTO drive_leftovers (key, made) VALUES (?, ?)", key, ago(2 * DAY) + i * 1000);
+  }
+  // A lock holds the youngest.
+  fake.locked = (key) => key === leftovers[1];
+
+  /** One run: the queries it made, as D1 counts them — the Drive's from its
+   *  purge to the sections' first list, the documents' the rest — and what
+   *  it logged. */
+  const counted = async (w) => {
+    const logged = [];
+    const log = console.log;
+    console.log = (line) => logged.push(line);
+    const billed = db.billed;
+    db.trips = [];
+    try {
+      await w.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, env, { waitUntil() {} });
+    } finally {
+      console.log = log;
+    }
+    const trips = db.trips;
+    db.trips = null;
+    assert.equal(db.billed - billed, trips.length);
+    const from = trips.findIndex((t) => t.some((sql) => sql.includes("WITH own(space_id, id)")));
+    const lists = trips.findIndex((t, i) => i > from && t.some((sql) => sql.startsWith("SELECT 1 FROM sections")));
+    const drive = from < 0 ? 0 : (lists < 0 ? trips.length : lists) - from;
+    return { all: trips.length, documents: trips.length - drive, drive, logged };
+  };
+  const left = () => ({
+    shares: db.value(`SELECT COUNT(*) FROM spaces WHERE id IN (${marks(over)})`, ...over),
+    unfilled: db.value(`SELECT COUNT(*) FROM spaces WHERE id IN (${marks(unfilled)})`, ...unfilled),
+    files: db.value("SELECT COUNT(*) FROM drive_files WHERE id LIKE 'd-7900%'"),
+    uploads: fake.uploads.size - opened,
+    leftovers: db.value("SELECT COUNT(*) FROM drive_leftovers WHERE key LIKE 'drive/d-7900leftover/%'"),
+  });
+  const runs = [];
+  try {
+    runs.push({ ...(await counted(await anotherIsolate("sweep-at-its-worst"))), left: left() });
+    fake.locked = null;
+    for (let run = 0; run < 12 && Object.values(left()).some((n) => n > 0); run += 1) runs.push({ ...(await counted(worker)), left: left() });
+  } finally {
+    fake.locked = null;
+  }
+  const said = JSON.stringify(runs.map(({ logged: _l, ...r }) => r));
+  assert.ok(runs.every((r) => r.all <= 50), said);
+  // The first, in an isolate new to the schema: each duty took what it may, and stopped.
+  const [first] = runs;
+  assert.ok(first.drive <= 15, `the Drive's at most fifteen: ${said}`);
+  assert.deepEqual(first.left, { shares: 10, unfilled: 11, files: 5, uploads: 5, leftovers: 2 }, "erasing makes at most twenty: two shares and a document; the Drive's purge nine rounds and its first object alone, then its uploads and its leftovers");
+  assert.equal(first.logged.length, 1);
+  assert.ok(first.logged[0].includes("; 3 deleted shares erased; Drive: 9 deleted files purged, 4 uploads dropped"), first.logged[0]);
+  assert.ok(!first.logged[0].includes("left alone"), "every section it reached, it read the list of");
+  // The runs after it finish what it left.
+  assert.deepEqual(runs.at(-1).left, { shares: 0, unfilled: 0, files: 0, uploads: 0, leftovers: 0 }, said);
+  assert.equal(mounted(), 0, "where each sat is dropped");
+  assert.equal(objects.some((key) => fake.store.has(key)), false);
+
+  for (const id of listed) {
+    db.run("DELETE FROM files WHERE space_id = ?", id);
+    db.run("DELETE FROM sections WHERE space_id = ?", id);
+    fake.store.delete(copyOf(id));
+  }
+  db.run("DELETE FROM drive_sections WHERE space_id LIKE 's-7900%'");
+});
+
+await test("drive: erasing a section erases its Drive by its rows — the uploads under way, the objects its versions name, then every row of it; and one whose Drive holds no file holds nothing", async () => {
+  const dev = { token: DANA.token, device: "d-dana" };
+  const scratch = (await library(DANA.token, { name: "Scratch" }, "d-dana")).json.space;
+  const d = driveIn(DANA.token, scratch.id);
+  const folder = await mkdir(d, "", "Drafts");
+  const one = await putFile(d, folder.id, "one.txt", "one");
+  assert.equal((await drivePut(d, { file: one.id }, bytesOf("one, again"))).status, 200);
+  const two = await putFile(d, "", "two.txt", "two");
+  assert.equal((await d(`/files/${two.id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await d(`/files/${one.id}/links`, { method: "POST", body: { kind: "download" } })).status, 201);
+  const upload = (await d("/uploads", { method: "POST", body: { folder: "", name: "half.txt", size: 4 } })).json.upload;
+  await sendParts(d, upload, bytesOf("half"));
+  const keys = [`drive/${storedOf(one.id, 1)}`, `drive/${storedOf(one.id, 2)}`, `drive/${storedOf(two.id, 1)}`];
+  const others = driveKeys().filter((k) => !keys.includes(k));
+  const bySpace = DRIVE_TABLES.filter((t) => db.rows(`PRAGMA table_info(${t})`).some((c) => c.name === "space_id"));
+  const held = () => bySpace.filter((t) => db.value(`SELECT COUNT(*) FROM ${t} WHERE space_id = ?`, scratch.id) > 0);
+  assert.deepEqual(held().sort(), ["drive_files", "drive_folders", "drive_links", "drive_sections", "drive_seen", "drive_uploads", "drive_versions"]);
+  const opened = fake.uploads.size;
+
+  // It holds files: deleted, it is kept for thirty days, and nobody opens its Drive.
+  const gone = await call(`/api/spaces/${scratch.id}`, { method: "DELETE", ...dev });
+  assert.deepEqual([gone.status, gone.json.kept], [200, true]);
+  assert.equal((await d("/folders")).status, 404);
+  assert.ok(keys.every((k) => fake.store.has(k)));
+  db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE id = ?", 31 * DAY, scratch.id);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id = ?", scratch.id), 0);
+  assert.deepEqual(held(), [], "no row of its Drive is left");
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_parts WHERE upload = ?", upload.id), 0);
+  assert.equal(keys.some((k) => fake.store.has(k)), false, "nor a byte");
+  assert.equal(fake.uploads.size, opened - 1, "nor R2's half of an upload");
+  assert.deepEqual(driveKeys(), others, "and nothing of another section's");
+
+  // Folders alone are nothing to keep: erased at once, its rows with it.
+  const empty = (await library(DANA.token, { name: "Empty" }, "d-dana")).json.space;
+  await mkdir(driveIn(DANA.token, empty.id), "", "Nothing here");
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE space_id = ?", empty.id), 1);
+  assert.deepEqual((await call(`/api/spaces/${empty.id}`, { method: "DELETE", ...dev })).json, { deleted: true, kept: false, purged: 0, remaining: false });
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE space_id = ?", empty.id) + db.value("SELECT COUNT(*) FROM drive_sections WHERE space_id = ?", empty.id), 0);
+});
+
+let KIT; // Dana's Partner kit, shared from her My files with Eli
+let KIT_LOGO; // a file of hers shared on its own with Eli
+
+await test("drive: a folder or a file of a Drive is shared as a space of kind drive — its rows move in and no byte, it sits where it was and holds its name there, its people are told, and nothing that lists places for documents names it", async () => {
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const mine = driveIn(DANA.token, hers);
+  const kit = await mkdir(mine, "", "Partner kit");
+  const logos = await mkdir(mine, kit.id, "Logos");
+  const brief = await putFile(mine, kit.id, "brief.txt", "the partner brief");
+  const mark = await putFile(mine, logos.id, "mark.svg", "<svg/>");
+  const old = await putFile(mine, kit.id, "old.txt", "an old note");
+  await mine(`/files/${old.id}`, { method: "DELETE" });
+  const before = sectionCounts(hers);
+  const keys = driveKeys();
+
+  // Made: its rows move in, its bytes stay under their keys.
+  const id = shareId();
+  const ask = (token, body) => call("/api/spaces", { method: "POST", token, body: { id, kind: "drive", parent: hers, item: { folder: kit.id }, members: [ELI.member.id], ...body } });
+  const made = await ask(DANA.token);
+  assert.equal(made.status, 201, made.text);
+  KIT = made.json.space;
+  assert.deepEqual([KIT.kind, KIT.name, KIT.parent, KIT.members, KIT.owner], ["drive", "Partner kit", hers, [ELI.member.id], DANA.member.id]);
+  assert.deepEqual(driveKeys(), keys, "no byte moved");
+  assert.deepEqual(db.rows("SELECT space_id, folder FROM drive_files WHERE id IN (?, ?) ORDER BY name", brief.id, mark.id), [
+    { space_id: KIT.id, folder: "" },
+    { space_id: KIT.id, folder: logos.id },
+  ]);
+  assert.deepEqual(db.rows("SELECT space_id, parent FROM drive_folders WHERE id = ?", logos.id), [{ space_id: KIT.id, parent: "" }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE id = ?", kit.id), 0, "the shared folder is the share now");
+  assert.deepEqual(db.rows("SELECT space_id, folder FROM drive_files WHERE id = ?", old.id), [{ space_id: hers, folder: kit.id }], "what was deleted stays behind");
+  assert.deepEqual(db.rows("SELECT parent, folder, item, name_key FROM drive_mounts WHERE space_id = ?", KIT.id), [{ parent: hers, folder: "", item: kit.id, name_key: "partner kit" }]);
+  const moved = bytesOf("the partner brief").length + bytesOf("<svg/>").length;
+  assert.deepEqual(sectionCounts(KIT.id), { bytes: moved, files: 2 });
+  assert.deepEqual(sectionCounts(hers), { bytes: before.bytes - moved, files: before.files - 2 });
+
+  // Asked again — the same id, or the same item from another device — it is the same share.
+  assert.deepEqual([(await ask(DANA.token)).status, db.value("SELECT COUNT(*) FROM spaces WHERE kind = 'drive'")], [201, 1]);
+  const twin = await ask(DANA.token, { id: shareId() });
+  assert.deepEqual([twin.status, twin.json.space.id], [201, KIT.id]);
+  assert.equal((await ask(ELI.token)).status, 404, "a place he cannot open is not there for him");
+  assert.deepEqual((await ask(DANA.token, { item: { folder: "g-000000000000" } })).json, { error: "that id is taken — mint another", code: "id_taken" });
+  // Never in Library, a document's share or a shared file; never of what is not there.
+  assert.equal((await ask(DANA.token, { id: shareId(), parent: "" })).status, 400);
+  assert.equal((await ask(DANA.token, { id: shareId(), item: { folder: "g-000000000000" } })).status, 404);
+  assert.equal((await ask(DANA.token, { id: shareId(), item: {} })).status, 400);
+
+  // Where it sits, its owner sees it; the person it is shared with sees it in Shared with me.
+  const top = (await mine("/list?folder=")).json;
+  assert.deepEqual(top.shares, [{ id: KIT.id, kind: "folder", name: "Partner kit", by: DANA.member.id, owner: DANA.member.id, people: [ELI.member.id] }]);
+  const places = (await call("/api/drive/places", { token: ELI.token })).json;
+  assert.deepEqual(places.sections.map((s) => [s.kind, s.name]), [["library", "Library"], ["private", "My files"], ["team", "Studio"]]);
+  assert.deepEqual(places.shared.map((s) => [s.id, s.kind, s.name, s.by]), [[KIT.id, "folder", "Partner kit", DANA.member.id]]);
+  assert.deepEqual((await call("/api/drive/places", { token: DANA.token })).json.shared, [], "its owner opens it through her My files");
+  const eli = driveIn(ELI.token, KIT.id);
+  const inKit = (await eli("/list?folder=")).json;
+  assert.deepEqual([inKit.folder.name, inKit.folders.map((f) => f.name), inKit.files.map((f) => f.name)], ["Partner kit", ["Logos"], ["brief.txt"]]);
+  assert.equal((await putFile(eli, logos.id, "alt.svg", "<svg alt/>")).space, KIT.id);
+  for (const outsider of [OWNER, MEMBER]) assert.equal((await driveIn(outsider, KIT.id)("/list?folder=")).status, 404);
+
+  // Told once, by name, opening in the Drive.
+  const told = (await call("/api/notifications", { token: ELI.token })).json.notifications.find((n) => n.space === KIT.id);
+  assert.deepEqual([told.kind, told.name, told.drive, told.actor, told.file], ["shared", "Partner kit", "folder", DANA.member.id, undefined]);
+  assert.equal(db.value("SELECT COUNT(*) FROM notifications WHERE space_id = ?", KIT.id), 1);
+
+  // Nothing that lists places for documents names it: the poll, the spaces, sync, an agent's tree.
+  for (const who of [DANA, ELI]) {
+    assert.ok(!(await call("/api/poll", { token: who.token })).json.spaces.some((s) => s.id === KIT.id));
+    assert.ok(!(await call("/api/spaces", { token: who.token })).json.spaces.some((s) => s.id === KIT.id));
+  }
+  assert.equal((await call(`/api/spaces/${KIT.id}/files`, { token: ELI.token })).status, 404, "it has no file list");
+  assert.equal((await share(DANA.token, { name: "Inside", parent: KIT.id })).status, 400, "nothing of the documents sits in it");
+
+  // Its name is held where it sits.
+  const clash = await mine("/folders", { method: "POST", body: { parent: "", name: "partner KIT" } });
+  assert.deepEqual([clash.status, clash.json], [409, { error: "A shared item named Partner kit is already in My files.", code: "exists" }]);
+  assert.equal((await mine("/uploads", { method: "POST", body: { folder: "", name: "Partner Kit", size: 3 } })).status, 409);
+
+  // Anyone who can open it renames it; only those of its section move and delete it.
+  const renamed = await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: ELI.token, body: { name: "Press kit" } });
+  assert.deepEqual([renamed.status, renamed.json.space?.name], [200, "Press kit"], renamed.text);
+  assert.equal(db.value("SELECT name_key FROM drive_mounts WHERE space_id = ?", KIT.id), "press kit");
+  await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { name: "Partner kit" } });
+  for (const body of [{ folder: "" }]) {
+    assert.equal((await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: ELI.token, body })).status, 403);
+  }
+  assert.equal((await call(`/api/spaces/${KIT.id}`, { method: "DELETE", token: ELI.token })).status, 403);
+
+  // A folder that holds a share is not deleted or moved to another section.
+  const out = await mkdir(mine, "", "Out");
+  const placed = await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: out.id } });
+  assert.equal(placed.status, 200, placed.text);
+  assert.deepEqual((await mine(`/list?folder=${out.id}`)).json.shares.map((s) => s.id), [KIT.id]);
+  const held = { error: "Out holds something shared. Stop sharing it or move it out first.", code: "shared" };
+  const del = await mine(`/folders/${out.id}`, { method: "DELETE" });
+  assert.deepEqual([del.status, del.json], [409, held]);
+  const away = await mine(`/folders/${out.id}/move`, { method: "POST", body: { to: { space: STUDIO.id, folder: "" } } });
+  assert.deepEqual([away.status, away.json], [409, held]);
+  // Moved inside its section, its folder carries it.
+  const outer = await mkdir(mine, "", "Outer");
+  assert.equal((await mine(`/folders/${out.id}`, { method: "PATCH", body: { parent: outer.id } })).status, 200);
+  assert.deepEqual((await mine(`/list?folder=${out.id}`)).json.shares.map((s) => s.id), [KIT.id]);
+  assert.equal((await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: "" } })).status, 200);
+  assert.equal((await mine(`/folders/${outer.id}`, { method: "DELETE" })).status, 200);
+
+  // A file shared on its own: its one file, renamed with the share, deleted only as the share.
+  const logo = await putFile(mine, "", "logo.svg", "<svg logo/>");
+  const one = await call("/api/spaces", { method: "POST", token: DANA.token, body: { id: shareId(), kind: "drive", parent: hers, item: { file: logo.id }, members: [ELI.member.id] } });
+  assert.equal(one.status, 201, one.text);
+  KIT_LOGO = one.json.space;
+  const listed = (await mine("/list?folder=")).json.shares.find((s) => s.id === KIT_LOGO.id);
+  assert.deepEqual([listed.kind, listed.name, listed.file.id, listed.file.space], ["file", "logo.svg", logo.id, KIT_LOGO.id]);
+  // Told with the file to open, which no app could find: the poll never lists the share.
+  const toldOfOne = (await call("/api/notifications", { token: ELI.token })).json.notifications.find((n) => n.space === KIT_LOGO.id);
+  assert.deepEqual([toldOfOne.kind, toldOfOne.name, toldOfOne.drive, toldOfOne.file], ["shared", "logo.svg", "file", logo.id]);
+  const onIt = driveIn(ELI.token, KIT_LOGO.id);
+  const oneFile = { error: "A shared file holds that one file and nothing else." };
+  assert.deepEqual((await onIt("/uploads", { method: "POST", body: { folder: "", name: "other.txt", size: 3 } })).json, oneFile);
+  assert.deepEqual((await onIt("/folders", { method: "POST", body: { parent: "", name: "Sub" } })).json, oneFile);
+  const v2 = await drivePut(onIt, { file: logo.id, ifRev: 1 }, bytesOf("<svg logo v2/>"), { ifRev: 1 });
+  assert.deepEqual([v2.status, v2.json.file.version], [200, 2]);
+  const named = await onIt(`/files/${logo.id}`, { method: "PATCH", body: { name: "mark.svg" } });
+  assert.equal(named.status, 200, named.text);
+  assert.equal(db.value("SELECT name FROM spaces WHERE id = ?", KIT_LOGO.id), "mark.svg");
+  assert.deepEqual((await onIt(`/files/${logo.id}`, { method: "PATCH", body: { name: "Partner kit" } })).json, { error: "A shared item named Partner kit is already in My files.", code: "exists" });
+  assert.equal((await onIt(`/files/${logo.id}`, { method: "DELETE" })).json.code, "shared");
+  assert.equal((await onIt(`/files/${logo.id}/move`, { method: "POST", body: { to: { space: "", folder: "" } } })).json.code, "shared");
+  const elisPlaces = (await call("/api/drive/places", { token: ELI.token })).json.shared;
+  assert.deepEqual(elisPlaces.map((s) => [s.kind, s.name, s.file?.version]), [["folder", "Partner kit", undefined], ["file", "mark.svg", 2]]);
+
+  // Its bytes count in the section it sits in.
+  const view = (await call("/api/drive/storage", { token: OWNER })).json;
+  const myFilesBytes = db.value(
+    `SELECT SUM(bytes) FROM drive_sections WHERE space_id LIKE 'p-%' OR space_id IN (SELECT id FROM spaces WHERE kind = 'drive')`,
+  );
+  assert.equal(view.myFiles.bytes, myFilesBytes);
+});
+
+await test("drive: an agent reaches a Drive share where it sits or in Shared with me — a shared file by its own path — changes what is in it, and never the share itself", async () => {
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const dana = agentDriveAs(DANA_BOT);
+  const listed = (await dana("/ls?dir=My files")).json;
+  assert.deepEqual(listed.shares.map((s) => [s.path, s.kind]), [["My files/mark.svg", "file"], ["My files/Partner kit", "folder"]]);
+  assert.deepEqual((await dana(`/ls?dir=${encodeURIComponent("My files/Partner kit")}`)).json.files.map((f) => f.path), ["My files/Partner kit/brief.txt"]);
+  assert.deepEqual((await dana(`/ls?dir=${encodeURIComponent("My files")}&deep=1`)).json.shares.map((s) => s.path), ["My files/mark.svg", "My files/Partner kit"]);
+  const deep = await dana(`/ls?dir=${encodeURIComponent("My files/Partner kit")}&deep=1`);
+  assert.deepEqual(deep.json.files.map((f) => f.path).sort(), ["My files/Partner kit/Logos/alt.svg", "My files/Partner kit/Logos/mark.svg", "My files/Partner kit/brief.txt"]);
+
+  ELI_BOT = await addAgentFor(ELI.token, "Eli's helper", ["read", "edit"]);
+  const eli = agentDriveAs(ELI_BOT);
+  assert.ok((await eli("/ls?dir=")).json.sections.some((s) => s.path === "Shared with me" && s.kind === "shared"));
+  const shared = (await eli(`/ls?dir=${encodeURIComponent("Shared with me")}`)).json;
+  assert.deepEqual(shared.shares.map((s) => [s.path, s.kind]), [["Shared with me/Partner kit", "folder"], ["Shared with me/mark.svg", "file"]]);
+  const got = await eli(`/get?path=${encodeURIComponent("Shared with me/Partner kit/brief.txt")}`);
+  assert.ok(sameBytes(got.bytes, bytesOf("the partner brief")));
+  const info = await eli(`/info?path=${encodeURIComponent("Shared with me/mark.svg")}`);
+  assert.deepEqual([info.status, info.json.file.path, info.json.versions.length], [200, "Shared with me/mark.svg", 2]);
+  const put = await drivePut(eli, { path: "Shared with me/Partner kit/notes.txt" }, bytesOf("notes"));
+  assert.deepEqual([put.status, put.json.file.path, put.json.file.space], [201, "Shared with me/Partner kit/notes.txt", KIT.id]);
+  const v3 = await drivePut(eli, { path: "Shared with me/mark.svg", ifRev: 2 }, bytesOf("<svg v3/>"), { ifRev: 2 });
+  assert.deepEqual([v3.status, v3.json.file.version], [200, 3]);
+  const mkdir = await eli("/folder", { method: "POST", body: { path: "Shared with me/mark.svg/Sub" } });
+  assert.equal(mkdir.status, 400);
+
+  // A move into a share is a move to another section: who sees it there is said.
+  const into = await dana("/move", { method: "POST", body: { from: "My files/scan.pdf", to: "My files/Partner kit/", dryRun: true } });
+  assert.deepEqual([into.status, into.json.nowSeenBy], [200, ["Dana", "Eli"]]);
+
+  // Never the share itself.
+  for (const [what, res] of [
+    ["rm", await dana(`/item?path=${encodeURIComponent("My files/Partner kit")}`, { method: "DELETE" })],
+    ["rm, a shared file", await eli(`/item?path=${encodeURIComponent("Shared with me/mark.svg")}`, { method: "DELETE" })],
+    ["mv", await eli("/move", { method: "POST", body: { from: "Shared with me/Partner kit", to: "Shared with me/Kit" } })],
+    ["mv, a shared file", await dana("/move", { method: "POST", body: { from: "My files/mark.svg", to: "My files/logo.svg" } })],
+  ]) {
+    assert.deepEqual([res.status, res.json.code], [409, "shared"], what);
+  }
+  const folderHolds = await dana(`/item?path=${encodeURIComponent("My files")}&dry=1`, { method: "DELETE" });
+  assert.equal(folderHolds.status, 400, "a section is not removed");
+  // A restore by a folder's id finds it in a share.
+  const logos = db.value("SELECT id FROM drive_folders WHERE space_id = ? AND name = 'Logos'", KIT.id);
+  assert.equal((await eli(`/item?path=${encodeURIComponent("Shared with me/Partner kit/Logos")}`, { method: "DELETE" })).status, 200);
+  const back = await eli("/restore", { method: "POST", body: { id: logos } });
+  assert.deepEqual([back.status, back.json.path], [200, "Shared with me/Partner kit/Logos"]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_mounts WHERE parent = ?", hers), 2);
+});
+
+await test("drive: a Drive share is deleted, kept and restored as a document's share is — under a “Keep both” name when its own is taken by then — and one that holds no file is erased at once", async () => {
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const mine = driveIn(DANA.token, hers);
+  const gone = await call(`/api/spaces/${KIT.id}`, { method: "DELETE", token: DANA.token });
+  assert.deepEqual([gone.status, gone.json.kept], [200, true]);
+  assert.equal((await driveIn(ELI.token, KIT.id)("/list?folder=")).status, 404);
+  assert.ok(!(await mine("/list?folder=")).json.shares.some((s) => s.id === KIT.id));
+  assert.ok(!(await call("/api/drive/places", { token: ELI.token })).json.shared.some((s) => s.id === KIT.id));
+  // Its section's Recently deleted lists it, on the first page only, with where it sat.
+  const inDeleted = (await mine("/deleted")).json;
+  const listedGone = (inDeleted.shares ?? []).find((s) => s.id === KIT.id);
+  assert.deepEqual([listedGone?.kind, listedGone?.name, typeof listedGone?.deletedAt, listedGone?.folder], ["folder", "Partner kit", "number", ""]);
+  assert.deepEqual(inDeleted.trails[""], []);
+  assert.equal((await mine("/deleted?after=1.d-000000000000")).json.shares, undefined);
+  assert.equal((await driveIn(ELI.token, hers)("/deleted")).status, 404, "only whoever opens its section sees it there");
+  // Its name is free while it is deleted; back, it takes a “Keep both” name.
+  const taken = await mkdir(mine, "", "Partner kit");
+  const back = await call(`/api/spaces/${KIT.id}/restore`, { method: "POST", token: DANA.token });
+  assert.deepEqual([back.status, back.json.space.name], [200, "Partner kit 2"]);
+  assert.equal(db.value("SELECT name_key FROM drive_mounts WHERE space_id = ?", KIT.id), "partner kit 2");
+  assert.ok(!((await mine("/deleted")).json.shares ?? []).some((s) => s.id === KIT.id), "restored, it leaves Recently deleted");
+  assert.deepEqual((await driveIn(ELI.token, KIT.id)("/list?folder=")).json.files.map((f) => f.name), ["brief.txt", "notes.txt"]);
+  await mine(`/folders/${taken.id}`, { method: "DELETE" });
+
+  // One that holds no file has nothing to restore: erased now, its place with it.
+  const empty = await mkdir(mine, "", "Empty");
+  await mkdir(mine, empty.id, "Inside");
+  const made = await call("/api/spaces", { method: "POST", token: DANA.token, body: { id: shareId(), kind: "drive", parent: hers, item: { folder: empty.id }, members: [] } });
+  assert.equal(made.status, 201, made.text);
+  const id = made.json.space.id;
+  const erased = await call(`/api/spaces/${id}`, { method: "DELETE", token: DANA.token });
+  assert.deepEqual([erased.status, erased.json.kept, erased.json.remaining], [200, false, false]);
+  for (const table of ["spaces WHERE id", "drive_mounts WHERE space_id", "drive_folders WHERE space_id", "drive_sections WHERE space_id"]) {
+    assert.equal(db.value(`SELECT COUNT(*) FROM ${table} = ?`, id), 0, table);
+  }
+});
+
+await test("drive: an agent pages through a file's versions with info, twenty at a time, and a dry run of current or of a link changes nothing", async () => {
+  const bot = agentDriveAs(DRIVE_BOT);
+  const path = "Library/Brand/pages.txt";
+  for (let v = 1; v <= 23; v += 1) {
+    const put = await drivePut(bot, { path, force: true }, bytesOf(`version ${v}`), { force: true });
+    assert.ok(put.status < 300, put.text);
+  }
+  const first = (await bot(`/info?path=${encodeURIComponent(path)}`)).json;
+  assert.deepEqual([first.versions.length, first.versions[0].version, first.next], [20, 23, 4]);
+  const second = (await bot(`/info?path=${encodeURIComponent(path)}&after=${first.next}`)).json;
+  assert.deepEqual([second.versions.map((v) => v.version), second.next, second.file.version], [[3, 2, 1], undefined, 23]);
+
+  const state = driveState();
+  const dryCurrent = await bot("/current", { method: "POST", body: { path, version: 1, ifRev: 23, dryRun: true } });
+  assert.deepEqual([dryCurrent.status, dryCurrent.json.dryRun, dryCurrent.json.file.version], [200, true, 24]);
+  const stale = await bot("/current", { method: "POST", body: { path, version: 1, ifRev: 22, dryRun: true } });
+  assert.equal(stale.status, 409);
+  assert.match(stale.json.error, /^Library\/Brand\/pages\.txt moved on: .+ uploaded version 23 at \d\d:\d\d\. Look at it \(doklin drive versions\), then revert with --if-rev 23\.$/);
+  const dryLink = await bot("/link", { method: "POST", body: { path, version: 2, hours: 5, dryRun: true } });
+  assert.deepEqual([dryLink.status, Object.keys(dryLink.json.link).sort(), dryLink.json.link.version, dryLink.json.link.path], [200, ["path", "until", "version"], 2, path]);
+  assert.equal(driveState(), state, "nothing changed");
+});
+
+await test("drive: thumbnails are the worker's, made after the commit has answered — an image through Images, a video's first frame through Media, a small WebP in the listing and a larger one at preview; an SVG is the apps' own, and Cloudflare's allowance used up, a file it cannot read or a binding the worker lacks never fail an upload", async () => {
+  const images = new FakeImages();
+  const media = new FakeMedia();
+  env.IMAGES = images;
+  env.MEDIA = media;
+  const folder = await mkdir(owner, "", "Pictures");
+  const put = async (name, text) => {
+    const done = await drivePut(owner, { folder: folder.id, name }, bytesOf(text));
+    assert.equal(done.status, 201, done.text);
+    return done;
+  };
+  const listed = async (id) => (await owner(`/list?folder=${folder.id}`)).json.files.find((f) => f.id === id);
+  const thumbKey = (file) => `drive-thumbs/${db.value("SELECT stored FROM drive_versions WHERE id = ?", file.thumbVersion ?? db.value("SELECT version_id FROM drive_files WHERE id = ?", file.id))}`;
+  try {
+    // An image: the commit answers `pending`, and by the time anyone lists
+    // the folder it is made — its own size, the small one, the larger one.
+    const sunrise = await put("sunrise.png", "IMG 4000x3000");
+    assert.deepEqual(sunrise.json.file.thumb, { state: "pending" }, "the commit's answer does not wait for it");
+    const made = await listed(sunrise.json.file.id);
+    assert.equal(made.thumb.state, "made");
+    assert.deepEqual([made.thumb.w, made.thumb.h], [4000, 3000], "the picture's own size, as Cloudflare said it");
+    assert.equal(atob(made.thumb.small).slice(0, 13), "WEBP 192x144.", "the small one fits 192 × 192, WebP, base64");
+    assert.deepEqual(
+      images.outputs.map(([t, o]) => [t.width, t.height, t.fit, o.format, o.anim ?? true]),
+      [
+        [1280, 1280, "scale-down", "image/webp", false],
+        [192, 192, "scale-down", "image/webp", false],
+      ],
+      "the larger one first, still; the small one from it",
+    );
+    const preview = await owner(`/files/${sunrise.json.file.id}/preview`);
+    assert.equal(preview.status, 200);
+    assert.deepEqual([preview.headers.get("content-type"), preview.text], ["image/webp", "WEBP 1280x960"]);
+    assert.match(preview.headers.get("content-security-policy"), /sandbox/);
+    assert.equal(preview.headers.get("cache-control"), "private, no-cache");
+    assert.equal((await owner(`/files/${sunrise.json.file.id}/preview?v=1`)).headers.get("cache-control"), "private, max-age=31536000, immutable");
+    assert.ok(fake.store.has(thumbKey(sunrise.json.file)), "the larger one is in the bucket, outside drive/");
+    const info = await owner(`/files/${sunrise.json.file.id}`);
+    assert.equal(info.json.file.thumb.state, "made");
+    assert.equal((await owner(`/files/${sunrise.json.file.id}/versions`)).json.versions[0].thumb.state, "made", "a version carries its own");
+
+    // An agent is shown it too: the small one as an address it can read.
+    const bot = agentDriveAs(DRIVE_BOT);
+    const told = await bot(`/info?path=${encodeURIComponent("Library/Pictures/sunrise.png")}`);
+    assert.equal(told.json.thumbnail, `data:image/webp;base64,${made.thumb.small}`);
+
+    // A video: its first frame through Media, at the larger size, then Images.
+    images.outputs.length = 0;
+    const intro = await put("intro.mp4", "IMG 1920x1080");
+    assert.deepEqual(media.outputs.map(([t, o]) => [t.width, t.fit, o.mode, o.time, o.format]), [[1280, "scale-down", "frame", "0s", "jpg"]]);
+    const video = await listed(intro.json.file.id);
+    assert.equal(video.thumb.state, "made");
+    assert.equal("w" in video.thumb, false, "a frame's size is not the video's");
+    assert.equal(images.outputs.length, 2);
+
+    // An SVG is drawn by the apps, up to its size; a type with none has none.
+    assert.deepEqual((await put("mark.svg", "<svg/>")).json.file.thumb, { state: "self" });
+    assert.deepEqual((await put("huge.svg", "x".repeat(1_000_001))).json.file.thumb, { state: "none" });
+    assert.deepEqual((await put("notes.txt", "words")).json.file.thumb, { state: "none" });
+    assert.equal((await owner(`/files/${(await put("other.txt", "x")).json.file.id}/preview`)).status, 404, "none: no preview");
+
+    // A file Cloudflare cannot read: `failed`, the upload unharmed.
+    const broken = await put("broken.jpg", "not a picture");
+    assert.deepEqual((await listed(broken.json.file.id)).thumb, { state: "failed" });
+    assert.equal((await owner(`/files/${broken.json.file.id}/preview`)).status, 404);
+
+    // The month's allowance used up: `later`, and nothing else is tried.
+    images.refuse = 9422;
+    const late = await put("late.webp", "IMG 800x800");
+    assert.deepEqual((await listed(late.json.file.id)).thumb, { state: "later" });
+    // Cloudflare out of reach: still `pending`, taken again an hour later.
+    images.refuse = 9529;
+    const slow = await put("slow.gif", "IMG 300x200");
+    assert.deepEqual((await listed(slow.json.file.id)).thumb, { state: "pending" });
+    images.refuse = null;
+
+    // The next commit takes what waits beside its own, once it is due.
+    const due = (id) => db.value("SELECT state FROM drive_thumbs WHERE version = (SELECT version_id FROM drive_files WHERE id = ?)", id);
+    await put("fresh.png", "IMG 10x10");
+    assert.deepEqual([due(late.json.file.id), due(slow.json.file.id)], ["later", "pending"], "not yet: the month has not turned, the hour not passed");
+    const lastMonth = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1) - DAY;
+    db.run("UPDATE drive_thumbs SET tried_at = ? WHERE state IN ('later', 'pending')", lastMonth);
+    await put("fresher.png", "IMG 10x10");
+    assert.deepEqual([due(late.json.file.id), due(slow.json.file.id)], ["made", "made"]);
+
+    // The daily sweep takes them too, a few a run; a second miss is `failed`.
+    images.refuse = 9529;
+    const flaky = await put("flaky.png", "IMG 10x10");
+    images.refuse = 9422;
+    const later = await put("later.png", "IMG 10x10");
+    images.refuse = null;
+    db.run("UPDATE drive_thumbs SET tried_at = ? WHERE state IN ('later', 'pending')", lastMonth);
+    images.refuse = 9529;
+    await dailyRun();
+    assert.deepEqual([due(flaky.json.file.id), due(later.json.file.id)], ["failed", "failed"], "tried twice, never again");
+    images.refuse = null;
+    const again = await put("again.png", "IMG 10x10");
+    db.run("UPDATE drive_thumbs SET state = 'later', tried_at = ? WHERE version = ?", lastMonth, again.upload);
+    await dailyRun();
+    assert.equal(due(again.json.file.id), "made", "the sweep made it once the month had turned");
+
+    // A small one too large for D1 is left out; the larger one is still there.
+    images.smallBytes = 9000;
+    const wide = await listed((await put("wide.png", "IMG 5000x100")).json.file.id);
+    assert.equal(wide.thumb.state, "made");
+    assert.equal("small" in wide.thumb, false);
+    images.smallBytes = 600;
+
+    // Make current names an older version's object, and has its thumbnail.
+    const v2 = await drivePut(owner, { file: sunrise.json.file.id }, bytesOf("IMG 50x50"));
+    assert.equal(v2.status, 200, v2.text);
+    const back = await owner(`/files/${sunrise.json.file.id}/current`, { method: "POST", body: { version: 1, ifRev: 2 } });
+    assert.deepEqual(back.json.file.thumb, made.thumb, "the answer has it");
+    assert.deepEqual((await listed(sunrise.json.file.id)).thumb, made.thumb);
+    assert.equal((await owner(`/files/${sunrise.json.file.id}/preview`)).text, "WEBP 1280x960", "one larger one, the object's");
+
+    // A worker without the bindings makes none, and says `none`.
+    delete env.IMAGES;
+    const plain = await put("plain.png", "IMG 10x10");
+    assert.deepEqual(plain.json.file.thumb, { state: "none" });
+    assert.equal(db.value("SELECT COUNT(*) FROM drive_thumbs WHERE version = ?", plain.upload), 0);
+    env.IMAGES = images;
+
+    // A purged file takes its thumbnails with its objects.
+    const keys = [thumbKey(intro.json.file)];
+    await owner(`/files/${intro.json.file.id}`, { method: "DELETE" });
+    ageDeleted("", 31 * DAY);
+    await dailyRun();
+    assert.equal(keys.some((k) => fake.store.has(k)), false);
+    assert.equal(db.value("SELECT COUNT(*) FROM drive_thumbs WHERE file = ?", intro.json.file.id), 0);
+  } finally {
+    delete env.IMAGES;
+    delete env.MEDIA;
+  }
+});
+
+/* ---------- The Drive: comments ---------- */
+
+await test("drive comments: threads on a whole file, written, answered, resolved and removed by anyone who can open it; each keeps the version it was on; a deleted file has none to read or write; an agent reads with `read` and writes with `comment`", async () => {
+  const review = await mkdir(owner, "", "Review");
+  const file = await putFile(owner, review.id, "logo.svg", "<svg/>");
+  const comments = (ask, id = file.id) => ask(`/files/${id}/comments`);
+  const say = (ask, body, extra = {}, id = file.id) => ask(`/files/${id}/comments`, { method: "POST", body: { body, ...extra } });
+  assert.deepEqual((await comments(alice)).json, { threads: [] });
+
+  const first = await say(alice, "Is the stroke too thin?");
+  assert.equal(first.status, 201, first.text);
+  assert.match(first.json.comment, /^c-[a-f0-9]{12}$/);
+  assert.deepEqual(first.json, { thread: first.json.comment, comment: first.json.comment, version: 1 }, "a new thread is its first comment's id");
+
+  // A new version, then a reply: the thread keeps the version it began on, the reply the one it was written on.
+  assert.equal((await drivePut(owner, { file: file.id }, bytesOf("<svg>2</svg>"))).status, 200);
+  const reply = await say(owner, "Thicker now.", { thread: first.json.thread });
+  assert.equal(reply.status, 201, reply.text);
+  assert.deepEqual([reply.json.thread, reply.json.version], [first.json.thread, 2]);
+  const read = (await comments(owner)).json.threads;
+  assert.deepEqual(read, [
+    {
+      id: first.json.thread,
+      version: 1,
+      comments: [
+        { id: first.json.comment, by: ALICE.id, at: read[0].comments[0].at, body: "Is the stroke too thin?" },
+        { id: reply.json.comment, by: SHERIN.memberId, at: read[0].comments[1].at, body: "Thicker now." },
+      ],
+    },
+  ]);
+  assert.equal((await owner(`/files/${file.id}`)).json.file.threads, 1, "a file says how many of its threads are not resolved");
+  assert.equal((await owner(`/list?folder=${review.id}`)).json.files[0].threads, 1, "and so does its listing");
+
+  // Sent again: the same words of the same writer, the last of the thread, are the comment said.
+  const again = await owner(`/files/${file.id}/comments`, { method: "POST", body: { body: "Thicker now.", thread: first.json.thread }, headers: sentAgainHeader });
+  assert.deepEqual([again.status, again.json.comment], [201, reply.json.comment]);
+  const second = await say(alice, "And the colour?");
+  const second2 = await alice(`/files/${file.id}/comments`, { method: "POST", body: { body: "And the colour?" }, headers: sentAgainHeader });
+  assert.deepEqual([second2.status, second2.json.thread, second2.json.comment], [201, second.json.thread, second.json.comment], "a new thread's one comment, too");
+  const anew = await say(alice, "And the colour?");
+  assert.notEqual(anew.json.thread, second.json.thread, "asked anew, it is said anew");
+  assert.equal((await comments(owner)).json.threads.length, 3);
+  assert.deepEqual(
+    (await comments(owner)).json.threads.map((t) => t.id),
+    [first.json.thread, second.json.thread, anew.json.thread],
+    "oldest thread first",
+  );
+
+  // Resolving says what is to be so: the same answer every time.
+  const resolved = await owner(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: true } });
+  assert.equal(resolved.status, 200, resolved.text);
+  assert.deepEqual(resolved.json.thread.resolved, { by: SHERIN.memberId, at: resolved.json.thread.resolved.at });
+  const twice = await alice(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: true } });
+  assert.deepEqual(twice.json, resolved.json, "resolved already: who did it and when stay");
+  assert.equal((await owner(`/files/${file.id}`)).json.file.threads, 2);
+  const reopened = await alice(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: false } });
+  assert.equal(reopened.json.thread.resolved, undefined);
+  assert.equal((await owner(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: "yes" } })).status, 400);
+
+  // Removing a thread removes every comment of it.
+  const removed = await alice(`/comments/${first.json.thread}`, { method: "DELETE" });
+  assert.deepEqual([removed.status, removed.json], [200, { removed: first.json.thread }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_comments WHERE thread = ?", first.json.thread), 0);
+  assert.equal((await alice(`/comments/${first.json.thread}`, { method: "DELETE" })).status, 404, "gone is not there");
+
+  // What is refused.
+  for (const [ask, why] of [
+    [say(alice, "   "), 400],
+    [say(alice, "x".repeat(10_001)), 400],
+    [say(alice, 7), 400],
+    [say(alice, "Hi", { thread: reply.json.comment }), 404],
+    [say(alice, "Hi", { thread: "c-000000000000" }), 404],
+    [say(alice, "Hi", { thread: "nonsense" }), 404],
+    [say(alice, "Hi", {}, "d-000000000000"), 404],
+    [alice(`/comments/${reply.json.comment}`, { method: "POST", body: { resolved: true } }), 404],
+    [alice("/comments/c-000000000000", { method: "DELETE" }), 404],
+  ]) {
+    const res = await ask;
+    assert.equal(res.status, why, res.text);
+    assert.equal(typeof res.json.error, "string");
+  }
+  assert.equal((await say(alice, "x".repeat(10_001))).json.error, "A comment is at most 10,000 characters; this one has 10,001.");
+  assert.equal((await say(alice, "x".repeat(10_000))).status, 201, "ten thousand is taken");
+  // Somebody who cannot open the section is told it is not there.
+  assert.deepEqual((await driveIn(DANA.token, BOARD.id)(`/files/${file.id}/comments`, { device: "d-dana" })).status, 404);
+
+  // A deleted file has no comments to read or write, and has them again when restored.
+  assert.equal((await owner(`/files/${file.id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await comments(owner)).status, 404);
+  assert.equal((await say(owner, "Hello?")).status, 404);
+  assert.equal((await owner(`/comments/${second.json.thread}`, { method: "POST", body: { resolved: true } })).status, 404);
+  assert.equal((await owner(`/files/${file.id}/restore`, { method: "POST" })).status, 200);
+  assert.equal((await comments(owner)).json.threads.length, 3);
+
+  // An agent: `read` reads them, with names; `comment` writes and resolves them, by path.
+  const reader = agentDriveAs(DRIVE_BOT);
+  const writer = agentDriveAs(await addAgentFor(MEMBER, "Alice's reviewer", ["read", "comment"]));
+  const at = "Library/Review/logo.svg";
+  const listed = await reader(`/comments?path=${encodeURIComponent(at)}`);
+  assert.equal(listed.status, 200, listed.text);
+  assert.equal(listed.json.path, at);
+  assert.deepEqual(listed.json.threads[0].comments[0], { ...(await comments(owner)).json.threads[0].comments[0], byName: "Alice" });
+  const refused = await reader("/comments", { method: "POST", body: { path: at, body: "Hi" } });
+  assert.deepEqual([refused.status, refused.json.need], [403, "comment"]);
+  assert.equal((await reader("/comments/resolve", { method: "POST", body: { path: at, thread: second.json.thread, resolved: true } })).status, 403);
+
+  const before = db.value("SELECT COUNT(*) FROM drive_comments");
+  const dry = await writer("/comments", { method: "POST", body: { path: at, body: "Looks good.", thread: second.json.thread, dryRun: true } });
+  assert.deepEqual([dry.status, dry.json], [200, { dryRun: true, path: at, thread: second.json.thread, version: 2 }]);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_comments"), before, "a dry run writes nothing");
+  const agentSaid = await writer("/comments", { method: "POST", body: { path: at, body: "Looks good.", thread: `#${second.json.thread}` } });
+  assert.equal(agentSaid.status, 201, agentSaid.text);
+  assert.deepEqual(agentSaid.json, { thread: second.json.thread, comment: agentSaid.json.comment, version: 2, path: at });
+  const noThread = await writer("/comments", { method: "POST", body: { path: at, body: "Hi", thread: "c-000000000000" } });
+  assert.deepEqual([noThread.status, noThread.json.error], [404, `${at} has no thread c-000000000000. See its threads with doklin drive comments.`]);
+  const done = await writer("/comments/resolve", { method: "POST", body: { path: at, thread: second.json.thread, resolved: true } });
+  assert.equal(done.status, 200, done.text);
+  assert.equal(done.json.path, at);
+  assert.equal(done.json.thread.resolved.by, db.value("SELECT by_id FROM drive_comments WHERE id = ?", agentSaid.json.comment));
+  const elsewhere = await putFile(owner, review.id, "other.svg", "<svg/>");
+  const wrongFile = await writer("/comments/resolve", { method: "POST", body: { path: "Library/Review/other.svg", thread: second.json.thread, resolved: false } });
+  assert.equal(wrongFile.status, 404, "a thread is its own file's");
+  assert.equal((await writer("/comments", { method: "POST", body: { path: "Library/Review", body: "Hi" } })).status, 400, "a folder has no comments");
+  assert.equal((await writer("/comments", { method: "POST", body: { path: "Library/Review/nothing.svg", body: "Hi" } })).status, 404);
+  assert.equal(elsewhere.threads, undefined, "a file with no thread says none");
+});
+
+await test("drive comments: a mention is the documents' notification — a `mention` row of the file's section and `d-` id, worded by the file's name and sent to the phone; never the writer, an agent's own person told like anybody, never an agent, only who can open the section, nothing in a My files; shown while the file is not deleted, where the file is now; purged with it", async () => {
+  db.run("DELETE FROM notifications");
+  const review = (await owner("/list?folder=")).json.folders.find((f) => f.name === "Review");
+  const file = await putFile(owner, review.id, "mark.svg", "<svg/>");
+  const say = (ask, body, extra = {}, id = file.id) => ask(`/files/${id}/comments`, { method: "POST", body: { body, ...extra } });
+  const rows = (id = file.id) => db.rows("SELECT member_id, kind, actor, space_id, file_id, read_at FROM notifications WHERE file_id = ? ORDER BY member_id", id);
+  const listOf = async (token) => (await call("/api/notifications", { token })).json.notifications.filter((n) => n.file === file.id);
+  const [sherin, maya] = [SHERIN.memberId, MAYA.member.id];
+
+  // Alice picks Sherin from the @ list and types Maya's name: both are told, and Maya's phone hears it.
+  assert.ok(signedUp().some((d) => d.member_id === maya), "Maya's phone signed up (the push tests)");
+  await withRelay(() => undefined, async (asked) => {
+    const said = await say(alice, "@Sherin is this right? @maya chen too, and @Alice for me", { people: [{ name: "Sherin", id: sherin }] });
+    assert.equal(said.status, 201, said.text);
+    assert.deepEqual([said.json.mentions, said.json.newMentions], [["Sherin", "Maya Chen", "Alice"], ["Sherin", "Maya Chen"]], "the writer is mentioned and never told");
+    const push = asked.flatMap((a) => a.pushes).find((p) => p.to === MAYA_PHONE.address);
+    assert.ok(push, "Maya's phone is told");
+    const opened = unseal(MAYA_PHONE.key, push.sealed);
+    assert.deepEqual([opened.kind, opened.space, opened.file, opened.text], ["mention", "", file.id, "Alice mentioned you on mark.svg"]);
+  });
+  assert.deepEqual(rows(), [
+    { member_id: maya, kind: "mention", actor: ALICE.id, space_id: "", file_id: file.id, read_at: null },
+    { member_id: sherin, kind: "mention", actor: ALICE.id, space_id: "", file_id: file.id, read_at: null },
+  ].sort((a, b) => (a.member_id < b.member_id ? -1 : 1)));
+  const [told] = await listOf(OWNER);
+  assert.deepEqual(told, { id: told.id, kind: "mention", actor: ALICE.id, space: "", file: file.id, name: "mark.svg", at: told.at, read: false }, "the list names the file");
+  assert.equal(db.value("SELECT people FROM drive_comments WHERE file = ? ORDER BY at LIMIT 1", file.id), JSON.stringify([
+    { name: "sherin", id: sherin },
+    { name: "maya chen", id: maya },
+    { name: "alice", id: ALICE.id },
+  ]), "whom its names mean is the comment's own");
+  const [withPeople] = (await alice(`/files/${file.id}/comments`)).json.threads;
+  assert.deepEqual(withPeople.comments[0].people, [
+    { name: "sherin", id: sherin },
+    { name: "maya chen", id: maya },
+    { name: "alice", id: ALICE.id },
+  ], "the apps read whom its names mean");
+
+  // Again while unread: the row's time moves, and no second one is made.
+  const was = told.at;
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await say(alice, "@Sherin again")).json.newMentions[0], "Sherin");
+  assert.equal(rows().length, 2);
+  assert.ok((await listOf(OWNER))[0].at > was);
+
+  // An agent's own person is told like anybody; an agent is never mentioned; a name two people share means nobody.
+  const bot = agentDriveAs(await addAgentFor(MEMBER, "Alice's mentioner", ["read", "comment"]));
+  const byBot = await bot("/comments", { method: "POST", body: { path: "Library/Review/mark.svg", body: "@Alice done. @Drive bot, see." } });
+  assert.equal(byBot.status, 201, byBot.text);
+  assert.deepEqual(byBot.json.newMentions, ["Alice"]);
+  assert.deepEqual(byBot.json.notMentions, [{ name: "Drive bot", why: "Drive bot is an agent, and only a person is mentioned." }]);
+  assert.ok(rows().some((r) => r.member_id === ALICE.id && r.actor.startsWith("a-")));
+  const dryBot = await bot("/comments", { method: "POST", body: { path: "Library/Review/mark.svg", body: "@Sherin dry", dryRun: true } });
+  assert.deepEqual([dryBot.json.mentions, dryBot.json.newMentions], [["Sherin"], ["Sherin"]], "a dry run says whom it would tell");
+  assert.equal(rows().length, 3, "and tells nobody");
+
+  // A deleted file's mentions are out of the list and the count, and back when it is restored.
+  const unread = async () => (await call("/api/notifications", { token: OWNER })).json.unread;
+  const count = await unread();
+  assert.equal((await owner(`/files/${file.id}`, { method: "DELETE" })).status, 200);
+  assert.deepEqual(await listOf(OWNER), []);
+  assert.equal(await unread(), count - 1, "and the count");
+  assert.equal((await owner(`/files/${file.id}/restore`, { method: "POST" })).status, 200);
+  assert.equal((await listOf(OWNER)).length, 1);
+
+  // Moved to a section Alice cannot open: the comments go with it, Sherin's mention says where it is now, Alice's is not shown.
+  const moved = await owner(`/files/${file.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } });
+  assert.equal(moved.status, 200, moved.text);
+  assert.equal((await driveIn(OWNER, BOARD.id)(`/files/${file.id}/comments`)).json.threads.length, 3);
+  assert.equal((await listOf(OWNER))[0].space, BOARD.id);
+  assert.deepEqual(await listOf(MEMBER), []);
+  assert.equal((await say(alice, "Hi")).status, 404);
+  // Dana is in Board and Maya is not: only who can open the section is told.
+  const inBoard = await driveIn(OWNER, BOARD.id)(`/files/${file.id}/comments`, { method: "POST", body: { body: "@Dana and @Maya Chen" } });
+  assert.deepEqual([inBoard.json.mentions, inBoard.json.newMentions], [["Dana", "Maya Chen"], ["Dana"]]);
+  assert.deepEqual(rows().filter((r) => r.member_id === DANA.member.id).map((r) => r.space_id), [BOARD.id]);
+
+  // A My files tells nobody, its own person by their agent included.
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const dana = driveIn(DANA.token, hers);
+  const mine = await putFile(dana, "", `notes ${Date.now()}.txt`, "mine");
+  const inMine = await dana(`/files/${mine.id}/comments`, { method: "POST", body: { body: "@Eli and @Dana" }, device: "d-dana" });
+  assert.equal(inMine.status, 201, inMine.text);
+  assert.deepEqual([inMine.json.mentions, inMine.json.newMentions], [["Eli", "Dana"], undefined]);
+  assert.deepEqual(rows(mine.id), []);
+
+  // Purged with its file: its comments and its mentions.
+  assert.equal((await driveIn(OWNER, BOARD.id)(`/files/${file.id}`, { method: "DELETE" })).status, 200);
+  ageDeleted(BOARD.id, 31 * DAY);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", file.id), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_comments WHERE file = ?", file.id), 0);
+  assert.deepEqual(rows(), []);
+});
+
+await test("drive tags: a file's tags are rows of the documents' `tags` and its description is its own — set by a route that is not an edit, held to the list as a note's are, a person put in one told once; kept through a delete, a restore and a move, gone with the purge, and never touched by the documents' catch-up", async () => {
+  db.run("DELETE FROM notifications");
+  const was = storedManifest().tags ?? [];
+  await macTags([...TAGS, { name: "Owner", values: [], kind: "person" }]);
+  const dir = await mkdir(owner, "", `Tagged ${Date.now()}`);
+  const mark = await putFile(owner, dir.id, "zebramark.svg", "<svg/>");
+  const shot = await putFile(owner, dir.id, "shot.png", "IMG");
+  const memo = await putFile(owner, dir.id, "memo.txt", "memo");
+  const tagsOf = (id) => db.rows("SELECT space_id, name, value, member FROM tags WHERE fid = ? ORDER BY name", id);
+  const textOf = (id) => db.rows("SELECT space_id, signature, folded FROM search_text WHERE fid = ?", id);
+  const setTags = (set, ask = owner, id = mark.id) => ask(`/files/${id}/tags`, { method: "POST", body: { set } });
+  const maya = MAYA.member.id;
+
+  // Version 1 wrote its words for search: its name.
+  assert.deepEqual(textOf(mark.id), [{ space_id: "", signature: null, folded: "zebramark.svg\n" }]);
+  assert.deepEqual(mark.tags, [], "every file answers its tags");
+
+  // A description: trimmed, its newlines kept, and no edit — the version, who and when stay.
+  const described = await owner(`/files/${mark.id}`, { method: "PATCH", body: { description: "  The Mark\r\nfor print  " } });
+  assert.equal(described.status, 200, described.text);
+  assert.equal(described.json.file.description, "The Mark\nfor print");
+  assert.deepEqual([described.json.file.version, described.json.file.at, described.json.file.by], [mark.version, mark.at, mark.by]);
+  assert.deepEqual(textOf(mark.id), [{ space_id: "", signature: null, folded: "zebramark.svg\nthe mark\nfor print" }]);
+  const long = await owner(`/files/${mark.id}`, { method: "PATCH", body: { description: "x".repeat(1_042) } });
+  assert.equal(long.status, 400);
+  assert.equal(long.json.error, "A description is at most 1,000 characters; this one has 1,042.");
+  assert.equal((await owner(`/files/${mark.id}`)).json.file.description, "The Mark\nfor print", "said wrong, nothing changed");
+
+  // Tags: as the list spells them, held to it, never an automatic one.
+  const set = await setTags([{ name: "STATUS", value: "done" }, { name: "priority", value: "p1" }]);
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(set.json.file.tags, [
+    { name: "status", value: "Done", known: true },
+    { name: "priority", value: "p1", known: true },
+  ]);
+  assert.equal(set.json.told, undefined);
+  assert.deepEqual([set.json.file.version, set.json.file.at], [mark.version, mark.at], "tagging is no edit");
+  for (const [bad, code] of [
+    [[{ name: "nope", value: "x" }], "no_tag"],
+    [[{ name: "status", value: "Maybe" }], "tag_value"],
+    [[{ name: "created", value: "2026-01-01" }], undefined],
+  ]) {
+    const refused = await setTags(bad);
+    assert.equal(refused.status, 400, refused.text);
+    if (code) assert.equal(refused.json.code, code, refused.text);
+  }
+  assert.equal((await setTags("status")).status, 400);
+
+  // A person tag: by name or the app's pick; told once, with the file's name.
+  const put = await setTags([{ name: "owner", value: "maya chen" }]);
+  assert.equal(put.status, 200, put.text);
+  assert.deepEqual(put.json.told, [maya]);
+  assert.deepEqual(put.json.file.tags.at(-1), { name: "Owner", value: "Maya Chen", known: true, person: maya });
+  assert.deepEqual(tagsOf(mark.id).find((t) => t.name === "owner"), { space_id: "", name: "owner", value: "Maya Chen", member: maya });
+  assert.equal((await setTags([{ name: "Owner", value: "Maya Chen", person: maya }])).json.told, undefined, "the same again tells nobody");
+  const told = (await notified(MAYA.token, "d-maya")).notifications.filter((n) => n.file === mark.id);
+  assert.deepEqual(told.map(plain), [{ kind: "tagged", actor: SHERIN.memberId, space: "", file: mark.id, name: "zebramark.svg", tag: "Owner", read: false }]);
+  assert.equal((await setTags([{ name: "owner", value: "Nobody Here" }])).status, 400);
+
+  // Removed with null; the rest stay.
+  const removed = await setTags([{ name: "priority", value: null }]);
+  assert.deepEqual(removed.json.file.tags.map((t) => t.name), ["status", "Owner"]);
+  assert.deepEqual(tagsOf(mark.id).map((t) => t.name), ["owner", "status"]);
+
+  // Search: the whole Drive, or a folder and beneath.
+  const search = (query) => call(`/api/drive/search?${query}`, { token: OWNER });
+  const names = (res) => res.json.files.map((f) => f.name);
+  const byText = await search("q=zebramark");
+  assert.equal(byText.status, 200, byText.text);
+  assert.deepEqual(names(byText), ["zebramark.svg"]);
+  assert.deepEqual(byText.json.files[0].trail, [{ id: dir.id, name: dir.name }]);
+  assert.equal(byText.json.files[0].inName, true);
+  const inWords = (await search("q=print")).json.files[0];
+  assert.deepEqual([inWords.name, inWords.inName, inWords.line], ["zebramark.svg", undefined, "for print"]);
+  assert.deepEqual(names(await search(`where=${encodeURIComponent("status:Done")}`)), ["zebramark.svg"]);
+  assert.deepEqual((await search(`where=${encodeURIComponent("status:Done")}`)).json.where, [{ name: "status", value: "Done" }]);
+  assert.deepEqual(names(await search(`in=:${dir.id}&kind=image`)), ["shot.png"]);
+  assert.deepEqual(names(await search(`in=:${dir.id}&type=TXT`)), ["memo.txt"]);
+  assert.deepEqual(names(await search(`in=:${dir.id}&sort=-name`)), ["zebramark.svg", "shot.png", "memo.txt"]);
+  const page = await search(`in=:${dir.id}&limit=1`);
+  assert.deepEqual([names(page), page.json.more], [["memo.txt"], 2]);
+  assert.deepEqual([names(await search(`in=:${dir.id}&limit=1&after=1`)), (await search(`in=:${dir.id}&limit=1&after=2`)).json.more], [["shot.png"], 0]);
+  const none = await search("q=");
+  assert.equal(none.status, 400);
+  assert.equal(none.json.error, "Say what to search for.");
+  assert.equal((await search("in=:g-000000000000")).status, 404);
+  assert.equal((await search("kind=sculpture")).status, 400);
+  const dana = driveIn(DANA.token, `p-${DANA.member.id.slice(2)}`);
+  await putFile(dana, "", "zebraprivate.txt", "hers");
+  assert.deepEqual(names(await search("q=zebraprivate")), [], "only what the caller can open");
+  assert.deepEqual((await call("/api/drive/search?q=zebraprivate", { token: DANA.token })).json.files.map((f) => f.name), ["zebraprivate.txt"]);
+
+  // A browser's search answers both, or one.
+  const web = await browser(`/api/web/search?q=zebramark`, { cookie: WEB });
+  assert.ok(web.status === 200 || web.status === 202, web.text);
+  if (web.status === 200) assert.deepEqual(web.json.drive.map((f) => f.name), ["zebramark.svg"]);
+  const webDrive = await browser(`/api/web/search?q=zebramark&only=drive`, { cookie: WEB });
+  assert.equal(webDrive.status, 200, webDrive.text);
+  assert.deepEqual([webDrive.json.results, webDrive.json.drive.map((f) => f.name), webDrive.json.driveMore], [[], ["zebramark.svg"], 0]);
+  assert.deepEqual((await browser(`/api/web/search?q=zz&kind=image&space=`, { cookie: WEB })).json.results, []);
+
+  // An agent: ls narrowed, tag, describe and search.
+  const bot = agentDriveAs(DRIVE_BOT);
+  const at = `Library/${dir.name}`;
+  const ls = await bot(`/ls?dir=${encodeURIComponent(at)}${where("status:Done")}`);
+  assert.equal(ls.status, 200, ls.text);
+  assert.deepEqual(ls.json.files.map((f) => f.path), [`${at}/zebramark.svg`]);
+  assert.deepEqual(ls.json.files[0].tags.map((t) => [t.name, t.value]), [["status", "Done"], ["Owner", "Maya Chen"]]);
+  assert.deepEqual((await bot(`/ls?dir=${encodeURIComponent(at)}&kind=image`)).json.files.map((f) => f.name), ["shot.png"]);
+  const dry = await bot("/tag", { method: "POST", body: { path: `${at}/memo.txt`, set: { status: "Doing", owner: "Maya Chen" }, dryRun: true } });
+  assert.equal(dry.status, 200, dry.text);
+  assert.deepEqual([dry.json.dryRun, dry.json.told], [true, ["Maya Chen"]]);
+  assert.deepEqual(tagsOf(memo.id), [], "a dry run sets nothing");
+  const tagged = await bot("/tag", { method: "POST", body: { path: `${at}/memo.txt`, set: { status: "Doing" } } });
+  assert.deepEqual([tagged.json.path, tagged.json.set, tagged.json.removed], [`${at}/memo.txt`, ["status"], []]);
+  const desc = await bot("/describe", { method: "POST", body: { path: `${at}/memo.txt`, description: "Notes from the kickoff" } });
+  assert.deepEqual([desc.status, desc.json.description], [200, "Notes from the kickoff"]);
+  const info = await bot(`/info?path=${encodeURIComponent(`${at}/memo.txt`)}`);
+  assert.deepEqual([info.json.file.description, info.json.file.tags.map((t) => t.value)], ["Notes from the kickoff", ["Doing"]]);
+  const agentSearch = await as(DRIVE_BOT)("/api/agent/search?q=kickoff&only=drive");
+  assert.equal(agentSearch.status, 200, agentSearch.text);
+  assert.deepEqual(agentSearch.json.drive.map((f) => f.path), [`${at}/memo.txt`]);
+
+  // The documents' catch-up never touches a Drive file's rows.
+  const rowsNow = JSON.stringify([tagsOf(mark.id), textOf(mark.id)]);
+  await browser(`/api/web/doc?path=${encodeURIComponent("tagged again/Note.md")}`, { method: "PUT", cookie: WEB, body: { md: { text: "---\nstatus: Done\n---\nzebramark\n", ifRev: null } } });
+  for (let round = 0; round < 40 && (await browser("/api/web/search?q=zebramark&only=docs", { cookie: WEB })).status === 202; round += 1);
+  assert.equal(JSON.stringify([tagsOf(mark.id), textOf(mark.id)]), rowsNow);
+  assert.ok(!(await browser("/api/web/search?q=zebramark&only=docs", { cookie: WEB })).json.results.some((r) => r.fid === mark.id), "nor reads them");
+  await browser("/api/web/folder?path=tagged%20again", { method: "DELETE", cookie: WEB });
+
+  // A renamed tag's value, in every section at once.
+  assert.equal((await call("/api/drive/tags/rename", { method: "POST", token: OWNER, body: { name: "status", value: "Done", toValue: "Finished" } })).status, 204);
+  assert.equal(tagsOf(mark.id).find((t) => t.name === "status").value, "Finished");
+  assert.equal((await call("/api/drive/tags/rename", { method: "POST", token: OWNER, body: { name: "status", value: "Finished", toValue: "Done" } })).status, 204);
+
+  // Kept through a delete and a restore; searched only while live; renamed with the file.
+  assert.equal((await owner(`/files/${mark.id}`, { method: "DELETE" })).status, 200);
+  assert.deepEqual(names(await search("q=zebramark")), []);
+  assert.equal(JSON.stringify([tagsOf(mark.id), textOf(mark.id)]), rowsNow);
+  assert.equal((await owner(`/files/${mark.id}/restore`, { method: "POST" })).status, 200);
+  assert.deepEqual(names(await search("q=zebramark")), ["zebramark.svg"]);
+  assert.equal((await owner(`/files/${mark.id}`, { method: "PATCH", body: { name: "emblem.svg" } })).status, 200);
+  assert.equal(textOf(mark.id)[0].folded, "emblem.svg\nthe mark\nfor print");
+
+  // Moved to another section with the file, and back.
+  assert.equal((await owner(`/files/${mark.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } })).status, 200);
+  assert.deepEqual([...new Set([...tagsOf(mark.id), ...textOf(mark.id)].map((r) => r.space_id))], [BOARD.id]);
+  assert.equal((await owner(`/folders/${dir.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } })).status, 200);
+  assert.deepEqual([...new Set([...tagsOf(memo.id), ...textOf(memo.id)].map((r) => r.space_id))], [BOARD.id], "a folder takes its files' rows");
+  const board = driveIn(OWNER, BOARD.id);
+  assert.equal((await board(`/folders/${dir.id}/move`, { method: "POST", body: { to: { space: "", folder: "" } } })).status, 200);
+  assert.deepEqual([...new Set(textOf(memo.id).map((r) => r.space_id))], [""]);
+
+  // The purge takes them.
+  assert.equal((await board(`/files/${mark.id}`, { method: "DELETE" })).status, 200);
+  ageDeleted(BOARD.id, 31 * DAY);
+  await dailyRun();
+  assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", mark.id), 0);
+  assert.deepEqual([tagsOf(mark.id), textOf(mark.id)], [[], []]);
+  assert.deepEqual(db.rows("SELECT kind FROM notifications WHERE file_id = ?", mark.id), []);
+  await owner(`/folders/${dir.id}`, { method: "DELETE" });
+  await macTags(was);
+});
+
+await test("drive: a request costs what it touches — every query of every route reads by an index: no walk of a drive_ table, only the folder tree by its section alone, and only the storage view over a section's versions", async () => {
+  const bot = agentDriveAs(DRIVE_BOT);
+  const commenter = agentDriveAs(await addAgent("Plan commenter", ["read", "comment"]));
+  const text = bytesOf("planned");
+  const folder = (await owner("/folders", { method: "POST", body: { parent: BRAND.id, name: "Plans" } })).json.folder;
+  const board = driveIn(OWNER, BOARD.id);
+  for (const gone of (await owner("/deleted")).json.files) await owner(`/files/${gone.id}/restore`, { method: "POST" });
+  const bin = await mkdir(owner, "", "Bin");
+  const binInner = await mkdir(owner, bin.id, "Inner");
+  const binned = await putFile(owner, bin.id, "binned.txt", "binned");
+  const binned2 = await putFile(owner, binInner.id, "binned 2.txt", "binned, too");
+  // Dana's Partner kit, in a folder of her My files; Eli sees it in Shared with me.
+  const hers = `p-${DANA.member.id.slice(2)}`;
+  const dana = driveIn(DANA.token, hers);
+  const danaBot = agentDriveAs(DANA_BOT);
+  const eliBot = agentDriveAs(ELI_BOT);
+  const holder = await mkdir(dana, "", "Holder");
+  const kitName = (await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: holder.id } })).json.space.name;
+  const kitLogos = db.value("SELECT id FROM drive_folders WHERE space_id = ? AND name = 'Logos'", KIT.id);
+  const driveShare = (item) => call("/api/spaces", { method: "POST", token: DANA.token, body: { id: shareId(), kind: "drive", parent: hers, item, members: [ELI.member.id] } });
+  let n = 0;
+  const tagsWere = storedManifest().tags ?? [];
+  await macTags([...TAGS, { name: "Owner", values: [], kind: "person" }]);
+  const routes = {
+    "folders": () => owner("/folders"),
+    "new folder": () => owner("/folders", { method: "POST", body: { parent: folder.id, name: `f${(n += 1)}` } }),
+    "rename folder": () => owner(`/folders/${folder.id}`, { method: "PATCH", body: { name: `Plans ${(n += 1)}` } }),
+    "move folder": () => owner(`/folders/${folder.id}`, { method: "PATCH", body: { parent: (n += 1) % 2 ? "" : BRAND.id } }),
+    "list": () => owner(`/list?folder=${BRAND.id}`),
+    "list, next page": () => owner(`/list?folder=${BRAND.id}&after=a`),
+    "info": () => owner(`/files/${LOGO.id}`),
+    "versions": () => owner(`/files/${LOGO.id}/versions`),
+    "bytes": () => owner(`/files/${LOGO.id}/bytes?v=1`),
+    "rename file": () => owner(`/files/${LOGO.id}`, { method: "PATCH", body: { name: `Logo ${(n += 1)}.SVG` } }),
+    "move file": () => owner(`/files/${LOGO.id}`, { method: "PATCH", body: { folder: (n += 1) % 2 ? folder.id : BRAND.id } }),
+    "seen": () => alice("/seen", { method: "POST", body: { file: LOGO.id, version: 1 } }),
+    "upload, a new file": () => drivePut(owner, { folder: folder.id, name: `new ${(n += 1)}.txt` }, text),
+    "upload, a new version": () => drivePut(owner, { file: LOGO.id }, bytesOf(`planned ${(n += 1)}`)),
+    "upload, unseen": () => drivePut(alice, { file: LOGO.id }, text),
+    "upload, keep both": () => drivePut(alice, { file: LOGO.id, keepBoth: true }, text, { keepBoth: true }),
+    "upload, unchanged": async () => drivePut(alice, { file: LOGO.id, ifRev: (await owner(`/files/${LOGO.id}`)).json.file.version }, bytesOf(`planned ${n}`), { ifRev: (await owner(`/files/${LOGO.id}`)).json.file.version }),
+    "upload, read and dropped": async () => {
+      const upload = (await owner("/uploads", { method: "POST", body: { folder: folder.id, name: "dropped.txt", size: text.length } })).json.upload;
+      await owner(`/uploads/${upload.id}`);
+      return owner(`/uploads/${upload.id}`, { method: "DELETE" });
+    },
+    "make current": async () => owner(`/files/${LOGO.id}/current`, { method: "POST", body: { version: 1, ifRev: (await owner(`/files/${LOGO.id}`)).json.file.version } }),
+    "agent ls": () => bot("/ls?dir=Library/Brand"),
+    "agent ls, deep": () => bot("/ls?dir=Library/Brand&deep=1"),
+    "agent info": () => bot(`/info?path=${encodeURIComponent("Library/Brand/guide.pdf")}`),
+    "agent get": () => bot(`/get?path=${encodeURIComponent("Library/Brand/guide.pdf")}`),
+    "agent mkdir": () => bot("/folder", { method: "POST", body: { path: `Library/Brand/Bot ${(n += 1)}/Inner` } }),
+    "agent put": () => drivePut(bot, { path: "Library/Brand/guide.pdf", force: true }, bytesOf(`guide ${(n += 1)}`), { force: true }),
+    "agent put, refused": () => bot("/uploads", { method: "POST", body: { path: "Library/Brand/guide.pdf", size: 3 } }),
+    "agent mv": () => bot("/move", { method: "POST", body: (n += 1) % 2 ? { from: "Library/Brand/guide.pdf", to: "Library/Brand/guide 2.pdf" } : { from: "Library/Brand/guide 2.pdf", to: "Library/Brand/guide.pdf" } }),
+    "agent mv, a folder": () => bot("/move", { method: "POST", body: (n += 1) % 2 ? { from: "Library/Press", to: "Library/Brand/" } : { from: "Library/Brand/Press", to: "Library/" } }),
+    "agent current": async () => bot("/current", { method: "POST", body: { path: "Library/Brand/hero.png", version: 1, ifRev: (await owner("/files/" + db.value("SELECT id FROM drive_files WHERE name = 'hero.png'"))).json.file.version } }),
+    // Every section's, deleting and restoring, links and moves.
+    "a space's list": () => board(`/list?folder=`),
+    "delete and restore a file": async () => {
+      await owner(`/files/${binned.id}`, { method: "DELETE" });
+      await owner("/deleted");
+      return owner(`/files/${binned.id}/restore`, { method: "POST" });
+    },
+    "delete, sent again": async () => {
+      await owner(`/files/${binned.id}`, { method: "DELETE" });
+      const again = await owner(`/files/${binned.id}`, { method: "DELETE", headers: sentAgainHeader });
+      await owner(`/files/${binned.id}/restore`, { method: "POST" });
+      return again;
+    },
+    "delete and restore a folder": async () => {
+      await owner(`/folders/${bin.id}`, { method: "DELETE" });
+      await owner(`/folders/${bin.id}`, { method: "DELETE", headers: sentAgainHeader });
+      await owner(`/list?folder=${bin.id}`);
+      await owner(`/list?folder=${binInner.id}`);
+      await owner("/deleted?after=9999999999999.g-ffffffffffff");
+      return owner(`/folders/${bin.id}/restore`, { method: "POST" });
+    },
+    "restore out of a deleted folder": async () => {
+      await owner(`/folders/${bin.id}`, { method: "DELETE" });
+      const file = await owner(`/files/${binned2.id}/restore`, { method: "POST" });
+      assert.ok(file.json.rest, file.text);
+      const inner = await owner(`/folders/${binInner.id}/restore`, { method: "POST" });
+      assert.equal(inner.status, 200, inner.text);
+      const back = await owner(`/folders/${bin.id}/restore`, { method: "POST" });
+      // Back as they were, for the next round.
+      const made = db.rows("SELECT id FROM drive_folders WHERE space_id = '' AND name IN ('Bin', 'Inner') AND id NOT IN (?, ?)", bin.id, binInner.id).map((r) => r.id);
+      await owner(`/files/${binned2.id}`, { method: "PATCH", body: { folder: binInner.id } });
+      db.run("DELETE FROM drive_folders WHERE space_id = '' AND name LIKE 'Bin%' AND id <> ?", bin.id);
+      db.run("DELETE FROM drive_folders WHERE space_id = '' AND name LIKE 'Inner%' AND id <> ?", binInner.id);
+      db.run("UPDATE drive_folders SET name = 'Bin', name_key = 'bin', parent = '' WHERE id = ?", bin.id);
+      db.run("UPDATE drive_folders SET name = 'Inner', name_key = 'inner', parent = ? WHERE id = ?", bin.id, binInner.id);
+      assert.ok(made.length >= 1);
+      return back;
+    },
+    "upload, restoring": async () => {
+      await owner(`/folders/${bin.id}`, { method: "DELETE" });
+      const up = await drivePut(owner, { file: binned2.id, restore: true }, bytesOf(`restored ${(n += 1)}`), { restore: true });
+      await owner(`/folders/${bin.id}/restore`, { method: "POST" });
+      await owner(`/files/${binned2.id}`, { method: "PATCH", body: { folder: binInner.id } });
+      db.run("DELETE FROM drive_folders WHERE space_id = '' AND (name LIKE 'Bin%' OR name LIKE 'Inner%') AND id NOT IN (?, ?)", bin.id, binInner.id);
+      db.run("UPDATE drive_folders SET name = 'Bin', name_key = 'bin', parent = '' WHERE id = ?", bin.id);
+      return up;
+    },
+    "move a file to another section": () =>
+      (n += 1) % 2
+        ? owner(`/files/${binned.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } })
+        : board(`/files/${binned.id}/move`, { method: "POST", body: { to: { space: "", folder: bin.id } } }),
+    "move a folder to another section": () =>
+      (n += 1) % 2
+        ? owner(`/folders/${bin.id}/move`, { method: "POST", body: { to: { space: BOARD.id, folder: "" } } })
+        : board(`/folders/${bin.id}/move`, { method: "POST", body: { to: { space: "", folder: "" } } }),
+    "a link, made, opened and revoked": async () => {
+      const made = await owner(`/files/${binned.id}/links`, { method: "POST", body: { kind: "download" }, headers: sentAgainHeader });
+      const opened = await call(new URL(made.json.link.url).pathname, { device: null });
+      assert.equal(opened.status, 200);
+      return owner(`/links/${made.json.link.id}`, { method: "DELETE" });
+    },
+    "agent rm and restore": async () => {
+      await bot(`/item?path=${encodeURIComponent("Library/Bin/binned.txt")}&dry=1`, { method: "DELETE" });
+      await bot(`/item?path=${encodeURIComponent("Library/Bin/binned.txt")}`, { method: "DELETE" });
+      await bot(`/item?path=${encodeURIComponent("Library/Bin/binned.txt")}`, { method: "DELETE", headers: sentAgainHeader });
+      await bot("/ls?dir=Library&deleted=1");
+      await bot("/restore", { method: "POST", body: { path: "Library/Bin/binned.txt", dryRun: true } });
+      return bot("/restore", { method: "POST", body: { path: "Library/Bin/binned.txt" } });
+    },
+    "agent rm and restore, a folder": async () => {
+      await bot(`/item?path=${encodeURIComponent("Library/Bin")}&dry=1`, { method: "DELETE" });
+      await bot(`/item?path=${encodeURIComponent("Library/Bin")}`, { method: "DELETE" });
+      await bot("/restore", { method: "POST", body: { path: "Library/Bin/Inner/binned 2.txt", dryRun: true } });
+      await bot("/restore", { method: "POST", body: { path: "Library/Bin", dryRun: true } });
+      return bot("/restore", { method: "POST", body: { id: bin.id } });
+    },
+    "agent link": async () => {
+      const made = await bot("/link", { method: "POST", body: { path: "Library/Bin/binned.txt" } });
+      await bot(`/info?path=${encodeURIComponent("Library/Bin/binned.txt")}`);
+      return bot(`/link?path=${encodeURIComponent("Library/Bin/binned.txt")}&id=${made.json.link.id}`, { method: "DELETE" });
+    },
+    // Comments: read, written with a mention, answered, sent again, resolved and removed.
+    "comments": () => owner(`/files/${LOGO.id}/comments`),
+    "comments, written and answered": async () => {
+      const said = await alice(`/files/${LOGO.id}/comments`, { method: "POST", body: { body: `@Sherin look ${(n += 1)}`, people: [{ name: "Sherin", id: SHERIN.memberId }] } });
+      await alice(`/files/${LOGO.id}/comments`, { method: "POST", body: { body: `@Sherin look ${n}`, people: [{ name: "Sherin", id: SHERIN.memberId }] }, headers: sentAgainHeader });
+      const reply = { body: `Done ${n}`, thread: said.json.thread };
+      await owner(`/files/${LOGO.id}/comments`, { method: "POST", body: reply });
+      return owner(`/files/${LOGO.id}/comments`, { method: "POST", body: reply, headers: sentAgainHeader });
+    },
+    "comments, resolved and removed": async () => {
+      const said = await owner(`/files/${LOGO.id}/comments`, { method: "POST", body: { body: `Gone ${(n += 1)}` } });
+      await owner(`/comments/${said.json.thread}`, { method: "POST", body: { resolved: true } });
+      return owner(`/comments/${said.json.thread}`, { method: "DELETE" });
+    },
+    "agent comments": () => commenter(`/comments?path=${encodeURIComponent("Library/Bin/binned.txt")}`),
+    "agent comment, and resolve": async () => {
+      const said = await commenter("/comments", { method: "POST", body: { path: "Library/Bin/binned.txt", body: `@Alice see ${(n += 1)}` } });
+      await commenter("/comments", { method: "POST", body: { path: "Library/Bin/binned.txt", body: "dry", thread: said.json.thread, dryRun: true } });
+      return commenter("/comments/resolve", { method: "POST", body: { path: "Library/Bin/binned.txt", thread: said.json.thread, resolved: (n += 1) % 2 === 0 } });
+    },
+    "notifications, of Drive mentions": () => call("/api/notifications", { token: MEMBER }),
+    "agent mv, to another section": () =>
+      bot("/move", { method: "POST", body: (n += 1) % 2 ? { from: "Library/Bin/Inner", to: "Board/" } : { from: "Board/Inner", to: "Library/Bin/" } }),
+    "agent mv, a file to another section": () =>
+      bot("/move", { method: "POST", body: (n += 1) % 2 ? { from: "Library/Bin/binned.txt", to: "Board/" } : { from: "Board/binned.txt", to: "Library/Bin/" } }),
+    // Drive shares: where they sit, in Shared with me, made, renamed, placed, deleted and restored.
+    "a folder holding a share, listed": () => dana(`/list?folder=${holder.id}`),
+    "places": () => call("/api/drive/places", { token: ELI.token }),
+    "notifications, of Drive shares": () => call("/api/notifications", { token: ELI.token }),
+    "a folder shared, and erased": async () => {
+      const folder = await mkdir(dana, holder.id, `Shared ${(n += 1)}`);
+      const made = await driveShare({ folder: folder.id });
+      assert.equal(made.status, 201, made.text);
+      return call(`/api/spaces/${made.json.space.id}`, { method: "DELETE", token: DANA.token });
+    },
+    "a file shared, deleted and restored": async () => {
+      const file = await putFile(dana, holder.id, `shared ${(n += 1)}.txt`, "shared");
+      const made = await driveShare({ file: file.id });
+      assert.equal(made.status, 201, made.text);
+      await call(`/api/spaces/${made.json.space.id}`, { method: "DELETE", token: DANA.token });
+      return call(`/api/spaces/${made.json.space.id}/restore`, { method: "POST", token: DANA.token });
+    },
+    "a share renamed and placed": async () => {
+      await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: ELI.token, body: { name: `Kit ${(n += 1)}` } });
+      await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { name: kitName } });
+      await call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: "" } });
+      return call(`/api/spaces/${KIT.id}`, { method: "PATCH", token: DANA.token, body: { folder: holder.id } });
+    },
+    "a share deleted and restored": async () => {
+      await call(`/api/spaces/${KIT.id}`, { method: "DELETE", token: DANA.token });
+      return call(`/api/spaces/${KIT.id}/restore`, { method: "POST", token: DANA.token });
+    },
+    "delete a folder holding a share, refused": () => dana(`/folders/${holder.id}`, { method: "DELETE" }),
+    "agent ls, Shared with me": () => eliBot(`/ls?dir=${encodeURIComponent("Shared with me")}`),
+    "agent ls, a section holding shares": () => danaBot(`/ls?dir=${encodeURIComponent("My files")}&deep=1`),
+    "agent ls, through a share": () => danaBot(`/ls?dir=${encodeURIComponent(`My files/Holder/${kitName}`)}&deep=1`),
+    "agent get, in Shared with me": () => eliBot(`/get?path=${encodeURIComponent(`Shared with me/${kitName}/brief.txt`)}`),
+    "agent put, in a share": () => drivePut(eliBot, { path: `Shared with me/${kitName}/brief.txt`, force: true }, bytesOf(`brief ${(n += 1)}`), { force: true }),
+    "agent rm of a share, refused": () => danaBot(`/item?path=${encodeURIComponent(`My files/Holder/${kitName}`)}`, { method: "DELETE" }),
+    "agent restore, by a folder's id in a share": async () => {
+      await eliBot(`/item?path=${encodeURIComponent(`Shared with me/${kitName}/Logos`)}`, { method: "DELETE" });
+      return eliBot("/restore", { method: "POST", body: { id: kitLogos } });
+    },
+    // Tags, descriptions and search.
+    "describe": () => owner(`/files/${LOGO.id}`, { method: "PATCH", body: { description: `The mark ${(n += 1)}` } }),
+    "tags": () => owner(`/files/${LOGO.id}/tags`, { method: "POST", body: { set: [{ name: "status", value: (n += 1) % 2 ? "Done" : "Todo" }] } }),
+    "tags, a person": () => owner(`/files/${LOGO.id}/tags`, { method: "POST", body: { set: [{ name: "Owner", value: (n += 1) % 2 ? "Maya Chen" : null }] } }),
+    "search": () => call(`/api/drive/search?q=logo${where("status:Done")}`, { token: OWNER }),
+    "search, a folder by a tag": () => call(`/api/drive/search?in=${encodeURIComponent(`:${BRAND.id}`)}&sort=-status`, { token: OWNER }),
+    "search, a kind": () => call("/api/drive/search?kind=image&sort=-edited&limit=2&after=1", { token: OWNER }),
+    "search, by who": () => call(`/api/drive/search?type=svg${where("created by:me")}`, { token: OWNER }),
+    "web search, the Drive": () => browser("/api/web/search?q=logo&only=drive", { cookie: WEB }),
+    "agent ls, narrowed": () => bot(`/ls?dir=Library&deep=1${where("status:Done")}&sort=edited`),
+    "agent ls, a kind": () => bot("/ls?dir=Library/Brand&kind=image&type=png"),
+    "agent tag": () => bot("/tag", { method: "POST", body: { path: "Library/Brand/guide.pdf", set: { status: (n += 1) % 2 ? "Doing" : null } } }),
+    "agent describe": () => bot("/describe", { method: "POST", body: { path: "Library/Brand/guide.pdf", description: `Guide ${(n += 1)}` } }),
+    "agent search, the Drive": () => as(DRIVE_BOT)("/api/agent/search?q=guide&only=drive"),
+    "a tag's value renamed": () =>
+      call("/api/drive/tags/rename", { method: "POST", token: OWNER, body: (n += 1) % 2 ? { name: "status", value: "Done", toValue: "Doing" } : { name: "status", value: "Doing", toValue: "Done" } }),
+    "storage": () => call("/api/drive/storage", { token: OWNER }),
+    // Thumbnails: made after a commit, with what waits beside it; served; taken by the sweep.
+    "thumbnails, made after a commit": async () => {
+      env.IMAGES = new FakeImages();
+      try {
+        db.run("UPDATE drive_thumbs SET state = 'pending', tried_at = 0 WHERE state = 'made'");
+        return await drivePut(owner, { folder: folder.id, name: `shot ${(n += 1)}.png` }, bytesOf("IMG 64x48"));
+      } finally {
+        delete env.IMAGES;
+      }
+    },
+    "a preview": () => owner(`/files/${db.value("SELECT id FROM drive_files WHERE name LIKE 'shot %.png' ORDER BY created_at DESC, id LIMIT 1")}/preview`),
+    "the sweep, thumbnails": async () => {
+      env.IMAGES = new FakeImages();
+      try {
+        db.run("UPDATE drive_thumbs SET state = 'later', tried_at = 0");
+        await dailyRun();
+        return { status: 200, text: "" };
+      } finally {
+        delete env.IMAGES;
+      }
+    },
+    "the sweep": async () => {
+      const doomed = (await drivePut(owner, { folder: bin.id, name: `doomed ${(n += 1)}.txt` }, text)).json.file;
+      const dir = (await owner("/folders", { method: "POST", body: { parent: "", name: `Doomed ${n}` } })).json.folder;
+      await drivePut(owner, { folder: dir.id, name: "in it.txt" }, text);
+      await owner(`/files/${doomed.id}`, { method: "DELETE" });
+      await owner(`/folders/${dir.id}`, { method: "DELETE" });
+      await owner("/uploads", { method: "POST", body: { folder: "", name: `abandoned ${n}.txt`, size: 3 } });
+      db.run("UPDATE drive_uploads SET touched_at = touched_at - ? WHERE name LIKE 'abandoned %'", 3 * DAY);
+      ageDeleted("", 31 * DAY);
+      await dailyRun();
+      assert.equal(db.value("SELECT COUNT(*) FROM drive_files WHERE id = ?", doomed.id), 0);
+      assert.equal(db.value("SELECT COUNT(*) FROM drive_folders WHERE id = ?", dir.id), 0);
+      return { status: 200, text: "" };
+    },
+  };
+  /** A statement that walks a Drive table: a SCAN of one (under its own
+   *  name or the one a join gives it), or a SEARCH by the section
+   *  alone — of anything but its folders read on their own, whose tree is
+   *  one answer by design. `drive_sections` is a row a section, and
+   *  `drive_mounts` a row a Drive share. */
+  const tableOf = (sql, name) => (name.startsWith("drive_") ? name : (new RegExp(`\\b(drive_\\w+)\\s+(?:AS\\s+)?${name}\\b`).exec(sql)?.[1] ?? null));
+  const walked = (ran) =>
+    db.plans(ran.filter(({ sql }) => /drive_/.test(sql))).flatMap(({ sql, plan }) =>
+      plan
+        .filter((line) => {
+          const [, how, name] = /^(SCAN|SEARCH) (\w+)/.exec(line) ?? [];
+          const table = name && tableOf(sql, name);
+          if (!table) return false;
+          if (table === "drive_sections") return false;
+          // A Drive share's place is one row, by its space alone.
+          if (table === "drive_mounts" && / USING PRIMARY KEY \(space_id=\?\)$/.test(line)) return false;
+          // The keys to try again are read oldest first, a run's worth, off their index.
+          if (table === "drive_leftovers" && / USING (COVERING )?INDEX drive_leftovers_made$/.test(line)) return false;
+          return how === "SCAN" || (table !== "drive_folders" && /\(space_id=\?\)$/.test(line));
+        })
+        .map((line) => `${line}: ${sql.replace(/\s+/g, " ").slice(0, 200)}`),
+    );
+  const statements = new Set();
+  try {
+    for (const [name, ask] of Object.entries(routes)) {
+      for (const round of [1, 2]) {
+        db.ran = [];
+        const res = await ask();
+        const ran = db.ran;
+        db.ran = null;
+        assert.ok(res.status < 500, `${name}: ${res.status} ${res.text}`);
+        assert.ok(name.endsWith("refused") || name.endsWith("unseen") ? res.status === 409 : res.status < 300, `${name}, round ${round}: ${res.status} ${res.text}`);
+        // The storage view is the one route that reads over a section's versions, and D1 sums them.
+        // An erase reads and deletes a section's rows by the section: that is what it is, a budget's worth a call.
+        const walks = walked(ran).filter(
+          (walk) => !(name === "storage" && walk.startsWith("SEARCH v USING PRIMARY KEY (space_id=?)")) && !(name.endsWith("erased") && walk.startsWith("SEARCH ")),
+        );
+        assert.deepEqual(walks, [], `${name} walks a table:\n${walks.join("\n")}`);
+        for (const { sql } of ran) if (/drive_/.test(sql)) statements.add(sql);
+      }
+    }
+  } finally {
+    db.ran = null;
+  }
+  await macTags(tagsWere);
+  assert.ok(statements.size >= 40, `every kind of statement the Drive makes was planned: ${statements.size}`);
+});
+
+/* ---------- A browser signs out ---------- */
+
 await test("web: a browser that signs out, or is signed out, is told to drop its cookie and what it kept; one whose cookie is nobody's, only the cookie", async () => {
   const typed = await codeFor("WEB00000000000000003", OWNER);
   const second = await browser("/api/web/session", { method: "POST", body: { code: typed, deviceId: "d-browser-2", deviceName: "Edge" } });
@@ -12630,10 +15716,38 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   const spent = db.value("SELECT SUM(requests) FROM usage");
   assert.ok(spent >= 4321);
 
-  const res = await call("/api/admin/wipe", { method: "POST", token: OWNER, body: { confirm: "wipe" } });
-  assert.equal(res.status, 200);
+  // The Drive is the domain's too: its objects, its uploads under way, its rows. One object is
+  // under a bucket lock the worker cannot see, which R2 passes over in a removal of several.
+  const driveObjects = driveKeys().filter((k) => k.startsWith("drive/"));
+  assert.ok(driveObjects.length > 5, "the Drive holds something to wipe");
+  assert.equal((await owner("/uploads", { method: "POST", body: { folder: "", name: "never finished.txt", size: 3 } })).status, 201);
+  assert.ok(fake.uploads.size > 0);
+  for (const table of ["drive_sections", "drive_folders", "drive_files", "drive_versions", "drive_uploads"]) {
+    assert.ok(db.value(`SELECT COUNT(*) FROM ${table}`) > 0, `${table} holds something to wipe`);
+  }
+  const held = driveObjects[Math.floor(driveObjects.length / 2)];
+  fake.locked = (key) => key === held;
+
+  let res;
+  const rounds = [];
+  for (let round = 0; round < 10; round += 1) {
+    fake.calls.length = 0;
+    res = await call("/api/admin/wipe", { method: "POST", token: OWNER, body: { confirm: "wipe" } });
+    assert.equal(res.status, 200, res.text);
+    rounds.push(fake.calls.length);
+    if (!res.json.remaining) break;
+  }
   assert.equal(res.json.remaining, false);
   assert.ok(res.json.purged > 0);
+  assert.ok(rounds.every((n) => n <= 40), `each round within 40 calls to the bucket: ${rounds}`);
+  // What the lock holds is passed over and counted, and everything else of the Drive is gone.
+  assert.equal(res.json.driveKept, 1);
+  assert.deepEqual([...fake.store.keys()], [held]);
+  assert.equal(fake.uploads.size, 0, "every upload under way is aborted");
+  assert.equal(db.value("SELECT COUNT(*) FROM settings WHERE key = 'drive.wipe'"), 0, "where the wipe was is not kept");
+  for (const table of DRIVE_TABLES) assert.equal(db.value(`SELECT COUNT(*) FROM ${table}`), 0, table);
+  fake.locked = null;
+  fake.store.delete(held);
   assert.equal(fake.store.size, 0, "the bucket is completely empty — the version store included");
 
   // Every person the domain knew goes with it, the superadmin and the device
@@ -12808,6 +15922,298 @@ await test(
     assert.notEqual((await asClient(later, "0.0.1")).status, 410, "0.0.0 turns nobody away");
   },
 );
+
+/* ---------- Links to Drive files ---------- */
+
+await test("drive links: a note's link to a Drive file is in the links index as a document's is — Used in lists what the caller can open, a rename writes the words that showed the old name in rounds and nothing else, a move writes none; an agent finds a file by its link and lists a note's links to the Drive", async () => {
+  const ws = JSON.parse(fake.store.get("workspace.json").bytes.toString("utf8")).id;
+  const LINK_BOT = await addAgent("Link bot", ["read", "edit"]);
+  const LEE = await joinAs("lee@example.com", "Lee", "M3MBERQ7DR1VEXYZWW22", "d-lee");
+  const lee = (p, opts = {}) => call(`/api/drive${p}`, { token: LEE.token, device: "d-lee", ...opts });
+  const bot = agentDriveAs(LINK_BOT);
+  const api = as(LINK_BOT);
+  const q = (path) => encodeURIComponent(path);
+  const copyLink = (file, space = "", v) => `https://doklin.cc/open#d=notes.example.com&w=${ws}${space ? `&s=${space}` : ""}&f=${file}${v ? `&v=${v}` : ""}`;
+  const write = async (path, text) => {
+    const put = await api(`/api/agent/doc?path=${q(path)}&force=1`, { method: "PUT", body: text });
+    assert.ok(put.status === 200 || put.status === 201, put.text);
+  };
+  const read = async (path) => (await api(`/api/agent/doc?path=${q(path)}&v=md`)).text;
+
+  // A file, and the notes that link to it: in Library, and in the owner's own My files.
+  const folder = (await owner("/folders", { method: "POST", body: { parent: "", name: "Linked" } })).json.folder;
+  const logo = (await drivePut(owner, { folder: folder.id, name: "mark.svg" }, bytesOf("<svg/>"))).json.file;
+  await drivePut(owner, { file: logo.id }, bytesOf("<svg>2</svg>"));
+  assert.match(logo.id, /^d-[a-f0-9]{12}$/);
+  const link = copyLink(logo.id);
+  await write("Library/Uses/brief", `# Brief\n\nThe [mark.svg](${link}) and [the mark](${link}), [pinned](${copyLink(logo.id, "", 1)}).\n`);
+  await write("Library/Uses/plain", "# Plain\n\nNo link here.\n");
+  await write("My files/Drafts/mine", `# Mine\n\nSee [mark.svg](<${link}>).\n`);
+  const elsewhere = copyLink("d-0123456789ab").replace(ws, "w-000000000000");
+  await write("Library/Uses/elsewhere", `# Elsewhere\n\n[mark.svg](${elsewhere})\n`);
+
+  // Used in: the documents the caller can open, by path.
+  const info = await owner(`/files/${logo.id}`);
+  assert.equal(info.status, 200, info.text);
+  const mine = (await call("/api/spaces/private", { method: "PUT", token: OWNER })).json.space.id;
+  assert.deepEqual(
+    info.json.usedIn.map((u) => [u.space, u.path]).sort(),
+    [["", "Uses/brief.md"], [mine, "Drafts/mine.md"]],
+  );
+  assert.ok(info.json.usedIn.every((u) => /^f-/.test(u.file)));
+  assert.equal(info.json.usedInMore, undefined);
+  const theirs = (await lee(`/files/${logo.id}`)).json;
+  assert.deepEqual(theirs.usedIn.map((u) => u.path), ["Uses/brief.md"], "never somebody else's My files");
+  // An agent's, by the paths `doklin read` takes, and the file's link.
+  const agentInfo = (await bot(`/info?path=${q("Library/Linked/mark.svg")}`)).json;
+  assert.ok(agentInfo.usedIn, JSON.stringify(agentInfo));
+  assert.deepEqual(agentInfo.usedIn.map((u) => u.path).sort(), ["Library/Uses/brief", "My files/Drafts/mine"]);
+  assert.equal(agentInfo.link, link);
+  assert.equal((await bot(`/info?path=${q("Library/Linked/mark.svg")}&v=1`)).json.link, copyLink(logo.id, "", 1));
+  const noSuch = await bot(`/info?path=${q("Library/Linked/mark.svg")}&v=9`);
+  assert.deepEqual([noSuch.status, noSuch.json.error], [404, "Library/Linked/mark.svg has no version 9. Its newest is version 2."]);
+
+  // Both of Used in's look-ups read by an index: none walks `links` or `files`.
+  db.ran = [];
+  await owner(`/files/${logo.id}`);
+  const ran = db.ran;
+  db.ran = null;
+  assert.ok(ran.length <= 50, `${ran.length} queries\n${ran.map((r) => r.sql.replace(/\s+/g, " ").slice(0, 120)).join("\n")}`);
+  const ours = db.plans(ran.filter(({ sql }) => /FROM links l/.test(sql)));
+  assert.ok(ours.length >= 1);
+  for (const { sql, plan } of ours) {
+    assert.ok(plan.some((line) => /SEARCH l USING (COVERING )?INDEX links_by_target \(target=\?\)/.test(line)), `${sql}\n${plan.join("\n")}`);
+    assert.ok(!plan.some((line) => /^SCAN (l|f|links|files)\b/.test(line)), plan.join("\n"));
+  }
+
+  // An agent's links: each to the Drive with its path, a pinned one with its version.
+  const from = (await api(`/api/agent/links?path=${q("Library/Uses/brief")}&from=1`)).json.from;
+  assert.deepEqual(from, [
+    { words: "mark.svg", path: "Library/Linked/mark.svg", drive: true },
+    { words: "the mark", path: "Library/Linked/mark.svg", drive: true },
+    { words: "pinned", path: "Library/Linked/mark.svg", drive: true, version: 1 },
+  ]);
+
+  // An agent follows a link: to the Drive, with the version it pins.
+  const find = (file, v) => api(`/api/agent/find?workspace=${ws}&file=${file}${v ? `&v=${v}` : ""}`);
+  assert.deepEqual((await find(logo.id)).json, { path: "Library/Linked/mark.svg", drive: true });
+  assert.deepEqual((await find(logo.id, 1)).json, { path: "Library/Linked/mark.svg", drive: true, version: 1 });
+  const nowhere = await find("d-000000000000");
+  assert.equal(nowhere.status, 404);
+  assert.deepEqual([(await find(logo.id, 7)).status, (await find(logo.id, 7)).json], [404, nowhere.json], "a version it never had is no file");
+
+  // A rename writes the words that said the old name, and nothing else.
+  const renamed = await owner(`/files/${logo.id}`, { method: "PATCH", body: { name: "logo.svg" } });
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.deepEqual(renamed.json.links, { rewritten: 2, left: 0 });
+  assert.equal(await read("Library/Uses/brief"), `# Brief\n\nThe [logo.svg](${link}) and [the mark](${link}), [pinned](${copyLink(logo.id, "", 1)}).\n`);
+  assert.equal(await read("My files/Drafts/mine"), `# Mine\n\nSee [logo.svg](<${link}>).\n`);
+  assert.equal(await read("Library/Uses/elsewhere"), `# Elsewhere\n\n[mark.svg](${elsewhere})\n`, "another workspace's link is never written");
+  // A move changes no link.
+  const moved = await owner(`/files/${logo.id}`, { method: "PATCH", body: { folder: "" } });
+  assert.deepEqual([moved.status, moved.json.links], [200, undefined]);
+  // Somebody who cannot open a My files never writes in it.
+  const byAlice = await lee(`/files/${logo.id}`, { method: "PATCH", body: { name: "brand.svg" } });
+  assert.deepEqual(byAlice.json.links, { rewritten: 1, left: 0 });
+  assert.match(await read("Library/Uses/brief"), /\[brand\.svg\]/);
+  assert.match(await read("My files/Drafts/mine"), /\[logo\.svg\]/);
+
+  // In rounds: as many notes as a request's calls allow, then `next`.
+  for (let i = 0; i < 16; i += 1) await write(`Library/Uses/Many/n${String(i).padStart(2, "0")}`, `# N${i}\n\n[brand.svg](${link})\n`);
+  await owner(`/files/${logo.id}`);
+  db.ran = [];
+  const { res: first, calls: renameCalls } = await countingBucketCalls(() => owner(`/files/${logo.id}`, { method: "PATCH", body: { name: "Brand Mark.svg" } }));
+  const renameQueries = db.ran.length;
+  db.ran = null;
+  assert.equal(first.status, 200);
+  assert.ok(renameQueries <= 50, `the rename and its first round: ${renameQueries} queries`);
+  assert.ok(renameCalls <= 50, `the rename and its first round: ${renameCalls} calls to the bucket`);
+  assert.ok(first.json.links.left > 0 && typeof first.json.links.next === "string", JSON.stringify(first.json.links));
+  let round = first.json.links;
+  let rewritten = round.rewritten;
+  for (let asked = 0; round.left > 0 && asked < 10; asked += 1) {
+    db.ran = [];
+    const { res: more, calls } = await countingBucketCalls(() =>
+      owner("/links/words", { method: "POST", body: { file: logo.id, from: "brand.svg", to: "Brand Mark.svg", after: round.next } }),
+    );
+    assert.ok(calls <= 50, `${calls} calls to the bucket`);
+    const queries = db.ran.length;
+    const said = db.ran.map((r) => r.sql.replace(/\s+/g, " ").slice(0, 100)).join("\n");
+    db.ran = null;
+    assert.equal(more.status, 200, more.text);
+    assert.ok(queries <= 50, `${queries} queries\n${said}`);
+    round = more.json;
+    rewritten += round.rewritten;
+  }
+  assert.equal(round.left, 0);
+  assert.equal(rewritten, 17, "Many's sixteen, and the brief");
+  for (let i = 0; i < 16; i += 1) assert.match(await read(`Library/Uses/Many/n${String(i).padStart(2, "0")}`), /\[Brand Mark\.svg\]/);
+  const words = await owner("/links/words", { method: "POST", body: { file: "d-000000000000", from: "a", to: "b" } });
+  assert.equal(words.status, 404);
+  assert.equal((await owner("/links/words", { method: "POST", body: { file: logo.id } })).status, 400);
+
+  // An agent renames: its move answers the round, and `POST links` goes on with the file's id.
+  const agentMove = await bot("/move", { method: "POST", body: { from: "Library/Brand Mark.svg", to: "Library/Linked/mark.svg" } });
+  assert.equal(agentMove.status, 200, agentMove.text);
+  assert.equal(agentMove.json.id, logo.id);
+  let agentRound = agentMove.json.links;
+  let agentRewritten = agentRound.rewritten;
+  for (let asked = 0; agentRound.left > 0 && asked < 10; asked += 1) {
+    const more = await api("/api/agent/links", { method: "POST", body: { file: logo.id, from: agentMove.json.from, to: agentMove.json.to, after: agentRound.next } });
+    assert.equal(more.status, 200, more.text);
+    agentRound = more.json;
+    agentRewritten += agentRound.rewritten;
+  }
+  assert.equal(agentRewritten, 17);
+  assert.match(await read("Library/Uses/brief"), /The \[mark\.svg\]/);
+  const dry = await bot("/move", { method: "POST", body: { from: "Library/Linked/mark.svg", to: "Library/Linked/other.svg", dryRun: true } });
+  assert.deepEqual([dry.json.dryRun, dry.json.links.rewritten, dry.json.links.left > 0], [true, 0, true], "a dry run counts, and reads none");
+  assert.match(await read("Library/Uses/brief"), /The \[mark\.svg\]/);
+
+  // Deleted: its link says so, with when; purged, it is the answer a file that never was gets.
+  const rm = await bot(`/item?path=${q("Library/Linked/mark.svg")}`, { method: "DELETE" });
+  assert.equal(rm.status, 200, rm.text);
+  assert.ok(rm.json.usedIn.some((u) => u.path === "Library/Uses/brief"), "the documents whose links now say it was deleted");
+  const gone = (await find(logo.id)).json;
+  assert.deepEqual([gone.path, gone.drive, typeof gone.deletedAt], ["Library/Linked/mark.svg", true, "number"]);
+  assert.deepEqual((await api(`/api/agent/links?path=${q("Library/Uses/brief")}&from=1`)).json.from, [
+    { words: "mark.svg", closed: true },
+    { words: "the mark", closed: true },
+    { words: "pinned", closed: true },
+  ].filter((e, i, all) => all.findIndex((o) => JSON.stringify(o) === JSON.stringify(e)) === i));
+  db.run("DELETE FROM drive_files WHERE id = ?", logo.id);
+  const purged = await find(logo.id);
+  assert.deepEqual([purged.status, purged.json], [404, nowhere.json]);
+});
+
+/* ---------- Drive files on published pages ---------- */
+
+await test("drive pages: a published page shows the Drive files its note names, as embeds and chips, and serves exactly those, at the versions it shows; another file, another version, an unpublished page or a deleted file is a 404; a cached page follows the files", async () => {
+  const PAGE_BOT = await addAgent("Page bot", ["read", "edit", "publish"]);
+  // Pages are asked of an isolate of their own: this one's has kept the
+  // workspace an earlier test's wipe replaced, as a real isolate would.
+  const isolate = await anotherIsolate("drive-pages");
+  const pub = async (p, { method = "GET", headers = {} } = {}) => {
+    const res = await isolate.fetch(new Request(`${ORIGIN}${p}`, { method, headers }), env);
+    return { status: res.status, headers: res.headers, text: await res.text() };
+  };
+  const api = as(PAGE_BOT);
+  const q = (path) => encodeURIComponent(path);
+  const copyLink = (file, space = "", v) => `https://doklin.cc/open#d=notes.example.com&w=${ws}${space ? `&s=${space}` : ""}&f=${file}${v ? `&v=${v}` : ""}`;
+  const write = async (path, text) => {
+    const put = await api(`/api/agent/doc?path=${q(path)}&force=1`, { method: "PUT", body: text });
+    assert.ok(put.status === 200 || put.status === 201, put.text);
+  };
+
+  const folder = (await owner("/folders", { method: "POST", body: { parent: "", name: "Shown" } })).json.folder;
+  const put = async (name, text) => (await drivePut(owner, { folder: folder.id, name }, bytesOf(text))).json.file;
+  const pic = await put("pic.png", "png one");
+  const song = await put("song.mp3", "mp3 bytes");
+  const deck = await put("deck.pdf", "%PDF-1.4 deck");
+  const kit = await put("kit.zip", "zip bytes");
+  const unnamed = await put("unnamed.png", "never on the page");
+  const mine = (await call("/api/spaces/private", { method: "PUT", token: OWNER })).json.space.id;
+  const myDrive = (p, opts = {}) => call(`/api/spaces/${mine}/drive${p}`, { token: OWNER, ...opts });
+  // The workspace's id as its links carry it: the link an agent is given.
+  const ws = new URLSearchParams((await agentDriveAs(PAGE_BOT)(`/info?path=${q("Library/Shown/pic.png")}`)).json.link.split("#")[1]).get("w");
+  const secret = (await drivePut(myDrive, { folder: "", name: "secret.png" }, bytesOf("my own"))).json.file;
+  assert.match(secret.id, /^d-[a-f0-9]{12}$/);
+  await drivePut(owner, { file: pic.id }, bytesOf("png two"));
+
+  await write(
+    "Library/Shown/page",
+    `# Shown\n\n![pic.png](${copyLink(pic.id)} "0.50")\n\n![song.mp3](${copyLink(song.id)})\n\n![deck.pdf](${copyLink(deck.id)})\n\n![kit.zip](${copyLink(kit.id)})\n\n` +
+      `> ![pic.png](${copyLink(pic.id, "", 1)})\n\nSee [the kit](${copyLink(kit.id)}) and ![pic.png](${copyLink(pic.id)}) inline.\n\n- ![kit.zip](${copyLink(kit.id)})\n\n` +
+      `![secret.png](${copyLink(secret.id, mine)})\n\n[gone](${copyLink("d-0123456789ab")})\n`,
+  );
+  const published = await api("/api/agent/pages", { method: "PUT", body: { path: "Library/Shown/page", slug: "shown-files" } });
+  assert.equal(published.status, 201, published.text);
+
+  const page = await pub("/shown-files");
+  assert.equal(page.status, 200, page.text);
+  const html = page.text;
+  assert.equal(page.headers.get("x-doklin-drive"), null, "the stamp is the cache's, never a visitor's");
+  // An embed by what it is: the newest version, at the size the note gave it.
+  assert.ok(html.includes(`<figure class="dk-drive dk-drive-picture"><a href="/shown-files/f/${pic.id}/2/pic.png"><img src="/shown-files/f/${pic.id}/2/pic.png" alt="pic.png" style="zoom:0.50" loading="lazy"></a></figure>`), html);
+  assert.ok(html.includes(`<audio controls preload="none" src="/shown-files/f/${song.id}/1/song.mp3"`), "audio plays in place, loading nothing first");
+  assert.match(html, new RegExp(`dk-drive-card k-pdf.*<a class="dk-drive-btn" href="/shown-files/f/${deck.id}/1/deck.pdf" target="_blank" rel="noopener">Open</a><a class="dk-drive-btn" href="/shown-files/f/${deck.id}/1/deck.pdf\\?download" download>Download</a>`));
+  assert.match(html, /dk-drive-card k-archive.*<span class="dk-drive-name">kit\.zip<\/span><span class="dk-drive-line">ZIP archive · 9 bytes<\/span>/);
+  assert.ok(!html.includes(SHERIN.name), "no person is named on a page");
+  // In a quote too; pinned, with its tag.
+  assert.match(html, new RegExp(`<blockquote>\\s*<figure class="dk-drive dk-drive-picture"><a href="/shown-files/f/${pic.id}/1/pic.png">.*<span class="dk-drive-v is-on">v1</span></figure>`));
+  // In a sentence and in a list item, a chip; a file the page can't show is its words.
+  assert.match(html, new RegExp(`See <a class="dk-drive-chip k-archive" href="/shown-files/f/${kit.id}/1/kit.zip\\?download"><svg[^>]*><path[^>]*/></svg>the kit</a> and <a class="dk-drive-chip k-image" href="/shown-files/f/${pic.id}/2/pic.png">`));
+  assert.match(html, /<li><a class="dk-drive-chip k-archive"/);
+  assert.ok(html.includes("<p>secret.png</p>") && !html.includes(secret.id), "My files is no place a page takes from");
+  assert.ok(html.includes("<p>gone</p>"));
+
+  // The bytes: exactly the files and versions the page shows.
+  const got = await pub(`/shown-files/f/${pic.id}/2/pic.png`);
+  assert.equal(got.status, 200, got.text);
+  assert.equal(got.text, "png two");
+  assert.equal(got.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(got.headers.get("content-security-policy"), "sandbox; default-src 'none'", "the Drive's own sandbox, not the page's policy");
+  assert.equal(got.headers.get("x-robots-tag"), "noindex");
+  assert.equal(got.headers.get("vary"), null);
+  assert.equal((await pub(`/shown-files/f/${pic.id}/1/pic.png`)).text, "png one", "the version a pinned embed names");
+  const part = await pub(`/shown-files/f/${song.id}/1/song.mp3`, { headers: { range: "bytes=0-2" } });
+  assert.deepEqual([part.status, part.text, part.headers.get("content-range")], [206, "mp3", "bytes 0-2/9"]);
+  const saved = await pub(`/shown-files/f/${kit.id}/1/kit.zip?download`);
+  assert.match(saved.headers.get("content-disposition"), /^attachment;/);
+  assert.equal((await pub(`/shown-files/f/${deck.id}/1/deck.pdf`, { method: "HEAD" })).status, 200);
+  for (const p of [
+    `/shown-files/f/${unnamed.id}/1/unnamed.png`, // a real file the note does not name
+    `/shown-files/f/${secret.id}/1/secret.png`, // named, but in My files
+    `/shown-files/f/${song.id}/2/song.mp3`, // no such version
+    `/shown-files/f/${kit.id}/9/kit.zip`,
+    `/shown-files/f/nope/1/x`,
+    `/shown-files/p/${pic.id}/2`, // no preview made
+    `/sizes/f/${pic.id}/2/pic.png`, // another page
+    `/f/${pic.id}/2/pic.png`, // no root page
+  ]) {
+    assert.equal((await pub(p)).status, 404, p);
+  }
+
+  // A cached page is served while its files read as they did, and drawn
+  // again the moment one changes.
+  const cache = new FakeCache();
+  globalThis.caches = { default: cache };
+  try {
+    const ask = (p) => isolate.fetch(new Request(`${ORIGIN}${p}`), env);
+    await ask("/shown-files");
+    db.ran = [];
+    const kept = await ask("/shown-files");
+    const ran = db.ran;
+    db.ran = null;
+    assert.equal(cache.hits, 1);
+    assert.equal(kept.headers.get("x-doklin-drive"), null);
+    const ours = db.plans(ran.filter(({ sql }) => /drive_/.test(sql)));
+    assert.ok(ours.length >= 1 && ran.length <= 50, `${ran.length} queries`);
+    for (const { sql, plan } of ours) assert.ok(!plan.some((line) => /^SCAN (f|v|drive_files|drive_versions)\b/.test(line)), `${sql}\n${plan.join("\n")}`);
+
+    await drivePut(owner, { file: pic.id }, bytesOf("png three"));
+    const fresh = await ask("/shown-files");
+    assert.ok((await fresh.text()).includes(`/shown-files/f/${pic.id}/3/pic.png`), "a new version reaches the page at once");
+    assert.equal((await pub(`/shown-files/f/${pic.id}/2/pic.png`)).status, 404, "the page shows version 3 now");
+    // The bytes are kept at the edge by version, once the page is checked.
+    const first = await ask(`/shown-files/f/${pic.id}/3/pic.png`);
+    assert.equal(await first.text(), "png three");
+    const again = await ask(`/shown-files/f/${pic.id}/3/pic.png`);
+    assert.equal(await again.text(), "png three");
+    assert.ok(cache.puts.some((k) => String(k).startsWith("https://cache.doklin/drive/")));
+
+    assert.equal((await owner(`/files/${kit.id}`, { method: "DELETE" })).status, 200);
+    const after = await (await ask("/shown-files")).text();
+    assert.ok(!after.includes(kit.id) && after.includes("the kit"), "a deleted file is its words");
+    assert.equal((await ask(`/shown-files/f/${kit.id}/1/kit.zip`)).status, 404, "and never served, kept or not");
+  } finally {
+    delete globalThis.caches;
+  }
+
+  // Unpublished, nothing of it is served.
+  assert.equal((await api("/api/agent/pages?slug=shown-files", { method: "DELETE" })).status, 200);
+  assert.equal((await pub(`/shown-files/f/${song.id}/1/song.mp3`)).status, 404);
+});
 
 /* ---------- Summary ---------- */
 

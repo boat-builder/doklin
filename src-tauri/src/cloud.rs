@@ -7,7 +7,15 @@ use std::collections::BTreeMap;
 
 use doklin_engine::cloud;
 use doklin_engine::cloud::config::Marker;
+use doklin_engine::cloud::drive::{
+    DriveCommented, DriveCopyLink, DriveDeleted, DriveFileAnswer, DriveFileInfo, DriveFolderAnswer, DriveFolderDeleted,
+    DriveFolders, DriveLinkAnswer, DriveListing, DriveOpened, DrivePerson, DriveSearchAnswer, DriveState, DriveStorage,
+    DriveTagSet, DriveTagged, DriveThreadAnswer, DriveThreadRemoved, DriveThreads, DriveVersions, LinksAnswer, Told,
+};
+use doklin_engine::cloud::drive_cache::CacheUsage;
+use doklin_engine::cloud::drive_uploads::UploadJob;
 use doklin_engine::cloud::invite::Pasted;
+use doklin_engine::cloud::pace::DriveLimits;
 use doklin_engine::cloud::remote::{AgentLists, EveryPages, MemberRecord, UnownedLibrary};
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
@@ -15,6 +23,7 @@ use doklin_engine::cloud::status::{
 };
 use doklin_engine::cloud::tags::{DocFacts, TagDef};
 use doklin_engine::links::Rewritten;
+use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::engine::{core, try_core};
@@ -382,7 +391,7 @@ pub(crate) async fn cloud_page_take_down(app: AppHandle, root: String, slug: Str
 }
 
 #[tauri::command]
-pub(crate) async fn cloud_wipe(app: AppHandle, root: String) -> Result<u64, String> {
+pub(crate) async fn cloud_wipe(app: AppHandle, root: String) -> Result<cloud::Wiped, String> {
     cloud::cloud_wipe(&core(&app)?, root).await
 }
 
@@ -485,4 +494,600 @@ pub(crate) async fn cloud_follow_link(app: AppHandle, url: String) -> Result<Opt
 #[tauri::command]
 pub(crate) async fn cloud_await_link(app: AppHandle, url: String) -> Result<String, String> {
     cloud::cloud_await_link(&core(&app)?, url).await.map_err(|words| crate::links::sentence(&words))
+}
+
+/* ---------- The Drive ---------- */
+
+// The engine's Drive commands (engine/src/cloud/drive.rs, where each is
+// written down): `src/mac/backend.ts` calls them for `src/drive.ts`.
+
+#[tauri::command]
+pub(crate) fn cloud_drive_state(
+    app: AppHandle,
+    root: String,
+) -> Result<DriveState, String> {
+    cloud::cloud_drive_state(&core(&app)?, root)
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_places(
+    app: AppHandle,
+    root: String,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_places(&core(&app)?, root).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_folders(
+    app: AppHandle,
+    root: String,
+    space: String,
+) -> Result<Told<DriveFolders>, String> {
+    cloud::cloud_drive_folders(&core(&app)?, root, space).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_list(
+    app: AppHandle,
+    root: String,
+    space: String,
+    folder: String,
+    after: Option<Value>,
+) -> Result<Told<DriveListing>, String> {
+    cloud::cloud_drive_list(&core(&app)?, root, space, folder, after).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_deleted(
+    app: AppHandle,
+    root: String,
+    space: String,
+    after: Option<Value>,
+) -> Result<Told<DriveDeleted>, String> {
+    cloud::cloud_drive_deleted(&core(&app)?, root, space, after).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_file(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+) -> Result<Told<DriveFileInfo>, String> {
+    cloud::cloud_drive_file(&core(&app)?, root, space, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_versions(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    after: Option<Value>,
+) -> Result<Told<DriveVersions>, String> {
+    cloud::cloud_drive_versions(&core(&app)?, root, space, id, after).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_folder_new(
+    app: AppHandle,
+    root: String,
+    space: String,
+    parent: String,
+    name: String,
+) -> Result<Told<DriveFolderAnswer>, String> {
+    cloud::cloud_drive_folder_new(&core(&app)?, root, space, parent, name).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_folder_change(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    name: Option<String>,
+    parent: Option<String>,
+) -> Result<Told<DriveFolderAnswer>, String> {
+    cloud::cloud_drive_folder_change(&core(&app)?, root, space, id, name, parent).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_folder_delete(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+) -> Result<Told<DriveFolderDeleted>, String> {
+    cloud::cloud_drive_folder_delete(&core(&app)?, root, space, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_folder_restore(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+) -> Result<Told<DriveFolderAnswer>, String> {
+    cloud::cloud_drive_folder_restore(&core(&app)?, root, space, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_folder_move(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    to_space: String,
+    to_folder: String,
+) -> Result<Told<DriveFolderAnswer>, String> {
+    cloud::cloud_drive_folder_move(&core(&app)?, root, space, id, to_space, to_folder).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_file_change(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    name: Option<String>,
+    folder: Option<String>,
+    description: Option<String>,
+) -> Result<Told<DriveFileAnswer>, String> {
+    cloud::cloud_drive_file_change(&core(&app)?, root, space, id, name, folder, description).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_tags(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    set: Vec<DriveTagSet>,
+    today: Option<String>,
+) -> Result<Told<DriveTagged>, String> {
+    cloud::cloud_drive_tags(&core(&app)?, root, space, id, set, today).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn cloud_drive_search(
+    app: AppHandle,
+    root: String,
+    q: Option<String>,
+    r#where: Option<Vec<String>>,
+    kind: Option<String>,
+    r#type: Option<String>,
+    within: Option<String>,
+    sort: Option<String>,
+    limit: Option<u64>,
+    after: Option<Value>,
+    today: Option<String>,
+    zone: Option<String>,
+) -> Result<Told<DriveSearchAnswer>, String> {
+    cloud::cloud_drive_search(&core(&app)?, root, q, r#where, kind, r#type, within, sort, limit, after, today, zone).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_rename_tag(
+    app: AppHandle,
+    root: String,
+    from: String,
+    to: String,
+    value: Option<String>,
+    to_value: Option<String>,
+) -> Result<Told<()>, String> {
+    cloud::cloud_drive_rename_tag(&core(&app)?, root, from, to, value, to_value).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_file_delete(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+) -> Result<Told<DriveFileAnswer>, String> {
+    cloud::cloud_drive_file_delete(&core(&app)?, root, space, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_file_restore(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+) -> Result<Told<DriveFileAnswer>, String> {
+    cloud::cloud_drive_file_restore(&core(&app)?, root, space, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_file_move(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    to_space: String,
+    to_folder: String,
+) -> Result<Told<DriveFileAnswer>, String> {
+    cloud::cloud_drive_file_move(&core(&app)?, root, space, id, to_space, to_folder).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_make_current(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: u64,
+    if_rev: u64,
+) -> Result<Told<DriveFileAnswer>, String> {
+    cloud::cloud_drive_make_current(&core(&app)?, root, space, id, version, if_rev).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_seen(
+    app: AppHandle,
+    root: String,
+    space: String,
+    file: String,
+    version: u64,
+) -> Result<Told<()>, String> {
+    cloud::cloud_drive_seen(&core(&app)?, root, space, file, version).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_link_new(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    kind: String,
+    version: Option<u64>,
+    hours: Option<u64>,
+) -> Result<Told<DriveLinkAnswer>, String> {
+    cloud::cloud_drive_link_new(&core(&app)?, root, space, id, kind, version, hours).await
+}
+
+#[tauri::command]
+pub(crate) fn cloud_drive_copy_link(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: Option<u64>,
+) -> Result<Told<DriveCopyLink>, String> {
+    cloud::cloud_drive_copy_link(&core(&app)?, root, space, id, version)
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_links_words(
+    app: AppHandle,
+    root: String,
+    space: String,
+    file: String,
+    from: String,
+    to: String,
+    after: Option<String>,
+) -> Result<Told<LinksAnswer>, String> {
+    cloud::cloud_drive_links_words(&core(&app)?, root, space, file, from, to, after).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_link_revoke(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+) -> Result<Told<()>, String> {
+    cloud::cloud_drive_link_revoke(&core(&app)?, root, space, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_comments(
+    app: AppHandle,
+    root: String,
+    space: String,
+    file: String,
+) -> Result<Told<DriveThreads>, String> {
+    cloud::cloud_drive_comments(&core(&app)?, root, space, file).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_comment(
+    app: AppHandle,
+    root: String,
+    space: String,
+    file: String,
+    body: String,
+    thread: Option<String>,
+    people: Option<Vec<DrivePerson>>,
+) -> Result<Told<DriveCommented>, String> {
+    cloud::cloud_drive_comment(&core(&app)?, root, space, file, body, thread, people).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_resolve(
+    app: AppHandle,
+    root: String,
+    space: String,
+    thread: String,
+    resolved: bool,
+) -> Result<Told<DriveThreadAnswer>, String> {
+    cloud::cloud_drive_resolve(&core(&app)?, root, space, thread, resolved).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_remove_thread(
+    app: AppHandle,
+    root: String,
+    space: String,
+    thread: String,
+) -> Result<Told<DriveThreadRemoved>, String> {
+    cloud::cloud_drive_remove_thread(&core(&app)?, root, space, thread).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_storage(
+    app: AppHandle,
+    root: String,
+) -> Result<Told<DriveStorage>, String> {
+    cloud::cloud_drive_storage(&core(&app)?, root).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_set_limits(
+    app: AppHandle,
+    root: String,
+    max_file_bytes: Option<u64>,
+    cap_bytes: Option<u64>,
+) -> Result<Told<DriveLimits>, String> {
+    cloud::cloud_drive_set_limits(&core(&app)?, root, max_file_bytes, cap_bytes).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_share(
+    app: AppHandle,
+    root: String,
+    parent: String,
+    folder: Option<String>,
+    file: Option<String>,
+    members: Vec<String>,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share(&core(&app)?, root, parent, folder, file, members).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_share_member(
+    app: AppHandle,
+    root: String,
+    id: String,
+    member_id: String,
+    add: bool,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share_member(&core(&app)?, root, id, member_id, add).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_share_rename(
+    app: AppHandle,
+    root: String,
+    id: String,
+    name: String,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share_rename(&core(&app)?, root, id, name).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_share_place(
+    app: AppHandle,
+    root: String,
+    id: String,
+    folder: String,
+    parent: Option<String>,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share_place(&core(&app)?, root, id, folder, parent).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_share_delete(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share_delete(&core(&app)?, root, id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_share_restore(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<Told<Value>, String> {
+    cloud::cloud_drive_share_restore(&core(&app)?, root, id).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn cloud_drive_upload(
+    app: AppHandle,
+    root: String,
+    space: String,
+    path: String,
+    file: Option<String>,
+    folder: Option<String>,
+    name: Option<String>,
+    if_rev: Option<u64>,
+    keep_both: Option<bool>,
+    restore: Option<bool>,
+    reserve: Option<bool>,
+) -> Result<Told<UploadJob>, String> {
+    cloud::cloud_drive_upload(&core(&app)?, root, space, path, file, folder, name, if_rev, keep_both, restore, reserve).await
+}
+
+#[tauri::command]
+pub(crate) fn cloud_drive_uploads(
+    app: AppHandle,
+    root: String,
+) -> Result<Vec<UploadJob>, String> {
+    cloud::cloud_drive_uploads(&core(&app)?, root)
+}
+
+#[tauri::command]
+pub(crate) fn cloud_drive_upload_pause(
+    app: AppHandle,
+    root: String,
+    id: String,
+    paused: bool,
+) -> Result<(), String> {
+    cloud::cloud_drive_upload_pause(&core(&app)?, root, id, paused)
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_upload_cancel(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<(), String> {
+    cloud::cloud_drive_upload_cancel(&core(&app)?, root, id).await
+}
+
+#[tauri::command]
+pub(crate) fn cloud_drive_upload_answer(
+    app: AppHandle,
+    root: String,
+    id: String,
+    file: Option<String>,
+    if_rev: Option<u64>,
+    keep_both: Option<bool>,
+    restore: Option<bool>,
+) -> Result<(), String> {
+    cloud::cloud_drive_upload_answer(&core(&app)?, root, id, file, if_rev, keep_both, restore)
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_open(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: Option<u64>,
+    name: Option<String>,
+) -> Result<Told<DriveOpened>, String> {
+    cloud::cloud_drive_open(&core(&app)?, root, space, id, version, name).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_preview(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: u64,
+) -> Result<Option<String>, String> {
+    cloud::cloud_drive_preview(&core(&app)?, root, space, id, version).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_drive_save(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: Option<u64>,
+    name: Option<String>,
+    dest: String,
+) -> Result<Told<DriveOpened>, String> {
+    cloud::cloud_drive_save(&core(&app)?, root, space, id, version, name, dest).await
+}
+
+#[tauri::command]
+pub(crate) fn cloud_drive_cache(
+    app: AppHandle,
+    root: String,
+) -> Result<CacheUsage, String> {
+    cloud::cloud_drive_cache(&core(&app)?, root)
+}
+
+#[tauri::command]
+pub(crate) fn cloud_drive_cache_clear(
+    app: AppHandle,
+    root: String,
+) -> Result<CacheUsage, String> {
+    cloud::cloud_drive_cache_clear(&core(&app)?, root)
+}
+
+/// Bytes `start` to `end` of a version, raw: what the PDF reader reads a
+/// Drive file by (`cloud_drive_read`, engine/src/cloud/drive.rs). A refusal
+/// comes back as its JSON, as every Drive command's does, in the error.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn cloud_drive_read(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: u64,
+    name: String,
+    start: u64,
+    end: u64,
+) -> Result<tauri::ipc::Response, String> {
+    match cloud::cloud_drive_read(&core(&app)?, root, space, id, version, name, start, end).await? {
+        Told::Done(bytes) => Ok(tauri::ipc::Response::new(bytes)),
+        refused => Err(serde_json::to_string(&refused).unwrap_or_default()),
+    }
+}
+
+/// *Open*: a version handed to the app this Mac opens its type with, from
+/// its cached copy (read-only, so another app saves a change elsewhere).
+/// macOS-only.
+#[tauri::command]
+pub(crate) async fn cloud_drive_open_in_app(
+    app: AppHandle,
+    root: String,
+    space: String,
+    id: String,
+    version: Option<u64>,
+    name: Option<String>,
+) -> Result<Told<DriveOpened>, String> {
+    let told = cloud::cloud_drive_open(&core(&app)?, root, space, id, version, name).await?;
+    if let Told::Done(opened) = &told {
+        #[cfg(target_os = "macos")]
+        std::process::Command::new("open")
+            .arg(&opened.path)
+            .spawn()
+            .map_err(|e| format!("This Mac couldn't open the file: {}.", e))?;
+        #[cfg(not(target_os = "macos"))]
+        let _ = opened;
+    }
+    Ok(told)
+}
+
+/// Keep a file the page was handed (one pasted into a note, a screenshot
+/// among them) for its upload: the bytes are the request's own body, the
+/// workspace and the file's name its `root` and `name` headers, each
+/// percent-encoded. Answers the path `cloud_drive_upload` takes.
+#[tauri::command]
+pub(crate) fn cloud_drive_hold(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("That file came without its bytes, so it can't be uploaded.".to_string());
+    };
+    let header = |key: &str| -> Result<String, String> {
+        let raw = request.headers().get(key).and_then(|v| v.to_str().ok()).unwrap_or("");
+        url::form_urlencoded::parse(format!("v={}", raw.replace('+', "%2B")).as_bytes())
+            .next()
+            .map(|(_, v)| v.into_owned())
+            .ok_or_else(|| "That file came without its name, so it can't be uploaded.".to_string())
+    };
+    cloud::cloud_drive_hold(&core(&app)?, header("root")?, header("name")?, bytes)
+}
+
+/// The file an upload on this device is sending, let into the web view's
+/// asset protocol (that file alone) so the question that shows "yours"
+/// beside theirs can draw it: its path, or none when there is no such
+/// upload.
+#[tauri::command]
+pub(crate) fn cloud_drive_upload_picture(app: AppHandle, root: String, id: String) -> Result<Option<String>, String> {
+    let jobs = cloud::cloud_drive_uploads(&core(&app)?, root)?;
+    let Some(job) = jobs.into_iter().find(|job| job.id == id) else { return Ok(None) };
+    app.asset_protocol_scope().allow_file(&job.path).map_err(|e| e.to_string())?;
+    Ok(Some(job.path))
 }

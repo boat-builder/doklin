@@ -16,6 +16,17 @@ public struct Opening: Identifiable, Equatable, Sendable {
     public let path: String
 }
 
+/// A Drive file a followed link asked to see (docs/drive.md, *Links*):
+/// the screens of its workspace show the Drive and open it there. `space`
+/// is the section the link says ("" Library), `version` what it pins.
+public struct DriveOpening: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let root: String
+    public let space: String
+    public let file: String
+    public let version: Int?
+}
+
 /// A followed link whose page is not on this device yet: its workspace's
 /// screens show it on its way, and it opens by itself when sync brings it —
 /// or, after a while, says why it can't (`cloud_await_link`).
@@ -83,6 +94,9 @@ public final class Workspaces {
     public private(set) var removed: Removed?
     /// The page a followed link asked to see, until its workspace has opened it.
     public private(set) var opening: Opening?
+    /// The Drive file a followed link asked to see, until its workspace has
+    /// opened it.
+    public private(set) var openingDrive: DriveOpening?
     /// Why a followed link opened nothing, as a sentence — when there is no
     /// workspace on this device to show it in.
     public private(set) var linkProblem: String?
@@ -93,6 +107,9 @@ public final class Workspaces {
     /// What a person calls this device in a sentence: `iPhone`, `iPad`
     /// (`EngineSetup.deviceKind`).
     public private(set) var kind = "iPhone"
+    /// Where the engine keeps its own files (`EngineSetup.dataDirectory`):
+    /// the Drive's uploads are copied in beside them (`DriveStaging`).
+    @ObservationIgnored public private(set) var dataDirectory: URL?
     /// The first worker a new private library is offered on: the worker's
     /// `LIBRARIES_FROM` (cloud-worker/src/version.ts), which the engine
     /// carries (`libraries_from`). Nil until it has said, and none is
@@ -179,6 +196,7 @@ public final class Workspaces {
         guard !starting else { return }
         starting = true
         kind = setup.deviceKind
+        dataDirectory = setup.dataDirectory
         if seen == nil { seen = SeenStore(file: setup.dataDirectory.appendingPathComponent("seen.json")) }
         shared?.forget(before: Date().addingTimeInterval(-Self.saidFor))
         let events = Engine.shared.events()
@@ -202,7 +220,20 @@ public final class Workspaces {
             try? await Engine.shared.run("versions_reconcile")
             isReady()
             await focus()
+            await sweepDriveCopies()
         }
+    }
+
+    /// Let go of every Drive upload's copy that no workspace's uploads name
+    /// any more: one left by an upload that ended while the app was closed.
+    private func sweepDriveCopies() async {
+        guard let dataDirectory else { return }
+        var kept: [String] = []
+        for status in statuses {
+            guard let jobs = try? await DriveClient(root: status.root).uploads() else { return }
+            kept += jobs.map(\.path)
+        }
+        DriveStaging.sweep(keeping: kept, in: dataDirectory)
     }
 
     /// The engine has answered, or could not start: whoever waited goes on.
@@ -304,7 +335,8 @@ public final class Workspaces {
     /// — straight from doklin.cc, or by the page there as `doklin://open#…`.
     /// Its workspace is shown and opens the page (`opening`), or the person
     /// is told why it can't be (`linkProblem`). A link that launched the app
-    /// waits for the engine first.
+    /// waits for the engine first. A link to a Drive file (`target.drive`)
+    /// is handed to its workspace's Drive instead (`openingDrive`).
     ///
     /// A page this device holds opens at once, whatever sync is busy with:
     /// the engine finds it in what it last wrote down. One another device
@@ -325,6 +357,13 @@ public final class Workspaces {
         }
         guard let root = target.root else {
             linkProblem = LinkWords.notJoined(domain: target.domain, kind: kind)
+            return
+        }
+        // A Drive file is never on this device to wait for: its workspace
+        // shows the Drive and asks the domain for it there.
+        if let drive = target.drive {
+            select(root)
+            openingDrive = DriveOpening(root: root, space: drive.space, file: drive.file, version: drive.version)
             return
         }
         if let held = target.path, await openPage(held) { return }
@@ -365,7 +404,10 @@ public final class Workspaces {
 
     /// Whether `url` is a link to a page, which the app follows rather than
     /// a browser: the address and the scheme of engine/src/cloud/link.rs
-    /// (`PAGE`, `SCHEME`: change both). The engine reads the rest.
+    /// (`PAGE`, `SCHEME`: change both). The engine reads the rest, keys
+    /// and all: a Drive file's link (its `f` starts `d-`, a `v` may pin a
+    /// version) is one too, which `cloud_link_target` names in `drive` and
+    /// the app opens in the Drive.
     public nonisolated static func isPageLink(_ url: URL) -> Bool {
         switch url.scheme?.lowercased() {
         case "https", "http":
@@ -380,6 +422,11 @@ public final class Workspaces {
     /// The workspace opened the page a link asked for.
     public func opened(_ done: Opening) {
         if opening == done { opening = nil }
+    }
+
+    /// The workspace took the Drive file a link asked for.
+    public func opened(_ done: DriveOpening) {
+        if openingDrive == done { openingDrive = nil }
     }
 
     public func dismissLinkProblem() {
@@ -458,6 +505,7 @@ public final class Workspaces {
             seen?.forget(wsId)
             TreeModel.forget(wsId, in: remembered)
             RecentSearches.forget(wsId, in: remembered)
+            DriveRecent.forget(wsId, in: remembered)
         }
         open[root] = nil
         if selected == root { selected = nil }
@@ -560,6 +608,8 @@ public final class Workspaces {
             if let asked = event.decode(CloudPendingAdds.self) { adds[asked.root] = asked }
         case "cloud-notified":
             if let told = event.decode(CloudNotified.self) { notified(told.root, told.items) }
+        case "cloud-drive-uploads", "cloud-drive-uploaded", "cloud-drive-loading":
+            if let told = DriveEvent(event) { open[told.root]?.drive.heard(told) }
         case "cloud-removed":
             if let gone = event.decode(Removed.self) {
                 removed = gone
@@ -800,6 +850,8 @@ public final class Workspace: Identifiable {
     public internal(set) var directory: [DirectoryPerson] = []
     /// Moves whenever something is marked read here, so the dots follow.
     public private(set) var reads = 0
+    /// Its Drive (docs/drive.md): the Drive tab's and the viewer's.
+    public let drive: DriveModel
 
     public nonisolated var id: String { root }
 
@@ -807,6 +859,7 @@ public final class Workspace: Identifiable {
         self.root = root
         files = WorkspaceFiles(root: URL(fileURLWithPath: root))
         self.device = device
+        drive = DriveModel(root: root) { [weak device] in device?.dataDirectory }
     }
 
     public var status: CloudStatus? { device?.status(root) }

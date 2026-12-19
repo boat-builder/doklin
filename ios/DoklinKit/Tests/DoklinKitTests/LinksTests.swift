@@ -21,6 +21,7 @@ final class LinksTests: XCTestCase {
 
     private struct Fixture: Decodable {
         struct Key: Decodable { let href: String; let key: String? }
+        struct Target: Decodable { let key: String; let from: String; let path: String?; let drive: DriveTarget? }
         struct Between: Decodable { let from: String; let to: String; let path: String; let href: String }
         struct Record: Decodable, Equatable { let id: String; let file: String }
         struct Resolve: Decodable {
@@ -57,6 +58,7 @@ final class LinksTests: XCTestCase {
         struct PickNotice: Decodable { let doc: WorkspaceDocument; let from: String?; let share: Share?; let notice: String? }
         struct FolderWithin: Decodable { let path: String; let inSection: Bool; let folder: String }
         let key: [Key]
+        let target: [Target]
         let relativePath: [Between]
         let documents: [WorkspaceDocument]
         let resolve: [Resolve]
@@ -100,6 +102,26 @@ final class LinksTests: XCTestCase {
         }
         XCTAssertEqual(DocLinks.href(of: "naïve 😀 (a)&b+c.md"), "naïve 😀 (a)&b+c.md", "only %, # and ? are encoded")
         XCTAssertEqual(DocLinks.href(of: "#\u{20E3} keycap.md"), "%23\u{20E3} keycap.md", "by its scalars, as the Mac counts them")
+    }
+
+    /// A key leads where the Mac's does: to a path, or for a Drive file's
+    /// link to the file, never to a path.
+    func testAKeyLeadsWhereTheMacsDoes() {
+        XCTAssertTrue(Self.fixture.target.contains { $0.drive != nil }, "the cases of a Drive link were not read")
+        for c in Self.fixture.target {
+            XCTAssertEqual(DocLinks.keyTarget(c.key, from: c.from), c.path, "\(c.key) from \(c.from)")
+            XCTAssertEqual(DocLinks.driveTarget(c.key), c.drive, "the Drive file \(c.key) names")
+        }
+    }
+
+    /// What the engine says of a Drive file's link (`cloud_link_target`).
+    func testTheEnginesWordsForADriveLinkAreRead() throws {
+        let said = #"{"domain":"notes.example.com","wsId":"w-0a1b2c3d4e5f","root":"/w","path":null,"drive":{"space":"","file":"d-0a1b2c3d4e5f","version":3}}"#
+        let target = try JSONDecoder().decode(PageLinkTarget.self, from: Data(said.utf8))
+        XCTAssertNil(target.path)
+        XCTAssertEqual(target.drive, DriveTarget(space: "", file: "d-0a1b2c3d4e5f", version: 3))
+        let page = #"{"domain":"notes.example.com","wsId":"w-0a1b2c3d4e5f","root":null,"path":null,"drive":null}"#
+        XCTAssertNil(try JSONDecoder().decode(PageLinkTarget.self, from: Data(page.utf8)).drive)
     }
 
     func testALinkOpensAndShowsWhatItDoesOnTheMac() {
@@ -292,6 +314,12 @@ final class LinksTests: XCTestCase {
         XCTAssertTrue(Workspaces.isPageLink(try url(sent.replacingOccurrences(of: "/open#", with: "/open/#"))))
         XCTAssertTrue(Workspaces.isPageLink(try url(sent.replacingOccurrences(of: "https://doklin.cc", with: "http://DOKLIN.cc"))))
         XCTAssertTrue(Workspaces.isPageLink(try url("doklin://open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=f-9c8b7a6d5e4f")))
+        // A Drive file's link, pinned or not, is the app's too: it opens in the Drive.
+        let drive = "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f"
+        XCTAssertTrue(Workspaces.isPageLink(try url(drive)))
+        XCTAssertTrue(Workspaces.isPageLink(try url(drive + "&v=3")))
+        XCTAssertEqual(DocLinks.driveTarget(drive + "&v=3"), DriveTarget(space: "", file: "d-0a1b2c3d4e5f", version: 3))
+        XCTAssertNil(DocLinks.driveTarget(sent), "a page's link is no Drive file's")
     }
 
     func testEverythingElseGoesToTheBrowser() throws {

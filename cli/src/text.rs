@@ -92,7 +92,81 @@ pub fn size(bytes: u64) -> String {
     match bytes {
         b if b < 1024 => format!("{} B", b),
         b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
-        b => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+        b if b < 1024 * 1024 * 1024 => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+        b => format!("{:.1} GB", b as f64 / (1024.0 * 1024.0 * 1024.0)),
+    }
+}
+
+/// A moment on this machine's clock: its day (years since 1900, day of the
+/// year), the date and the clock, in the system's time zone.
+struct Local {
+    day: (i32, i32),
+    date: String,
+    clock: String,
+}
+
+fn local(ms: u64) -> Option<Local> {
+    let secs = libc::time_t::try_from(ms / 1000).ok()?;
+    // SAFETY: as in `local_clock`.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let filled = unsafe { libc::localtime_r(&secs, &mut tm) };
+    if filled.is_null() {
+        return None;
+    }
+    Some(Local {
+        day: (tm.tm_year, tm.tm_yday),
+        date: format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday),
+        clock: format!("{:02}:{:02}", tm.tm_hour, tm.tm_min),
+    })
+}
+
+/// The day after a day, by the calendar.
+fn next_day((year, yday): (i32, i32)) -> (i32, i32) {
+    let y = year + 1900;
+    let days = if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 366 } else { 365 };
+    if yday + 1 >= days {
+        (year + 1, 0)
+    } else {
+        (year, yday + 1)
+    }
+}
+
+/// Which day `at` is from `now`'s, by this machine's calendar: "today",
+/// "yesterday", "tomorrow", or None for any other.
+fn day_word(at: &Local, now: &Local) -> Option<&'static str> {
+    if at.day == now.day {
+        Some("today")
+    } else if next_day(at.day) == now.day {
+        Some("yesterday")
+    } else if next_day(now.day) == at.day {
+        Some("tomorrow")
+    } else {
+        None
+    }
+}
+
+/// A time as a sentence says it, on this machine's clock: "today 10:02",
+/// "yesterday 10:02", "tomorrow 10:02", else "2026-12-14 10:02".
+pub fn when(ms: u64) -> String {
+    match (local(ms), local(now_ms())) {
+        (Some(at), Some(now)) => match day_word(&at, &now) {
+            Some(day) => format!("{} {}", day, at.clock),
+            None => format!("{} {}", at.date, at.clock),
+        },
+        _ => stamp(ms),
+    }
+}
+
+/// The same, after a verb: "at 10:02" today, "yesterday at 10:02", else
+/// "on 2026-12-14 at 10:02".
+pub fn at_when(ms: u64) -> String {
+    match (local(ms), local(now_ms())) {
+        (Some(at), Some(now)) => match day_word(&at, &now) {
+            Some("today") => format!("at {}", at.clock),
+            Some(day) => format!("{} at {}", day, at.clock),
+            None => format!("on {} at {}", at.date, at.clock),
+        },
+        _ => format!("at {}", stamp(ms)),
     }
 }
 
@@ -159,6 +233,27 @@ mod tests {
     fn numbers_are_grouped_in_thousands() {
         let shown: Vec<String> = [0, 7, 999, 1000, 5000, 15_000, 100_000, 1_234_567].into_iter().map(number).collect();
         assert_eq!(shown, ["0", "7", "999", "1,000", "5,000", "15,000", "100,000", "1,234,567"]);
+    }
+
+    #[test]
+    fn sizes_go_up_to_gigabytes() {
+        assert_eq!(size(512), "512 B");
+        assert_eq!(size(350 * 1024 * 1024), "350.0 MB");
+        assert_eq!(size(1_288_490_189), "1.2 GB");
+    }
+
+    #[test]
+    fn a_time_in_a_sentence_names_its_day_as_this_machine_does() {
+        let now = now_ms();
+        assert!(when(now).starts_with("today "), "{}", when(now));
+        assert!(at_when(now).starts_with("at "), "{}", at_when(now));
+        assert!(when(now - DAY_MS).starts_with("yesterday "), "{}", when(now - DAY_MS));
+        assert!(when(now + DAY_MS).starts_with("tomorrow "), "{}", when(now + DAY_MS));
+        let long_ago = when(now - 10 * DAY_MS);
+        assert!(long_ago.len() == 16 && long_ago.as_bytes()[4] == b'-', "{}", long_ago);
+        assert!(at_when(now - 10 * DAY_MS).starts_with("on "));
+        assert_eq!(next_day((126, 364)), (127, 0), "2026 has 365 days");
+        assert_eq!(next_day((128, 364)), (128, 365), "2028 has 366");
     }
 
     #[test]

@@ -7,7 +7,7 @@
 
 import type { Mount, PublicEntry } from "./manifest";
 import type { Action, PersonRole } from "./roles";
-import type { DocFacts, TagDef } from "../../src/tags";
+import type { DocFacts, TagDef, TagFilter } from "../../src/tags";
 
 /** A row of a section's file list as a device reads it (`GET /api/files`,
  *  syncFiles.ts) and sends it in a change, without `seq`: a file, or — with
@@ -65,8 +65,14 @@ export type WorkspaceRecord = {
 /* ---------- Sections ---------- */
 
 /** `private` a person's My files; `team` a private library, a few people's
- *  as Library is everyone's; `folder` and `document` something shared. */
+ *  as Library is everyone's; `folder` and `document` something shared from
+ *  the documents. What every list of the documents' sections names. */
 export type SpaceKind = "private" | "team" | "folder" | "document";
+
+/** What a row of `spaces` holds: one of the documents' sections, or `drive`,
+ *  a Drive share, which no list of the documents' sections names
+ *  (docs/drive.md). Only the worker and the Drive's own answers see it. */
+export type AnySpaceKind = SpaceKind | "drive";
 
 /**
  * A section of the workspace beside Library, as the person asking sees it.
@@ -74,9 +80,9 @@ export type SpaceKind = "private" | "team" | "folder" | "document";
  * libraries; a share sits in one of those, or in another share, and whoever
  * can open the section it sits in can open it.
  */
-export type Space = {
+export type Space<Kind extends AnySpaceKind = SpaceKind> = {
   id: string;
-  kind: SpaceKind;
+  kind: Kind;
   /** A private library's name or a shared folder's, or a shared document's
    *  as its list last spelled it. */
   name: string;
@@ -107,6 +113,10 @@ export type Space = {
   deletedAt?: number;
 };
 
+/** A section of either kind, as the worker reads one: a Drive share's
+ *  routes answer with it. */
+export type AnySpace = Space | Space<"drive">;
+
 /** A private library with nobody on it, as the superadmin is told of it
  *  (`GET /api/spaces/unowned`): they can take it over until the sweep erases
  *  it, thirty days after `deletedAt`. */
@@ -115,6 +125,12 @@ export type Unowned = { id: string; name: string; by: string; createdAt: number;
 /* ---------- The day's limits ---------- */
 
 export type Plan = "free" | "paid";
+
+/** What the Drive takes: the largest file and what every section's Drive
+ *  may hold together, both the superadmin's to set, and an upload's part.
+ *  The engine reads the same (`DriveLimits`, engine/src/cloud/pace.rs):
+ *  change both. */
+export type DriveLimits = { maxFileBytes: number; capBytes: number; partBytes: number };
 
 export type Limits = {
   plan: Plan;
@@ -134,6 +150,8 @@ export type Limits = {
   cliDaily: number;
   /** New documents in one pass from which a device asks before syncing them. */
   manyNew: number;
+  /** The Drive's limits (docs/drive.md, *Limits and settings*). */
+  drive: DriveLimits;
   /** Everyone's requests today, as they reported them; null when the database could not say. */
   fleetToday: number | null;
   /** Everyone's requests Cloudflare cut off today (on Workers Free, past 10 ms
@@ -187,9 +205,13 @@ export type Notification = {
    *  workspace), for `unowned` the private library. */
   space: string;
   /** An `unowned` one's library, by name: its reader cannot open it, so no
-   *  list of theirs names it. */
+   *  list of theirs names it. And a Drive share's, which the poll never
+   *  lists. */
   name?: string;
-  /** A `mention`'s or a `tagged` one's document, by its file's id. */
+  /** A `shared` one about a Drive share: what it shares. */
+  drive?: DriveShareKind;
+  /** A `mention`'s or a `tagged` one's document, by its file's id; a
+   *  shared Drive file's `d-` id. */
   file?: string;
   /** A `tagged` one's tag, by the name it had then. */
   tag?: string;
@@ -243,6 +265,11 @@ export type SearchAnswer = {
   /** There are sections beyond what one request opens: ask again with
    *  `after` set to this. */
   next?: number;
+  /** The Drive files found, on the first page (no `after`) unless
+   *  `only=docs` (docs/drive.md, *Tags, descriptions and search*), and
+   *  how many matched past them. */
+  drive?: DriveFound[];
+  driveMore?: number;
 };
 
 /** The same, answered `202`: the search's mirror has `pending` documents
@@ -427,4 +454,226 @@ export type PollAnswer = {
   spaces: Space[] | null;
   notifications: Unread | null;
   limits: Limits;
+};
+
+/* ---------- The Drive ---------- */
+
+// The store for files that are not documents (drive*.ts). The engine
+// (engine/src/cloud/drive.rs), the app (src/drive.ts), the iPhone
+// (Models/Drive.swift) and the CLI (cli/src/drive.rs) read these answers
+// with their own types: change all.
+
+/** The icon a Drive file is shown by. */
+export type DriveKind =
+  | "image"
+  | "vector"
+  | "pdf"
+  | "video"
+  | "audio"
+  | "design"
+  | "text"
+  | "sheet"
+  | "slides"
+  | "archive"
+  | "font"
+  | "file";
+
+/** How the viewer shows a Drive file: `preview` by its larger thumbnail,
+ *  `none` by its thumbnail or icon, with Download. */
+export type DriveView = "image" | "preview" | "svg" | "pdf" | "video" | "audio" | "none";
+
+/** A version's thumbnail: `none` its type has none, or it is past the size;
+ *  `self` an SVG the apps draw themselves; `pending` not made yet; `made`;
+ *  `failed` Cloudflare could not read it, never tried again; `later` the
+ *  month's allowance was used up, tried again once it is back. `small` is a
+ *  `data:`-ready base64 WebP, there once one was `made` (when it is small
+ *  enough); `w` and `h` the picture's own size when Cloudflare said it. */
+export type DriveThumbState = "none" | "self" | "pending" | "made" | "failed" | "later";
+export type DriveThumb = { state: DriveThumbState; small?: string; w?: number; h?: number };
+
+/** A Drive folder. `parent` is "" at its section's top. */
+export type DriveFolder = {
+  id: string;
+  parent: string;
+  name: string;
+  by: string;
+  at: number;
+  deletedAt?: number;
+  deletedBy?: string;
+};
+
+/** One of a Drive file's tags, in the list's order: named as the list
+ *  spells it, `known` as a note's (`noteTagOf`, src/tags.ts), `person` the
+ *  member id a person tag's row holds. */
+export type DriveTag = { name: string; value: string; known: boolean; person?: string };
+
+/** A Drive file, as its current version is. `space` is "" for Library;
+ *  `type` its name's extension; `version` the current version's number;
+ *  `seen` the newest version the person asking opened or uploaded (null:
+ *  none), absent for an agent. `tags` are its listed tags; the automatic
+ *  four are its own fields (createdAt, createdBy, at, by). */
+export type DriveFile = {
+  id: string;
+  space: string;
+  folder: string;
+  name: string;
+  size: number;
+  type: string;
+  kind: DriveKind;
+  view: DriveView;
+  version: number;
+  sha256: string;
+  by: string;
+  at: number;
+  createdBy: string;
+  createdAt: number;
+  description: string;
+  tags: DriveTag[];
+  thumb: DriveThumb;
+  seen?: number | null;
+  /** Its comment threads that are not resolved; absent when none is. */
+  threads?: number;
+  deletedAt?: number;
+  deletedBy?: string;
+};
+
+/** A Drive file a search found: the folders it is in, in its section;
+ *  `inName` when its name holds the text; `line` the first line of its
+ *  description that holds it. */
+export type DriveFound = DriveFile & { trail: { id: string; name: string }[]; inName?: true; line?: string };
+
+/** `GET /api/drive/search`: a page of what was found, how many matched past
+ *  it, and the filters as they were read. */
+export type DriveSearchAnswer = { files: DriveFound[]; more: number; where: TagFilter[] };
+
+/** One tag a file's `POST D/files/<id>/tags` sets, or removes (`value`
+ *  null): a person tag's person by `person`, the member id the app picked. */
+export type DriveTagSet = { name: string; value: string | null; person?: string };
+
+/** Its answer: the file as it is now, and whom it told, by member id. */
+export type DriveTagged = { file: DriveFile; told?: string[] };
+
+/** What a Drive share shares. */
+export type DriveShareKind = "folder" | "file";
+
+/** A Drive share, where it sits or in Shared with me: `by` who made it,
+ *  `owner` whose My files it is in at the end ("" in a private library),
+ *  `people` the member ids it is shared with, and for a shared file its row. */
+export type DriveShare = {
+  id: string;
+  kind: DriveShareKind;
+  name: string;
+  by: string;
+  owner: string;
+  people: string[];
+  file?: DriveFile;
+  /** In a section's Recently deleted (`GET D/deleted`): when it was deleted. */
+  deletedAt?: number;
+};
+
+/** A section with a Drive, as the Drive lists its places. */
+export type DrivePlace = { space: string; kind: "library" | "private" | "team"; name: string; people: string[] };
+
+/** `GET /api/drive/places`: the sections with a Drive the caller can open,
+ *  and what others shared with them that they open through no section. */
+export type DrivePlaces = { sections: DrivePlace[]; shared: DriveShare[] };
+
+/** One version of a Drive file: `version` is the number people see, `id`
+ *  what the bucket and the caches are keyed by, `madeFrom` the number Make
+ *  current took it from. */
+export type DriveVersion = {
+  id: string;
+  version: number;
+  size: number;
+  sha256: string;
+  by: string;
+  at: number;
+  madeFrom?: number;
+  thumb: DriveThumb;
+};
+
+/** An upload under way: `file` is the file its bytes are stored under,
+ *  `received` the parts that landed, which a resume skips. */
+export type DriveUpload = {
+  id: string;
+  file: string;
+  size: number;
+  partBytes: number;
+  parts: number;
+  received: number[];
+  state: "open" | "stored" | "done";
+};
+
+/** A link for another tool: an address that hands one version of a file to
+ *  whoever has it until `until`. `url` is told once, by the answer that
+ *  makes the link. A `view` link is an app's own player's. */
+export type DriveLink = {
+  id: string;
+  kind: "download" | "view";
+  file: string;
+  version: number;
+  by: string;
+  at: number;
+  until: number;
+  url?: string;
+};
+
+/** One comment on a Drive file: `by` a person's id or an agent's, `body` as
+ *  it was written, mentions as `@` and a name; `people` whom those names
+ *  mean (`name` folded, `id` a member's), absent when none. Change both:
+ *  src/drive.ts and DoklinKit's Drive.swift. */
+export type DriveComment = { id: string; by: string; at: number; body: string; people?: { name: string; id: string }[] };
+
+/** A thread of comments on a Drive file, by the id of the comment that began
+ *  it: `version` the number of the file's current version when it began,
+ *  `resolved` who marked it done and when. Its comments oldest first. */
+export type DriveThread = {
+  id: string;
+  version: number;
+  resolved?: { by: string; at: number };
+  comments: DriveComment[];
+};
+
+/** A comment written (`POST D/files/<id>/comments`): its thread, its id and
+ *  the version it is on, and whom it mentions, as an agent's document
+ *  comment is answered (agentPeople.ts). */
+export type DriveCommented = {
+  thread: string;
+  comment: string;
+  version: number;
+  mentions?: string[];
+  newMentions?: string[];
+  notMentions?: { name: string; why: string }[];
+};
+
+/** What a restore left in Recently deleted: the deleted folder the restored
+ *  thing was taken with, and how many files stay in it. */
+export type DriveRest = { folder: string; files: number };
+
+/** The storage view (`GET /api/drive/storage`, the superadmin's): what the
+ *  Drive holds, by state, by section and by who uploaded. `hidden` is every
+ *  private library the superadmin is not in: one number, and no name. */
+export type DriveStorage = {
+  used: number;
+  capBytes: number;
+  states: { current: number; older: number; deleted: number };
+  sections: { space: string; kind: "library" | "team"; name: string; bytes: number; files: number }[];
+  myFiles: { bytes: number; files: number };
+  hidden: { bytes: number };
+  people: { id: string; bytes: number }[];
+};
+
+/** The version a refusal to replace a file names: the one that is current. */
+export type DriveCurrent = { version: number; by: string; byName: string; at: number; size: number };
+
+/** A commit's answer (`POST D/uploads/<id>/commit`): the file as it is now
+ *  and, unless nothing changed, the version the upload became. */
+export type DriveCommitted = {
+  file: DriveFile;
+  version?: DriveVersion;
+  created: boolean;
+  unchanged?: true;
+  keptBoth?: true;
+  restored?: true;
+  usedIn: { space: string; file: string; path: string }[];
 };

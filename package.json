@@ -29,6 +29,8 @@
     "@tauri-apps/plugin-process": "^2.3.1",
     "@tauri-apps/plugin-updater": "^2.10.1",
     "dagre-d3-es": "7.0.14",
+    "hash-wasm": "4.13.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -42,7 +44,6 @@
     "eslint": "^10.7.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fontkit": "3.0.0",
-    "hash-wasm": "4.13.0",
     "marked": "16.4.2",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"

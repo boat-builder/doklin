@@ -26,6 +26,21 @@ import type { EntityMeta, PersonRecord } from "./metaFile";
  *  person: nothing here is handed one. */
 export type Person = { id: string; name: string; gone: boolean };
 
+/** The people of a directory (`DirectoryPerson`, src/cloud.ts, which the
+ *  worker that imports this file cannot reach), for mentions: no agent is
+ *  one. */
+export const peopleOf = (
+  directory: { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean }[],
+): Person[] =>
+  directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
+
+/** The agents of a directory: whom Created by and Edited by can name
+ *  beside the people (`personFilters`, src/tags.ts). */
+export const agentsOf = (
+  directory: { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean }[],
+): Person[] =>
+  directory.filter((row) => row.person !== null || row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
+
 /**
  * A name as a record is filed under it, and as two names are compared: its
  * ends trimmed, each run of spaces one space, and each character in lower

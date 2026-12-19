@@ -19,7 +19,7 @@ const GLOBAL_VALUES: &[&str] = &["workspace"];
 const GLOBAL_SWITCHES: &[&str] = &["json", "dry-run", "help"];
 
 /// The short spellings, and what each one means.
-const SHORT: &[(&str, &str)] = &[("w", "workspace"), ("m", "message"), ("o", "output"), ("h", "help")];
+const SHORT: &[(&str, &str)] = &[("w", "workspace"), ("m", "message"), ("o", "output"), ("h", "help"), ("r", "recursive")];
 
 #[derive(Debug, Default)]
 pub struct Args {
@@ -38,6 +38,11 @@ impl Args {
     /// Every value a repeatable flag was given: `--where a --where b`.
     pub fn values(&self, name: &str) -> &[String] {
         self.values.get(name).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Give a flag a value, as if it had been typed: what a link says.
+    pub fn set_value(&mut self, name: &str, value: &str) {
+        self.values.entry(name.to_string()).or_default().push(value.to_string());
     }
 
     pub fn has(&self, name: &str) -> bool {

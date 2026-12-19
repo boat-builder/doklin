@@ -28,6 +28,7 @@ public extension BlockNode {
         case .table(let table):
             return ([table.header] + table.rows).map { $0.map(\.plainText).joined(separator: "\t") }.joined(separator: "\n")
         case .image(_, let alt): return alt
+        case .driveEmbed(let embed): return embed.name
         case .thematicBreak: return ""
         }
     }
@@ -44,8 +45,58 @@ public indirect enum Block: Equatable, Sendable {
     case code(language: String?, text: String)
     case table(TableBlock)
     case image(source: String, alt: String)
+    /// A Drive file as a block of the note (docs/drive.md, *Files in
+    /// notes*): a picture alone in its paragraph whose address is a Drive
+    /// file's link.
+    case driveEmbed(DriveEmbed)
     case html(String)
     case thematicBreak
+}
+
+/// A Drive file put into a note as a block: `![logo.svg](<Copy link>)`
+/// alone in its paragraph (`DRIVE_EMBED`, src/driveEmbed.ts: change both).
+/// The same picture inside a sentence, a list item or a table's cell is a
+/// chip, as a link to the file is.
+public struct DriveEmbed: Equatable, Sendable {
+    /// The link as the note writes it.
+    public let href: String
+    /// What it names.
+    public let link: DriveDestination
+    /// The picture's words: the file's name when the block was written.
+    public let name: String
+    /// The picture's title: the block's ratio once it was resized by its
+    /// corner ("0.60"), else nothing.
+    public let title: String
+
+    public init(href: String, link: DriveDestination, name: String, title: String = "") {
+        self.href = href
+        self.link = link
+        self.name = name
+        self.title = title
+    }
+
+    /// How small a block is resized (`RATIO_MIN`).
+    public static let ratioMin = 0.2
+
+    /// The part of its own size the block is shown at: 1 for no title, and
+    /// for a title that is not a ratio (`ratioOf`, src/driveEmbedRatio.ts: change both).
+    public var ratio: Double {
+        let said = title.trimmingCharacters(in: .whitespaces)
+        var dots = 0
+        var digitsAfter = true
+        for c in said {
+            if c == "." {
+                dots += 1
+                digitsAfter = false
+            } else if c.isASCII, c.isNumber {
+                if dots > 0 { digitsAfter = true }
+            } else {
+                return 1
+            }
+        }
+        guard let first = said.first, first != ".", dots <= 1, digitsAfter, let ratio = Double(said), ratio.isFinite, ratio > 0 else { return 1 }
+        return min(1, max(Self.ratioMin, ratio))
+    }
 }
 
 /// A callout's kind: GitHub's five alerts, as the Mac draws them
@@ -158,7 +209,7 @@ public struct MarkdownDocument: Equatable, Sendable {
                     for item in list.items {
                         if let found = find(item.blocks) { return found }
                     }
-                case .heading, .paragraph, .code, .image, .html, .thematicBreak:
+                case .heading, .paragraph, .code, .image, .driveEmbed, .html, .thematicBreak:
                     break
                 }
             }
@@ -214,6 +265,10 @@ private struct BlockParser {
     /// How deep `blocks` is: 1 for the note's own blocks. Only a top-level
     /// quote can be a callout, as GitHub has it.
     var nesting = 0
+    /// The blocks being read are a list item's own: a Drive file alone on
+    /// a line there is a chip, never a block (`HOLDS_BLOCKS`,
+    /// src/driveEmbed.ts). A quote inside the item holds blocks again.
+    var inItem = false
 
     mutating func node(_ line: Int, _ block: Block) -> BlockNode {
         defer { nextID += 1 }
@@ -457,6 +512,9 @@ private struct BlockParser {
                     i += 1
                 }
                 let number = line.number
+                let wasInItem = inItem
+                inItem = false
+                defer { inItem = wasInItem }
                 if nesting == 1, let first = inner.first, let kind = CalloutKind.marker(first.text) {
                     let body = blocks(Array(inner.dropFirst()))
                     out.append(node(number, .callout(kind: kind, blocks: body)))
@@ -535,11 +593,23 @@ private struct BlockParser {
                 text.append(l.trimmedLeading)
                 i += 1
             }
-            let content = InlineParser.parse(text.joined(separator: "\n"))
+            let written = text.joined(separator: "\n")
+            let content = InlineParser.parse(written)
             if let level = setext {
                 out.append(node(line.number, .heading(level: level, content: content)))
             } else if content.count == 1, case .image(let source, let alt) = content[0] {
-                out.append(node(line.number, .image(source: source, alt: alt)))
+                if let link = DocLinks.driveLink(source) {
+                    // A Drive file: a block of the note, or in a list item
+                    // the chip its link is.
+                    if inItem {
+                        out.append(node(line.number, .paragraph(content)))
+                    } else {
+                        let title = InlineParser.lonePicture(written)?.title ?? ""
+                        out.append(node(line.number, .driveEmbed(DriveEmbed(href: source, link: link, name: alt, title: title))))
+                    }
+                } else {
+                    out.append(node(line.number, .image(source: source, alt: alt)))
+                }
             } else {
                 out.append(node(line.number, .paragraph(content)))
             }
@@ -613,7 +683,10 @@ private struct BlockParser {
                     }
                 }
             }
+            let wasInItem = inItem
+            inItem = true
             let inner = blocks(body)
+            inItem = wasInItem
             items.append(ListItem(line: head.number, task: task, blocks: inner))
             if sawBlankInside { tight = false }
 

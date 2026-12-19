@@ -53,6 +53,15 @@ pub const EV_ADDRESS_TAKEN: &str = "cloud-address-taken";
 /// banners (`cloud_set_banners`). `front`: a window of the workspace has
 /// focus, so the app says it itself; otherwise the device's own banner does.
 pub const EV_NOTIFIED: &str = "cloud-notified";
+/// `{root, uploads: [UploadJob]}` — the Drive's uploads on this device, on
+/// every change and as bytes go: the whole list (drive_uploads.rs).
+pub const EV_DRIVE_UPLOADS: &str = "cloud-drive-uploads";
+/// `{root, job: UploadJob, committed: DriveCommitted}` — an upload became a
+/// version (or was the version already there), and left the list.
+pub const EV_DRIVE_UPLOADED: &str = "cloud-drive-uploaded";
+/// `{root, file, version, done, total}` — a Drive file arriving in the
+/// cache: bytes of version number `version` so far, of how many.
+pub const EV_DRIVE_LOADING: &str = "cloud-drive-loading";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -391,7 +400,8 @@ pub fn facts_by_file(files: impl IntoIterator<Item = RecentFile>) -> BTreeMap<St
 /// this device holds it — what an app needs to open the page at once, or
 /// to say "it is on its way" rather than "you are not in that workspace"
 /// before the file is here. Mirrored by `PageLinkTarget`
-/// (ios/DoklinKit/Sources/DoklinKit/Engine/Payloads.swift): change both.
+/// (ios/DoklinKit/Sources/DoklinKit/Engine/Payloads.swift) and
+/// `CloudLinkTarget` (src/cloud.ts): change all three.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkTarget {
@@ -400,8 +410,23 @@ pub struct LinkTarget {
     /// The workspace's folder on this device; null when it isn't connected.
     pub root: Option<String>,
     /// The file's absolute path, when it is on this device; null when it is
-    /// not here yet, or the workspace isn't connected.
+    /// not here yet, the workspace isn't connected, or the link is to a
+    /// Drive file.
     pub path: Option<String>,
+    /// The Drive file a link to one names (its `f` starts `d-`), which the
+    /// app opens in the Drive; null for a link to a page. Mirrored by
+    /// `src/cloud.ts` and `Payloads.swift` too: change all three.
+    pub drive: Option<DriveLinkTarget>,
+}
+
+/// The Drive file a link names: its section as the link says it ("" for
+/// Library; the file is looked for in every section, this one first), its
+/// id, and the version it pins (null: the newest).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DriveLinkTarget {
+    pub space: String,
+    pub file: String,
+    pub version: Option<u64>,
 }
 
 /// One row of the workspace's directory (`GET /api/meta` `people`).
@@ -469,8 +494,24 @@ pub struct Notification {
     /// or one left with nobody. A row says so where it would say `Shared
     /// with me` of something shared.
     pub library: bool,
+    /// A mention in a comment on a Drive file, or a person tag of one: the
+    /// file to open in the Drive's viewer. Something shared that is a Drive
+    /// share: the share, and a shared file its file. Null for every other row.
+    pub drive: Option<NotificationDrive>,
     pub at: u64,
     pub read: bool,
+}
+
+/// What in the Drive a notification opens: for a mention or a person tag
+/// the file, `space` the section it is in now ("" the shared workspace) and
+/// `file` its `d-` id; for a Drive share, `space` the share, and `file` its
+/// file when it shares one (none for a folder, which opens as a folder).
+/// Mirrored with `CloudNotification` (src/cloud.ts) and `NotificationDrive`
+/// (Payloads.swift): change all three.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NotificationDrive {
+    pub space: String,
+    pub file: Option<String>,
 }
 
 /// Another Mac here now. Resolved by the engine like every other `by`: the

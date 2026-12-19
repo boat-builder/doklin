@@ -1,5 +1,5 @@
 {
-  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under, where a key leads, the path between two notes and the destination a note writes for it (`relativePath`: `href`, the path with `%`, `#` and `?` percent-encoded), and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; `said` is the words of each comment on the note, where it has any; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen: `share` the share or the private library it is in, where the app names one), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on, `share` as for whoCanOpen), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/ (`key`, `target`, `relativePath`, `written`, `moved`, `inWords`, `sidecar`). Paths are workspace-relative; a section of null is Library.",
+  "about": "Cases the link rules of the Mac and browser (src/docLinks.ts), of the iPhone's port (DocLinks, ios/DoklinKit/Sources/DoklinKit/Markdown/Links.swift), of the worker (cloud-worker/src/noteLinks.ts, movedLinks.ts) and of the engine (engine/src/links/) must answer alike: the key a link's record is filed under (a Drive file's *Copy link*, whose `f` starts `d-`, is filed under the link as Copy link writes it), where a key leads (`target`: `drive` is the Drive file a Drive link's key leads to, which never leads to a path; absent for any other key), the path between two notes and the destination a note writes for it (`relativePath`: `href`, the path with `%`, `#` and `?` percent-encoded), and what a link opens and shows; the inline links of a note's markdown, with the words of each and where its words and its address are (`placed`: the markdown with link i's words written L<i> and its address D<i>); what a move does to a note's links (`moved`: `to` is a note's or a document's place after the move, where it moved; `said` is the words of each comment on the note, where it has any; the answer `to` is the note's text and records after it, null where the move changes neither; a `fileId` that starts with U+0000 is a stand-in for a document that has none, which no record is written with); and for a comment's words, the links they write (inWords: `at` and `end` count UTF-16 units), the link and the record a document picked in a comment's box makes (wordsLink), and the records a sidecar is to hold with its comments' links (sidecar: `note` null is a write that is not of the text, `known` false one made before the workspace's documents are known); and for the `@` list, the documents it offers for a query (offered: `note` the document it is typed in or on, `recent` what changed lately), who can open one, as a sentence (whoCanOpen: `share` the share or the private library it is in, where the app names one), what picking one tells the author (pickNotice: `from` the section of the document it is picked in or on, `share` as for whoCanOpen), and the folder it says a document is in, below its section's (folderWithin: `inSection` whether the document is in a section, which is how a private library's folder is known). Read by verify-harness/doclinks.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/LinksTests.swift (not `placed`, `words` or `moved`) and engine/src/links/ (`key`, `target`, `relativePath`, `written`, `moved`, `inWords`, `sidecar`). Paths are workspace-relative; a section of null is Library.",
   "key": [
     {
       "href": "./a.md",
@@ -100,6 +100,94 @@
     {
       "href": "",
       "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=3",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=3"
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "  https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f\n",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "doklin://open#d=Notes.Example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "HTTP://DOKLIN.CC/open/#f=d-0a1b2c3d4e5f&w=w-0a1b2c3d4e5f&d=notes.example.com&x=1&s=",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "https://doklin.cc/open#d=127.0.0.1%3A8787&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+      "key": "https://doklin.cc/open#d=127.0.0.1%3A8787&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "https://doklin.cc/open#d=127.0.0.1:8787&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=12",
+      "key": "https://doklin.cc/open#d=127.0.0.1%3A8787&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=12"
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&f=d-ffffffffffff&d=other.example.com",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=%64-0a1b2c3d4e5f",
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f"
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=0",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=03",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0A1B2C3D4E5F",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=Finance&f=d-0a1b2c3d4e5f",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes%zz.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc:8443/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+      "key": null
+    },
+    {
+      "href": "https://evil.example/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/opener#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+      "key": null
+    },
+    {
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=f-9c8b7a6d5e4f",
+      "key": null
     }
   ],
   "target": [
@@ -142,6 +230,26 @@
       "key": "../../a.md",
       "from": "Library/Roadmap/q1.md",
       "path": "a.md"
+    },
+    {
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+      "from": "Library/Roadmap/q1.md",
+      "path": null,
+      "drive": {
+        "space": "s-1a2b3c4d",
+        "file": "d-0a1b2c3d4e5f",
+        "version": null
+      }
+    },
+    {
+      "key": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=3",
+      "from": "My files/notes.md",
+      "path": null,
+      "drive": {
+        "space": "",
+        "file": "d-0a1b2c3d4e5f",
+        "version": 3
+      }
     }
   ],
   "relativePath": [
@@ -536,6 +644,44 @@
       "by": null,
       "opens": null,
       "shown": "Growth Intelligence Brief #5"
+    },
+    {
+      "about": "a Drive file's link opens no document: the app opens it in the Drive",
+      "note": "Library/Roadmap/q1.md",
+      "records": [
+        {
+          "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+          "file": "d-0a1b2c3d4e5f"
+        },
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+      "words": "logo.svg",
+      "by": null,
+      "opens": null,
+      "shown": "logo.svg"
+    },
+    {
+      "about": "nor does a pinned one with no record",
+      "note": "Library/Roadmap/q1.md",
+      "records": [
+        {
+          "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+          "file": "d-0a1b2c3d4e5f"
+        },
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=2",
+      "words": "logo.svg",
+      "by": null,
+      "opens": null,
+      "shown": "logo.svg"
     }
   ],
   "written": [
@@ -666,7 +812,7 @@
       "placed": "`[a](a.md)`\n\n```\n[b](b.md)\n```\n\n    [c](c.md)\n\n~~~md\n[d](d.md)\n~~~\n"
     },
     {
-      "about": "a picture is not a link, and a link around a picture is",
+      "about": "a picture by its path is not a link, and a link around a picture is",
       "md": "![chart](chart.png) [![chart](chart.png)](report.md)\n",
       "hrefs": [
         "report.md"
@@ -756,6 +902,32 @@
         "日本語"
       ],
       "placed": "Ünïcödé 😀 [L0](D0) and [L1](D1)\n"
+    },
+    {
+      "about": "a link to a Drive file is a link like any other",
+      "md": "See [logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=2) and [the logo](<https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f>).\n",
+      "hrefs": [
+        "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=2",
+        "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f"
+      ],
+      "words": [
+        "logo.svg",
+        "the logo"
+      ],
+      "placed": "See [L0](D0) and [L1](D1).\n"
+    },
+    {
+      "about": "a Drive file put into a note is a link to it, its name its words; any other picture is none",
+      "md": "![logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f)\n\nA sentence with ![the logo](<https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=2>) inside, and ![chart](chart.png).\n",
+      "hrefs": [
+        "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f",
+        "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&f=d-0a1b2c3d4e5f&v=2"
+      ],
+      "words": [
+        "logo.svg",
+        "the logo"
+      ],
+      "placed": "![L0](D0)\n\nA sentence with ![L1](D1) inside, and ![chart](chart.png).\n"
     }
   ],
   "moved": [
@@ -1929,6 +2101,44 @@
           }
         ]
       }
+    },
+    {
+      "about": "a move leaves a link to a Drive file as it is, and files the file it names",
+      "note": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "md": "See [launch-plan](../GTM/launch-plan.md) and [logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f).\n",
+      "records": [
+        {
+          "id": "../GTM/launch-plan.md",
+          "file": "f-launch"
+        }
+      ],
+      "docs": [
+        {
+          "fileId": "f-launch",
+          "section": null,
+          "path": "Library/GTM/launch-plan.md",
+          "to": {
+            "path": "Library/GTM/launch.md",
+            "section": null
+          }
+        }
+      ],
+      "to": {
+        "text": "See [launch](../GTM/launch.md) and [logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f).\n",
+        "records": [
+          {
+            "id": "../GTM/launch.md",
+            "file": "f-launch"
+          },
+          {
+            "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+            "file": "d-0a1b2c3d4e5f"
+          }
+        ]
+      }
     }
   ],
   "inWords": [
@@ -2204,6 +2414,18 @@
           "end": 30,
           "words": "plan",
           "href": "plan.md"
+        }
+      ]
+    },
+    {
+      "about": "a link to a Drive file",
+      "text": "see [logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=2) now",
+      "links": [
+        {
+          "at": 4,
+          "end": 109,
+          "words": "logo.svg",
+          "href": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=2"
         }
       ]
     }
@@ -2710,6 +2932,81 @@
         {
           "id": "z.md",
           "file": "f-z"
+        }
+      ]
+    },
+    {
+      "about": "a comment's link to a Drive file files the file it names",
+      "note": [],
+      "bodies": [
+        "see [logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+          "file": "d-0a1b2c3d4e5f"
+        }
+      ]
+    },
+    {
+      "about": "a pinned link to a Drive file is another destination, so another record",
+      "note": [
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ],
+      "bodies": [
+        "[logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=2) and [logo.svg](https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f)"
+      ],
+      "records": [],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": true,
+      "out": [
+        {
+          "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+          "file": "d-0a1b2c3d4e5f"
+        },
+        {
+          "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f&v=2",
+          "file": "d-0a1b2c3d4e5f"
+        },
+        {
+          "id": "plan.md",
+          "file": "f-plan"
+        }
+      ]
+    },
+    {
+      "about": "a Drive file's link is filed under the link as Copy link writes it, whatever the comment says",
+      "note": [],
+      "bodies": [
+        "[logo](doklin://open#d=Notes.Example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f)"
+      ],
+      "records": [
+        {
+          "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+          "file": "d-ffffffffffff"
+        }
+      ],
+      "from": {
+        "path": "Library/Roadmap/q1.md",
+        "section": null
+      },
+      "known": false,
+      "out": [
+        {
+          "id": "https://doklin.cc/open#d=notes.example.com&w=w-0a1b2c3d4e5f&s=s-1a2b3c4d&f=d-0a1b2c3d4e5f",
+          "file": "d-0a1b2c3d4e5f"
         }
       ]
     }

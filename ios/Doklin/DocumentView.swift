@@ -55,6 +55,10 @@ struct DocumentView: View {
     @Environment(Toaster.self) private var toaster
     @Environment(Shell.self) private var shell
     @Environment(\.scenePhase) private var scenePhase
+    /// A link to a Drive file, tapped in the note: its viewer rises here.
+    @State private var driveLink: DriveLinkAsk?
+    /// What the + above the keyboard was asked for (`NoteAdding`).
+    @State private var adding: NoteAdd?
 
     init(workspace: Workspace, path: String, route: Binding<[Route]>, find: String? = nil, line: Int? = nil, naming: Bool = false) {
         _route = route
@@ -71,7 +75,7 @@ struct DocumentView: View {
     // In three parts: one chain of every modifier is more than the compiler
     // type-checks in reasonable time.
     var body: some View {
-        following
+        linking
             .alert("Not saved", isPresented: Binding(get: { session?.failure != nil }, set: { if !$0 { session?.failure = nil } })) {
                 Button("OK", role: .cancel) { session?.failure = nil }
             } message: {
@@ -133,6 +137,54 @@ struct DocumentView: View {
                 foundIndex = 0
                 markFound()
             })
+    }
+
+    /// The note, the viewer a link to a Drive file in it opens, and what
+    /// the editor's + raises.
+    private var linking: some View {
+        following
+            .modifier(DriveLinkOpening(workspace: workspace, ask: $driveLink, back: model.title))
+            .modifier(NoteAdding(workspace: workspace, ask: $adding) { model.problem = $0 })
+            .onChange(of: session?.showing) { _, asked in
+                if let asked { show(asked) }
+            }
+    }
+
+    /// What + asks for, while the note's workspace has a Drive to put a
+    /// file in.
+    private var add: ((NoteAdd) -> Void)? {
+        NoteEditorDrive.home(workspace) == nil ? nil : { adding = $0 }
+    }
+
+    /// The note being edited asked for a Drive file to be shown: in the
+    /// viewer over the note, or (*Show in Drive*) in its folder of the
+    /// Drive, once what was typed is in the file.
+    private func show(_ asked: DriveShowing) {
+        session?.showing = nil
+        let target = asked.target
+        guard asked.folder else {
+            driveLink = DriveLinkAsk(space: target.space, file: target.file, version: target.version)
+            return
+        }
+        let drive = workspace.drive
+        Task {
+            do {
+                let info = try await drive.find(target.file, in: target.space)
+                if drive.places == nil { await drive.load() }
+                let way = DriveLinkOpening.way(to: info, in: drive)
+                guard !way.isEmpty else {
+                    model.problem = DriveWords.linkCantOpen
+                    return
+                }
+                await session?.save()
+                shell.showDrive()
+                shell.drive = way
+            } catch let refused as DriveRefused where [403, 404, 410].contains(refused.status) {
+                model.problem = DriveWords.linkCantOpen
+            } catch {
+                model.problem = DriveModel.words(error)
+            }
+        }
     }
 
     /// The note, its bars and its title.
@@ -338,11 +390,24 @@ struct DocumentView: View {
             switch tap {
             case .thread(let id): commentStart = CommentStart(version: .md, thread: id)
             case .href(let href): follow(href)
+            case .drive(let href): followDrive(href)
             case .closed:
                 model.problem = LinkProblem.closed(in: workspace.name)
             }
             return .handled
         })
+    }
+
+    /// Follow a link to a Drive file (docs/drive.md, *Links*): one of
+    /// this workspace's opens in the viewer over the note, and Back returns
+    /// to the note; any other is followed as a link from outside is.
+    private func followDrive(_ href: String) {
+        guard let ref = DocLinks.driveLink(href) else { return }
+        if ref.workspace == workspace.status?.wsId {
+            driveLink = DriveLinkAsk(ref)
+        } else if let url = URL(string: href) {
+            Task { await device.follow(url) }
+        }
     }
 
     /// What *Share* is offered on: this document, when it is somewhere a
@@ -689,13 +754,13 @@ struct DocumentView: View {
             } else if let panel = EditorPage.shared.tablePanel {
                 // A table's panel is where the keyboard was, under the bar.
                 VStack(spacing: 6) {
-                    EditorBar(turning: $turning)
+                    EditorBar(turning: $turning, add: add)
                         .padding(.horizontal, 12)
                     TablePanelView(panel: panel)
                 }
                 .transition(.move(edge: .bottom))
             } else {
-                EditorBar(turning: $turning)
+                EditorBar(turning: $turning, add: add)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 6)
             }

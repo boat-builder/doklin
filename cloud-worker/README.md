@@ -193,16 +193,22 @@ A cron trigger (`[triggers] crons`, once a day) deletes every `blobs/<fid>/<hash
 shared workspace and under each `spaces/<id>/` — that no row of its section's file list names
 and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
 `engine/src/cloud/unit.rs`, which must stay inside it). Listing first, the rows after (D1, no
-bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (40) bucket calls a run (Free: 50 an invocation); each day
-starts `SWEEP_STRIDE` (10) sections further round, since every shared document is a section and a
-bucket soon holds more than a run goes through. `versions/` is not its: the engine collects the
-version store.
+bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation).
+At most `D1_QUERIES_PER_INVOCATION` (50, `src/limits.ts`; Free refuses every D1 query an
+invocation makes past it) D1 queries the whole run, a statement alone or a batch one each: the
+run's database is `metered` (`src/schema.ts`), so every round trip is counted, a new isolate's
+schema check too, and none past the budget is sent. Erasing what is over is given
+`ERASE_QUERIES` (20), the Drive `DRIVE_SWEEP_QUERIES` (15), the sections' file lists (one a
+list) what is left; each duty stops before a step it cannot pay for and goes on the next day.
+Each day starts `SWEEP_STRIDE` (10) sections further round, since every shared document is a
+section and a bucket soon holds more than a run goes through. `versions/` is not its: the
+engine collects the version store.
 
 The same run first ends what is over (`sweepShares`): a share deleted `DELETED_KEPT_MS` (30 days)
 ago is erased — what it stored, its rows, its place (`mounts`) in the section it sat in —
 and so is a shared document that still holds no file a day after it was made (`eraseUnfilled`).
-Before either, every notification written more than `NOTIFICATIONS_KEPT_MS` (90 days) ago is
-deleted, read or not.
+Before either, in the one batch that reads both, every notification written more than
+`NOTIFICATIONS_KEPT_MS` (90 days) ago is deleted, read or not.
 
 ## Spaces (`src/spaces.ts`, `src/mounts.ts`, `src/api.ts`)
 
@@ -522,9 +528,11 @@ GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -pa
 GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
     links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
     `links`'s from: [{words, path} | {words, closed: true}]
-GET find?workspace=&space=&file=  {path}: where a link to a page leads (space "" = Library), the
-    document by its stem; a file that moved to another section is followed there. 404 for every
-    page this agent cannot open, alike
+GET find?workspace=&space=&file=[&v=]  {path}: where a link to a page leads (space "" = Library), the
+    document by its stem; a file that moved to another section is followed there. A Drive file's
+    id (`d-`): {path, drive: true, version?, deletedAt?}, its path as `drive` names it, `version`
+    the one `v` pins (agentDrive.ts). 404 for every page this agent cannot open, alike: a Drive
+    file purged, or a version it never had, too
 GET search?q=&dir=&limit=[&where=][&today=][&zone=][&after=]  {query, dir, where?, results: [{path, version, matches: [{line?, text}],
     moreLines?, inName?, inComments?, created, createdBy, createdByName?, edited, editedBy,
     editedByName?}], total, truncated?, notSearched?, next?} | 202
@@ -532,7 +540,9 @@ GET search?q=&dir=&limit=[&where=][&today=][&zone=][&after=]  {query, dir, where
     every such note, no lines, no limit
 GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words, closed: true}], to?: [{path}],
     next?} | 202 {indexing, pending}; neither flag = both. from: the markdown's links to
-    documents; to: the documents this agent's person can open that link here (D1 `links`)
+    documents, and to Drive files as {words, path, drive: true, version?} (a deleted one
+    closed; past ten files of the Drive, {words, drive: true}); to: the documents this agent's
+    person can open that link here (D1 `links`)
 GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName?, at}], next?}
 GET tags  {tags: [{name, values, desc?, kind?}]}: Library's list's; kind date | person | created |
     createdBy | edited | editedBy, none for a tag of values
@@ -568,7 +578,9 @@ POST   move {from, to, dryRun?, wait?}  document/folder; to ending in /, or a se
        pages re-claimed after, and `unpublished` lists addresses that could not be carried
 POST   links {from, to, kind: "document"|"folder", after?}  the next round of the links around a
        move that was made: `from` and `to` as `move` answered them → {rewritten, left, next?,
-       skipped?} | 202 {indexing, pending}; 404 nothing is at `to`
+       skipped?} | 202 {indexing, pending}; 404 nothing is at `to`. {file: "d-…", from, to,
+       after?}: a Drive file's rename, as `drive/move` answered it (its `id`), the words of the
+       links that showed the old name (driveUsedIn.ts) → the same, never 202
 comment:
 POST   comments {path, on, body, v?} → 201 {path, thread, version, on, line?|tag?}
        {path, thread, body} → 200 {path, thread, version, comments}
@@ -800,6 +812,9 @@ in a shared folder, whose top is a folder where it sits.
 /                       root page if mapped and its file exists, else landing page
 /<slug>                 note: <stem>.html framed when present, else markdown; ?v=md markdown
 /<slug>/raw             html rendition verbatim, CSP sandbox
+/<slug>/f/<id>/<n>/<name> a Drive file the page's note names, version n as the page shows it;
+                        ?download; ranges; public, immutable (src/pageFiles.ts; /f/… for the root page)
+/<slug>/p/<id>/<n>      its larger thumbnail
                         a slug is looked up in `pages` and served from the section that holds it
                         (cache key carries that section's number and id); held by nobody → 404,
                         uncached
@@ -950,7 +965,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   shapes read every row — several path keys in one `IN`, and a join sorted
   by path — and are not used.
 
-## D1 (`src/schema.ts`, schema 22)
+## D1 (`src/schema.ts`, schema 23)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -966,6 +981,7 @@ agent_codes  (hash PK, id c-…, agent_id → agents CASCADE, created_at, expire
 agent_tokens (hash PK, id t-…, agent_id → agents CASCADE, host, created_at)
 search_text  ((space_id, fid) PK, signature, folded)  space_id '' = shared; md file id, else html;
              signature = what the row (and its links and tags) was read from; folded NULL past 1 MB
+             a Drive file's (`d-`, signature NULL): its name and description, the Drive's to write
 search_at    (space_id PK, seq, walk, walked)  the number the mirror is current at; while a walk
              over every file goes on, the path key it reached and the files it passed
 links        ((space_id, fid, target) PK)  a note's md file id → each file it links to; '' shared; by target
@@ -973,6 +989,9 @@ tags         ((space_id, fid, name) PK, value, folded, member)  a note's md file
              its block; name and folded lower-cased; member = whom the value names, the member
              id the note's person records file its name under (NULL none), which a person tag's
              filter compares; by (space_id, name, folded)
+             a Drive file's (`d-`) rows are its tags, set by the Drive's route alone: the
+             documents' catch-up and search never touch a `d-` row, nor the Drive's a note's
+             (`src/search.ts` ⇄ `src/driveTags.ts`, **change both**; `docs/drive.md`, *D1*)
 superadmin     (id = 1 PK, member_id)   who last traded the key; one row or none
 spent_keys     (hash PK, spent_at)      keys already traded; a wipe keeps it
 removed_tokens (hash PK, removed_at)    credentials an owner took away; emptied by a wipe
@@ -1020,6 +1039,7 @@ worker_update (id = 1 PK, tag, worker, phase, upload, done, release, staged, pre
                         its completion's; previous = the version it was staged beside
 worker_update_files (hash PK, type, at, length, sent)   a file of it: where it is in the
                         release's web file, and whether Cloudflare holds it
+drive_*       the Drive's twelve tables (step 23): `docs/drive.md`, *D1*
 ```
 
 `members.disabled = 1` is a removed person: no tokens, not listed, still in

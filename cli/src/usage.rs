@@ -136,8 +136,14 @@ pub fn save(dir: &Path, usage: &Usage) -> Result<(), Failure> {
     write_private(dir, FILE, &serde_json::to_vec_pretty(usage).unwrap_or_default())
 }
 
+/// One read and write of the file at a time in this process: a Drive
+/// transfer sends its parts from several threads, and each counts its
+/// request (the file is written through a temp file named by the process).
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Count one request to `domain` in the usage file (`Usage::spend`).
 pub fn count(domain: &str, reports: bool) -> Result<Option<Report>, Failure> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = config_dir()?;
     let mut usage = load(&dir);
     let report = usage.spend(domain, now_ms(), reports)?;
@@ -147,6 +153,7 @@ pub fn count(domain: &str, reports: bool) -> Result<Option<Report>, Failure> {
 
 /// Count one request to `domain` that Cloudflare cut off (`Usage::cut_off`).
 pub fn count_cut_off(domain: &str) -> Result<(), Failure> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = config_dir()?;
     let mut usage = load(&dir);
     usage.cut_off(domain, now_ms());

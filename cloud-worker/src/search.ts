@@ -56,6 +56,12 @@
 // was read, which a move makes a path to nowhere. And the `tags`
 // index: each note's frontmatter pairs (`pairsOf`), so a search or a listing
 // narrows by `status:Doing` in one query (`taggedIn`, `pairsIn`).
+//
+// Trap: both tables hold a Drive file's rows too, under its `d-` id — its
+// tags themselves, and its name and description (driveTags.ts) — which no
+// catch-up here derives. So nothing here drops or reads a row whose `fid`
+// is a `d-` id (`DOCUMENT_ROW`): cloud-worker/README.md says the same,
+// change both.
 
 import { Refusal, type Changes, type Committed } from "./commit";
 import { MD_EXTENSIONS, byName, nameOf, type Entry, type Index } from "./documents";
@@ -64,12 +70,12 @@ import { PAGE_ROWS, changedSince, keyOf, type FileList, type Row } from "./files
 import { textOf } from "./htmlText";
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SEARCH_LIMIT_MAX, SHARED_FOLDER, blobKey } from "./layout";
 import { shownPath } from "./mount";
-import { linksIn, mayLinkToDocuments } from "./noteLinks";
+import { linksIn, mayLinkToDocuments, pathTarget } from "./noteLinks";
 import { ensureSchema, withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
 import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
-import { keyTarget, linkKey, linksInWords } from "../../src/docLinks";
+import { linkKey, linksInWords } from "../../src/docLinks";
 import { foldName } from "../../src/docPeople";
 import { META_SUFFIX, parseEntityMeta } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
@@ -109,6 +115,10 @@ const CHANGES_ROWS = 2 * PAGE_ROWS;
  *  changes (a note's comments came to be read for their links), every row
  *  is stale, and each document is read again as a search or a move goes by. */
 const READ_FOR = "r2";
+
+/** A row of `search_text`, `links` or `tags` that is a document's: a Drive
+ *  file's (`d-`) is driveTags.ts's, never the mirror's. */
+const DOCUMENT_ROW = "substr(fid, 1, 2) <> 'd-'";
 
 /** Content a caller holds, by the key it is stored under (`blobKey`). */
 export type Known = ReadonlyMap<string, string>;
@@ -249,19 +259,23 @@ function namedBy(space: string, top: boolean, path: string, text: string, metaTe
   const mount = linkMount(space, top);
   const out: Named = { fids: [], own: [], library: [] };
   for (const href of hrefs) {
+    const key = linkKey(href);
+    const record = key === null ? undefined : records.find((r) => r.id === key);
+    // A *Copy link* names its file — a document's, or a Drive file's (`d-`),
+    // which is a target as a document is — when it is of this workspace;
+    // one of another is followed by its record alone.
     const page = pageLinkOf(href);
     if (page) {
       if (workspace !== null && page.workspace === workspace && page.file !== "") out.fids.push(page.file);
+      else if (record) out.fids.push(record.file);
       continue;
     }
-    const key = linkKey(href);
     if (key === null) continue;
-    const record = records.find((r) => r.id === key);
     if (record) {
       out.fids.push(record.file);
       continue;
     }
-    const target = keyTarget(key, `${mount}/${path}`)?.toLowerCase();
+    const target = pathTarget(key, `${mount}/${path}`)?.toLowerCase();
     if (target === undefined) continue;
     if (target.startsWith(`${mount.toLowerCase()}/`)) out.own.push(target.slice(mount.length + 1));
     else if (target.startsWith(`${LIBRARY_FOLDER.toLowerCase()}/`)) out.library.push(target.slice(LIBRARY_FOLDER.length + 1));
@@ -521,11 +535,12 @@ async function mirrorRound(
 }
 
 /** What a walk that has passed every file drops: the mirror's rows of files
- *  no longer there. Each document it passed it compared already. */
+ *  no longer there. Each document it passed it compared already. A Drive
+ *  file's rows are in no file list, and are never the mirror's to drop. */
 const unlisted = (db: D1Database, space: string): D1PreparedStatement[] =>
   ["search_text", "links", "tags"].map((table) =>
     db
-      .prepare(`DELETE FROM ${table} WHERE space_id = ?1 AND fid NOT IN (SELECT fid FROM files WHERE space_id = ?1 AND gone = 0)`)
+      .prepare(`DELETE FROM ${table} WHERE space_id = ?1 AND ${DOCUMENT_ROW} AND fid NOT IN (SELECT fid FROM files WHERE space_id = ?1 AND gone = 0)`)
       .bind(space),
   );
 
@@ -798,7 +813,8 @@ async function taggedIn(db: D1Database, spaces: readonly string[], filters: read
   const names = [...new Set(filters.map((f) => f.name.toLowerCase()))];
   const { results } = await db
     .prepare(
-      `SELECT space_id, fid, name, folded, member FROM tags WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(names.length)})`,
+      `SELECT space_id, fid, name, folded, member FROM tags
+        WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(names.length)}) AND ${DOCUMENT_ROW}`,
     )
     .bind(...spaces, ...names)
     .all<{ space_id: string; fid: string; name: string; folded: string; member: string | null }>();
@@ -846,7 +862,8 @@ export async function pairsIn(
       const chunk = names.slice(i, i + 80);
       const { results } = await db
         .prepare(
-          `SELECT space_id, fid, name, value, member FROM tags WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(chunk.length)})`,
+          `SELECT space_id, fid, name, value, member FROM tags
+            WHERE space_id IN (${among(spaces.length)}) AND name IN (${among(chunk.length)}) AND ${DOCUMENT_ROW}`,
         )
         .bind(...spaces, ...chunk)
         .all<{ space_id: string; fid: string; name: string; value: string; member: string | null }>();
@@ -901,9 +918,13 @@ export function askOf(params: URLSearchParams, dir: string, tags: TagFilter[]): 
   const query = (params.get("q") ?? "").trim();
   if (query === "" && tags.length === 0) return new Refusal(400, "say what to search for");
   if (/[\r\n]/.test(query)) return new Refusal(400, "search for text within one line");
+  return { query, dir, limit: limitOf(params), tags };
+}
+
+/** A search's `limit`: how many it shows of what it found. */
+export function limitOf(params: URLSearchParams): number {
   const asked = Number(params.get("limit") ?? DEFAULT_LIMIT);
-  const limit = Number.isInteger(asked) && asked > 0 ? Math.min(asked, SEARCH_LIMIT_MAX) : DEFAULT_LIMIT;
-  return { query, dir, limit, tags };
+  return Number.isInteger(asked) && asked > 0 ? Math.min(asked, SEARCH_LIMIT_MAX) : DEFAULT_LIMIT;
 }
 
 /** One document a search found. */
@@ -965,7 +986,7 @@ export async function searchIn(
       const found = await db
         .prepare(
           `SELECT space_id, fid, folded IS NULL AS big FROM search_text
-            WHERE space_id IN (${among(spaces.length)}) AND (folded IS NULL${needle === "" ? "" : " OR instr(folded, ?) > 0"})`,
+            WHERE space_id IN (${among(spaces.length)}) AND ${DOCUMENT_ROW} AND (folded IS NULL${needle === "" ? "" : " OR instr(folded, ?) > 0"})`,
         )
         .bind(...spaces, ...(needle === "" ? [] : [needle]))
         .all<{ space_id: string; fid: string; big: number }>();

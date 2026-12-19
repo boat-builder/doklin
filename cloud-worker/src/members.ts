@@ -474,6 +474,15 @@ export async function removeMember(env: Env, id: string): Promise<true | Refusal
       db.prepare(`DELETE FROM leases WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM notifications WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM push_devices WHERE member_id = ? AND member_id ${here}`).bind(id),
+      // The Drive: what they had seen goes, and the links they made, and
+      // their agents made, stop working. What they uploaded keeps their id.
+      db.prepare(`DELETE FROM drive_seen WHERE member_id = ? AND member_id ${here}`).bind(id),
+      db
+        .prepare(
+          `UPDATE drive_links SET revoked_at = ?1
+            WHERE revoked_at IS NULL AND (by_id = ?2 OR by_id IN (SELECT id FROM agents WHERE member_id = ?2)) AND ?2 ${here}`,
+        )
+        .bind(now, id),
       db.prepare(`DELETE FROM tokens WHERE member_id = ? AND member_id ${here}`).bind(id),
       db
         .prepare(`DELETE FROM invites WHERE EXISTS (SELECT 1 FROM members WHERE id = ? AND role = 'owner' AND id ${here})`)

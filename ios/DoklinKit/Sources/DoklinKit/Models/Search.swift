@@ -4,6 +4,12 @@
 // by the tags typed as `status:Doing` (`Tags.searchQuery`). Here it is put
 // in two groups, narrowed to notes, pages or one folder, and the last few
 // searches are kept on the device.
+//
+// The Drive's files are no files of this iPhone: the same words and tags
+// are asked of the domain (`GET /api/drive/search`, docs/drive.md
+// *Tags, descriptions and search*) and listed as a group of their own,
+// after the documents. Offline that group says so, and the documents are
+// found as ever.
 
 import Foundation
 import Observation
@@ -31,6 +37,22 @@ public enum SearchScope: Hashable, Sendable {
         case .notes: return FileKind.of(result.path) == .markdown
         case .pages: return FileKind.of(result.path) == .html
         case .folder(let folder): return Sections.holds(folder, result.path)
+        }
+    }
+}
+
+/// Which side of the workspace a search lists: both, in two groups, the
+/// documents first; or one alone.
+public enum SearchOnly: String, CaseIterable, Hashable, Sendable {
+    case all
+    case documents
+    case drive
+
+    public var label: String {
+        switch self {
+        case .all: DriveWords.searchAll
+        case .documents: DriveWords.searchDocuments
+        case .drive: DriveWords.searchDrive
         }
     }
 }
@@ -160,7 +182,45 @@ public final class SearchModel {
     public private(set) var tags: [TagFilter] = []
     public var scope: SearchScope = .all
     public var order: SearchOrder = .found
+    /// Documents, the Drive, or both.
+    public var only: SearchOnly = .all
     @ObservationIgnored private var asked = 0
+
+    /// The Drive files found for the last query, a page of them, and how
+    /// many more matched.
+    public private(set) var drive: [DriveFound] = []
+    public private(set) var driveMore = 0
+    public private(set) var drivePhase: LoadPhase = .idle
+    /// Whether the workspace has a Drive to search: without one there is
+    /// no group for it.
+    public private(set) var hasDrive = false
+    /// What the Drive was last asked, so the same search is not asked twice
+    /// when a file of the workspace changes under it.
+    @ObservationIgnored private var driveAsk: DriveSearchAsk?
+    @ObservationIgnored private var readingMore = false
+
+    /// Whether the documents' group is listed, and the Drive's.
+    public var showsDocuments: Bool { only != .drive }
+    public var showsDrive: Bool { only != .documents && hasDrive }
+
+    /// How many Drive files matched, on this page and past it.
+    public var driveCount: Int { drive.count + driveMore }
+
+    /// Why the Drive's group has no files, in a sentence, when it could
+    /// not be asked.
+    public var driveProblem: String? {
+        if case .failed(let why) = drivePhase { return why }
+        return nil
+    }
+
+    /// Whether what is listed found nothing at all, once every side that
+    /// is listed has answered.
+    public var foundNothing: Bool {
+        guard phase == .loaded else { return false }
+        let documents = !showsDocuments || isEmpty
+        let files = !showsDrive || (drivePhase == .loaded && drive.isEmpty)
+        return documents && files
+    }
 
     public init(workspace: Workspace) {
         self.workspace = workspace
@@ -213,6 +273,10 @@ public final class SearchModel {
             self.query = ""
             self.tags = []
             phase = .idle
+            drive = []
+            driveMore = 0
+            drivePhase = .idle
+            driveAsk = nil
             return
         }
         phase = .loading
@@ -230,6 +294,64 @@ public final class SearchModel {
         self.tags = tags
         results = found
         phase = .loaded
+        // The tags as they were typed: the domain reads whom a name means
+        // and when a day begins.
+        await searchDrive(DriveSearchAsk(query: query, filters: split.tags.map(DriveFilter.written)), ticket: ticket)
+    }
+
+    /// The Drive's part of a search, asked of the domain. The same ask
+    /// answered already is not asked again.
+    private func searchDrive(_ ask: DriveSearchAsk, ticket: Int) async {
+        if ask == driveAsk, drivePhase == .loaded { return }
+        let ready = await workspace.drive.ready()
+        guard ticket == asked else { return }
+        hasDrive = ready
+        guard ready else {
+            drive = []
+            driveMore = 0
+            drivePhase = .idle
+            driveAsk = nil
+            return
+        }
+        guard workspace.status?.phase != .offline else {
+            failDrive(DriveWords.searchOffline)
+            return
+        }
+        if ask != driveAsk { drive = [] }
+        driveAsk = ask
+        drivePhase = .loading
+        do {
+            let page = try await workspace.drive.client.search(ask)
+            guard ticket == asked else { return }
+            drive = page.files
+            driveMore = page.more
+            drivePhase = .loaded
+        } catch {
+            guard ticket == asked else { return }
+            // Out of reach is the engine's sentence, the offline one.
+            failDrive(DriveModel.words(error))
+        }
+    }
+
+    private func failDrive(_ why: String) {
+        drive = []
+        driveMore = 0
+        driveAsk = nil
+        drivePhase = .failed(why)
+    }
+
+    /// The Drive's next page, after the files listed. A failure is thrown
+    /// for the screen to say.
+    public func moreDrive() async throws {
+        guard let ask = driveAsk, driveMore > 0, !readingMore else { return }
+        readingMore = true
+        defer { readingMore = false }
+        let ticket = asked
+        let page = try await workspace.drive.client.search(ask, after: drive.count)
+        guard ticket == asked, ask == driveAsk else { return }
+        let held = Set(drive.map(\.id))
+        drive += page.files.filter { !held.contains($0.id) }
+        driveMore = page.more
     }
 }
 

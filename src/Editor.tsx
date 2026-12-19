@@ -91,6 +91,10 @@ import {
 import CommentsRail, { type RailThread, type EditTarget, type RailLinks, type RailPeople } from "./CommentsRail";
 import DocOutline from "./DocOutline";
 import CalloutPicker from "./CalloutPicker";
+import DriveEmbedPicker from "./DriveEmbedPicker";
+import { configureEmbedPaste, driveEmbedPlugins } from "./driveEmbedView";
+import { driveLinks } from "./driveLinks";
+import { PICKER_ALSO, PICKER_TITLE } from "./driveWords";
 import {
   CALLOUT_NODE,
   CALLOUT_PICK_EVENT,
@@ -106,6 +110,7 @@ import {
 import "./styles/crepe.css";
 import "@milkdown/crepe/theme/frame.css";
 import "./styles/docLinks.css";
+import "./styles/driveEmbed.css";
 import "./styles/table.css";
 import "./styles/sheet.css";
 
@@ -314,6 +319,22 @@ type Props = {
  *  browser is the workspace's domain, at a request against its day each. */
 const pictureAddress = (url: string): string => (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url) ? url : "data:,");
 
+/** The slash menu's "Image, video or file", found by pdf and drive too.
+ *  Crepe's menu matches what is typed against an entry's label and nothing
+ *  else, and has no other words for one: so the label is its words as they
+ *  show (a list of one, which the menu draws as its text), and the words it
+ *  is found by where the menu lowers it to compare. */
+const pickerLabel = Object.assign([PICKER_TITLE], {
+  toLowerCase: () => [PICKER_TITLE, ...PICKER_ALSO].join(" ").toLowerCase(),
+}) as unknown as string;
+
+// The Drive's "image" mark, at the size and weight of Crepe's menu icons.
+const pickerIcon = `
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.5 3.5h11v9h-11z M2.5 10l3-3 3 3 2-2 3 3" />
+  </svg>
+`;
+
 function dispatchMeta(view: EditorView, meta: SearchMeta) {
   view.dispatch(view.state.tr.setMeta(searchKey, meta));
 }
@@ -470,6 +491,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onReadyRef.current = onReady;
   const onNoticeRef = useRef(onNotice);
   onNoticeRef.current = onNotice;
+  // The picker that puts a Drive file into the note, under the caret
+  // (DriveEmbedPicker.tsx).
+  const [filePick, setFilePick] = useState<{ view: EditorView; at: { left: number; top: number; bottom: number } } | null>(null);
+  const openFilePick = useCallback((view: EditorView) => {
+    const at = view.coordsAtPos(view.state.selection.from);
+    setFilePick({ view, at: { left: at.left, top: at.top, bottom: at.bottom } });
+  }, []);
 
   // Right-side comment rail state. `threads` is derived from the doc's marks
   // on every update; activeId/editing are transient UI state keyed by a
@@ -735,6 +763,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           // Beside what shows of a block, in the note's side padding: a
           // table's handle is beside the table, never on it (blockHandle.ts).
           blockHandle: { getPosition: besideBlock, getOffset: besideGap },
+          // Crepe's own Image entry makes a picture from an address or a
+          // file of this device: a note's files are the Drive's (below).
+          advancedGroup: { image: null },
           buildMenu: (builder) => {
             // "/callout" → a Note (callout.ts); the title picks another kind.
             builder.getGroup("text").addItem("callout", {
@@ -746,6 +777,19 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
             // in its first cell (tableCommands.ts). It sits where Crepe's
             // own entry did, after Code.
             const advanced = builder.getGroup("advanced");
+            // "/image", "/video", "/file", "/pdf", "/drive" → the picker at
+            // the caret, where there is a Drive to pick from.
+            if (driveLinks.home()) {
+              advanced.addItem("image", {
+                label: pickerLabel,
+                icon: pickerIcon,
+                onRun: (ctx) => {
+                  ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key);
+                  openFilePick(ctx.get(editorViewCtx));
+                },
+              });
+              advanced.group.items.unshift(...advanced.group.items.splice(-1));
+            }
             advanced.addItem("table", {
               label: "Table",
               icon: tableIcon,
@@ -825,10 +869,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // parsed, which is what shows each link where its file is now.
     crepe.editor.use(linkPlugins);
     crepe.editor.use(mentionPlugin);
+    // Drive files in the note (driveEmbedView.ts), after the links.
+    crepe.editor.use(driveEmbedPlugins(() => ({ pick: openFilePick, notice: (text) => onNoticeRef.current?.(text) })));
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
       configureNotePaste(ctx);
+      configureEmbedPaste(ctx);
       ctx.set(linkContextCtx.key, linksRef.current);
       setNoteRecords(ctx, { links: linkRecords ?? [], people: personRecords ?? [] });
     });
@@ -1341,6 +1388,14 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
             setTableMenu(null);
             tableMenuClosed(tableMenu.view);
           }}
+        />
+      )}
+      {filePick && (
+        <DriveEmbedPicker
+          view={filePick.view}
+          at={filePick.at}
+          onClose={() => setFilePick(null)}
+          onNotice={(text) => onNotice?.(text)}
         />
       )}
       {pick && (

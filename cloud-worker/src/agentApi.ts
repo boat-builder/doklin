@@ -25,11 +25,14 @@
 //
 // `limits` (limits.ts) is what the CLI keeps its daily allowance by.
 //
+//   *      /api/agent/drive/…     the Drive, for files that are not documents: by path too, with
+//                                 the same scopes (agentDrive.ts lists its routes)
+//
 //   read       GET    /api/agent/tree?dir=&deep=1[&where=][&after=]
 //              GET    /api/agent/doc?path=&v=[&clean=1][&info=1]
 //              GET    /api/agent/comments?path=
 //              GET    /api/agent/search?q=&dir=&limit=[&where=][&after=]
-//              GET    /api/agent/find?workspace=&space=&file=
+//              GET    /api/agent/find?workspace=&space=&file=[&v=]   a Drive file (`d-`) too: agentDrive.ts
 //              GET    /api/agent/links?path=[&from=1][&to=1][&after=]
 //              GET    /api/agent/pages[?after=]
 //              GET    /api/agent/tags
@@ -96,6 +99,7 @@ import {
   updateAgent,
   type Scope,
 } from "./agents";
+import { driveRoute } from "./agentDrive";
 import type { Auth } from "./auth";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
@@ -192,11 +196,30 @@ export async function handleAgent(
   parts: string[],
   auth: Auth & { agent: NonNullable<Auth["agent"]> },
 ): Promise<Response> {
-  if (parts.length !== 3) return json({ error: "not found" }, 404);
   const who: AgentCaller = { id: auth.agent.id, name: auth.name, tokenId: auth.tokenId, scopes: auth.agent.scopes };
   const route = parts[2];
   const method = request.method;
   const places = new Places(env, auth);
+  /** What an agent without a route's scope is told. */
+  const lacks = (scope: Scope): Response =>
+    json(
+      {
+        error: `this agent may not ${MAY[scope]} — ${auth.agent.workspace ? "an owner" : "its person"} can allow it in Doklin, under Agents`,
+        need: scope,
+        scopes: who.scopes,
+      },
+      403,
+    );
+
+  // The Drive's routes are paths of their own (agentDrive.ts).
+  if (route === "drive") {
+    const found = driveRoute(method, parts.slice(3));
+    if (found === 404) return json({ error: "not found" }, 404);
+    if (found === 405) return methodNotAllowed();
+    const [scope, handler] = found;
+    return who.scopes.includes(scope) ? handler({ request, env, mount: "", url, ctx, who, auth, places }) : lacks(scope);
+  }
+  if (parts.length !== 3) return json({ error: "not found" }, 404);
 
   if (route === "login") {
     // POST never reaches here — it is answered above the gate.
@@ -223,16 +246,7 @@ export async function handleAgent(
   const found = methods[method];
   if (!found) return methodNotAllowed();
   const [scope, handler, pathIn] = found;
-  if (!who.scopes.includes(scope)) {
-    return json(
-      {
-        error: `this agent may not ${MAY[scope]} — ${auth.agent.workspace ? "an owner" : "its person"} can allow it in Doklin, under Agents`,
-        need: scope,
-        scopes: who.scopes,
-      },
-      403,
-    );
-  }
+  if (!who.scopes.includes(scope)) return lacks(scope);
   const call: Call = { request, env, mount: "", url, ctx, who, auth, places };
   if (pathIn === "self") return handler(call);
   // The handler reads the request itself: a body is looked at in a copy.

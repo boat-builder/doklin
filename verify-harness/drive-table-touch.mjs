@@ -100,6 +100,7 @@ async function open(markdown, meta = null, size = { width: WIDE, height: 844 }) 
         prefix: null,
         naming: false,
         tags: [],
+        drive: null,
       }),
     { markdown, meta },
   );
@@ -890,7 +891,7 @@ await sheetKey();
 step("a sheet is up", (await onSheet()).page);
 await page.evaluate(
   (markdown) =>
-    window.doklin.load({ markdown, base: null, meta: null, note: "Library/other.md", name: "Other", documents: [], recent: [], workspace: "Acme", people: null, readers: null, shares: {}, block: null, prefix: null, naming: false, tags: [] }),
+    window.doklin.load({ markdown, base: null, meta: null, note: "Library/other.md", name: "Other", documents: [], recent: [], workspace: "Acme", people: null, readers: null, shares: {}, block: null, prefix: null, naming: false, tags: [], drive: null }),
   PLAN,
 );
 await sleep(600);

@@ -19,6 +19,8 @@
 // app trades once for this Mac's own sign-in, so a copy left in the agent's
 // chat lets nobody in; teardown carries no secret.
 
+import { DELETED_KEPT_MS } from "../cloud-worker/src/layout";
+
 export const WORKER_BUNDLE_URL =
   "https://github.com/boat-builder/doklin/releases/latest/download/doklin-cloud-worker.js";
 /** The files public pages ask for, which Cloudflare serves beside the worker
@@ -146,6 +148,12 @@ const RATE_LIMITS = [
   `simple = { limit = 120, period = 60 }`,
 ];
 
+/** What makes the Drive's thumbnails (cloud-worker/src/driveThumbs.ts):
+ *  the Images binding and Media Transformations'. The same lines are in
+ *  cloud-worker/wrangler.toml.example, which a release reads; held to each
+ *  other by verify-harness/cloudprompts.test.mjs. */
+const MEDIA_BINDINGS = [`[images]`, `binding = "IMAGES"`, `[media]`, `binding = "MEDIA"`];
+
 /** The config the setup prompt writes verbatim. Two fill-ins, both captured
  *  by an earlier step and neither guessable: the account id from `whoami`,
  *  and the database id `d1 create` prints. */
@@ -173,6 +181,7 @@ function wranglerToml(
     `binding = "DB"`,
     `database_name = "${database}"`,
     `database_id = "<from d1 create>"`,
+    ...MEDIA_BINDINGS,
     ...RATE_LIMITS,
   ].join("\n");
 }
@@ -331,23 +340,66 @@ First ask me whether it should be global, for every project, or local, in this p
 ## Doklin
 Doklin is my knowledge base. Its documents are doks (one dok), named by paths that start with Library/, "My files/" or "Shared with me/". Use the \`doklin\` command for them (run \`doklin help agent\` once to learn it), and search Doklin when I mention a dok or ask about something it may hold.`;
 
-export type TeardownPromptInput = { endpoint: string };
+/** The bucket lock's rule as the prompts name it: a lock on the Drive's
+ *  stored files (`drive/`, docs/drive.md, *Bucket*), for as long as a
+ *  deleted file is kept, so nothing outside Doklin removes a file sooner
+ *  than the Drive itself would. Its thumbnails are made again, so they are
+ *  not locked. */
+export const DRIVE_LOCK_RULE = "doklin-drive";
+const DRIVE_LOCK_PREFIX = "drive/";
+const DRIVE_LOCK_DAYS = Math.round(DELETED_KEPT_MS / 86_400_000);
 
-/** Teardown: after the app's wipe emptied the bucket, remove the worker and
- *  the bucket. No secret. */
+/** *Lock the bucket*: a rule that keeps every Drive file in the bucket for
+ *  as long as a deleted one is kept. No secret. */
+export function buildBucketLockPrompt(i: { endpoint: string }): string {
+  const { worker, bucket, certain } = deploymentNames(i.endpoint);
+  const nameNote = certain ? "" : " (Doklin's naming convention — confirm it before changing anything)";
+  return `Add a bucket lock to the R2 bucket of the Doklin workspace at ${i.endpoint}, so that nothing outside Doklin can delete a Drive file younger than ${DRIVE_LOCK_DAYS} days.
+
+1. ${LOGIN_STEP}
+2. Confirm the bucket. It should be "${bucket}"${nameNote}, the bucket bound to the worker "${worker}": \`npx -y wrangler@4 r2 bucket list\` must list it. Ask me if it isn't there; never lock a bucket you guessed.
+3. See what locks it has: \`npx -y wrangler@4 r2 bucket lock list ${bucket}\`. If a rule named "${DRIVE_LOCK_RULE}" is there already, stop and tell me it is locked.
+4. Add the rule: \`npx -y wrangler@4 r2 bucket lock add ${bucket} ${DRIVE_LOCK_RULE} ${DRIVE_LOCK_PREFIX} --retention-days ${DRIVE_LOCK_DAYS} -y\`. It covers only keys under "${DRIVE_LOCK_PREFIX}", the Drive's stored files; leave every other key unlocked.
+5. List the locks again and check the rule is there, enabled, on prefix "${DRIVE_LOCK_PREFIX}" with ${DRIVE_LOCK_DAYS} days. Then print exactly this line:
+LOCKED: ${bucket}
+
+Do not touch any other Cloudflare resource.`;
+}
+
+export type TeardownPromptInput = {
+  endpoint: string;
+  /** Drive files the erase left in the bucket because a lock held them
+   *  (`Wiped.driveKept`): the bucket is not empty yet. */
+  driveKept: number;
+};
+
+/** Teardown: after the app's wipe erased the bucket, remove the worker, the
+ *  database and the bucket, lifting a bucket lock first. When a lock held
+ *  Drive files through the erase, the bucket is emptied by a lifecycle rule
+ *  first, and deleted once it is empty. No secret. */
 export function buildTeardownPrompt(i: TeardownPromptInput): string {
   const { worker, bucket, database, certain } = deploymentNames(i.endpoint);
   const nameNote = certain
     ? "certain: it is the first label of the workers.dev hostname"
     : "Doklin's naming convention — verify it before deleting";
-  return `Tear down the Doklin cloud that served ${i.endpoint}: delete its Cloudflare Worker, its D1 database and its R2 bucket from my account. The app has already erased everything in the bucket and the database; nothing on this domain is needed any more.
+  const kept = i.driveKept;
+  const keptFiles = `${kept} Drive file${kept === 1 ? "" : "s"}`;
+  const lift = `Lift the bucket's locks: \`npx -y wrangler@4 r2 bucket lock list ${bucket}\`. Remove each rule it lists with \`npx -y wrangler@4 r2 bucket lock remove ${bucket} --id <rule> -y\` (Doklin's is "${DRIVE_LOCK_RULE}"), then list them again: none may be left.`;
+  const bucketSteps =
+    kept === 0
+      ? `5. ${lift}
+6. Delete the bucket: \`npx -y wrangler@4 r2 bucket delete ${bucket}\`. If it refuses because the bucket isn't empty, STOP and tell me — the app's erase step may not have finished. Never force it.`
+      : `5. The bucket is not empty yet: a lock held ${keptFiles} through the app's erase. ${lift}
+6. Empty it with a lifecycle rule: \`npx -y wrangler@4 r2 bucket lifecycle add ${bucket} doklin-teardown "" --expire-days 1 -y\`. Cloudflare removes what is left within a day or two. Do not delete objects one by one.
+7. Do not delete the bucket now. Tell me it will be empty within two days, and that I can then delete it with \`npx -y wrangler@4 r2 bucket delete ${bucket}\` (or ask you to).`;
+  return `Tear down the Doklin cloud that served ${i.endpoint}: delete its Cloudflare Worker, its D1 database and its R2 bucket from my account. The app has already erased the database and ${kept === 0 ? "everything in the bucket" : `the bucket but for ${keptFiles} its lock kept`}; nothing on this domain is needed any more.
 
 1. ${LOGIN_STEP}
 2. Confirm the names before deleting anything. The worker should be "${worker}" (${nameNote}): \`npx -y wrangler@4 deployments list --name ${worker}\` must list its deployments. If wrangler knows no such worker, ask me for the exact name — never delete one you guessed. Its bucket should be "${bucket}": confirm it with \`npx -y wrangler@4 r2 bucket list\`. Its database should be "${database}": confirm it with \`npx -y wrangler@4 d1 list\`. Ask me about anything that isn't there or whose name doesn't match.
 3. Delete the worker: \`npx -y wrangler@4 delete --name ${worker}\`. This also releases its route or workers.dev address.
 4. Delete the database: \`npx -y wrangler@4 d1 delete ${database}\` — answer yes if it asks (\`-y\` skips the prompt).
-5. Delete the bucket: \`npx -y wrangler@4 r2 bucket delete ${bucket}\`. If it refuses because the bucket isn't empty, STOP and tell me — the app's erase step may not have finished. Never force it.
-6. Verify: \`curl -sS -o /dev/null -w "%{http_code}" ${i.endpoint}/\` must no longer print 200 (a custom domain stops resolving or answers 5xx once the route is gone; a workers.dev address answers 404). Then print exactly this line:
+${bucketSteps}
+${kept === 0 ? 7 : 8}. Verify: \`curl -sS -o /dev/null -w "%{http_code}" ${i.endpoint}/\` must no longer print 200 (a custom domain stops resolving or answers 5xx once the route is gone; a workers.dev address answers 404). Then print exactly this line:
 TORN DOWN: ${i.endpoint}
 
 Do not touch any other Cloudflare resource.`;

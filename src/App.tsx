@@ -22,8 +22,6 @@ import {
   mayOn,
   MY_FILES_DIR,
   audienceOf,
-  agentsOf,
-  peopleOf,
   placeOf,
   relPathIn,
   SHARED_DIR,
@@ -62,6 +60,11 @@ import type {
 import CloudSetup, { type CloudSetupMode } from "./CloudSetup";
 import { AGENT_INSTRUCTIONS } from "./cloudPrompts";
 import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
+import Drive from "./DriveView";
+import type { DriveFound, DriveUse } from "./drive";
+import { driveTargetOf, type DriveTarget } from "./driveLink";
+import { driveLinks, type DriveShowHow } from "./driveLinks";
+import { driveStore, type NewFileTag } from "./driveStore";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
@@ -85,6 +88,7 @@ import Sidebar, {
   moveTreeViewIntoLibrary,
   moveTreeViewPath,
   pruneNestedSelection,
+  type SidebarMode,
   type SidebarSelection,
 } from "./Sidebar";
 import TabBar, { type SheetTab } from "./TabBar";
@@ -178,7 +182,7 @@ import {
   type ShareNamed,
   type WorkspaceDocument,
 } from "./docLinks";
-import { cannotOpenNotice, canOpen, foldName, peopleForSidecar, sameNameNotice, samePeople, type Person } from "./docPeople";
+import { agentsOf, cannotOpenNotice, canOpen, foldName, peopleForSidecar, peopleOf, sameNameNotice, samePeople, type Person } from "./docPeople";
 import type { RailLinks, RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
@@ -472,6 +476,29 @@ const suggestedFileName = (title: string) =>
 const COMMENTS_VISIBLE_STORAGE_KEY = "doklin:comments-visible";
 const SIDEBAR_OPEN_STORAGE_KEY = "doklin:sidebar-open";
 const SESSION_STORAGE_KEY = "doklin:session";
+// Documents or the Drive, per workspace: the window's own (sessionStorage),
+// so two windows on one workspace each keep theirs.
+const MAIN_MODE_STORAGE_KEY = "doklin:main-mode";
+
+function readMainMode(root: string | null): SidebarMode {
+  if (!root) return "documents";
+  try {
+    const all = JSON.parse(sessionStorage.getItem(MAIN_MODE_STORAGE_KEY) || "{}") as Record<string, unknown>;
+    return all[root] === "drive" ? "drive" : "documents";
+  } catch {
+    return "documents";
+  }
+}
+
+function writeMainMode(root: string | null, mode: SidebarMode) {
+  if (!root) return;
+  try {
+    const all = JSON.parse(sessionStorage.getItem(MAIN_MODE_STORAGE_KEY) || "{}") as Record<string, unknown>;
+    sessionStorage.setItem(MAIN_MODE_STORAGE_KEY, JSON.stringify({ ...all, [root]: mode }));
+  } catch {
+    // Not kept: the documents next time.
+  }
+}
 const DOC_ZOOM_STORAGE_KEY = "doklin:doc-zoom";
 const FULL_WIDTH_STORAGE_KEY = "doklin:full-width";
 
@@ -1610,6 +1637,53 @@ export default function App() {
   // Workspace search (⌘⇧F): the left sidebar toggles between the file tree
   // ("files") and a folder-wide search view ("search").
   const [sidebarMode, setSidebarMode] = useState<"files" | "search" | "deleted" | "notifications">("files");
+  // Documents or the Drive (docs/drive.md, *What the apps show*): what
+  // the sidebar's switch chose for this window, per workspace. The Drive
+  // takes the documents' room; they stay mounted behind it.
+  const [mainMode, setMainModeState] = useState<SidebarMode>(() => readMainMode(workspaceRoot));
+  const setMainMode = useCallback(
+    (mode: SidebarMode) => {
+      setMainModeState(mode);
+      writeMainMode(workspaceRoot, mode);
+    },
+    [workspaceRoot],
+  );
+  useEffect(() => setMainModeState(readMainMode(workspaceRoot)), [workspaceRoot]);
+  // A workspace has a Drive to show when it is connected to a domain.
+  const hasDrive = backend.drive !== undefined && cloudForRoot !== null && workspaceRoot !== null;
+  const inDrive = hasDrive && mainMode === "drive";
+  // A Drive file's link (docs/drive.md, *Links*): what the notes' chips
+  // and cards know of a file is read for this window's workspace
+  // (driveLinks.ts), and a link followed — a click in a note, a card's Show
+  // in Drive, an open from outside the app — shows the Drive in the
+  // documents' place with the file in its viewer, or selected in its folder.
+  const driveDomain = hasDrive ? cloudForRoot.domain : null;
+  const driveWsId = hasDrive ? cloudForRoot.wsId : null;
+  const driveMe = hasDrive ? cloudForRoot.meId : null;
+  useEffect(() => {
+    driveLinks.setHome(
+      workspaceRoot && driveDomain !== null && driveWsId !== null
+        ? { root: workspaceRoot, domain: driveDomain, workspace: driveWsId, me: driveMe }
+        : null,
+    );
+  }, [workspaceRoot, driveDomain, driveWsId, driveMe]);
+  const openDriveLink = useCallback(
+    (target: DriveTarget, how: DriveShowHow, page?: number) => {
+      setMainMode("drive");
+      driveStore.openLink(target, how, page);
+    },
+    [setMainMode],
+  );
+  useEffect(() => {
+    driveLinks.setShower(openDriveLink);
+    return () => driveLinks.setShower(null);
+  }, [openDriveLink]);
+  // Another document comes to the front: the documents are what is wanted.
+  const frontBefore = useRef(activeId);
+  useEffect(() => {
+    if (frontBefore.current !== null && activeId !== null && activeId !== frontBefore.current) setMainModeState("documents");
+    frontBefore.current = activeId;
+  }, [activeId]);
   const [wsQuery, setWsQuery] = useState("");
   const [wsCase, setWsCase] = useState(false);
   const [wsFocusToken, setWsFocusToken] = useState(0);
@@ -2799,6 +2873,20 @@ export default function App() {
         setUnownedToken((t) => t + 1);
         return;
       }
+      // A mention in a comment on a Drive file, or a person tag of one: the
+      // Drive in the documents' place, the file in its viewer — a mention's
+      // with its Comments showing, a tag's with its Details. A Drive share:
+      // a shared file in the viewer, a shared folder shown. A file that is
+      // gone says so there. The iPhone opens one the same way
+      // (`Shell.open`, ios/Doklin/NotificationsView.swift) — change both.
+      if (item.drive) {
+        if (backend.drive === undefined) return;
+        setMainMode("drive");
+        const { space, file } = item.drive;
+        if (file !== null) driveStore.openTold(space, file, item.kind === "mention" ? "comments" : item.kind === "tagged" ? "details" : null);
+        else driveStore.show(root, { at: "folder", space, folder: "" });
+        return;
+      }
       if (item.path === null) {
         pushToast("info", notificationNotHere(item, backend.device));
         return;
@@ -2813,7 +2901,7 @@ export default function App() {
         void openTabRef.current(at);
       }
     },
-    [pushToast, selectSidebarEntries],
+    [pushToast, selectSidebarEntries, setMainMode],
   );
   // A followed link's page that isn't on this device yet (a `link` show,
   // src-tauri/src/links.rs): a notice says it is on its way while sync
@@ -2866,7 +2954,10 @@ export default function App() {
         } else if (show.kind === "notification") {
           openNotification(show.item);
         } else if (show.kind === "link") {
-          void awaitPage(show.url);
+          // A Drive file's link names no page: it opens in the Drive.
+          const drive = driveTargetOf(show.url);
+          if (drive) openDriveLink(drive, "viewer");
+          else void awaitPage(show.url);
         } else {
           await openTabRef.current(show.path);
         }
@@ -2878,7 +2969,7 @@ export default function App() {
       live = false;
       un();
     };
-  }, [ready, selectSidebarEntries, pushToast, openNotification, awaitPage]);
+  }, [ready, selectSidebarEntries, pushToast, openNotification, awaitPage, openDriveLink]);
 
   // Something new while this workspace's window is in front: a toast for
   // each, or one line for many, that leaves on its own. The list keeps it.
@@ -3256,6 +3347,53 @@ export default function App() {
     writeStoredSession(next, activeIdRef.current);
   }, []);
 
+  // A document that links to a Drive file (*Used in*, DriveDetails.tsx):
+  // where it is in the workspace as this window lists it, by its file's id;
+  // the answer's own path until the list holds it.
+  const driveUsePath = useCallback((use: DriveUse) => workspaceDocs?.byId.get(use.file)?.path ?? use.path, [workspaceDocs]);
+  // Opened as a link to it is: the documents in the Drive's place and the
+  // document in front, or with ⌘ (`newTab`) in a tab of its own behind.
+  const openDriveUse = useCallback(
+    (use: DriveUse, newTab: boolean) => {
+      if (!workspaceRoot) return;
+      const path = `${workspaceRoot}/${driveUsePath(use)}`;
+      void (async () => {
+        if (!(await backend.documents.exists(path).catch(() => false))) {
+          pushToast("info", "That document isn't on this device yet. It opens once it has synced.");
+          setTreeRefreshToken((t) => t + 1);
+          return;
+        }
+        if (newTab) openBeside(await tabPathOf(path), activeIdRef.current);
+        else {
+          setMainMode("documents");
+          await openTab(path);
+        }
+      })();
+    },
+    [workspaceRoot, driveUsePath, pushToast, openBeside, tabPathOf, openTab, setMainMode],
+  );
+  // A file dragged out of the Drive rested on a tab: the documents show.
+  const showDocuments = useCallback(() => setMainMode("documents"), [setMainMode]);
+  // A Drive file found by the workspace's search: the Drive shows it in the
+  // viewer, whose Back comes here again — the side the search was made on,
+  // the search's box focused.
+  const foundFromRef = useRef<SidebarMode | null>(null);
+  const openFound = useCallback(
+    (file: DriveFound) => {
+      foundFromRef.current = mainMode;
+      setMainMode("drive");
+      driveStore.openFound(file.space, file.id);
+    },
+    [mainMode, setMainMode],
+  );
+  const backToSearch = useCallback(() => {
+    const from = foundFromRef.current;
+    foundFromRef.current = null;
+    if (from) setMainMode(from);
+    setSidebarMode("search");
+    setWsFocusToken((t) => t + 1);
+  }, [setMainMode]);
+
   // The tab the pane on `side` shows, which a link in it is followed from:
   // read as the click lands, before anything is awaited.
   const followFrom = useCallback((side: PaneSide) => {
@@ -3296,6 +3434,18 @@ export default function App() {
         const from = origin.tab;
         let target: string | null;
         if (/^(https?:|mailto:)/i.test(url)) {
+          // A link to a Drive file of this window's workspace opens in the
+          // Drive, never as a page; one of another workspace goes to that
+          // one's window, by the link's own page.
+          const drive = driveLinks.ours(url);
+          if (drive) {
+            openDriveLink(drive, "viewer");
+            return;
+          }
+          if (driveTargetOf(url)) {
+            openExternal(url);
+            return;
+          }
           // A link to a page (*Copy link*) of this window's workspace is
           // followed here; one of another workspace goes to that one's
           // window, and the web to the browser.
@@ -3318,7 +3468,7 @@ export default function App() {
         }
         await followTo(target, origin, side, newTab);
       }),
-    [inTurn, pushToast, workspaceRoot, openExternal, followFrom, followTo],
+    [inTurn, pushToast, workspaceRoot, openExternal, followFrom, followTo, openDriveLink],
   );
 
   // A note picked in *Linked from* under the pane on `side` (LinkedFrom.tsx):
@@ -7420,7 +7570,9 @@ export default function App() {
   );
 
   // A note's own *New tag…* and *Edit…*, and Settings' *Tags*.
-  const [tagDialog, setTagDialog] = useState<{ kind: "new"; note: string | null } | { kind: "edit"; def: TagDef } | null>(null);
+  const [tagDialog, setTagDialog] = useState<
+    { kind: "new"; note: string | null; file?: NewFileTag } | { kind: "edit"; def: TagDef } | null
+  >(null);
   const [tagsPageOpen, setTagsPageOpen] = useState(false);
   const editTagNamed = useCallback((name: string) => {
     const def = tagListRef.current.find((d) => d.name === name);
@@ -7546,6 +7698,18 @@ export default function App() {
       if (failed) return failed;
       saved();
       const done = await renameInNotes(from, def, renames);
+      // The Drive's files, after the notes and before the old name leaves
+      // the list: the worker changes every file's row at once. Offline it
+      // is refused, and the files keep the old name until it is tried again.
+      const drive = backend.drive;
+      if (drive && workspaceRoot) {
+        try {
+          for (const [old, now] of renames) await drive.renameTag(workspaceRoot, from, from, [old, now]);
+          if (renamedTag) await drive.renameTag(workspaceRoot, from, def.name);
+        } catch (e) {
+          done.failed.push(`The Drive's files still say ${from}: ${errText(e)}`);
+        }
+      }
       // Every board grouped by it, after its notes and before the old name
       // leaves the list.
       if (renamedTag && workspaceRoot) {
@@ -8075,7 +8239,11 @@ export default function App() {
         onSwitchSheet={(id) => void switchToSheet(id)}
         onCloseSheet={closeSheet}
         dirty={dirty}
-        onSwitch={(id) => void switchToNote(id)}
+        onSwitch={(id) => {
+          // A tab chosen is a document wanted, the one in front too.
+          if (inDrive) setMainMode("documents");
+          void switchToNote(id);
+        }}
         onClose={(id) => void closeTab(id)}
         onCloseTabs={(ids, keep) => void closeTabs(ids, keep)}
         onNewNote={onNewNote}
@@ -8178,6 +8346,7 @@ export default function App() {
           people={workspacePeople ?? NO_PEOPLE}
           agents={workspaceAgents}
           me={workspacePeople?.find((p) => p.id === meId) ?? null}
+          drive={hasDrive && cloudForRoot ? { side: mainMode, workspace: cloudForRoot.name, onOpen: openFound } : undefined}
         />
       )}
       {showSidebar && libraryDir && sidebarMode === "deleted" && (versionStore || sharing) && (
@@ -8234,6 +8403,8 @@ export default function App() {
         <Sidebar
           key={treeViewEpoch}
           root={workspaceRoot}
+          mode={mainMode}
+          onMode={hasDrive ? setMainMode : undefined}
           cloud={cloudForRoot}
           currentPath={activeFilePath ?? activeBoardPath}
           currentTitle={activeTab?.kind === "file" ? activeTab.title : undefined}
@@ -8375,10 +8546,19 @@ export default function App() {
       {tagDialog?.kind === "new" && (
         <NewTagDialog
           list={tagList}
-          forNote={tagDialog.note !== null}
-          people={tagDialog.note !== null && tagDialog.note === activeFilePath ? activeTagPeople : undefined}
+          forNote={tagDialog.note !== null || tagDialog.file !== undefined}
+          forFile={tagDialog.file !== undefined}
+          people={
+            tagDialog.file
+              ? tagDialog.file.people
+              : tagDialog.note !== null && tagDialog.note === activeFilePath
+                ? activeTagPeople
+                : undefined
+          }
           onSubmit={async (def, value, person) => {
-            const failed = await createTag(def, value, tagDialog.note, person);
+            const failed =
+              (await createTag(def, value, tagDialog.note, person)) ??
+              (tagDialog.file && value !== null ? await tagDialog.file.give(def, value, person) : null);
             if (!failed) setTagDialog(null);
             return failed;
           }}
@@ -8460,8 +8640,22 @@ export default function App() {
         />
       )}
       {unsavedPrompt && <UnsavedPrompt title={unsavedPrompt.title} onAnswer={answerUnsaved} />}
+      {inDrive && cloudForRoot && workspaceRoot && (
+        <Drive
+          root={workspaceRoot}
+          meId={cloudForRoot.meId}
+          workspace={cloudForRoot.name}
+          onOpenDocument={openDriveUse}
+          documentPath={driveUsePath}
+          onShowDocuments={showDocuments}
+          tagList={tagList}
+          onNewTag={mayOn(cloudForRoot, "work") ? (file) => setTagDialog({ kind: "new", note: null, file }) : undefined}
+          onEditTag={editTagNamed}
+          onBackToSearch={backToSearch}
+        />
+      )}
       <main
-        className="editor-area"
+        className={`editor-area${inDrive ? " is-behind-drive" : ""}`}
         ref={editorAreaRef}
         onMouseLeave={hoverNone}
       >
@@ -8653,7 +8847,7 @@ export default function App() {
         // in words.
         <div className="side-footer">
           {settingsMenu}
-          {showSidebar && workspaceRoot && deletedCount > 0 && (
+          {showSidebar && workspaceRoot && deletedCount > 0 && !inDrive && (
             <button
               className="side-footer-btn"
               data-testid="recently-deleted-button"

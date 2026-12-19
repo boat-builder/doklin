@@ -246,9 +246,9 @@ export async function send(method: string, path: string, ask: Ask = {}): Promise
   }
 }
 
-/** `again`: sent again after a cut-off, which the worker is told — only
- *  then is it answered by what the try before may have done. */
-async function sendOnce(method: string, path: string, ask: Ask, again: boolean): Promise<Response> {
+/** One request counted against the day, and the headers it carries: who
+ *  this browser is, which release, and now and then the count itself. */
+function counted(ask: Pick<Ask, "headers" | "sayRelease">, again: boolean): Record<string, string> {
   const now = Date.now();
   const used = readUsed(now);
   used.sent += 1;
@@ -265,6 +265,13 @@ async function sendOnce(method: string, path: string, ask: Ask, again: boolean):
     used.told = now;
   }
   store(USED_KEY, JSON.stringify(used));
+  return headers;
+}
+
+/** `again`: sent again after a cut-off, which the worker is told — only
+ *  then is it answered by what the try before may have done. */
+async function sendOnce(method: string, path: string, ask: Ask, again: boolean): Promise<Response> {
+  const headers = counted(ask, again);
   if (ask.body !== undefined) headers["content-type"] = "application/json";
   let res: Response;
   try {
@@ -335,3 +342,41 @@ export async function askJson<T>(method: string, path: string, opts: Ask = {}): 
 
 /** A refusal made of an answer already in hand. */
 export const refused = refusalOf;
+
+/** Bytes sent as a request's body, told as they leave (`sent`, the bytes so
+ *  far): a Drive upload's part. A browser tells how far a body has gone
+ *  only to an `XMLHttpRequest`, so this is one. Answers as `ask` does,
+ *  throwing the refusal; `signal` drops it, throwing an `AbortError`. */
+export function sendBytes(
+  method: string,
+  path: string,
+  body: Blob,
+  opts: { sent?: (bytes: number) => void; signal?: AbortSignal } = {},
+): Promise<Record<string, unknown>> {
+  return new Promise((done, failed) => {
+    if (opts.signal?.aborted) return failed(new DOMException("Dropped.", "AbortError"));
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, path);
+    for (const [name, value] of Object.entries(counted({}, false))) xhr.setRequestHeader(name, value);
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => opts.sent?.(e.loaded);
+    const abort = () => xhr.abort();
+    opts.signal?.addEventListener("abort", abort, { once: true });
+    xhr.onabort = () => failed(new DOMException("Dropped.", "AbortError"));
+    xhr.onerror = () => failed(new Unreachable());
+    xhr.onload = () => {
+      opts.signal?.removeEventListener("abort", abort);
+      const res = new Response([204, 205, 304].includes(xhr.status) ? null : xhr.responseText, { status: xhr.status, headers: { "content-type": "application/json" } });
+      if (xhr.status === 410) outdated();
+      if (res.ok) {
+        res.json().then((json) => done((json ?? {}) as Record<string, unknown>), () => done({}));
+        return;
+      }
+      void refusalOf(res).then((refused) => {
+        if (xhr.status === 401) signedOut();
+        failed(refused);
+      });
+    };
+    xhr.send(body);
+  });
+}

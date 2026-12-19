@@ -28,23 +28,23 @@
 //   POST /api/agent/links   {from, to, kind, after?}
 
 import { cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
+import { driveFileFor, postDriveWords } from "./agentDrive";
 import type { Section } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
 import { MD_EXTENSIONS, docExists, locate, nameOf, pathProblem, type Doc, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
-import { LIBRARY_FOLDER, blobKey } from "./layout";
+import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, blobKey } from "./layout";
 import { rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import { storedPath } from "./mount";
-import { labelOf, linksIn, mayLinkToDocuments, replaced, type WrittenLink } from "./noteLinks";
+import { driveLinkOf, labelOf, linksIn, mayLinkToDocuments, pathTarget, replaced, type WrittenLink } from "./noteLinks";
 import { linkersOf } from "./search";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf } from "./spaces";
 import { isHtmlPath, isMarkdownPath } from "./workspace";
 import {
   documentName,
   isNamedLink,
-  keyTarget,
   linkKey,
   linksForSidecar,
   linksInWords,
@@ -260,7 +260,7 @@ export async function linksWritten(
   // each link's path leads from the note.
   const docs = await person.index(
     [...new Set([...stored.records.map((r) => r.file), ...[...byKey.values()].map((k) => k.file)])],
-    [...new Set(keys.flatMap((k) => (k === null ? [] : (keyTarget(k, note.path) ?? []))))],
+    [...new Set(keys.flatMap((k) => (k === null ? [] : (pathTarget(k, note.path) ?? []))))],
   );
 
   // Where a read showed each stored link.
@@ -283,7 +283,7 @@ export async function linksWritten(
       return { href, words };
     }
     if (withoutRecord.has(key)) return { href: l.href, words: l.words };
-    const target = keyTarget(key, note.path);
+    const target = pathTarget(key, note.path);
     const doc = target === null ? undefined : docs.byPath.get(target.toLowerCase());
     return doc?.fileId ? { href: l.href, words: l.words, made: doc.fileId } : { href: l.href, words: l.words };
   });
@@ -313,19 +313,39 @@ export async function linksWritten(
 /** A link of a document, as `links --from` answers it and as a comment's
  *  links are answered: the document it opens, as `doklin` names it, or
  *  `closed` — which says no more. */
-export type From = { words: string; path: string } | { words: string; closed: true };
+export type From =
+  | { words: string; path: string }
+  | { words: string; closed: true }
+  // A Drive file (`d-`): the path `doklin drive` names it by, and the version a link pins.
+  | { words: string; path: string; drive: true; version?: number }
+  | { words: string; drive: true };
 
 /** What a link opens, to be found: a file by its id ("" for none), else a
  *  path; `key` is the destination a link to a document writes. */
-type Ask = { words: string; key?: string; id?: string; path?: string | null };
+type Ask = { words: string; key?: string; id?: string; path?: string | null; drive?: string; version?: number | null };
 
 /** Each of `asks` as an answer says it, in order, each said once: a deleted
  *  file, one in a section the agent's person is not in and one that never
  *  was are each `closed`, alike. */
-function opened(asks: readonly Ask[], docs: DocumentIndex): From[] {
+function opened(asks: readonly Ask[], docs: DocumentIndex, drives: ReadonlyMap<string, string | null> = new Map()): From[] {
   const out: From[] = [];
   const said = new Set<string>();
   for (const a of asks) {
+    if (a.drive !== undefined) {
+      const path = a.drive === "" ? "" : drives.get(a.drive);
+      const entry: From =
+        path === null || path === undefined
+          ? { words: a.words, drive: true }
+          : path === ""
+            ? { words: a.words, closed: true }
+            : { words: a.words, path, drive: true, ...(a.version ? { version: a.version } : {}) };
+      const once = JSON.stringify(entry);
+      if (!said.has(once)) {
+        said.add(once);
+        out.push(entry);
+      }
+      continue;
+    }
     const found = a.id !== undefined ? docs.byId.get(a.id) : a.path ? docs.byPath.get(a.path.toLowerCase()) : undefined;
     // The words a read shows: a named link's are its document's name now.
     const words = found && a.key !== undefined && isNamedLink(a.words, a.key) ? documentName(found.path) : a.words;
@@ -357,6 +377,13 @@ async function linksFrom(c: Call, doc: Doc, files: Index): Promise<From[] | Refu
   let workspace: Promise<string | null> | undefined;
   const asks: Ask[] = [];
   for (const link of [...(mayLinkToDocuments(text) ? linksIn(text) : []), ...said.flatMap(linksInWords)]) {
+    const drive = driveLinkOf(link.href);
+    if (drive) {
+      if (drive.domain !== host) continue;
+      workspace ??= readWorkspace(sharedEnv(c.env)).then((w) => w?.id ?? null);
+      asks.push({ words: link.words, drive: drive.workspace === (await workspace) ? drive.file : "", version: drive.version });
+      continue;
+    }
     const page = pageLinkOf(link.href);
     if (page) {
       if (page.domain !== host) continue;
@@ -367,13 +394,33 @@ async function linksFrom(c: Call, doc: Doc, files: Index): Promise<From[] | Refu
     const key = linkKey(link.href);
     if (key === null) continue;
     const file = filed.get(key);
-    asks.push(file !== undefined ? { words: link.words, key, id: file } : { words: link.words, key, path: keyTarget(key, doc.md.file.path) });
+    asks.push(file !== undefined ? { words: link.words, key, id: file } : { words: link.words, key, path: pathTarget(key, doc.md.file.path) });
   }
   const docs = await new PersonDocs(c).own(files).index(
     asks.flatMap((a) => (a.id ? [a.id] : [])),
     asks.flatMap((a) => (a.path ? [a.path] : [])),
   );
-  return opened(asks, docs);
+  return opened(asks, docs, await drivePaths(c, asks));
+}
+
+/** How many Drive files one answer looks up: each is a few questions to the
+ *  database, and a request has fifty. A link past them says it is to the
+ *  Drive, and no more. */
+const DRIVE_LOOKUPS = 10;
+
+/** Where each Drive file `asks` names is, as the agent names it: a live file
+ *  it can open; none for one deleted, one it cannot open, one purged and one
+ *  that never was, alike; null for one not looked up. */
+async function drivePaths(c: Call, asks: readonly Ask[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  for (const id of new Set(asks.flatMap((a) => (a.drive ? [a.drive] : [])))) {
+    if (out.size >= DRIVE_LOOKUPS) out.set(id, null);
+    else {
+      const found = await driveFileFor(c, id);
+      out.set(id, found && found.file.deleted_at === null ? found.path : "");
+    }
+  }
+  return out;
 }
 
 /* ---------- A comment's links ---------- */
@@ -386,7 +433,7 @@ function asksOf(body: string, from: string, filed: ReadonlyMap<string, string>):
     const key = linkKey(link.href);
     if (key === null) return [];
     const file = filed.get(key);
-    return [file !== undefined ? { words: link.words, key, id: file } : { words: link.words, key, path: keyTarget(key, from) }];
+    return [file !== undefined ? { words: link.words, key, id: file } : { words: link.words, key, path: pathTarget(key, from) }];
   });
 }
 
@@ -513,6 +560,11 @@ export function movedOf(kind: unknown, from: unknown, to: unknown, source: Secti
 export async function postLinks(c: Call): Promise<Response> {
   const body = await readJsonObject(c.request);
   if (!body) return json({ error: "invalid json body" }, 400);
+  // A Drive file's rename names the file by its id (agentDrive.ts).
+  if (typeof body.file === "string" && DRIVE_FILE_ID_RE.test(body.file)) {
+    const round = await postDriveWords(c, body);
+    return round instanceof Refusal ? refuse(round) : round;
+  }
   const { from, to, kind, after } = body;
   if (typeof from !== "string" || typeof to !== "string" || (kind !== "document" && kind !== "folder") || (after !== undefined && typeof after !== "string")) {
     return json({ error: 'say what moved, as `move` answered it: {from, to, kind: "document" | "folder", after?}' }, 400);

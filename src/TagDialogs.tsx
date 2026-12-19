@@ -328,6 +328,7 @@ export function ShowAsBoardDialog({
 export function NewTagForm({
   list,
   forNote,
+  forFile = false,
   people,
   onSubmit,
   onCancel,
@@ -336,6 +337,8 @@ export function NewTagForm({
   list: TagDef[];
   /** Made from a note's *+ Tag*: the note gets one of the values. */
   forNote: boolean;
+  /** That note is a Drive file, whose panel's *+ Tag* made it: said as "file". */
+  forFile?: boolean;
   /** Whom a person tag made from a note can give it; absent where it can
    *  name nobody (a note in no section). */
   people?: TagPeople;
@@ -344,6 +347,7 @@ export function NewTagForm({
   onCancel: () => void;
   onBusy?: (busy: boolean) => void;
 }) {
+  const what = forFile ? "file" : "note";
   const [name, setName] = useState("");
   const [kind, setKind] = useState<TagKind | undefined>(undefined);
   const [valuesText, setValuesText] = useState("");
@@ -391,7 +395,7 @@ export function NewTagForm({
   return (
     <>
       <p className="cloud-hint">
-        A tag is a name and what a note can have for it: one of its values, a day, or a person. Everyone in the workspace sees the
+        A tag is a name and what a {what} can have for it: one of its values, a day, or a person. Everyone in the workspace sees the
         same tags.
       </p>
       <div className="modal-field">
@@ -445,7 +449,7 @@ export function NewTagForm({
       <DescField value={desc} busy={busy} onChange={setDesc} testId="tag-new-desc" kind={kind} />
       {forNote && kind === "date" && (
         <div className="modal-field">
-          <div className="modal-field-label">This note gets</div>
+          <div className="modal-field-label">This {what} gets</div>
           <input
             className="modal-field-input"
             data-testid="tag-new-day"
@@ -455,12 +459,12 @@ export function NewTagForm({
             disabled={busy}
             onChange={(e) => setDayWords(e.target.value)}
           />
-          <p className="cloud-hint">{dayWords.trim() === "" ? "No day: the note gets the tag later." : (daySaid(dayWords) ?? noDay)}</p>
+          <p className="cloud-hint">{dayWords.trim() === "" ? `No day: the ${what} gets the tag later.` : (daySaid(dayWords) ?? noDay)}</p>
         </div>
       )}
       {forNote && kind === "person" && (
         <div className="modal-field">
-          <div className="modal-field-label">This note gets</div>
+          <div className="modal-field-label">This {what} gets</div>
           <select
             className="modal-field-input"
             data-testid="tag-new-person"
@@ -471,7 +475,7 @@ export function NewTagForm({
             <option value="">Nobody yet</option>
             {offered.map(({ person: p, opens }) => (
               <option key={p.id} value={p.id}>
-                {opens ? p.name : `${p.name} (can't open this note)`}
+                {opens ? p.name : `${p.name} (can't open this ${what})`}
               </option>
             ))}
           </select>
@@ -479,7 +483,7 @@ export function NewTagForm({
       )}
       {forNote && kind === undefined && values.length > 0 && (
         <div className="modal-field">
-          <div className="modal-field-label">This note gets</div>
+          <div className="modal-field-label">This {what} gets</div>
           <select
             className="modal-field-input"
             data-testid="tag-new-gets"
@@ -511,12 +515,14 @@ export function NewTagForm({
 export function NewTagDialog({
   list,
   forNote,
+  forFile,
   people,
   onSubmit,
   onClose,
 }: {
   list: TagDef[];
   forNote: boolean;
+  forFile?: boolean;
   people?: TagPeople;
   onSubmit: (def: TagDef, value: string | null, person?: Person) => Promise<string | null>;
   onClose: () => void;
@@ -524,7 +530,7 @@ export function NewTagDialog({
   const [busy, setBusy] = useState(false);
   return (
     <TagShell title="New tag" busy={busy} onClose={onClose} testId="tag-new-dialog">
-      <NewTagForm list={list} forNote={forNote} people={people} onSubmit={onSubmit} onCancel={onClose} onBusy={setBusy} />
+      <NewTagForm list={list} forNote={forNote} forFile={forFile} people={people} onSubmit={onSubmit} onCancel={onClose} onBusy={setBusy} />
     </TagShell>
   );
 }

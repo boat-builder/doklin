@@ -9,12 +9,20 @@
 // sets, from the note's facts. The rest of the block, when there is any, is
 // a closed *Frontmatter* disclosure under the chips, as the file has it.
 //
-// Nothing here writes. The host does (App.tsx: through the save path), and
-// the rules are src/tags.ts's.
+// A Drive file takes the same row (`file`, docs/drive.md, *Tags,
+// descriptions and search*): its tags are rows the worker answers, never
+// lines of a text, so the row is handed them as they are; whom a person
+// tag names is on its row; and the automatic four are the panel's Created
+// and Edited, never chips.
+//
+// Nothing here writes. The host does (App.tsx: through the save path; a
+// file's panel, DriveDetails.tsx: through the Drive), and the rules are
+// src/tags.ts's.
 
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { agoOrDay } from "./cloud";
 import { DayPicker } from "./DayPicker";
+import { CANT_OPEN_FILE_HINT } from "./driveWords";
 import { useDismiss } from "./dismiss";
 import { todayHere } from "./docDates";
 import { foldName, peopleFor, shownPerson, type Person } from "./docPeople";
@@ -54,6 +62,10 @@ function autoShown(def: TagDef, auto: RowFacts): string | null {
   }
 }
 
+/** A Drive file's tag as its row is answered: a note's, and on a person
+ *  tag's the member id it holds (`DriveTag`, cloud-worker/src/wire.ts). */
+export type FileTag = NoteTag & { person?: string };
+
 /** Whom the note's person tags can name, and by which records they do. */
 export type RowPeople = {
   /** The workspace's people, the removed among them. */
@@ -71,7 +83,18 @@ export type RowPeople = {
  *  finds, those who can open the note first, whom the note names checked.
  *  A name two people have says so, and so does somebody who can't open the
  *  note: picking them offers to share it. */
-function PersonPicker({ people, current, onPick }: { people: RowPeople; current: string | null; onPick: (person: Person) => void }) {
+function PersonPicker({
+  people,
+  current,
+  cantOpen,
+  onPick,
+}: {
+  people: RowPeople;
+  current: string | null;
+  /** What is said of somebody who can't open what is tagged. */
+  cantOpen: string;
+  onPick: (person: Person) => void;
+}) {
   const [query, setQuery] = useState("");
   const offered = useMemo(() => peopleFor(query, people.list, people.readers).slice(0, 30), [query, people]);
   const twice = useMemo(() => {
@@ -97,14 +120,14 @@ function PersonPicker({ people, current, onPick }: { people: RowPeople; current:
       />
       {offered.length === 0 && <div className="tag-menu-none">Nobody here is called that.</div>}
       {offered.map(({ person, opens }) => (
-        <Item key={person.id} checked={person.id === current} onClick={() => onPick(person)}>
+        <TagMenuItem key={person.id} checked={person.id === current} onClick={() => onPick(person)}>
           {person.name}
           {(twice.get(foldName(person.name)) ?? 0) > 1 ? (
             <span className="tag-menu-hint">two have this name</span>
           ) : (
-            !opens && <span className="tag-menu-hint">can't open this note</span>
+            !opens && <span className="tag-menu-hint">{cantOpen}</span>
           )}
-        </Item>
+        </TagMenuItem>
       ))}
     </>
   );
@@ -134,7 +157,7 @@ function menuKeys(e: KeyboardEvent<HTMLDivElement>) {
   items[next]?.focus();
 }
 
-function Menu({
+export function TagMenu({
   at,
   holder,
   label,
@@ -188,7 +211,7 @@ function Check({ on }: { on: boolean }) {
   );
 }
 
-function Item({
+export function TagMenuItem({
   children,
   onClick,
   danger,
@@ -217,6 +240,7 @@ function Item({
 
 export function TagsRow({
   head,
+  file,
   list,
   readOnly,
   onSet,
@@ -226,8 +250,12 @@ export function TagsRow({
   people,
   auto,
 }: {
-  /** The note's frontmatter block, both fences included ("" for none). */
+  /** The note's frontmatter block, both fences included ("" for none, and
+   *  for a file). */
   head: string;
+  /** A Drive file's tags, in place of a note's block: the listed ones, as
+   *  the list spells them. */
+  file?: readonly FileTag[];
   list: TagDef[];
   readOnly: boolean;
   /** Give the note `value` for the tag (spelled as the list spells both), or
@@ -246,7 +274,7 @@ export function TagsRow({
    *  nothing says them (a version, a folder that doesn't sync). */
   auto?: RowFacts;
 }) {
-  const tags = useMemo(() => noteTags(head, list), [head, list]);
+  const tags = useMemo((): NoteTag[] => (file ? file.map(({ name, value, known }) => ({ name, value, known })) : noteTags(head, list)), [head, file, list]);
   // The chips in the list's order: the note's tags, and the automatic ones
   // the list shows that its facts say.
   const chips = list.flatMap((d): ({ tag: NoteTag } | { auto: TagDef; value: string })[] => {
@@ -257,7 +285,10 @@ export function TagsRow({
     const tag = tags.find((t) => t.name === d.name);
     return tag ? [{ tag }] : [];
   });
-  const tagged = useMemo(() => taggedPeople(head, list, people?.records ?? []), [head, list, people]);
+  const tagged = useMemo(
+    () => (file ? new Map(file.flatMap((t) => (t.person === undefined ? [] : [[t.name, t.person] as const]))) : taggedPeople(head, list, people?.records ?? [])),
+    [head, file, list, people],
+  );
   // A person tag's chip: whom its record names, by their name now.
   const personOf = (t: NoteTag) => {
     const member = tagged.get(t.name);
@@ -294,15 +325,20 @@ export function TagsRow({
       <DayPicker value={current?.known ? current.value : null} today={today} onPick={(day) => set(def.name, day)} />
     ) : def.kind === "person" ? (
       people?.onPick ? (
-        <PersonPicker people={people} current={current ? (tagged.get(def.name) ?? null) : null} onPick={(p) => pick(def.name, p)} />
+        <PersonPicker
+          people={people}
+          current={current ? (tagged.get(def.name) ?? null) : null}
+          cantOpen={file ? CANT_OPEN_FILE_HINT : "can't open this note"}
+          onPick={(p) => pick(def.name, p)}
+        />
       ) : (
         <div className="tag-menu-none">Nobody to pick here: the note is in no section.</div>
       )
     ) : (
       def.values.map((v) => (
-        <Item key={v} checked={current !== null && current.known && v === current.value} onClick={() => set(def.name, v)}>
+        <TagMenuItem key={v} checked={current !== null && current.known && v === current.value} onClick={() => set(def.name, v)}>
           {v}
-        </Item>
+        </TagMenuItem>
       ))
     );
   // The automatic tags are every note's already: nobody adds one.
@@ -314,7 +350,7 @@ export function TagsRow({
   // note under the pointer, so the click lands somewhere else (a link in it
   // never followed).
   return (
-    <div className="doc-tags" ref={rowRef} data-testid="doc-tags">
+    <div className={`doc-tags${file ? " is-file" : ""}`} ref={rowRef} data-testid="doc-tags">
       <div className={`doc-tags-row ${chips.length === 0 ? "is-empty" : ""}`}>
         {chips.map((chip) => {
           if ("auto" in chip) {
@@ -379,28 +415,28 @@ export function TagsRow({
       {menu?.kind === "chip" && (() => {
         const def = list.find((d) => d.name === menu.tag.name)!;
         return (
-          <Menu key={`chip:${def.name}`} at={menu} holder={rowRef} label={menu.tag.name} width={menuWidth(def)} onClose={close}>
+          <TagMenu key={`chip:${def.name}`} at={menu} holder={rowRef} label={menu.tag.name} width={menuWidth(def)} onClose={close}>
             {!menu.tag.known && (
-              <Item checked disabled>
+              <TagMenuItem checked disabled>
                 {menu.tag.value} <span className="tag-menu-hint">{def.kind === "date" ? "not a day" : "not one of the values"}</span>
-              </Item>
+              </TagMenuItem>
             )}
             {choices(def, menu.tag)}
             <div className="tag-menu-rule" role="separator" />
-            <Item onClick={() => set(def.name, null)}>Remove</Item>
-            <Item
+            <TagMenuItem onClick={() => set(def.name, null)}>Remove</TagMenuItem>
+            <TagMenuItem
               onClick={() => {
                 close();
                 onEditTag?.(def.name);
               }}
             >
               Edit {def.name}…
-            </Item>
-          </Menu>
+            </TagMenuItem>
+          </TagMenu>
         );
       })()}
       {menu?.kind === "add" && (
-        <Menu
+        <TagMenu
           key={`add:${menu.open ?? ""}`}
           at={menu}
           holder={rowRef}
@@ -411,32 +447,32 @@ export function TagsRow({
           {menu.open === null ? (
             <>
               {missing.map((d) => (
-                <Item key={d.name} onClick={() => setMenu({ ...menu, open: d.name })}>
+                <TagMenuItem key={d.name} onClick={() => setMenu({ ...menu, open: d.name })}>
                   {d.name}
                   <span className="tag-menu-more" aria-hidden>›</span>
-                </Item>
+                </TagMenuItem>
               ))}
               {missing.length > 0 && <div className="tag-menu-rule" role="separator" />}
-              <Item
+              <TagMenuItem
                 onClick={() => {
                   close();
                   onNewTag?.();
                 }}
               >
                 New tag…
-              </Item>
+              </TagMenuItem>
             </>
           ) : (
             <>
-              <Item onClick={() => setMenu({ ...menu, open: null })}>
+              <TagMenuItem onClick={() => setMenu({ ...menu, open: null })}>
                 <span className="tag-menu-back" aria-hidden>‹</span>
                 {menu.open}
-              </Item>
+              </TagMenuItem>
               <div className="tag-menu-rule" role="separator" />
               {defOf(menu.open) && choices(defOf(menu.open)!, null)}
             </>
           )}
-        </Menu>
+        </TagMenu>
       )}
     </div>
   );

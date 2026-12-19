@@ -40,9 +40,14 @@
 # from the web load as they do in the Mac app. The one frame is the page an
 # html document is shown in, below. And nothing may frame the page itself:
 # a public page of this domain may frame anything it likes.
+# The Drive's viewer plays a video from a `view` link, an address of this
+# domain (media-src); its PDF reader runs in a worker of this domain's own
+# files (worker-src), and it and the uploads' SHA-256 compile WebAssembly
+# that ships with the page: 'wasm-unsafe-eval' lets WebAssembly compile, and
+# no script be made from text.
 /app
   Cache-Control: no-cache
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
   X-Robots-Tag: noindex

@@ -35,6 +35,9 @@ const MAX_ANSWER_BYTES: u64 = 32 * 1024 * 1024;
 /// when it says no time of its own.
 const MAX_WAIT: Duration = Duration::from_secs(60);
 
+/// How long a transfer's line may stand still before it fails.
+const TRANSFER_STALL: Duration = Duration::from_secs(60);
+
 /// The pauses before a request Cloudflare cut off is asked again: one for
 /// each time it is.
 const CUT_OFF_PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
@@ -73,6 +76,9 @@ pub struct Client {
     token: Option<String>,
 }
 
+/// What a download's bytes are handed to as they come, a piece at a time.
+pub type Sink<'a> = &'a mut dyn FnMut(&[u8]) -> Result<(), Failure>;
+
 impl Client {
     pub fn new(endpoint: &str, token: Option<&str>) -> Self {
         let agent = ureq::Agent::config_builder()
@@ -80,6 +86,22 @@ impl Client {
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_global(Some(Duration::from_secs(120)))
             // A refusal is an answer like any other: a status and the worker's sentence.
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        Client { agent, endpoint: endpoint.trim_end_matches('/').to_string(), token: token.map(String::from) }
+    }
+
+    /// A client for the Drive's bytes: a part of 50 MB, or a download of
+    /// many GB, takes as long as the line it goes over, so there is no time
+    /// for the whole of a request; a line that stops moving for a minute is
+    /// what fails it.
+    pub fn for_transfers(endpoint: &str, token: Option<&str>) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .tls_config(tls())
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_per_read(Some(TRANSFER_STALL))
+            .timeout_per_write(Some(TRANSFER_STALL))
             .http_status_as_error(false)
             .build()
             .new_agent();
@@ -99,6 +121,25 @@ impl Client {
         query: &[(&str, &str)],
         headers: &[(&str, &str)],
         body: Option<Body>,
+    ) -> Result<Reply, Failure> {
+        self.exchange(method, route, query, headers, body, None)
+    }
+
+    /// A `GET` whose answer is bytes, handed to `sink` as they come rather
+    /// than held: a Drive file may be larger than this machine's memory.
+    /// The reply carries the status and headers, and no bytes.
+    pub fn download(&self, route: &str, query: &[(&str, &str)], sink: Sink) -> Result<Reply, Failure> {
+        self.exchange("GET", route, query, &[], None, Some(sink))
+    }
+
+    fn exchange(
+        &self,
+        method: &str,
+        route: &str,
+        query: &[(&str, &str)],
+        headers: &[(&str, &str)],
+        body: Option<Body>,
+        mut sink: Option<Sink>,
     ) -> Result<Reply, Failure> {
         let mut url = format!("{}/api/agent/{}", self.endpoint, route);
         for (i, (key, value)) in query.iter().enumerate() {
@@ -122,8 +163,14 @@ impl Client {
             if cut > 0 {
                 sending.push(("x-doklin-again", "1"));
             }
-            let reply = self.once(method, &url, &sending, body, report)?;
+            let res = self.once(method, &url, &sending, body, report)?;
             // Below 400 is an answer; the rest is a refusal, a wait or a limit.
+            if res.status().as_u16() < 400 {
+                if let Some(sink) = sink.as_mut() {
+                    return stream(res, sink);
+                }
+            }
+            let reply = read(res)?;
             if reply.status < 400 {
                 return Ok(reply);
             }
@@ -205,7 +252,14 @@ impl Client {
 
     /// The request itself, once, and whatever the domain answered to it.
     /// `report` is the counts it carries, when it is the one that does.
-    fn once(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<Body>, report: Option<usage::Report>) -> Result<Reply, Failure> {
+    fn once(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<Body>,
+        report: Option<usage::Report>,
+    ) -> Result<ureq::http::Response<ureq::Body>, Failure> {
         let mut req = ureq::http::Request::builder()
             .method(method)
             .uri(url)
@@ -229,10 +283,10 @@ impl Client {
         }
     }
 
-    fn run(&self, req: Result<ureq::http::Request<impl ureq::AsSendBody>, ureq::http::Error>) -> Result<Reply, Failure> {
+    fn run(&self, req: Result<ureq::http::Request<impl ureq::AsSendBody>, ureq::http::Error>) -> Result<ureq::http::Response<ureq::Body>, Failure> {
         let req = req.map_err(|e| Failure::other(format!("that request could not be made: {}", e)))?;
         match self.agent.run(req) {
-            Ok(res) => read(res),
+            Ok(res) => Ok(res),
             Err(e) if unknown_issuer(&e) => Err(Failure::other(format!(
                 "could not reach {}: its certificate is signed by an authority this machine does not trust — if HTTPS here goes through a proxy with a CA of its own, {}",
                 self.domain(),
@@ -366,8 +420,8 @@ fn classify(status: u16, retry_after: Option<&str>, body: &[u8]) -> Answer {
     Answer::Refusal
 }
 
-fn read(res: ureq::http::Response<ureq::Body>) -> Result<Reply, Failure> {
-    let status = res.status().as_u16();
+/// The `x-doklin-*` headers and `retry-after` of an answer, by name, percent-decoded.
+fn headers_of(res: &ureq::http::Response<ureq::Body>) -> HashMap<String, String> {
     let mut headers = HashMap::new();
     for (name, value) in res.headers() {
         let name = name.as_str();
@@ -378,6 +432,28 @@ fn read(res: ureq::http::Response<ureq::Body>) -> Result<Reply, Failure> {
             }
         }
     }
+    headers
+}
+
+/// An answer's bytes handed to `sink` as they arrive.
+fn stream(res: ureq::http::Response<ureq::Body>, sink: Sink) -> Result<Reply, Failure> {
+    use std::io::Read;
+    let status = res.status().as_u16();
+    let headers = headers_of(&res);
+    let mut body = res.into_body().into_reader();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = body.read(&mut buf).map_err(|e| Failure::other(format!("the download was cut short: {}", e)))?;
+        if n == 0 {
+            return Ok(Reply { status, headers, bytes: Vec::new() });
+        }
+        sink(&buf[..n])?;
+    }
+}
+
+fn read(res: ureq::http::Response<ureq::Body>) -> Result<Reply, Failure> {
+    let status = res.status().as_u16();
+    let headers = headers_of(&res);
     let bytes = res
         .into_body()
         .into_with_config()

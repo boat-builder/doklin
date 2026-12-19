@@ -549,6 +549,26 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   With tokens and no text, every note that has the tags is a result, with no
   lines. In a browser the worker answers them from its index
   ([cloud-people-agents.md](cloud-people-agents.md) *Search*).
+- **A Drive file takes the same tags, as rows on the domain, never lines**
+  ([drive.md](drive.md) *Tags, descriptions and search*): its
+  panel shows the documents' row, menus and dialogs (`TagsRow` with `file`,
+  `NewTagDialog` with `forFile`: **never a second set**), each change asked
+  of the worker (`Drive.tags`), whose answer is the file from then on. The
+  worker holds a file to the list; nothing here does. A rename tells the
+  Drive after the notes and before the old name leaves the list
+  (`Drive.renameTag`: each renamed value under the old name, then the
+  name); where the domain can't be reached the list is still finished and
+  the notice says the Drive's files keep the old.
+- **The search finds the Drive's files beside the documents** where the
+  workspace has a Drive (`WorkspaceSearch`'s `drive`). A browser's one
+  search answers both (`Documents.searchesDrive`; every other caller of
+  `Documents.search` asks for `only=docs`); the Mac searches documents on
+  the device and asks `Drive.search` beside them, which fails on its own:
+  offline it says the engine's `SEARCH_OFFLINE` (⇄ `src/driveWords.ts` ⇄
+  `DriveWords.swift`: **change all three**). The Drive is sent the tokens as
+  typed (`whereOf`): the worker finds whom a name means and what a day is.
+  A folder's filter bar (`DriveFilterBar.tsx`) is the same `Drive.search`,
+  held to the folder (`within`); nothing of it is saved.
 - **No tags** on untitled notes, html-only documents, or in the html view.
   Read-only where the note is: a leased note, the other pane, a version.
 - **Promoting the other pane changes nothing under the pointer.** It is
@@ -764,7 +784,11 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   *Mark all as read*.
 - **`openNotification` (`src/App.tsx`) is the one way a notification
   opens**, from a row, a toast or a banner: a document in its tab, a shared
-  folder or a private library shown in the tree, and a sentence for what
+  folder or a private library shown in the tree, a mention on a Drive file
+  or a person tag of one (`drive`) in the Drive's viewer, with its Comments
+  for a mention and its Details for a tag
+  (`driveStore.openTold`; a file gone since says the Drive's `GONE`),
+  and a sentence for what
   has nowhere to open: something not here yet (`notificationNotHere`,
   `src/cloud.ts` ⇄ `NotificationWords.notHere`: **change both**). A private
   library left with nobody opens Library's *Recently deleted*, where
@@ -857,6 +881,28 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   mark's `toDOM` writes no id into the
   page, and nothing on a clipboard holds the records line (*the clipboard*,
   next).
+- Drive files in a note (`src/driveEmbed.ts`, `driveEmbedView.ts`): a
+  picture whose address is a Drive file's *Copy link* is never Crepe's
+  `image-block` or `image`: it is `drive_embed` (alone in its paragraph,
+  under the note, a quote or a callout) or `drive_embed_inline` (anywhere
+  else: a chip), whatever workspace the link is of. Crepe would write a
+  picture's ratio where the name is; ours is in the title, written only once
+  the block was resized, so a note is read and written byte for byte.
+  - A step kept out of the undo history is not written out (Milkdown's
+    listener passes it by): a link rewritten for an upload started over
+    (`renameFileId`) is followed by a step that changes nothing, which is.
+  - A node view is made while `view.isDestroyed` still says true (the view
+    is being made): a view keeps its own word for having been destroyed.
+  - Crepe's slash menu finds an entry by its label alone
+    (`label.toLowerCase()`): the picker's entry is found by more words
+    through its label's own `toLowerCase` (`pickerLabel`, `Editor.tsx`).
+  - Files pasted or dropped are the Drive's, not Crepe's upload of pictures:
+    `configureEmbedPaste` answers in the view's own props, asked before any
+    plugin's. A drop is taken from the window's drag (`Drive.onDrag`), which
+    carries what can be uploaded; the editor's own drop is only refused.
+  - Crepe resets every `button` under `.milkdown`: the block's styles are
+    written under `.drive-embed` to outweigh it (`styles/driveEmbed.css`).
+  - `verify-harness/drive-thedrive-embeds.mjs` holds it.
 - The clipboard (`src/clipboard.ts`): a copy, a cut and a drag out of the
   editor hold one selection in three versions, for the app pasted into to
   pick from. Nothing else decides what a copy holds.

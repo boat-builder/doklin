@@ -12,7 +12,11 @@
 // `queries` records every statement prepared, so a test can assert that an
 // isolate migrates once and then stops asking; `ran` and `plans` say how
 // SQLite ran each statement a request made, so a test can assert none walks
-// a whole table.
+// a whole table. `billed` counts the queries the worker made the way D1
+// counts them against an invocation's limit: a statement run on its own
+// (`first`, `all`, `run`, `raw`) is one, an `exec` is one, and a batch is
+// one, whatever it holds; `trips` says what each was, while a test sets it
+// to a list.
 import { DatabaseSync } from "node:sqlite";
 
 /** Whether a statement only reads: a SELECT, or one behind a WITH that
@@ -41,6 +45,11 @@ class FakeD1Statement {
     this.owner.ran?.push({ sql: this.sql, params: this.params });
   }
 
+  /** A query of its own: what D1 counts one, outside a batch. */
+  #billed() {
+    this.owner.bill([this.sql]);
+  }
+
   /** D1 hands back plain objects; node:sqlite's rows have a null prototype. */
   #rows() {
     this.#ran();
@@ -58,18 +67,42 @@ class FakeD1Statement {
   }
 
   async run() {
-    this.#ran();
-    const info = this.db.prepare(this.sql).run(...this.params);
-    return { success: true, results: [], meta: this.#meta(info) };
+    this.#billed();
+    return this.#run();
   }
 
   async first(column) {
+    this.#billed();
     const row = this.#rows()[0];
     if (row === undefined) return null;
     return column === undefined ? row : (row[column] ?? null);
   }
 
   async all() {
+    this.#billed();
+    return this.#all();
+  }
+
+  async raw(options) {
+    this.#billed();
+    const rows = this.#rows();
+    const values = rows.map((r) => Object.values(r));
+    return options?.columnNames ? [rows.length > 0 ? Object.keys(rows[0]) : [], ...values] : values;
+  }
+
+  /** The statement's answer inside a batch, which is billed as one: its
+   *  rows when it reads or returns them. */
+  inBatch() {
+    return reads(this.sql) || returns(this.sql) ? this.#all() : this.#run();
+  }
+
+  #run() {
+    this.#ran();
+    const info = this.db.prepare(this.sql).run(...this.params);
+    return { success: true, results: [], meta: this.#meta(info) };
+  }
+
+  #all() {
     const results = this.#rows();
     return { success: true, results, meta: this.#meta(returns(this.sql) ? { changes: results.length } : null) };
   }
@@ -84,6 +117,17 @@ export class FakeD1 {
     /** Every statement run, with what it was bound to, while a test sets
      *  this to a list (`plans`). */
     this.ran = null;
+    /** The queries made, as D1 counts them against an invocation's limit. */
+    this.billed = 0;
+    /** Each query counted in `billed`, while a test sets this to a list: the
+     *  statements it ran, one alone or a batch's. */
+    this.trips = null;
+  }
+
+  /** Count one query: a statement alone, or a batch. */
+  bill(sqls) {
+    this.billed += 1;
+    this.trips?.push(sqls);
   }
 
   prepare(sql) {
@@ -104,6 +148,7 @@ export class FakeD1 {
 
   async exec(sql) {
     this.queries.push(sql);
+    this.bill([sql]);
     this.db.exec(sql);
     return { count: 1, duration: 0 };
   }
@@ -114,12 +159,11 @@ export class FakeD1 {
    *  (a usage report in `waitUntil` lands while the next request runs). */
   batch(statements) {
     const run = async () => {
+      this.bill(statements.map((s) => s.sql));
       this.db.exec("BEGIN");
       try {
         const out = [];
-        for (const statement of statements) {
-          out.push(await (reads(statement.sql) || returns(statement.sql) ? statement.all() : statement.run()));
-        }
+        for (const statement of statements) out.push(statement.inBatch());
         this.db.exec("COMMIT");
         return out;
       } catch (err) {

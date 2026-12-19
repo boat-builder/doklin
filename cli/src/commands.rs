@@ -41,13 +41,13 @@ impl Ctx {
 
 /* ---------- The session a command runs in ---------- */
 
-struct Session {
-    client: Client,
-    ws: Workspace,
+pub(crate) struct Session {
+    pub(crate) client: Client,
+    pub(crate) ws: Workspace,
 }
 
 /// The workspace this command means, and a client for it.
-fn session(ctx: &Ctx) -> Result<Session, Failure> {
+pub(crate) fn session(ctx: &Ctx) -> Result<Session, Failure> {
     let all = creds::load()?;
     let ws = creds::pick(&all, ctx.workspace.as_deref())?.clone();
     let client = Client::new(&ws.endpoint, Some(&ws.token));
@@ -59,29 +59,96 @@ fn session(ctx: &Ctx) -> Result<Session, Failure> {
 /// then the workspace the command runs in. A link only names ids; the domain
 /// says where they lead, and says the same of every page this agent cannot
 /// open.
-pub fn follow_links(args: &mut Args, ctx: &mut Ctx) -> Result<(), Failure> {
-    for i in 0..args.positionals.len() {
-        let Some(link) = PageLink::parse(&args.positionals[i]) else { continue };
-        if let Some(wanted) = ctx.workspace.as_deref() {
-            let wanted = creds::domain_of(wanted.trim_end_matches('/'));
-            if !wanted.eq_ignore_ascii_case(&link.domain) {
-                return Err(Failure::usage(format!("that link is to a page in {}, not in {}", link.domain, wanted)));
-            }
-        }
-        ctx.workspace = Some(link.domain.clone());
-        let s = session(ctx)?;
-        let query = [("workspace", link.ws_id.as_str()), ("space", link.space.as_str()), ("file", link.file.as_str())];
-        let found = s.client.send("GET", "find", &query, &[], None)?.json()?;
+pub fn follow_links(args: &mut Args, ctx: &mut Ctx, command: &str) -> Result<(), Failure> {
+    let links = links_in(args);
+    // A Drive file's link opens in the Drive, never as a document: said
+    // before anything is asked of the domain.
+    if links.iter().any(|(_, link)| link.is_drive()) {
+        let drive = match command {
+            "read" => "get",
+            "mv" => "mv",
+            "rm" => "rm",
+            "comments" => "comments",
+            "comment" => "comment",
+            "reply" => "reply",
+            _ => "info",
+        };
+        return Err(Failure::usage(format!(
+            "That link is to a file of the Drive, not a document. Say doklin drive {} <link> (doklin help drive).",
+            drive
+        )));
+    }
+    for (i, link) in links {
+        let found = find(ctx, &link)?;
         args.positionals[i] = text(&found, "path").to_string();
     }
     Ok(())
 }
 
-fn strings(v: &Value) -> Vec<String> {
+/// Every word of `args` that is a link to a page, by where it is.
+fn links_in(args: &Args) -> Vec<(usize, PageLink)> {
+    args.positionals.iter().enumerate().filter_map(|(i, word)| PageLink::parse(word).map(|link| (i, link))).collect()
+}
+
+/// Where `link` leads, asked of its domain (`GET find`), which is then the
+/// workspace the command runs in.
+fn find(ctx: &mut Ctx, link: &PageLink) -> Result<Value, Failure> {
+    if let Some(wanted) = ctx.workspace.as_deref() {
+        let wanted = creds::domain_of(wanted.trim_end_matches('/'));
+        if !wanted.eq_ignore_ascii_case(&link.domain) {
+            return Err(Failure::usage(format!("that link is to a page in {}, not in {}", link.domain, wanted)));
+        }
+    }
+    ctx.workspace = Some(link.domain.clone());
+    let s = session(ctx)?;
+    let version = link.version.map(|v| v.to_string());
+    let mut query = vec![("workspace", link.ws_id.as_str()), ("space", link.space.as_str()), ("file", link.file.as_str())];
+    if let (Some(v), true) = (version.as_deref(), link.is_drive()) {
+        query.push(("v", v));
+    }
+    s.client.send("GET", "find", &query, &[], None)?.json()
+}
+
+/// The same for a `doklin drive` command (`verb`): each word that is a Drive
+/// file's link becomes the file's path, and the version the link pins is
+/// `--version` when the command takes one and none was given. A document's
+/// link is no file of the Drive, and says which command takes it.
+pub(crate) fn follow_drive_links(args: &mut Args, ctx: &mut Ctx, verb: &str, takes_version: bool) -> Result<(), Failure> {
+    let links = links_in(args);
+    if links.iter().any(|(_, link)| !link.is_drive()) {
+        let documents = match verb {
+            "get" => "read",
+            "mv" => "mv",
+            "rm" => "rm",
+            "comments" => "comments",
+            "comment" => "comment",
+            "reply" => "reply",
+            _ => "info",
+        };
+        return Err(Failure::usage(format!(
+            "That link is to a document, not a file of the Drive. Say doklin {} <link> (doklin help).",
+            documents
+        )));
+    }
+    for (i, link) in links {
+        let found = find(ctx, &link)?;
+        // A worker from before the Drive's links answers no such thing.
+        if found.get("drive").and_then(Value::as_bool) != Some(true) {
+            return Err(too_old(&link.domain));
+        }
+        args.positionals[i] = text(&found, "path").to_string();
+        if let (Some(v), true, None) = (link.version, takes_version, args.value("version")) {
+            args.set_value("version", &v.to_string());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -295,7 +362,7 @@ const COMPARE: &[&str] = &["<=", ">=", "!=", "<", ">", "="];
 /// before the value (`due:<=friday`); a tag's name alone for any value. A
 /// tag's name holds none of `<>!=`, so the first of them ends it. Words of a
 /// day are the domain's to read, on this machine's day (`today_query`).
-fn wheres(args: &Args) -> Result<Vec<String>, Failure> {
+pub(crate) fn wheres(args: &Args) -> Result<Vec<String>, Failure> {
     args.values("where")
         .iter()
         .map(|w| {
@@ -320,13 +387,13 @@ fn wheres(args: &Args) -> Result<Vec<String>, Failure> {
 }
 
 /// This machine's day, for a request that may hold words of a day.
-fn today_query() -> String {
+pub(crate) fn today_query() -> String {
     local_day(now_ms()).unwrap_or_default()
 }
 
 /// What a request with `--where` adds: the day its words of a day are read
 /// on, and the zone a day against Created or Edited is that whole day in.
-fn day_query<'a>(query: &mut Vec<(&'a str, &'a str)>, today: &'a str, zone: &'a Option<String>) {
+pub(crate) fn day_query<'a>(query: &mut Vec<(&'a str, &'a str)>, today: &'a str, zone: &'a Option<String>) {
     query.push(("today", today));
     if let Some(zone) = zone {
         query.push(("zone", zone.as_str()));
@@ -362,7 +429,7 @@ fn fact_line(v: &Value, created: bool) -> String {
 
 /// What `--where` asked for, as the worker said it back: "status: Doing,
 /// due on or before 2026-12-18 and a priority".
-fn where_words(v: &Value) -> String {
+pub(crate) fn where_words(v: &Value) -> String {
     let said: Vec<String> = v["where"]
         .as_array()
         .into_iter()
@@ -521,7 +588,7 @@ impl Pages {
 /// A listing's line for a section, at the top of the workspace: its folder,
 /// and who can open it (`SectionRow`, cloud-worker/src/agentPlace.ts). A
 /// private library says who is in it, when the domain could name them.
-fn section_words(section: &Value) -> String {
+pub(crate) fn section_words(section: &Value) -> String {
     let who = match section.get("kind").and_then(Value::as_str) {
         Some("library") => "everyone".to_string(),
         Some("private") => "only your person".to_string(),
@@ -760,7 +827,7 @@ fn note_words(v: &Value) -> String {
 /// What a write or a comment says of the people it mentions, each on a line
 /// of its own after the first: who is newly mentioned, and which `@` and
 /// name is nobody's mention, with why.
-fn mention_words(v: &Value, dry: bool) -> String {
+pub(crate) fn mention_words(v: &Value, dry: bool) -> String {
     let mut out = String::new();
     let new: Vec<&str> = v["newMentions"].as_array().map(|names| names.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     if !new.is_empty() {
@@ -999,9 +1066,22 @@ impl Links {
 /// round that fails ends it with `left` unknown, never the command: the
 /// move was made.
 fn relink(s: &Session, ctx: &Ctx, moved: &mut Value, said: &Cell<bool>) {
+    let body = json!({ "from": moved["from"], "to": moved["to"], "kind": moved["kind"] });
+    relink_with(s, ctx, moved, body, said);
+}
+
+/// The same for a Drive file's rename (`doklin drive mv`): the words of the
+/// links that showed its old name, the file named by its id, as `move`
+/// answered it (cloud-worker/src/driveUsedIn.ts).
+pub(crate) fn relink_drive(s: &Session, ctx: &Ctx, moved: &mut Value) {
+    let body = json!({ "file": moved["id"], "from": moved["from"], "to": moved["to"] });
+    relink_with(s, ctx, moved, body, &Cell::new(false));
+}
+
+fn relink_with(s: &Session, ctx: &Ctx, moved: &mut Value, base: Value, said: &Cell<bool>) {
     let Some(mut links) = Links::read(&moved["links"]) else { return };
     while links.left != Some(0) {
-        let mut body = json!({ "from": moved["from"], "to": moved["to"], "kind": moved["kind"] });
+        let mut body = base.clone();
         if let Some(after) = &links.next {
             body["after"] = json!(after);
         }
@@ -1253,7 +1333,7 @@ pub fn comments(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 }
 
 /// The body of a comment: `-m`, and nothing else — a comment is a line.
-fn message(args: &Args) -> Result<&str, Failure> {
+pub(crate) fn message(args: &Args) -> Result<&str, Failure> {
     args.value("message").map(str::trim).filter(|m| !m.is_empty()).ok_or_else(|| Failure::usage("say the comment with -m \"…\""))
 }
 
@@ -1385,7 +1465,15 @@ pub fn links(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 
 pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let wheres = wheres(args)?;
-    if args.positionals.is_empty() && wheres.is_empty() {
+    let (kind, ext) = (args.value("kind"), args.value("type").map(|t| t.trim_start_matches('.')));
+    let (docs, drive) = (args.has("docs"), args.has("drive") || kind.is_some() || ext.is_some());
+    if args.has("docs") && args.has("drive") {
+        return Err(Failure::usage("--docs and --drive each keep to one; say neither for both"));
+    }
+    if docs && drive {
+        return Err(Failure::usage("--kind and --type are a Drive file's: they take no --docs"));
+    }
+    if args.positionals.is_empty() && wheres.is_empty() && kind.is_none() && ext.is_none() {
         return Err(Failure::usage("say what to search for — doklin search <text>, or --where <tag>=<value>"));
     }
     // `doklin search boat ships` means the phrase, quoted or not.
@@ -1403,20 +1491,38 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         query.push(("limit", limit));
     }
     query.extend(wheres.iter().map(|w| ("where", w.as_str())));
+    if docs {
+        query.push(("only", "docs"));
+    } else if drive {
+        query.push(("only", "drive"));
+    }
+    if let Some(kind) = kind {
+        query.push(("kind", kind));
+    }
+    if let Some(ext) = ext {
+        query.push(("type", ext));
+    }
     let (today, zone) = (today_query(), local_zone());
     if !wheres.is_empty() {
         day_query(&mut query, &today, &zone);
     }
     let said = Cell::new(false);
     let v = FOUND.all(&query, |q| indexed(&s, ctx, "search", q, "search index", &said))?;
-    // A worker from before tags searches the text alone, and says nothing of them.
-    if !wheres.is_empty() && v.get("where").is_none() {
+    // A worker from before tags searches the text alone, and says nothing of them;
+    // one from before the Drive's search says nothing of the Drive.
+    if (!wheres.is_empty() && v.get("where").is_none()) || (drive && v.get("drive").is_none()) {
         return Err(too_old(s.ws.domain()));
     }
 
     ctx.answer(&v, || {
         let results = v["results"].as_array().cloned().unwrap_or_default();
+        let files = v["drive"].as_array().cloned().unwrap_or_default();
+        let more = v["driveMore"].as_u64().unwrap_or(0) as usize;
         let mut lines = Vec::new();
+        let both = !results.is_empty() && !files.is_empty();
+        if both {
+            lines.push("Documents".to_string());
+        }
         for r in &results {
             let html = if text(r, "version") == "html" { " (html)" } else { "" };
             // Where it was found, when no line shows it.
@@ -1439,22 +1545,50 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             }
         }
         let total = v["total"].as_u64().unwrap_or(0) as usize;
-        lines.push(if total == 0 && query_text.is_empty() {
-            format!("No document has {}.", where_words(&v))
-        } else if total == 0 && !wheres.is_empty() {
+        let nothing = if query_text.is_empty() && kind.is_none() && ext.is_none() {
+            format!("No document{} has {}.", if docs { "" } else { " or Drive file" }, where_words(&v))
+        } else if query_text.is_empty() {
+            "No Drive file is of that kind or type.".to_string()
+        } else if !wheres.is_empty() {
             format!("Nothing with {} has \"{}\" in its name or its text.", where_words(&v), query_text)
-        } else if total == 0 {
-            format!("Nothing has \"{}\" in its name or its text.", query_text)
-        } else if v.get("truncated").is_some() {
-            // Not "the first": where much is shared, these are the first of each request's.
-            format!(
-                "{} match; {} of them are shown — narrow it with --in <folder>, or raise --limit.",
-                plural(total, "document", "documents"),
-                results.len()
-            )
         } else {
-            format!("{}.", plural(total, "document", "documents"))
-        });
+            format!("Nothing has \"{}\" in its name or its text.", query_text)
+        };
+        if total == 0 && files.is_empty() {
+            lines.push(nothing);
+        } else if total > 0 {
+            lines.push(if v.get("truncated").is_some() {
+                // Not "the first": where much is shared, these are the first of each request's.
+                format!(
+                    "{} match; {} of them are shown — narrow it with --in <folder>, or raise --limit.",
+                    plural(total, "document", "documents"),
+                    results.len()
+                )
+            } else {
+                format!("{}.", plural(total, "document", "documents"))
+            });
+        }
+        if !files.is_empty() {
+            if both {
+                lines.push(String::new());
+                lines.push("Drive".to_string());
+            }
+            for f in &files {
+                lines.push(format!("{} · {}", text(f, "path"), crate::drive::version_row(f, f["version"].as_u64().unwrap_or(0))));
+                if let Some(line) = f.get("line").and_then(Value::as_str) {
+                    lines.push(format!("  {}", line));
+                }
+            }
+            lines.push(if more > 0 {
+                format!(
+                    "{} match; {} of them are shown — narrow it with --in <folder>, --kind or --type, or raise --limit.",
+                    plural(files.len() + more, "Drive file", "Drive files"),
+                    files.len()
+                )
+            } else {
+                format!("{}.", plural(files.len(), "Drive file", "Drive files"))
+            });
+        }
         let skipped = strings(&v["notSearched"]);
         if !skipped.is_empty() {
             lines.push(format!("Too large to search: {}.", skipped.join(", ")));

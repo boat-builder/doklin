@@ -452,14 +452,17 @@ public struct WorkspaceDocument: Decodable, Hashable, Sendable {
 
 /// `cloud_link_target`: which workspace a link to a page is in, its folder
 /// here when this device has joined it, and the page's own path here when it
-/// is on this device. Mirrors `LinkTarget` (engine/src/cloud/status.rs):
-/// change both.
+/// is on this device. Mirrors `LinkTarget` (engine/src/cloud/status.rs ⇄
+/// `CloudLinkTarget`, src/cloud.ts): change all three.
 public struct PageLinkTarget: Decodable, Equatable, Sendable {
     public let domain: String
     public let wsId: String
     public let root: String?
-    /// Absolute; nil until the page is here.
+    /// Absolute; nil until the page is here, and for a Drive file's link.
     public let path: String?
+    /// The Drive file a Drive file's link names (its `f` starts `d-`), which
+    /// opens in the Drive, never as a page; nil for a link to a page.
+    public let drive: DriveTarget?
 }
 
 /// One row of the workspace's directory: a person, a personal agent with
@@ -496,7 +499,7 @@ public enum NotificationKind: String, Decodable, Sendable {
     case shared
     /// They were mentioned in a document.
     case mention
-    /// They were put in a document's person tag.
+    /// They were put in a person tag, a document's or a Drive file's.
     case tagged
     /// A private library was left with nobody in it: said to the
     /// superadmin, who can take it over.
@@ -534,10 +537,33 @@ public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     /// It is about a private library itself: this person was added to one,
     /// or one was left with nobody in it.
     public let library: Bool
+    /// A mention in a comment on a Drive file ("Maya mentioned you on
+    /// logo.svg"), or a person tag set on one (`tagged`: "Maya made you
+    /// Owner of “logo.svg”"): the file to open in the Drive's viewer, with
+    /// its comments or its Details. Something shared that is a Drive share
+    /// ("Maya shared “Partner kit” with you"): the share, and its file when
+    /// it shares one. Nil for every other row, whose `path` says where it is.
+    public let drive: NotificationDrive?
     public let at: Int
     /// Read by this person, here or on another device of theirs. The list
     /// marks a row read as it is opened, before the domain has answered.
     public internal(set) var read: Bool
+}
+
+/// What in the Drive a notification opens: for a mention or a person tag
+/// the file, `space` the section it is in now ("" Library) and `file` its
+/// `d-` id; for a Drive share `space` the share, and `file` its file when it
+/// shares one (nil for a folder). Mirrors `NotificationDrive`
+/// (engine/src/cloud/status.rs) and `CloudNotification` (src/cloud.ts):
+/// change all three.
+public struct NotificationDrive: Decodable, Equatable, Hashable, Sendable {
+    public let space: String
+    public let file: String?
+
+    public init(space: String, file: String?) {
+        self.space = space
+        self.file = file
+    }
 }
 
 /// `cloud_notifications`: one page, newest first. Mirrors `Notifications`

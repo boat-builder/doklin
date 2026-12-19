@@ -58,6 +58,16 @@ binding = "DB"                            # the worker reads env.DB — leave as
 database_name = "doklin-notes-example-com"
 database_id = "<from wrangler d1 create>"
 
+# What makes the Drive's thumbnails: the Images binding, and Media
+# Transformations for a video's first frame. Both are on Workers Free, within
+# Cloudflare's monthly allowance; past it a thumbnail waits for the next
+# month, and nothing else changes. The app's setup prompt and a release
+# (scripts/bundle-worker.mjs) write the same two blocks.
+[images]
+binding = "IMAGES"
+[media]
+binding = "MEDIA"
+
 # The worker's loop catchers: a person's device, or an agent's machine, past
 # its block's requests a minute is told 429 and slows down. Counted per
 # credential. The app's setup prompt and the update script write the same

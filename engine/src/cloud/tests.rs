@@ -47,6 +47,11 @@ use crate::versions::store::{
 #[derive(Default)]
 struct FakeWorker {
     bound: Option<WorkspaceRecord>,
+    /// The names of the Drive files a mention is on, by their `d-` id.
+    drive_names: HashMap<String, String>,
+    /// The Drive shares a person may be told of, by id: their name, and a
+    /// shared file's `d-` id (none for a folder). The poll never lists one.
+    drive_shares: HashMap<String, (String, Option<String>)>,
     /// The shared workspace. `FakeWorker` derefs to it, so `be.manifest` is
     /// the shared manifest, as it was when there was no other.
     shared: Section,
@@ -501,7 +506,7 @@ impl FakeWorker {
                     && match t.kind {
                         // While the library still has nobody (`UNOWNED_SQL`, spaces.ts).
                         NotificationKind::Unowned => self.unowned(&t.space),
-                        _ => t.space.is_empty() || self.opens(&t.space, person),
+                        _ => t.space.is_empty() || self.opens(&t.space, person) || self.drive_shares.contains_key(&t.space),
                     }
             })
             .collect();
@@ -679,6 +684,7 @@ fn free_limits() -> Limits {
         fleet_slow: Some(85_000),
         cli_daily: 5_000,
         many_new: 200,
+        drive: None,
         fleet_today: Some(0),
         cut_offs_today: Some(0),
         cut_offs_week: Some(0),
@@ -1067,10 +1073,20 @@ impl Remote for FakeRemote {
                         kind: serde_json::to_value(t.kind).unwrap().as_str().unwrap().to_string(),
                         actor: t.actor.clone(),
                         space: t.space.clone(),
-                        file: t.file.clone(),
-                        name: (t.kind == NotificationKind::Unowned)
-                            .then(|| b.spaces.get(&t.space).map(|sp| sp.name.clone()))
-                            .flatten(),
+                        file: match (t.kind, b.drive_shares.get(&t.space)) {
+                            (NotificationKind::Shared, Some((_, file))) => file.clone(),
+                            _ => t.file.clone(),
+                        },
+                        drive: match (t.kind, b.drive_shares.get(&t.space)) {
+                            (NotificationKind::Shared, Some((_, file))) => Some(if file.is_some() { "file" } else { "folder" }.to_string()),
+                            _ => None,
+                        },
+                        name: match t.kind {
+                            NotificationKind::Unowned => b.spaces.get(&t.space).map(|sp| sp.name.clone()),
+                            NotificationKind::Shared => b.drive_shares.get(&t.space).map(|(name, _)| name.clone()),
+                            // A Drive mention's file, by the name the worker reads from drive_files.
+                            _ => t.file.as_ref().and_then(|f| b.drive_names.get(f).cloned()),
+                        },
                         tag: t.tag.clone(),
                         at: t.at,
                         read: t.read,
@@ -1866,7 +1882,7 @@ impl Remote for FakeRemote {
             b.removed.clear();
             b.superadmin = None;
             b.superadmin_token = None;
-            Ok(WipeRound { purged, remaining: false })
+            Ok(WipeRound { purged, ..Default::default() })
         }
     }
 
@@ -3807,8 +3823,9 @@ async fn bind_refused_when_bound() {
 
     // Wipe frees it — and forgets everybody, the superadmin's devices too:
     // binding it again starts from a fresh key traded on the account.
-    let purged = wipe_all(&alice).await.unwrap();
-    assert!(purged >= 1);
+    let wiped = wipe_all(&alice).await.unwrap();
+    assert!(wiped.purged >= 1);
+    assert_eq!(wiped.drive_kept, 0);
     assert!(be.lock().unwrap().bound.is_none());
     assert!(bind_domain(&bob, "Other", "Bob's Mac").await.is_err());
     trade_key(&be, "traded-for-a-fresh-key", "bob@example.com", "Bob");
@@ -9745,6 +9762,86 @@ async fn a_mention_is_named_only_once_its_document_is_here() {
     );
 }
 
+/// A mention in a comment on a Drive file is named by the row: the file's
+/// name the worker read, "on" it, and the file to open in the Drive's viewer.
+#[tokio::test]
+async fn a_drive_mention_is_named_by_its_file_and_says_which_to_open() {
+    let be = fake_worker();
+    let alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let writer = member_of(&alice);
+    be.lock().unwrap().drive_names.insert("d-0a1b2c3d4e5f".into(), "logo.svg".into());
+    mention(&be, &writer, "", "d-0a1b2c3d4e5f", ADA);
+    mention(&be, &writer, "", "d-00000000000f", ADA);
+    let page = ada.notifications(None).await.unwrap();
+    let (gone, logo) = (&page.items[0], &page.items[1]);
+    assert_eq!(logo.text, "Alice mentioned you on logo.svg");
+    assert_eq!((logo.name.as_deref(), logo.path.as_deref(), logo.dir), (Some("logo.svg"), None, false));
+    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: Some("d-0a1b2c3d4e5f".into()) }));
+    assert_eq!(gone.text, "Alice mentioned you on a file in Library", "a row the worker named nothing says where");
+    // As the apps are told it.
+    let told = serde_json::to_value(logo).unwrap();
+    assert_eq!(told["drive"], serde_json::json!({ "space": "", "file": "d-0a1b2c3d4e5f" }));
+    let fid = "f-0a1b2c3d4e5f";
+    mention(&be, &writer, "", fid, ADA);
+    let page = ada.notifications(None).await.unwrap();
+    assert_eq!((page.items[0].drive.as_ref(), serde_json::to_value(&page.items[0]).unwrap()["drive"].is_null()), (None, true));
+    assert_eq!(page.items[0].text, "Alice mentioned you in a document in Library", "a document's is as it was");
+}
+
+/// Something shared that is a Drive share is named by the row, which the
+/// poll never lists: its name, and what to open in the Drive — a folder as
+/// a folder, a file in the viewer.
+#[tokio::test]
+async fn a_drive_share_is_named_by_the_row_and_says_what_to_open() {
+    let be = fake_worker();
+    let alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let writer = member_of(&alice);
+    {
+        let mut b = be.lock().unwrap();
+        b.drive_shares.insert("s-0000000000a1".into(), ("Partner kit".into(), None));
+        b.drive_shares.insert("s-0000000000a2".into(), ("logo.svg".into(), Some("d-0a1b2c3d4e5f".into())));
+        b.tell(ADA, NotificationKind::Shared, &writer, "s-0000000000a1", None);
+        b.tell(ADA, NotificationKind::Shared, &writer, "s-0000000000a2", None);
+    }
+    let page = ada.notifications(None).await.unwrap();
+    let (file, folder) = (&page.items[0], &page.items[1]);
+    assert_eq!(folder.text, "Alice shared “Partner kit” with you");
+    assert_eq!((folder.name.as_deref(), folder.path.as_deref(), folder.library), (Some("Partner kit"), None, false));
+    assert_eq!(folder.drive, Some(NotificationDrive { space: "s-0000000000a1".into(), file: None }));
+    assert_eq!(file.text, "Alice shared “logo.svg” with you");
+    assert_eq!(file.drive, Some(NotificationDrive { space: "s-0000000000a2".into(), file: Some("d-0a1b2c3d4e5f".into()) }));
+    // As the apps are told it.
+    assert_eq!(serde_json::to_value(folder).unwrap()["drive"], serde_json::json!({ "space": "s-0000000000a1", "file": null }));
+}
+
+/// A person tag of a Drive file is named by the row too: the documents'
+/// sentence with the file's name, "a file" where the worker named none, and
+/// the file to open in the viewer.
+#[tokio::test]
+async fn a_person_tag_of_a_drive_file_is_named_by_its_file_and_says_which_to_open() {
+    let be = fake_worker();
+    let alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let writer = member_of(&alice);
+    be.lock().unwrap().drive_names.insert("d-0a1b2c3d4e5f".into(), "logo.svg".into());
+    for file in ["d-0a1b2c3d4e5f", "d-00000000000f"] {
+        let mut b = be.lock().unwrap();
+        b.tell(ADA, NotificationKind::Tagged, &writer, "", Some(file));
+        b.told.last_mut().unwrap().tag = Some("Owner".into());
+    }
+    let page = ada.notifications(None).await.unwrap();
+    let (gone, logo) = (&page.items[0], &page.items[1]);
+    assert_eq!(logo.text, "Alice made you Owner of “logo.svg”");
+    assert_eq!((logo.kind, logo.name.as_deref(), logo.path.as_deref()), (NotificationKind::Tagged, Some("logo.svg"), None));
+    assert_eq!(logo.drive, Some(NotificationDrive { space: String::new(), file: Some("d-0a1b2c3d4e5f".into()) }));
+    assert_eq!(gone.text, "Alice made you Owner of a file in Library", "a row the worker named nothing says where");
+}
+
 /// The count rides the poll, and nothing else asks for it. A database that
 /// cannot answer changes nothing; a mark made here shows at once; and what
 /// this person can no longer open is out of the count, and back with it.
@@ -11268,6 +11365,46 @@ async fn a_link_to_a_held_page_is_found_while_the_engine_waits_on_its_domain() {
     let missing = super::cloud_link_target(&core, link("f-not-here")).unwrap();
     assert_eq!((missing.root.as_deref(), missing.path), (Some(root_str.as_str()), None));
     assert!(tokio::time::timeout(Duration::from_millis(300), super::cloud_follow_link(&core, link("f-not-here"))).await.is_err());
+}
+
+/// A Drive file's link (its `f` starts `d-`) names the file and never a
+/// path, so the app opens it in the Drive; followed as a page's it is
+/// refused at once, in words. Its Copy link is made from what this device
+/// knows, asking nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drive_files_link_names_the_file_and_is_never_followed_as_a_page() {
+    // Takes the connection, never answers.
+    let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", quiet.local_addr().unwrap());
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_str = root.path().to_string_lossy().to_string();
+    let core = mac_holding(data.path(), &root_str, &endpoint);
+    let domain = super::config::domain_of(&endpoint).unwrap();
+
+    let made = super::cloud_drive_copy_link(&core, root_str.clone(), "s-1a2b3c4d".into(), "d-0a1b2c3d4e5f".into(), Some(3)).unwrap();
+    let super::drive::Told::Done(made) = made else { panic!("a link") };
+    let link = super::link::PageLink::parse(&made.url).expect("a link");
+    assert_eq!((link.ws_id.as_str(), link.space.as_deref(), link.file.as_str(), link.version), ("w-1", Some("s-1a2b3c4d"), "d-0a1b2c3d4e5f", Some(3)));
+    assert_eq!(link.domain, domain);
+    let newest = super::cloud_drive_copy_link(&core, root_str.clone(), String::new(), "d-0a1b2c3d4e5f".into(), None).unwrap();
+    let super::drive::Told::Done(newest) = newest else { panic!("a link") };
+    assert_eq!(newest.url, format!("https://doklin.cc/open#d={}&w=w-1&f=d-0a1b2c3d4e5f", domain.replace(':', "%3A")));
+    assert!(super::cloud_drive_copy_link(&core, root_str.clone(), String::new(), "f-q3".into(), None).is_err(), "a document has no Drive link");
+
+    let target = super::cloud_link_target(&core, made.url.clone()).unwrap();
+    assert_eq!((target.root.as_deref(), target.path.as_deref()), (Some(root_str.as_str()), None));
+    let drive = target.drive.expect("the Drive file");
+    assert_eq!((drive.space.as_str(), drive.file.as_str(), drive.version), ("s-1a2b3c4d", "d-0a1b2c3d4e5f", Some(3)));
+    let said = serde_json::to_value(super::cloud_link_target(&core, newest.url.clone()).unwrap()).unwrap();
+    assert_eq!(said["drive"], serde_json::json!({ "space": "", "file": "d-0a1b2c3d4e5f", "version": null }));
+    let followed = tokio::time::timeout(Duration::from_secs(2), super::cloud_follow_link(&core, made.url.clone())).await;
+    assert_eq!(followed.expect("refused at once"), Err(super::DRIVE_LINK.to_string()));
+    let awaited = tokio::time::timeout(Duration::from_secs(2), super::cloud_await_link(&core, made.url.clone())).await;
+    assert_eq!(awaited.expect("refused at once"), Err(super::DRIVE_LINK.to_string()));
+    // A page's link names no Drive file.
+    let page = super::cloud_link_target(&core, format!("https://doklin.cc/open#d={}&w=w-1&f=f-q3", domain)).unwrap();
+    assert_eq!(page.drive, None);
 }
 
 /// A domain that answers who is here (`/api/meta`) and the Notifications

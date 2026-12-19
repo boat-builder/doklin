@@ -8,7 +8,7 @@
 // the Trash.
 
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -32,6 +32,7 @@ import {
   type DocumentChange,
   type DocumentPart,
   type Documents,
+  type Drive,
   type EntryKind,
   type FileClipboard,
   type FileClipboardPayload,
@@ -51,6 +52,33 @@ import {
 } from "../backend";
 import { BOARDS_FILE } from "../boards";
 import type { CloudProgressEvent, CloudRemovedEvent, CloudStatus } from "../cloud";
+import {
+  DriveRefused,
+  type DriveCommented,
+  type DriveCounts,
+  type DriveDeletedPage,
+  type DriveFileAnswer,
+  type DriveFileInfo,
+  type DriveFolder,
+  type DriveFolderAnswer,
+  type DriveListing,
+  type DriveLoading,
+  type DrivePlaces,
+  type DriveSearchAnswer,
+  type DriveSource,
+  type DriveLimits,
+  type DriveState,
+  type DriveStorage,
+  type DriveTagged,
+  type DriveThread,
+  type DriveUploaded,
+  type DriveUploadJob,
+  type DriveVersionsPage,
+  type LinksAnswer,
+  withinOf,
+  zoneHere,
+} from "../drive";
+import { isoDay, todayHere } from "../docDates";
 import { changeOf, filesOfDocument } from "../docFiles";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
 import {
@@ -671,6 +699,312 @@ const localFiles: LocalFiles = {
   },
 };
 
+/* ---------- The Drive (engine/src/cloud/drive.rs, `cloud_drive_*`) ----------
+   Every call and every byte goes through the engine. Each command answers
+   `{done}` or `{refused: {status, code, error, body}}`; a refusal is thrown
+   as `DriveRefused`, told by its code. A version is shown from the engine's
+   cache through the asset protocol, which reaches that cache alone
+   (tauri.conf.json). */
+
+type Told<T> = { done: T } | { refused: { status: number; code: string; error: string; body: Record<string, unknown> } };
+
+const refusedOf = (r: { status: number; code: string; error: string; body: Record<string, unknown> }) =>
+  new DriveRefused(r.status, r.code, r.error, r.body ?? {});
+
+/** A Drive command's answer, or its refusal thrown. A failure that is no
+ *  refusal is the engine's sentence. */
+async function told<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  let answer: Told<T>;
+  try {
+    answer = await invoke<Told<T>>(command, args);
+  } catch (e) {
+    throw new Error(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+  }
+  if (answer && typeof answer === "object" && "refused" in answer) throw refusedOf(answer.refused);
+  return (answer as { done: T }).done;
+}
+
+/** Where a picked or dropped file is on this Mac: its path. The engine reads
+ *  its size when the upload is added, so it is not read here. */
+const sourceAt = (path: string): DriveSource => ({
+  name: path.split("/").pop() ?? path,
+  size: null,
+  handle: path,
+});
+
+const pathOf = (source: DriveSource): string => {
+  if (typeof source.handle !== "string") throw new Error("That file isn't on this Mac.");
+  return source.handle;
+};
+
+const drive: Drive = {
+  state: (root) => invoke<DriveState>("cloud_drive_state", { root }),
+  places: (root) => told<DrivePlaces>("cloud_drive_places", { root }),
+  folders: async (root, space) =>
+    (await told<{ folders: DriveFolder[] }>("cloud_drive_folders", { root, space })).folders,
+  list: async (root, space, folder, after) => {
+    const page = await told<DriveListing>("cloud_drive_list", { root, space, folder, after: after ?? null });
+    return { ...page, shares: listOf(page.shares) };
+  },
+  deleted: (root, space, after) => told<DriveDeletedPage>("cloud_drive_deleted", { root, space, after: after ?? null }),
+  file: (root, space, id) => told<DriveFileInfo>("cloud_drive_file", { root, space, id }),
+  versions: (root, space, id, after) =>
+    told<DriveVersionsPage>("cloud_drive_versions", { root, space, id, after: after ?? null }),
+  folderNew: async (root, space, parent, name) =>
+    (await told<{ folder: DriveFolder }>("cloud_drive_folder_new", { root, space, parent, name })).folder,
+  folderChange: async (root, space, id, change) =>
+    (
+      await told<{ folder: DriveFolder }>("cloud_drive_folder_change", {
+        root,
+        space,
+        id,
+        name: change.name ?? null,
+        parent: change.parent ?? null,
+      })
+    ).folder,
+  folderDelete: async (root, space, id) =>
+    (await told<{ deleted: DriveCounts }>("cloud_drive_folder_delete", { root, space, id })).deleted,
+  folderRestore: (root, space, id) => told<DriveFolderAnswer>("cloud_drive_folder_restore", { root, space, id }),
+  folderMove: async (root, space, id, to) =>
+    (
+      await told<{ folder: DriveFolder }>("cloud_drive_folder_move", {
+        root,
+        space,
+        id,
+        toSpace: to.space,
+        toFolder: to.folder,
+      })
+    ).folder,
+  fileChange: (root, space, id, change) =>
+    told<DriveFileAnswer>("cloud_drive_file_change", {
+      root,
+      space,
+      id,
+      name: change.name ?? null,
+      folder: change.folder ?? null,
+      description: change.description ?? null,
+    }),
+  tags: (root, space, id, set) => told<DriveTagged>("cloud_drive_tags", { root, space, id, set, today: isoDay(todayHere()) }),
+  search: (root, ask) =>
+    told<DriveSearchAnswer>("cloud_drive_search", {
+      root,
+      q: ask.q ?? null,
+      where: ask.where ?? null,
+      kind: ask.kind ?? null,
+      type: ask.type ?? null,
+      within: ask.within ? withinOf(ask.within) : null,
+      sort: ask.sort ?? null,
+      limit: ask.limit ?? null,
+      after: ask.after ?? null,
+      today: isoDay(todayHere()),
+      zone: zoneHere(),
+    }),
+  renameTag: async (root, from, to, value) => {
+    await told<unknown>("cloud_drive_rename_tag", { root, from, to, value: value?.[0] ?? null, toValue: value?.[1] ?? null });
+  },
+  linksWords: (root, space, file, from, to, after) =>
+    told<LinksAnswer>("cloud_drive_links_words", { root, space, file, from, to, after: after ?? null }),
+  copyLink: async (root, space, id, version) =>
+    (await told<{ url: string }>("cloud_drive_copy_link", { root, space, id, version: version ?? null })).url,
+  fileDelete: async (root, space, id) => (await told<DriveFileAnswer>("cloud_drive_file_delete", { root, space, id })).file,
+  fileRestore: (root, space, id) => told<DriveFileAnswer>("cloud_drive_file_restore", { root, space, id }),
+  fileMove: async (root, space, id, to) =>
+    (
+      await told<DriveFileAnswer>("cloud_drive_file_move", { root, space, id, toSpace: to.space, toFolder: to.folder })
+    ).file,
+  makeCurrent: async (root, space, id, version, ifRev) =>
+    (await told<DriveFileAnswer>("cloud_drive_make_current", { root, space, id, version, ifRev })).file,
+  seen: async (root, space, file, version) => {
+    await told<unknown>("cloud_drive_seen", { root, space, file, version });
+  },
+  comments: async (root, space, file) =>
+    (await told<{ threads: DriveThread[] }>("cloud_drive_comments", { root, space, file })).threads,
+  comment: (root, space, file, body, opts) =>
+    told<DriveCommented>("cloud_drive_comment", {
+      root,
+      space,
+      file,
+      body,
+      thread: opts?.thread ?? null,
+      people: opts?.people?.length ? opts.people : null,
+    }),
+  resolveThread: async (root, space, thread, resolved) =>
+    (await told<{ thread: DriveThread }>("cloud_drive_resolve", { root, space, thread, resolved })).thread,
+  removeThread: async (root, space, thread) => {
+    await told<unknown>("cloud_drive_remove_thread", { root, space, thread });
+  },
+  storage: (root) => told<DriveStorage>("cloud_drive_storage", { root }),
+  setLimits: (root, limits) =>
+    told<DriveLimits>("cloud_drive_set_limits", {
+      root,
+      maxFileBytes: limits.maxFileBytes ?? null,
+      capBytes: limits.capBytes ?? null,
+    }),
+
+  share: async (root, parent, item, members) => {
+    await told<unknown>("cloud_drive_share", {
+      root,
+      parent,
+      folder: "folder" in item ? item.folder : null,
+      file: "file" in item ? item.file : null,
+      members,
+    });
+  },
+  shareMember: async (root, id, memberId, add) => {
+    await told<unknown>("cloud_drive_share_member", { root, id, memberId, add });
+  },
+  shareRename: async (root, id, name) => {
+    await told<unknown>("cloud_drive_share_rename", { root, id, name });
+  },
+  sharePlace: async (root, id, to) => {
+    await told<unknown>("cloud_drive_share_place", { root, id, folder: to.folder, parent: to.space });
+  },
+  shareDelete: async (root, id) => {
+    await told<unknown>("cloud_drive_share_delete", { root, id });
+  },
+  shareRestore: async (root, id) => {
+    await told<unknown>("cloud_drive_share_restore", { root, id });
+  },
+
+  uploads: async (root) => listOf<DriveUploadJob>(await invoke<unknown>("cloud_drive_uploads", { root })),
+  // `EV_DRIVE_UPLOADS` and `EV_DRIVE_UPLOADED`, engine/src/cloud/status.rs.
+  onUploads: (cb) =>
+    on<{ root: string; uploads: DriveUploadJob[] }>("cloud-drive-uploads", (e) => cb(e.root, listOf(e.uploads))),
+  onUploaded: (cb) => on<DriveUploaded>("cloud-drive-uploaded", cb),
+  upload: (root, source, aim, reserve) =>
+    told<DriveUploadJob>("cloud_drive_upload", {
+      root,
+      space: aim.space,
+      path: pathOf(source),
+      file: aim.file ?? null,
+      folder: aim.file === undefined ? (aim.folder ?? "") : null,
+      name: aim.name ?? null,
+      ifRev: aim.ifRev ?? null,
+      keepBoth: aim.keepBoth ?? null,
+      restore: aim.restore ?? null,
+      reserve: reserve ?? null,
+    }),
+  pause: (root, id, paused) => invoke<void>("cloud_drive_upload_pause", { root, id, paused }),
+  cancel: (root, id) => invoke<void>("cloud_drive_upload_cancel", { root, id }),
+  answer: (root, id, answer) =>
+    invoke<void>("cloud_drive_upload_answer", {
+      root,
+      id,
+      file: answer.file ?? null,
+      ifRev: answer.ifRev ?? null,
+      keepBoth: answer.keepBoth ?? null,
+      restore: answer.restore ?? null,
+    }),
+  uploadPicture: async (root, id) => {
+    const path = await invoke<string | null>("cloud_drive_upload_picture", { root, id });
+    return path ? convertFileSrc(path) : null;
+  },
+  pickFiles: async () => {
+    const chosen = await openDialog({ multiple: true, directory: false });
+    const paths = Array.isArray(chosen) ? chosen : typeof chosen === "string" ? [chosen] : [];
+    if (paths.length === 0) return null;
+    const items = listOf<{ path: string; kind: string }>(await invoke<unknown>("file_entries", { paths }).catch(() => []));
+    return items.filter((item) => item.kind === "file").map((item) => sourceAt(item.path));
+  },
+  // `cloud_drive_hold` (src-tauri/src/cloud.rs): the bytes, as the
+  // request's own body, kept as a file of the app's own until the upload
+  // they are for has ended; it answers the file's path.
+  held: async (root, file) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    try {
+      const headers = { root: encodeURIComponent(root), name: encodeURIComponent(file.name) };
+      return sourceAt(await invoke<string>("cloud_drive_hold", bytes, { headers }));
+    } catch (e) {
+      throw new Error(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+    }
+  },
+  onDrag(cb) {
+    // As `localFiles.onFileDrag`: the window's points are the page's pixels.
+    const un = getCurrentWebview().onDragDropEvent(({ payload: drag }) => {
+      if (drag.type === "leave") return cb({ type: "leave" });
+      const { x, y } = drag.position;
+      if (drag.type !== "drop") return cb({ type: "over", x, y });
+      void invoke<unknown>("file_entries", { paths: drag.paths })
+        .catch(() => [])
+        .then((r) => {
+          const items = listOf<{ path: string; kind: string }>(r);
+          const files = items.filter((item) => item.kind === "file");
+          cb({
+            type: "drop",
+            x,
+            y,
+            sources: files.map((item) => sourceAt(item.path)),
+            folders: items.length - files.length,
+          });
+        });
+    });
+    return () => void un.then((f) => f()).catch(() => {});
+  },
+
+  show: async (root, at) => {
+    const opened = await told<{ path: string; version: number }>("cloud_drive_open", {
+      root,
+      space: at.space,
+      id: at.file,
+      version: at.version,
+      name: at.name,
+    });
+    return { url: convertFileSrc(opened.path), size: 0 };
+  },
+  read: async (root, at, start, end) => {
+    try {
+      const bytes = await invoke<ArrayBuffer>("cloud_drive_read", {
+        root,
+        space: at.space,
+        id: at.file,
+        version: at.version,
+        name: at.name,
+        start,
+        end,
+      });
+      return new Uint8Array(bytes);
+    } catch (e) {
+      // A refusal comes back as its JSON (`cloud_drive_read`, src-tauri/src/cloud.rs).
+      const said = typeof e === "string" ? e : String(e);
+      try {
+        const answer = JSON.parse(said) as Told<unknown>;
+        if (answer && typeof answer === "object" && "refused" in answer) throw refusedOf(answer.refused);
+      } catch (thrown) {
+        if (thrown instanceof DriveRefused) throw thrown;
+      }
+      throw new Error(said);
+    }
+  },
+  preview: async (root, space, id, version) => {
+    const path = await invoke<string | null>("cloud_drive_preview", { root, space, id, version });
+    return path ? convertFileSrc(path) : null;
+  },
+  // `EV_DRIVE_LOADING`, engine/src/cloud/status.rs.
+  onLoading: (cb) => on<DriveLoading>("cloud-drive-loading", cb),
+  download: async (root, at) => {
+    const dest = await saveDialog({ title: "Download", defaultPath: at.name });
+    if (!dest) return false;
+    await told<unknown>("cloud_drive_save", {
+      root,
+      space: at.space,
+      id: at.file,
+      version: at.version,
+      name: at.name,
+      dest,
+    });
+    return true;
+  },
+  openInApp: async (root, at) => {
+    await told<unknown>("cloud_drive_open_in_app", {
+      root,
+      space: at.space,
+      id: at.file,
+      version: at.version,
+      name: at.name,
+    });
+  },
+};
+
 /* ---------- Updates ----------
    Tauri's updater plugin fetches the release manifest (endpoint and public
    key in tauri.conf.json), downloads the signed bundle, verifies it and swaps
@@ -729,4 +1063,5 @@ export const macBackend: Backend = {
   untitled,
   localFiles,
   updater,
+  drive,
 };

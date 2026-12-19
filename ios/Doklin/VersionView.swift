@@ -14,6 +14,8 @@ struct VersionView: View {
     @State private var copying = false
     @State private var failure: String?
     @State private var scrollTarget: Int?
+    /// A link to a Drive file, tapped in the version: its viewer rises here.
+    @State private var driveLink: DriveLinkAsk?
     @Environment(Toaster.self) private var toaster
     @Environment(\.openURL) private var openInSystem
 
@@ -46,6 +48,7 @@ struct VersionView: View {
         } message: {
             Text(failure ?? "")
         }
+        .modifier(DriveLinkOpening(workspace: workspace, ask: $driveLink, back: DocLinks.stem(of: DocLinks.name(of: opened.path))))
     }
 
     private var failureShown: Binding<Bool> {
@@ -141,7 +144,13 @@ struct VersionView: View {
             }
             .environment(\.openURL, OpenURLAction { url in
                 guard let tap = NoteLink.tap(url) else { return .systemAction }
-                if case .href(let href) = tap { follow(href) }
+                switch tap {
+                case .href(let href): follow(href)
+                case .drive(let href):
+                    // A Drive file opens as it is now, as a document does.
+                    if let ref = DocLinks.driveLink(href), ref.workspace == workspace.status?.wsId { driveLink = DriveLinkAsk(ref) }
+                case .thread, .closed: break
+                }
                 return .handled
             })
         } else if reader.kind == .html {

@@ -34,6 +34,10 @@ struct TagActions {
 /// shows dashed; a day shows as "Dec 20"; a person as their name now, grey
 /// once removed. A note with no chips has no row: *Add tag* is in its
 /// More menu.
+///
+/// A Drive file's Details show the same row for the file's tags
+/// (`DriveDetails`), which has nowhere else to add the first from: there
+/// *Add tag* stands alone until the file has one (`addWhenEmpty`).
 struct TagsRow: View {
     let tags: [NoteTag]
     let list: [TagDef]
@@ -43,6 +47,8 @@ struct TagsRow: View {
     var auto: (TagDef) -> String? = { _ in nil }
     /// Whom a person tag names, by their name now (`DocumentModel.person`).
     var person: (NoteTag) -> (name: String, gone: Bool)? = { _ in nil }
+    /// Show *Add tag* where there is no chip yet: a Drive file's row.
+    var addWhenEmpty = false
 
     private enum Chip: Identifiable {
         case tag(NoteTag, TagDef)
@@ -67,7 +73,7 @@ struct TagsRow: View {
 
     var body: some View {
         let shown = chips
-        if !shown.isEmpty {
+        if !shown.isEmpty || (addWhenEmpty && actions != nil) {
             ChipFlow {
                 ForEach(shown) { chip in
                     switch chip {
@@ -92,7 +98,7 @@ struct TagsRow: View {
                     Menu {
                         TagMenus.add(list.filter { def in !def.isAutomatic && !tags.contains { $0.name == def.name } }, actions: actions)
                     } label: {
-                        Label("Tag", systemImage: "plus")
+                        Label(shown.isEmpty ? "Add tag" : "Tag", systemImage: "plus")
                             .font(.subheadline)
                             .foregroundStyle(Theme.text2)
                             .padding(.horizontal, 10)

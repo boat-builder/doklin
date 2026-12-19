@@ -58,7 +58,10 @@ export default {
     console.log(
       `sweep: ${r.deleted} copies deleted; ${r.swept} of ${r.sections} sections swept` +
         (r.unreadable > 0 ? `, ${r.unreadable} with no file list to read left alone` : "") +
-        (r.erased > 0 ? `; ${r.erased} deleted shares erased` : ""),
+        (r.erased > 0 ? `; ${r.erased} deleted shares erased` : "") +
+        (r.drive.purged + r.drive.uploads + r.drive.leftovers > 0
+          ? `; Drive: ${r.drive.purged} deleted files purged, ${r.drive.uploads} uploads dropped, ${r.drive.leftovers} leftover objects removed`
+          : ""),
     );
   },
 } satisfies ExportedHandler<Env>;

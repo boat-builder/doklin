@@ -6,7 +6,9 @@
 // (cloud-worker/src/theme.ts).
 //
 // Which tokens: every name ios/Doklin/Theme.swift asks for as Color("<token>"),
-// plus --accent as the asset catalog's AccentColor.
+// plus --accent as the asset catalog's AccentColor. A Drive kind's one colour
+// (`kind-<kind>`) is read from src/styles/driveEmbed.css's `.k-<kind>`, the
+// same in both themes, as the worker reads it for public pages.
 //
 //   node scripts/ios-colors.mjs           # write the colour sets
 //   node scripts/ios-colors.mjs --check   # exit 1 when they are not what tokens.css says
@@ -15,6 +17,7 @@ import { join } from "node:path";
 
 const ROOT = new URL("../", import.meta.url).pathname;
 const TOKENS = join(ROOT, "src/styles/tokens.css");
+const KINDS = join(ROOT, "src/styles/driveEmbed.css");
 const THEME = join(ROOT, "ios/Doklin/Theme.swift");
 const ASSETS = join(ROOT, "ios/Doklin/Assets.xcassets");
 const check = process.argv.includes("--check");
@@ -33,7 +36,11 @@ function palette(selector) {
   return out;
 }
 // What does not change with the theme is in :root alone: a palette holds it too.
-const always = palette(":root");
+const kinds = new Map(
+  [...readFileSync(KINDS, "utf8").matchAll(/^\.k-([a-z]+)\s*\{\s*--k:\s*([^;]+);\s*\}/gm)].map((m) => [`kind-${m[1]}`, m[2].trim()]),
+);
+if (kinds.size === 0) throw new Error("src/styles/driveEmbed.css has no .k-<kind> colour");
+const always = new Map([...palette(":root"), ...kinds]);
 const light = new Map([...always, ...palette(':root, [data-theme="light"]')]);
 const dark = new Map([...always, ...palette('[data-theme="dark"]')]);
 

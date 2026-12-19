@@ -185,3 +185,153 @@ struct ShareSheet: View {
         }
     }
 }
+
+/* ---------- The Drive's Share sheet ---------- */
+
+/// *Share…* on a Drive folder or file (docs/drive.md, *Sharing a folder
+/// or a file*): the documents' sheet with the Drive's words. It stays where
+/// it is, and the people picked find it under Shared with me in their
+/// Drive. One sheet, whether or not it is shared yet: the people to pick,
+/// then who it is shared with, the owner tagged, each other person with
+/// **Stop sharing**, asked first. The Mac's dialog says the same
+/// (`DriveShareDialog`, src/ShareDialog.tsx): change both.
+struct DriveShareSheet: View {
+    let workspace: Workspace
+    let target: DriveShareTarget
+    /// It was shared with these people, by name: a new share, or more
+    /// people on one.
+    let onShared: ([String]) -> Void
+    /// Somebody was taken off it.
+    let onStopped: () -> Void
+
+    /// The people on it, as this sheet left them.
+    @State private var on: [String]
+    @State private var picked: Set<String> = []
+    @State private var busy = false
+    @State private var problem: String?
+    @State private var question: Question?
+    @Environment(\.dismiss) private var dismiss
+
+    init(workspace: Workspace, target: DriveShareTarget, onShared: @escaping ([String]) -> Void, onStopped: @escaping () -> Void) {
+        self.workspace = workspace
+        self.target = target
+        self.onShared = onShared
+        self.onStopped = onStopped
+        _on = State(initialValue: target.share?.people ?? [])
+    }
+
+    private var owner: String { target.share?.owner ?? target.owner }
+
+    var body: some View {
+        let names = DriveNames(workspace)
+        let others = names.people.filter { $0.id != names.me }
+        let addable = others.filter { $0.id != owner && !on.contains($0.id) }
+        NavigationStack {
+            Form {
+                Section {
+                } header: {
+                    Intro(DriveWords.shareHint)
+                }
+                Section(DriveWords.shareWith) {
+                    if names.people.isEmpty {
+                        ProgressView()
+                    } else if others.isEmpty {
+                        Hint(DriveWords.shareNobody(workspace.name))
+                    } else if addable.isEmpty {
+                        Hint(DriveWords.shareEveryoneOn)
+                    }
+                    ForEach(addable, id: \.id) { person in
+                        Toggle(isOn: Binding(
+                            get: { picked.contains(person.id) },
+                            set: { isOn in if isOn { picked.insert(person.id) } else { picked.remove(person.id) } }
+                        )) {
+                            HStack(spacing: 6) {
+                                Text(person.name)
+                                    .foregroundStyle(Theme.text1)
+                                if picked.contains(person.id) { Tag(DriveWords.shareNew) }
+                            }
+                        }
+                        .disabled(busy)
+                        .accessibilityIdentifier("drive-share-pick-\(person.name)")
+                    }
+                }
+                if !owner.isEmpty || !on.isEmpty {
+                    Section {
+                        if !owner.isEmpty {
+                            NameLine(name: names.plain(owner), tags: [owner == names.me ? DriveWords.shareOwnerYou : DriveWords.shareOwner])
+                        }
+                        ForEach(on.filter { $0 != owner }, id: \.self) { id in
+                            HStack {
+                                NameLine(name: names.plain(id), tags: id == names.me ? [DriveWords.shareYou] : [])
+                                Spacer(minLength: 8)
+                                if let share = target.share, id != names.me {
+                                    Button(DriveWords.stopSharing) {
+                                        question = Question(
+                                            DriveWords.stopTitle(target.name, names.plain(id)), DriveWords.stopBody,
+                                            button: DriveWords.stopSharing
+                                        ) { await stop(id, on: share) }
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(busy)
+                                    .accessibilityIdentifier("drive-share-stop-\(names.plain(id))")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(DriveWords.shareTitle(target.name))
+            .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(busy)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(DriveWords.cancel) { dismiss() }
+                        .disabled(busy)
+                        .accessibilityIdentifier("drive-share-close")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? DriveWords.sharing : DriveWords.shareButton) {
+                        Task { await share(names: names) }
+                    }
+                    .disabled(picked.isEmpty || busy)
+                    .accessibilityIdentifier("drive-share-submit")
+                }
+            }
+            .task { await workspace.loadDirectory(fresh: true) }
+            .asking($question)
+            .refusal($problem)
+        }
+    }
+
+    private func share(names: DriveNames) async {
+        // In the order the list shows them.
+        let people = names.people.map(\.id).filter { picked.contains($0) }
+        guard !people.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        let client = workspace.drive.client
+        do {
+            if let share = target.share {
+                for id in people { try await client.shareMember(id: share.id, memberId: id, add: true) }
+            } else {
+                try await client.share(parent: target.parent, folder: target.folder, file: target.file, members: people)
+            }
+            onShared(people.map(names.plain))
+            dismiss()
+        } catch {
+            problem = DriveModel.words(error)
+        }
+    }
+
+    private func stop(_ id: String, on share: DriveShare) async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await workspace.drive.client.shareMember(id: share.id, memberId: id, add: false)
+            on.removeAll { $0 == id }
+            onStopped()
+        } catch {
+            problem = DriveModel.words(error)
+        }
+    }
+}

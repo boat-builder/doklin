@@ -636,6 +636,227 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS files_gone_path ON files(space_id, path_key) WHERE gone = 1`,
     ],
   },
+  {
+    // The Drive: the store for files that are not documents, beside the file
+    // lists and never in them. Every table is new and nothing else reads
+    // one, so the worker this one replaces is not disturbed.
+    //
+    // `drive_sections` is a row per section with a Drive (`space_id` '' is
+    // Library's), made by the first upload or folder there: the bytes its
+    // versions hold, each stored object once, and its files, live and
+    // deleted. The cap is checked against the sum of `bytes`.
+    //
+    // A folder or a file is a row, and a name in one folder is one of
+    // them, whatever its case (`name_key`, lower-cased as JavaScript does
+    // it): each table's live rows are unique by it, and a change that would
+    // take a name the other table holds fails `guard_fail`'s `clash`.
+    // A deleted row holds no name. A file's id is the workspace's,
+    // whichever section holds it. `placed_*` is who last named or moved it.
+    // `deleted_with` says how a row was deleted: '' itself, a folder's id
+    // when that folder's delete took it, NULL while it is live. Recently
+    // deleted is the rows deleted themselves, newest first; everything else
+    // that is deleted is found under what took it, by its folder and name.
+    //
+    // A file's row carries its current version's number, id, size, hash,
+    // maker and time; `drive_versions` every version, each saying which
+    // object holds it (`stored`, '<file id>/<version id>') and, in `bytes`,
+    // its size when it is the first row to name that object, else 0.
+    //
+    // `drive_seen` is the newest version of a file a person opened or
+    // uploaded, on any device. `drive_uploads` is an upload under way, by
+    // the id of the version it becomes, with its parts' etags in
+    // `drive_parts` (the binding cannot list them): `open`, then `stored`
+    // once the bucket holds it whole, then `done` with the commit's answer.
+    //
+    // `drive_thumbs`, `drive_links`, `drive_comments`, `drive_mounts` and
+    // `drive_leftovers` are thumbnails by version, links for other tools by
+    // the hash of their secret, comment threads, where a Drive share sits,
+    // and bucket keys nothing names any more that could not be removed yet.
+    // A share's name is held in the folder it sits in, as a file's is:
+    // `drive_mounts.name_key`, read beside the two tables' names.
+    to: 23,
+    tables: [
+      "drive_sections",
+      "drive_folders",
+      "drive_files",
+      "drive_versions",
+      "drive_seen",
+      "drive_uploads",
+      "drive_parts",
+      "drive_thumbs",
+      "drive_links",
+      "drive_comments",
+      "drive_mounts",
+      "drive_leftovers",
+    ],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS drive_sections (
+         space_id TEXT PRIMARY KEY,             -- '' Library
+         bytes    INTEGER NOT NULL DEFAULT 0,   -- what its versions hold, each stored object once
+         files    INTEGER NOT NULL DEFAULT 0    -- its files, live and deleted
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS drive_folders (
+         space_id     TEXT NOT NULL,
+         id           TEXT NOT NULL,            -- g-xxxxxxxxxxxx
+         parent       TEXT NOT NULL,            -- '' the section's top
+         name         TEXT NOT NULL,
+         name_key     TEXT NOT NULL,            -- the name lower-cased: what a name is the same by
+         by_id        TEXT NOT NULL,            -- who made it: a member's id, or an agent's
+         at           INTEGER NOT NULL,
+         placed_by    TEXT NOT NULL,            -- who last named or moved it
+         placed_at    INTEGER NOT NULL,
+         deleted_at   INTEGER,
+         deleted_by   TEXT,
+         deleted_with TEXT,                     -- '' deleted itself; else the folder whose delete took it; NULL while live
+         PRIMARY KEY (space_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS drive_folders_name ON drive_folders(space_id, parent, name_key) WHERE deleted_at IS NULL`,
+      `CREATE INDEX IF NOT EXISTS drive_folders_deleted ON drive_folders(space_id, deleted_at) WHERE deleted_with = ''`,
+      `CREATE INDEX IF NOT EXISTS drive_folders_gone ON drive_folders(space_id, deleted_with, parent, name_key) WHERE deleted_with IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS drive_files (
+         space_id     TEXT NOT NULL,
+         id           TEXT NOT NULL,            -- d-xxxxxxxxxxxx
+         folder       TEXT NOT NULL,            -- '' the section's top
+         name         TEXT NOT NULL,
+         name_key     TEXT NOT NULL,
+         ext          TEXT NOT NULL,            -- its type: what follows the name's last dot, lower-cased
+         n            INTEGER NOT NULL,         -- the current version's number
+         version_id   TEXT NOT NULL,            -- and its id, size, hash, maker and time
+         size         INTEGER NOT NULL,
+         sha256       TEXT NOT NULL,
+         by_id        TEXT NOT NULL,
+         at           INTEGER NOT NULL,
+         created_by   TEXT NOT NULL,            -- version 1's
+         created_at   INTEGER NOT NULL,
+         description  TEXT NOT NULL DEFAULT '',
+         placed_by    TEXT NOT NULL,
+         placed_at    INTEGER NOT NULL,
+         deleted_at   INTEGER,
+         deleted_by   TEXT,
+         deleted_with TEXT,                     -- as a folder's
+         PRIMARY KEY (space_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS drive_files_name ON drive_files(space_id, folder, name_key) WHERE deleted_at IS NULL`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS drive_files_id ON drive_files(id)`,
+      `CREATE INDEX IF NOT EXISTS drive_files_deleted ON drive_files(space_id, deleted_at) WHERE deleted_with = ''`,
+      `CREATE INDEX IF NOT EXISTS drive_files_gone ON drive_files(space_id, deleted_with, folder, name_key) WHERE deleted_with IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS drive_versions (
+         space_id  TEXT NOT NULL,
+         file      TEXT NOT NULL,
+         n         INTEGER NOT NULL,            -- 1, 2, 3… per file, never reused
+         id        TEXT NOT NULL UNIQUE,        -- v-xxxxxxxxxxxxxxxx
+         size      INTEGER NOT NULL,
+         sha256    TEXT NOT NULL,
+         stored    TEXT NOT NULL,               -- '<file id>/<version id>' of the object that holds it
+         bytes     INTEGER NOT NULL,            -- size when this row is the first to name that object, else 0
+         by_id     TEXT NOT NULL,
+         at        INTEGER NOT NULL,
+         made_from INTEGER,                     -- the number Make current took it from
+         PRIMARY KEY (space_id, file, n)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_versions_stored ON drive_versions(stored)`,
+      `CREATE TABLE IF NOT EXISTS drive_seen (
+         member_id TEXT NOT NULL,
+         space_id  TEXT NOT NULL,
+         file      TEXT NOT NULL,
+         n         INTEGER NOT NULL,            -- the newest version this person opened or uploaded
+         PRIMARY KEY (member_id, space_id, file)
+       ) WITHOUT ROWID`,
+      // A file's rows, for when it moves to another section or is purged.
+      `CREATE INDEX IF NOT EXISTS drive_seen_file ON drive_seen(space_id, file)`,
+      `CREATE TABLE IF NOT EXISTS drive_uploads (
+         id         TEXT PRIMARY KEY,           -- the version it becomes
+         space_id   TEXT NOT NULL,
+         file       TEXT NOT NULL,              -- the file its key is under
+         folder     TEXT NOT NULL,              -- where it was aimed by name; '' and no name when aimed at a file
+         name       TEXT NOT NULL,
+         size       INTEGER NOT NULL,
+         sha256     TEXT,                       -- what the uploader said at the start, if it did
+         r2_upload  TEXT NOT NULL,              -- R2's id of the multipart upload
+         by_id      TEXT NOT NULL,
+         started_at INTEGER NOT NULL,
+         touched_at INTEGER NOT NULL,
+         state      TEXT NOT NULL,              -- 'open' | 'stored' | 'done'
+         answer     TEXT                        -- the commit's, JSON
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_uploads_touched ON drive_uploads(touched_at)`,
+      // A section's uploads, for when it is erased.
+      `CREATE INDEX IF NOT EXISTS drive_uploads_space ON drive_uploads(space_id)`,
+      // The file id a new file's upload reserved, asked again by a start over.
+      `CREATE INDEX IF NOT EXISTS drive_uploads_file ON drive_uploads(file)`,
+      `CREATE TABLE IF NOT EXISTS drive_parts (
+         upload TEXT NOT NULL,
+         n      INTEGER NOT NULL,
+         etag   TEXT NOT NULL,
+         size   INTEGER NOT NULL,
+         PRIMARY KEY (upload, n)
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS drive_thumbs (
+         space_id TEXT NOT NULL,
+         version  TEXT NOT NULL,
+         file     TEXT NOT NULL,
+         state    TEXT NOT NULL,                -- 'pending' | 'made' | 'failed' | 'later'
+         small    TEXT,                         -- the small thumbnail, base64 WebP
+         w        INTEGER,
+         h        INTEGER,
+         tried_at INTEGER,
+         PRIMARY KEY (space_id, version)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_thumbs_state ON drive_thumbs(state, tried_at)`,
+      `CREATE TABLE IF NOT EXISTS drive_links (
+         hash       TEXT PRIMARY KEY,           -- sha256 of the link's secret
+         id         TEXT NOT NULL UNIQUE,       -- k-xxxxxxxx
+         space_id   TEXT NOT NULL,
+         file       TEXT NOT NULL,
+         n          INTEGER NOT NULL,
+         kind       TEXT NOT NULL,              -- 'download' | 'view'
+         by_id      TEXT NOT NULL,
+         at         INTEGER NOT NULL,
+         until      INTEGER NOT NULL,
+         revoked_at INTEGER
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_links_file ON drive_links(space_id, file)`,
+      `CREATE INDEX IF NOT EXISTS drive_links_until ON drive_links(until)`,
+      // The links one person or agent made, for when they are removed.
+      `CREATE INDEX IF NOT EXISTS drive_links_by ON drive_links(by_id)`,
+      `CREATE TABLE IF NOT EXISTS drive_comments (
+         space_id    TEXT NOT NULL,
+         id          TEXT NOT NULL,             -- c-xxxxxxxxxxxx
+         file        TEXT NOT NULL,
+         thread      TEXT NOT NULL,             -- the id of the comment that began it
+         n           INTEGER NOT NULL,          -- the file's current version when it was written
+         by_id       TEXT NOT NULL,
+         at          INTEGER NOT NULL,
+         body        TEXT NOT NULL,
+         people      TEXT NOT NULL,             -- JSON [{name, id}]: whom its @names mean
+         resolved_at INTEGER,
+         resolved_by TEXT,
+         PRIMARY KEY (space_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_comments_thread ON drive_comments(space_id, file, thread, at)`,
+      // The mentions on a Drive file (notifications.ts), by its id: what its purge removes.
+      `CREATE INDEX IF NOT EXISTS notifications_file ON notifications(file_id)`,
+      `CREATE TABLE IF NOT EXISTS drive_mounts (
+         space_id TEXT PRIMARY KEY,             -- a Drive share
+         parent   TEXT NOT NULL,                -- the space it sits in
+         folder   TEXT NOT NULL,                -- that Drive's folder it shows in; '' the top
+         item     TEXT NOT NULL,                -- the folder (g-) or the file (d-) that was shared
+         name_key TEXT NOT NULL                 -- its name, lower-cased: held in that folder
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_mounts_place ON drive_mounts(parent, folder, name_key)`,
+      `CREATE INDEX IF NOT EXISTS drive_mounts_item ON drive_mounts(item)`,
+      // What fails a batch whose folder holds a Drive share (`shared`), as
+      // `guard_fail` fails others.
+      `CREATE TABLE IF NOT EXISTS drive_guard (
+         shared INTEGER CHECK (shared = 0)
+       )`,
+      `CREATE TABLE IF NOT EXISTS drive_leftovers (
+         key  TEXT PRIMARY KEY,
+         made INTEGER NOT NULL                  -- when it was stored, as near as the rows said
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS drive_leftovers_made ON drive_leftovers(made)`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */
@@ -701,6 +922,104 @@ export async function withDb<T>(env: Env, fn: (db: D1Database) => Promise<T>): P
   } catch {
     return null;
   }
+}
+
+/* ---------- A run on a budget of queries ---------- */
+
+/** What a run on a budget of queries has left of it, to plan by: a duty
+ *  stops before a step it could not finish, and goes on the next run. */
+export type Queries = { readonly remaining: number };
+
+/** What one run has left of the calls to the bucket, or of the queries to
+ *  D1: every one takes one. */
+export class Budget {
+  constructor(private left: number) {}
+  take(): boolean {
+    if (this.left <= 0) return false;
+    this.left -= 1;
+    return true;
+  }
+  get remaining(): number {
+    return this.left;
+  }
+  /** What one duty may make of it: at most `most`, counted from now. */
+  part(most: number): Queries {
+    const from = this.left;
+    const left = (): number => this.left;
+    return {
+      get remaining() {
+        return Math.max(0, Math.min(most - (from - left()), left()));
+      },
+    };
+  }
+}
+
+/** The queries of a request, which no budget counts. */
+export const UNCOUNTED: Queries = { remaining: Infinity };
+
+/** What is left of `queries` once `n` are kept for what comes after. */
+export const leaving = (queries: Queries, n: number): Queries => ({
+  get remaining() {
+    return Math.max(0, queries.remaining - n);
+  },
+});
+
+/**
+ * `db` as one run on a budget uses it: every round trip takes one of
+ * `budget` — a statement run on its own, a batch, an `exec`, the way D1
+ * counts them against an invocation's limit — and one with none left is
+ * refused before it reaches D1. The run plans by what is left (`Queries`),
+ * so a refusal is a wall it never meets, not a way it stops.
+ */
+export function metered(db: D1Database, budget: { take(): boolean }): D1Database {
+  const spend = (): void => {
+    if (!budget.take()) throw new Error("This run has made every query to the database it may make.");
+  };
+  const inner = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+  const statement = (one: D1PreparedStatement): D1PreparedStatement => {
+    const outer = new Proxy(one, {
+      get(target, key) {
+        if (key === "bind") return (...values: unknown[]) => statement(target.bind(...values));
+        const value: unknown = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        // first, all, run, raw: each a query of its own.
+        return (...args: unknown[]) => {
+          spend();
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    inner.set(outer, one);
+    return outer;
+  };
+  // A batch is D1's own statements, one query.
+  const own = (statements: D1PreparedStatement[]): D1PreparedStatement[] => statements.map((s) => inner.get(s) ?? s);
+  return {
+    prepare: (query) => statement(db.prepare(query)),
+    batch: <T>(statements: D1PreparedStatement[]) => {
+      spend();
+      return db.batch<T>(own(statements));
+    },
+    exec: (query) => {
+      spend();
+      return db.exec(query);
+    },
+    withSession: (constraint) => {
+      const session = db.withSession(constraint);
+      return {
+        prepare: (query) => statement(session.prepare(query)),
+        batch: <T>(statements: D1PreparedStatement[]) => {
+          spend();
+          return session.batch<T>(own(statements));
+        },
+        getBookmark: () => session.getBookmark(),
+      };
+    },
+    dump: () => {
+      spend();
+      return db.dump();
+    },
+  };
 }
 
 /** The ids of the rows a statement wrote, for one that ends `RETURNING id`:

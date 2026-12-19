@@ -12,6 +12,7 @@
 mod args;
 mod commands;
 mod creds;
+mod drive;
 mod help;
 mod http;
 mod link;
@@ -61,6 +62,11 @@ impl Failure {
     }
     pub fn not_logged_in(message: impl Into<String>) -> Self {
         Self::with(6, message)
+    }
+    /// A refusal said already, as it came (each of several things a
+    /// command went through): its exit, and nothing more to print.
+    pub fn said(exit: i32) -> Self {
+        Self::with(exit, "")
     }
     /// Past this machine's allowance, a `429` twice, or Cloudflare's daily limit.
     pub fn limited(message: impl Into<String>) -> Self {
@@ -129,9 +135,9 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "search",
-        usage: "doklin search <text> [--in <folder>] [--limit <n>] [--where <tag>=<value>]…",
-        about: "Documents whose name or text holds the text, whatever its case — named ones first, with the matching lines. --where only those with that tag, as in ls (status!=Done, due<today); with no text, every one that has it. With no --in, everywhere this agent can see.",
-        accepts: Accepts { values: &["in", "limit", "where"], switches: &[] },
+        usage: "doklin search <text> [--in <folder>] [--limit <n>] [--where <tag>=<value>]… [--docs | --drive] [--kind k] [--type ext]",
+        about: "Documents whose name or text holds the text, whatever its case — named ones first, with the matching lines — then Drive files whose name or description holds it. --where only those with that tag, as in ls (status!=Done, due<today); with no text, every one that has it. --docs or --drive keeps to one; --kind and --type are the Drive's. With no --in, everywhere this agent can see.",
+        accepts: Accepts { values: &["in", "limit", "where", "kind", "type"], switches: &["docs", "drive"] },
         run: commands::search,
     },
     Command {
@@ -255,6 +261,7 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
     };
     match first.as_str() {
         "help" | "--help" | "-h" => return help::print(raw.get(1).map(String::as_str)),
+        "drive" => return drive::run(&raw[1..], json),
         "version" | "--version" | "-V" => {
             println!("doklin {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -275,7 +282,7 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
     }
     let mut ctx = Ctx { json, dry_run: args.has("dry-run"), workspace: args.value("workspace").map(String::from) };
     if TAKE_LINKS.contains(&command.name) {
-        commands::follow_links(&mut args, &mut ctx)?;
+        commands::follow_links(&mut args, &mut ctx, command.name)?;
     }
     (command.run)(&args, &ctx)
 }
@@ -285,6 +292,9 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
 /// app reads the JSON's `error` (engine/src/cloud/terminal.rs) — change
 /// both.
 fn report(failure: &Failure, json: bool) {
+    if failure.message.is_empty() {
+        return;
+    }
     if json {
         let mut body = match &failure.detail {
             Some(Value::Object(map)) => Value::Object(map.clone()),

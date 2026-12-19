@@ -1,0 +1,461 @@
+/* ---------- A Drive file's comments (DriveComments.tsx) ----------
+   The viewer's side panel when it is Comments: the threads down a list that
+   scrolls, the composer fixed under it. Colours are the app's tokens; the
+   buttons and the turning ring are the viewer's (driveViewer.css). */
+
+.dv-panel.is-comments {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.dc {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dc-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden auto;
+  padding: 12px 12px 16px;
+  overscroll-behavior: contain;
+}
+
+/* ---------- Nothing to list ---------- */
+
+.dc-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 20px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.dc-empty strong {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.dc-empty p {
+  margin: 0;
+  max-width: 230px;
+  line-height: 1.45;
+}
+
+.dc-empty .dv-ic {
+  margin-bottom: 2px;
+  color: var(--text-3);
+  stroke-width: 1.1;
+}
+
+/* ---------- The resolved, counted above the list ---------- */
+
+.dc-resolved {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dc-resolved:hover {
+  background: var(--hover);
+}
+
+.dc-resolved-count {
+  flex: 1;
+  text-align: left;
+  font-weight: 500;
+}
+
+.dc-resolved-do {
+  color: var(--link);
+  font-size: var(--fs-sm);
+}
+
+.dc-rule {
+  flex: none;
+  height: 1px;
+  margin: 2px 4px;
+  background: var(--border);
+}
+
+/* ---------- A thread ---------- */
+
+.dc-card {
+  flex: none;
+  position: relative;
+  padding: 9px 12px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
+  transition:
+    border-color var(--dur-fast),
+    box-shadow var(--dur-fast),
+    opacity var(--dur-fast);
+}
+
+.dc-card:hover,
+.dc-card:focus-within {
+  border-color: var(--border-strong);
+}
+
+.dc-card.is-resolved {
+  background: none;
+  box-shadow: none;
+}
+
+.dc-card.is-resolved .dc-entry {
+  opacity: 0.72;
+}
+
+.dc-card.is-busy {
+  opacity: 0.6;
+}
+
+/* The thread a mention led to, while it is new to the eye. */
+.dc-card.is-lit {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.dc-card-top {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  margin-bottom: 2px;
+  padding-right: 22px;
+}
+
+/* "on version 4": it shows that version. */
+.dc-version {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dc-version:hover {
+  background: var(--accent-wash);
+  color: var(--link);
+}
+
+.dc-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* The thread's menu, in its card's corner. */
+.dc-more {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  z-index: 1;
+}
+
+.dc-card > .dc-entry:not(.is-reply) .dc-entry-head {
+  padding-right: 18px;
+}
+
+.dc-card-top + .dc-entry .dc-entry-head {
+  padding-right: 0;
+}
+
+.dc-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.dc-icon:hover,
+.dc-icon[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+.dc-menu {
+  position: absolute;
+  top: 24px;
+  right: 0;
+  z-index: 3;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.dc-menu button {
+  display: block;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dc-menu button:hover {
+  background: var(--hover);
+}
+
+.dc-menu button.is-danger {
+  color: var(--error-ink);
+}
+
+/* One comment: a face, then who and when over what they said. A reply
+   stands in from the thread's first, under a hairline. */
+
+.dc-entry {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0 6px;
+}
+
+.dc-entry.is-reply {
+  margin-left: 30px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.dc-entry .avatar {
+  margin-top: 1px;
+}
+
+.dc-entry-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.dc-entry-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dc-by {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.dc-when {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+.dc-body {
+  margin-top: 1px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Reply and Resolve, under the thread. */
+
+.dc-acts {
+  display: flex;
+  gap: 2px;
+  margin: 0 -6px;
+  padding-top: 2px;
+}
+
+.dc-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dc-act:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+.dc-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dc-reply {
+  margin: 6px 0 6px;
+}
+
+/* ---------- The composer ---------- */
+
+.dc-foot {
+  flex: none;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--sheet);
+}
+
+.dc-composer {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  transition:
+    border-color var(--dur-fast),
+    box-shadow var(--dur-fast);
+}
+
+.dc-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.dc-composer.is-sending {
+  opacity: 0.7;
+}
+
+.dc-input {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  max-height: 168px;
+  padding: 8px 10px 4px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+  overflow-y: auto;
+}
+
+.dv .dc-input:focus-visible {
+  outline: none;
+}
+
+.dc-input::placeholder {
+  color: var(--text-3);
+}
+
+.dc-composer-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 2px 6px 6px;
+}
+
+.dc-composer-foot .dv-btn {
+  height: 26px;
+  padding: 0 10px;
+}
+
+/* What the panel just said: whom a comment told, or what went wrong. */
+
+.dc-note {
+  flex: none;
+  margin: 0 12px 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.dc-note p {
+  margin: 0;
+}
+
+.dc-note p + p {
+  margin-top: 4px;
+}
+
+.dc-note.is-error {
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--error-ink);
+}
+
+.dc-note.is-inline {
+  margin: 0;
+  border-radius: 0 0 9px 9px;
+}
+
+/* The switch's count of open threads. */
+
+.dv-seg-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-fill);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-card,
+  .dc-composer {
+    transition: none;
+  }
+}

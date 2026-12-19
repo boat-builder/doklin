@@ -58,6 +58,39 @@ import type {
 } from "./cloud";
 import type { UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
 import type { WorkspaceDocument } from "./docLinks";
+import type {
+  DriveAim,
+  DriveAnswer,
+  DriveAt,
+  DriveCommented,
+  DriveCounts,
+  DriveDeletedPage,
+  DriveDrag,
+  DriveFile,
+  DriveFileAnswer,
+  DriveFileInfo,
+  DriveFolder,
+  DriveFolderAnswer,
+  DriveFound,
+  DriveListing,
+  DriveLoading,
+  DrivePerson,
+  DrivePlaces,
+  DriveSearch,
+  DriveSearchAnswer,
+  DriveShown,
+  DriveSource,
+  DriveState,
+  DriveUploaded,
+  DriveUploadJob,
+  DriveVersionsPage,
+  DriveStorage,
+  DriveLimits,
+  DriveTagSet,
+  DriveTagged,
+  DriveThread,
+  LinksAnswer,
+} from "./drive";
 import type { DocFacts, TagDef, TagFilter } from "./tags";
 import type { StoredTab } from "./tabs";
 import type {
@@ -167,7 +200,16 @@ export type SearchMatch = { line: number | null; column: number; preview: string
 export type FileMatches = { path: string; name: string; named: boolean; matches: SearchMatch[]; facts?: DocFacts | null };
 /** `more`: documents that matched and are not among `files`, where the
  *  backend lists only the first of many. */
-export type SearchResults = { files: FileMatches[]; more: number };
+export type SearchResults = {
+  files: FileMatches[];
+  more: number;
+  /** The Drive files the same words and filters find, and how many more
+   *  matched: only where the backend's one search answers both (a browser,
+   *  asked with `drive`). A Mac searches documents on the device, and the
+   *  Drive is asked on its own (`Drive.search`). */
+  drive?: DriveFound[];
+  driveMore?: number;
+};
 
 export interface Documents {
   /** Everything a document is shown from. Rejects when there is none at `path`. */
@@ -240,8 +282,10 @@ export interface Documents {
    *  as the tag list spells them), and the documents whose facts hold an
    *  automatic tag's. With tags and no query, every such document, with no
    *  lines. A filter of Created or Edited carries its day's span where this
-   *  device is (`withSpans`), which a browser sends as its time zone. */
-  search(root: string, query: string, caseSensitive: boolean, tags: TagFilter[]): Promise<SearchResults>;
+   *  device is (`withSpans`), which a browser sends as its time zone.
+   *  `drive`: the workspace's search asks, which lists Drive files too
+   *  (`SearchResults.drive`). */
+  search(root: string, query: string, caseSensitive: boolean, tags: TagFilter[], opts?: { drive?: boolean }): Promise<SearchResults>;
   /** Each document's automatic tags in the workspace at `root` (`DocFacts`,
    *  src/tags.ts), under the absolute path of every file it is made of: on a
    *  Mac as its engine holds the lists (`cloud_facts`), with what is not
@@ -250,6 +294,9 @@ export interface Documents {
   facts(root: string): Promise<Map<string, DocFacts>>;
   /** Whether a search can be told to match case. */
   readonly searchByCase: boolean;
+  /** Whether its search answers the Drive's files too (`SearchResults.drive`):
+   *  a browser's. Where it does not, the Drive is asked beside it. */
+  readonly searchesDrive?: boolean;
 }
 
 /* ---------- Boards ---------- */
@@ -360,7 +407,7 @@ export interface Cloud {
   removeTag(root: string, name: string): Promise<void>;
 
   /** The workspace's people and agents, as this device holds them: whom a
-   *  mention can mean (`peopleOf`, src/cloud.ts). `fresh`: somebody is about
+   *  mention can mean (`peopleOf`, src/docPeople.ts). `fresh`: somebody is about
    *  to pick one (the `@` list opened), so the domain is asked again first
    *  when what is held is a few minutes old; a person invited since is then
    *  in it. */
@@ -467,8 +514,8 @@ export interface CloudDomain {
   /** Say whether the domain tells phones whose app is closed; what it says
    *  now arrives in the next status (`CloudStatus.push`). */
   setWorkspacePush(root: string, on: boolean): Promise<void>;
-  /** Erase everything on the workspace's domain and forget it here; resolves to the purged count. */
-  wipe(root: string): Promise<number>;
+  /** Erase everything on the workspace's domain and forget it here. */
+  wipe(root: string): Promise<Wiped>;
 }
 
 /** The domain's worker updating itself to the latest Doklin release, with a
@@ -644,6 +691,157 @@ export interface Versions {
   /** One archive of the folder and its whole history, written into `dest`. */
   export(root: string, dest: string): Promise<ExportReport>;
 }
+
+/** The Drive (docs/drive.md, src/drive.ts): the store for files that
+ *  are not documents, for the workspace at `root`. `space` is the section
+ *  whose Drive is meant: "" Library, else a private library's, a My files'
+ *  or a Drive share's id. A refusal the app asks its person about throws
+ *  `DriveRefused` (told by its `code`); any other failure an `Error` whose
+ *  message is a sentence. Optional: a backend with no domain to reach has
+ *  none. */
+export interface Drive {
+  /** Whether there is a Drive to show, and its limits. */
+  state(root: string): Promise<DriveState>;
+  places(root: string): Promise<DrivePlaces>;
+  /** Every live folder of a section. */
+  folders(root: string, space: string): Promise<DriveFolder[]>;
+  /** What is directly in `folder` ("" the top): a page of its files, the
+   *  page after `after`. */
+  list(root: string, space: string, folder: string, after?: string | number): Promise<DriveListing>;
+  deleted(root: string, space: string, after?: string | number): Promise<DriveDeletedPage>;
+  file(root: string, space: string, id: string): Promise<DriveFileInfo>;
+  versions(root: string, space: string, id: string, after?: string | number): Promise<DriveVersionsPage>;
+  folderNew(root: string, space: string, parent: string, name: string): Promise<DriveFolder>;
+  /** Rename a folder, or move it inside its section. */
+  folderChange(root: string, space: string, id: string, change: { name?: string; parent?: string }): Promise<DriveFolder>;
+  folderDelete(root: string, space: string, id: string): Promise<DriveCounts>;
+  folderRestore(root: string, space: string, id: string): Promise<DriveFolderAnswer>;
+  /** Move a folder to another section (`to.space` "" Library). */
+  folderMove(root: string, space: string, id: string, to: { space: string; folder: string }): Promise<DriveFolder>;
+  /** Rename a file, move it inside its section, or write its description
+   *  ("" clears it; no edit: the file's version stays). A rename answers
+   *  the first round of its links' words too (`links`). */
+  fileChange(
+    root: string,
+    space: string,
+    id: string,
+    change: { name?: string; folder?: string; description?: string },
+  ): Promise<DriveFileAnswer>;
+  /** Set a file's tags, or remove them (`value` null), in one change, held
+   *  to the workspace's list as a note's are. Answers the file as it is
+   *  now, and whom the change told (`told`, member ids). No edit either. */
+  tags(root: string, space: string, id: string, set: DriveTagSet[]): Promise<DriveTagged>;
+  /** Search the Drive: a page of the files found, each with where it is.
+   *  A Mac that cannot reach the domain throws "Drive files can't be
+   *  searched offline." */
+  search(root: string, ask: DriveSearch): Promise<DriveSearchAnswer>;
+  /** A tag of the list was renamed (`from` → `to`), or with `value` one of
+   *  its values (`[old, new]`, `to` then the tag's name as it is): the
+   *  Drive files' rows follow, in every section. A tag's rename calls it
+   *  between rewriting the notes and changing the list. */
+  renameTag(root: string, from: string, to: string, value?: [string, string]): Promise<void>;
+  /** The next round of a rename's links: the named links that showed
+   *  `from` say `to`. `after` is the round before's `next`. */
+  linksWords(root: string, space: string, file: string, from: string, to: string, after?: string): Promise<LinksAnswer>;
+  /** *Copy link*: the link to a file, as it is copied and pasted into a
+   *  note; `version` pins it to that version (*Links*). */
+  copyLink(root: string, space: string, id: string, version?: number): Promise<string>;
+  fileDelete(root: string, space: string, id: string): Promise<DriveFile>;
+  fileRestore(root: string, space: string, id: string): Promise<DriveFileAnswer>;
+  fileMove(root: string, space: string, id: string, to: { space: string; folder: string }): Promise<DriveFile>;
+  /** *Make current*: `version`'s bytes as the newest version, while the
+   *  current one is `ifRev`. */
+  makeCurrent(root: string, space: string, id: string, version: number, ifRev: number): Promise<DriveFile>;
+  /** The person opened that version of the file. */
+  seen(root: string, space: string, file: string, version: number): Promise<void>;
+  /** A file's comment threads, oldest first, each one's comments oldest
+   *  first (*Comments*). */
+  comments(root: string, space: string, file: string): Promise<DriveThread[]>;
+  /** Write a comment on a file: a new thread, or a reply to `thread`.
+   *  `people` is whom the `@` list picked, by the name written for each. */
+  comment(
+    root: string,
+    space: string,
+    file: string,
+    body: string,
+    opts?: { thread?: string; people?: DrivePerson[] },
+  ): Promise<DriveCommented>;
+  /** Mark a thread resolved, or open it again; answers it as it is now. */
+  resolveThread(root: string, space: string, thread: string, resolved: boolean): Promise<DriveThread>;
+  /** Remove a thread and every comment of it. */
+  removeThread(root: string, space: string, thread: string): Promise<void>;
+
+  /** What the Drive holds, by state, by section and by who uploaded: the
+   *  superadmin's (`workspace.manage`), for the Cloud panel. */
+  storage(root: string): Promise<DriveStorage>;
+  /** Set the Drive's limits, either or both, in bytes: the superadmin's.
+   *  Answers the limits as they are now; outside their bounds it throws
+   *  the worker's sentence and nothing is set. */
+  setLimits(root: string, limits: { maxFileBytes?: number; capBytes?: number }): Promise<DriveLimits>;
+
+  /** Share a Drive folder or file of the section `parent` with `members`:
+   *  it becomes a Drive share, shown where it sat (`DriveListing.shares`). */
+  share(root: string, parent: string, item: { folder: string } | { file: string }, members: string[]): Promise<void>;
+  shareMember(root: string, id: string, memberId: string, add: boolean): Promise<void>;
+  shareRename(root: string, id: string, name: string): Promise<void>;
+  /** Put a Drive share in a folder of a section, its own or another it may
+   *  sit in (a My files, a private library, a shared Drive folder): the
+   *  people of the section it sits in move it. */
+  sharePlace(root: string, id: string, to: { space: string; folder: string }): Promise<void>;
+  shareDelete(root: string, id: string): Promise<void>;
+  shareRestore(root: string, id: string): Promise<void>;
+
+  /** The uploads on this device, and as they change. */
+  uploads(root: string): Promise<DriveUploadJob[]>;
+  onUploads(cb: (root: string, uploads: DriveUploadJob[]) => void): Unsubscribe;
+  /** An upload landed. */
+  onUploaded(cb: (e: DriveUploaded) => void): Unsubscribe;
+  /** Add an upload to this device's list; it goes when its turn comes.
+   *  `reserve` (a file put into a note, aimed by name): the upload is
+   *  started with the domain before the answer, which then says the id the
+   *  new file will have (`reserved`); a refusal of the start (a limit) is
+   *  thrown as `DriveRefused`. */
+  upload(root: string, source: DriveSource, aim: DriveAim, reserve?: boolean): Promise<DriveUploadJob>;
+  pause(root: string, id: string, paused: boolean): Promise<void>;
+  cancel(root: string, id: string): Promise<void>;
+  /** Answer the question an upload stopped at, and send it on. */
+  answer(root: string, id: string, answer: DriveAnswer): Promise<void>;
+  /** The picture of the file an upload is sending, for the question that
+   *  shows "yours" beside theirs; null when it is no picture this device
+   *  shows. */
+  uploadPicture(root: string, id: string): Promise<string | null>;
+  /** Ask for files to upload; null when the question was dismissed. */
+  pickFiles(): Promise<DriveSource[] | null>;
+  /** Files dragged over the window from another app. */
+  onDrag(cb: (drag: DriveDrag) => void): Unsubscribe;
+  /** A file the page was handed and this device has no place for yet (one
+   *  pasted into a note, a screenshot among them), as something `upload`
+   *  can read: a browser's is the `File` itself, a Mac keeps a copy of it
+   *  for the upload (*Files in notes*). */
+  held(root: string, file: File): Promise<DriveSource>;
+
+  /** A version, ready to show in an `<img>` or a `<video>`: downloaded
+   *  first where this device keeps a copy (`onLoading`). */
+  show(root: string, at: DriveAt): Promise<DriveShown>;
+  /** Bytes `start` to `end` (exclusive) of a version: what the PDF reader
+   *  reads it by. */
+  read(root: string, at: DriveAt, start: number, end: number): Promise<Uint8Array>;
+  /** A version's larger thumbnail, ready for an `<img>`; null when it has none. */
+  preview(root: string, space: string, id: string, version: number): Promise<string | null>;
+  /** A version arriving on this device. */
+  onLoading(cb: (e: DriveLoading) => void): Unsubscribe;
+  /** *Download*: a copy of the version where this device keeps downloads,
+   *  asked where on a Mac. False when the question was dismissed. */
+  download(root: string, at: DriveAt): Promise<boolean>;
+  /** *Open*: the version in the app this device opens its type with.
+   *  Absent where there is none to hand it to: a browser. */
+  readonly openInApp?: (root: string, at: DriveAt) => Promise<void>;
+}
+
+/** What erasing a domain did: how many objects went, and how many Drive
+ *  files a bucket lock held in the bucket, which is not empty while any
+ *  are (`Wiped`, engine/src/cloud/flows.rs: change both). */
+export type Wiped = { purged: number; driveKept: number };
 
 /** What a window opens with. */
 export type WindowInit = {
@@ -860,6 +1058,7 @@ export interface Backend {
   readonly untitled?: UntitledNotes;
   readonly localFiles?: LocalFiles;
   readonly updater?: Updater;
+  readonly drive?: Drive;
 }
 
 /** The backend the app runs on. Set once, by the entry, before anything renders. */

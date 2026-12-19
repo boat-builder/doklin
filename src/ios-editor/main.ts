@@ -23,7 +23,7 @@
 // The bridge (change both sides with NoteEditor.swift):
 //   native → page   window.doklin.load({markdown, meta, note, name, documents,
 //                     recent, workspace, people, readers, shares, block,
-//                     prefix, naming, tags})
+//                     prefix, naming, tags, drive})
 //                   window.doklin.head({head, tags})  the block is this now
 //                     (a tag set on another device while nothing in the
 //                     body changed): put back on every write from now on
@@ -62,6 +62,19 @@
 //                   window.doklin.copyAsMarkdown() the selection menu's *Copy
 //                     as Markdown* (src/clipboard.ts): the selected words as
 //                     their source, on the clipboard
+//                   window.doklin.driveAnswer(id, answer)  the answer to
+//                     a Drive call (./drive.ts): {ok}, {refused} or {error}
+//                   window.doklin.driveEvent(name, payload)  what the
+//                     engine said of the workspace's Drive, as its JSON:
+//                     uploads, uploaded, loading
+//                   window.doklin.insertDrive({url, name, form})  a Drive
+//                     file the app's picker chose, at the caret: `form`
+//                     "auto" (a block on an empty line) or "link"; answers
+//                     whether it was written
+//                   window.doklin.uploadFiles(files)  files the app keeps
+//                     a copy of (`{name, size, path}` each: Photos, Camera,
+//                     Files), uploaded into the note at the caret; answers
+//                     whether the note took them
 //   page → native   {kind: "ready"} once, {kind: "loaded", markdown, links,
 //                   people, tables} (the baseline: the note as the editor
 //                   would write it), {kind: "changed", markdown, links,
@@ -78,7 +91,11 @@
 //                   member id of somebody just mentioned who cannot open
 //                   the note, else null), {kind: "failed", message}, {kind: "title",
 //                   title, left} (make it the name; `left`: the title was
-//                   left that way)
+//                   left that way), {kind: "drive", id, call, args} (a
+//                   Drive call, `DriveAsk` in ./drive.ts), {kind:
+//                   "driveShow", space, file, version, how, page} (show a
+//                   Drive file: `how` "viewer" or "folder"; `page` the page
+//                   a PDF's block was turned to, else null)
 // `links` are the records the note's sidecar is to hold, `[id, file]` each;
 // `tables` the widths of its tables' columns, `{id, cols}` each.
 
@@ -143,6 +160,11 @@ import { SheetSession, type SheetShown, type SheetsSet } from "./sheet";
 import { insertTable } from "../tableCommands";
 import { todayHere } from "../docDates";
 import { noteTags, tagShown, type TagDef } from "../tags";
+import { installBackend } from "../backend";
+import { insertDriveFile } from "../driveEmbed";
+import { configureEmbedPaste, driveEmbedPlugins, uploadFilesAt } from "../driveEmbedView";
+import { driveLinks, type DriveHome } from "../driveLinks";
+import { driveAnswer, driveEvent, noteBackend, staged, type DriveAnswered, type DriveAsk, type Staged } from "./drive";
 
 // Crepe's common stylesheet, as scripts/editor-styles.mjs takes it.
 import "../styles/crepe.css";
@@ -151,6 +173,7 @@ import "../styles/tokens.css";
 import "../styles/docLinks.css";
 import "../styles/table.css";
 import "../styles/sheet.css";
+import "../styles/driveEmbed.css";
 import "./editor.css";
 
 // As on the Mac (src/Editor.tsx): a code block's editor, once mounted, stays.
@@ -191,6 +214,9 @@ export type Load = {
   naming: boolean;
   /** The workspace's tag list: which lines of the block are tags. */
   tags: TagDef[];
+  /** The workspace's Drive, as its links are told (`DriveHome`,
+   *  src/driveLinks.ts); null where it has none to show. */
+  drive: DriveHome | null;
 };
 
 /** The note as a write would hold it, and what its sidecar is to hold for
@@ -208,7 +234,9 @@ type Message =
   | { kind: "sheet"; sheet: SheetShown | null }
   | { kind: "notice"; message: string; share: string | null }
   | { kind: "failed"; message: string }
-  | { kind: "title"; title: string; left: boolean };
+  | { kind: "title"; title: string; left: boolean }
+  | DriveAsk
+  | { kind: "driveShow"; space: string; file: string; version: number | null; how: "viewer" | "folder"; page: number | null };
 
 type Native = { postMessage(message: Message): void };
 
@@ -218,6 +246,13 @@ function post(message: Message) {
   if (native) native.postMessage(message);
   else (window as unknown as { doklinMessages?: Message[] }).doklinMessages?.push(message);
 }
+
+// The Drive blocks of a note ask `backend.drive`, which this page answers
+// by asking the app (./drive.ts); a file is shown by the app too.
+installBackend(noteBackend(post));
+driveLinks.setShower((target, how, page) =>
+  post({ kind: "driveShow", space: target.space, file: target.file, version: target.version, how, page: page ?? null }),
+);
 
 let crepe: Crepe | null = null;
 /** A table's panel, for the editor there is now (./tableBar.ts). */
@@ -351,6 +386,7 @@ async function load(input: Load): Promise<void> {
     const meta = input.meta ? parseEntityMeta(input.meta) : null;
     const threads = meta?.mthreads ?? [];
     listed = input.documents;
+    driveLinks.setHome(input.drive ?? null);
     links = contextFor(input.note, input.documents, {
       recent: input.recent,
       workspace: input.workspace,
@@ -404,11 +440,15 @@ async function load(input: Load): Promise<void> {
     // holds (src/clipboard.ts).
     editor.editor.use(linkPlugins);
     editor.editor.use(mentionPlugin);
+    // Drive files in the note (src/driveEmbedView.ts), after the links. The
+    // picker is the app's own, behind the + above the keyboard.
+    editor.editor.use(driveEmbedPlugins(() => ({ notice: (message) => post({ kind: "notice", message, share: null }) })));
     editor.editor.use(copyPlugin);
     editor.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
       configureNotePaste(ctx);
+      configureEmbedPaste(ctx);
       ctx.set(linkContextCtx.key, links);
       setNoteRecords(ctx, { links: meta?.links ?? [], people: meta?.people ?? [] });
     });
@@ -771,6 +811,10 @@ declare global {
       sheets: (set: SheetsSet) => void;
       sheetLeave: () => void;
       sheetFit: () => void;
+      driveAnswer: (id: number, answer: DriveAnswered) => void;
+      driveEvent: (name: string, payload: string) => void;
+      insertDrive: (file: { url: string; name: string; form: "auto" | "link" }) => boolean;
+      uploadFiles: (files: Staged[]) => boolean;
     };
   }
 }
@@ -803,6 +847,20 @@ window.doklin = {
   sheets: (set) => sheets.say(set),
   sheetLeave: () => sheets.leave(),
   sheetFit: () => sheets.fit(),
+  driveAnswer,
+  driveEvent,
+  insertDrive: (file) => {
+    const v = view();
+    if (!v?.editable) return false;
+    insertDriveFile(v, v.state.selection.from, { url: file.url, name: file.name }, file.form);
+    return true;
+  },
+  uploadFiles: (files) => {
+    const v = view();
+    if (!v?.editable || !driveLinks.home()) return false;
+    uploadFilesAt(v, v.state.selection.from, files.map(staged));
+    return true;
+  },
   copyAsMarkdown: async () => {
     const v = view();
     if (!crepe || !v) return;

@@ -78,7 +78,7 @@ public enum Dates {
     }
 
     /// The day `days` after `d`.
-    private static func plus(_ d: Day, _ days: Int) -> Day {
+    static func plus(_ d: Day, _ days: Int) -> Day {
         day(numbered: number(year: counted(d.year), month: d.month, day: d.day) + days)
     }
 

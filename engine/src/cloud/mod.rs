@@ -29,6 +29,9 @@
 //! scan.rs       the local walk, hashing, atomic writes
 //! bus.rs        the edit bus (every write command → the engine)
 //! config.rs     cloud.json, the marker, endpoints and names
+//! drive.rs     the Drive's client: files that are not documents, online only
+//! drive_uploads.rs  its uploads: the list, parts, resume, the questions
+//! drive_cache.rs    the versions of Drive files this device holds
 //! status.rs     the status/event contract
 //! terminal.rs   logging the bundled `doklin` in, as this person's agent
 //! tests.rs      the in-memory worker and the two-device matrix
@@ -37,8 +40,12 @@
 
 pub mod bus;
 pub mod config;
+pub mod drive;
+pub mod drive_cache;
+pub mod drive_uploads;
 mod engine;
 mod flows;
+pub use flows::Wiped;
 pub mod invite;
 pub mod layout;
 pub mod link;
@@ -78,6 +85,18 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use crate::Core;
 
 pub use bus::EditBus;
+pub use drive::{
+    cloud_drive_cache, cloud_drive_cache_clear, cloud_drive_comment, cloud_drive_comments, cloud_drive_copy_link, cloud_drive_deleted, cloud_drive_file,
+    cloud_drive_file_change, cloud_drive_file_delete, cloud_drive_file_move, cloud_drive_file_restore, cloud_drive_folder_change,
+    cloud_drive_folder_delete, cloud_drive_folder_move, cloud_drive_folder_new, cloud_drive_folder_restore,
+    cloud_drive_folders, cloud_drive_link_new, cloud_drive_link_revoke, cloud_drive_links_words, cloud_drive_list,
+    cloud_drive_rename_tag, cloud_drive_search, cloud_drive_tags,
+    cloud_drive_make_current, cloud_drive_open, cloud_drive_remove_thread, cloud_drive_resolve, cloud_drive_places, cloud_drive_read, cloud_drive_preview, cloud_drive_save, cloud_drive_seen,
+    cloud_drive_set_limits, cloud_drive_share, cloud_drive_share_delete, cloud_drive_share_member,
+    cloud_drive_share_place, cloud_drive_share_rename, cloud_drive_share_restore,
+    cloud_drive_state, cloud_drive_storage, cloud_drive_hold, cloud_drive_upload, cloud_drive_upload_answer,
+    cloud_drive_upload_cancel, cloud_drive_upload_pause, cloud_drive_uploads, cloud_drive_versions,
+};
 pub use config::device_display_name;
 pub use terminal::log_cli_in;
 
@@ -92,8 +111,8 @@ use remote::{HttpRemote, Remote as _, UnownedLibrary};
 use scan::{rel_path, write_json};
 use tags::{TagDef, TagOp};
 use status::{
-    emit_statuses, list_of, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited,
-    LinkTarget, Notifications, PageLinkCopy, People, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus,
+    emit_statuses, list_of, AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, DriveLinkTarget, HeldWorkspace,
+    Invited, LinkTarget, Notifications, PageLinkCopy, People, Phase, Probe, RecentFiles, Redeemed, Removed, SpaceStatus,
     StatusList, StatusTable, WorkspaceDocument, EV_REMOVED,
 };
 
@@ -167,6 +186,9 @@ struct EngineHandle {
     /// The engine's `located`: where each of the workspace's files is, read
     /// without asking the engine's task.
     located: Arc<Mutex<located::Located>>,
+    /// The workspace's Drive client (drive.rs): asked by the commands
+    /// themselves, never through the engine's task.
+    drive: Arc<drive::Drive<HttpRemote>>,
     /// The workspace's Notifications list, read and marked without asking
     /// the engine's task.
     notices: Arc<notices::List<HttpRemote>>,
@@ -313,9 +335,12 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     let _ = std::fs::create_dir_all(state_dir.join("base"));
     // Every request the engine sends is counted here, across restarts.
     let usage = pace::Usage::at(&state_dir);
+    let drive_dir = state_dir.join("drive");
 
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<EngineCmd>();
     let (watcher, fs_rx) = watch_folder(core, &root, "cloud");
+    // One count for the workspace: the engine's requests and the Drive's.
+    let remote = HttpRemote::new(&ws.endpoint, &ws.token, &inner.device.id, &core.client).counted(usage);
 
     let mut engine = Engine::new(
         EngineConfig {
@@ -341,10 +366,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
             quiet: inner.quiet.clone(),
             push: inner.push.clone(),
         },
-        Arc::new(
-            HttpRemote::new(&ws.endpoint, &ws.token, &inner.device.id, &core.client)
-                .counted(usage),
-        ),
+        Arc::new(remote.clone()),
         core.sync_events(),
         inner.statuses.clone(),
     );
@@ -353,6 +375,16 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     engine.list();
     let stopped = engine.stopped();
     let located = engine.located();
+    // The Drive's client, beside the engine: it shares the request count and
+    // the bulk lane, and has the engine ask the domain when an answer was
+    // about this device. Its uploads go on from where they stopped.
+    let drive = drive::Drive::new(remote, &ws.root, &ws.domain, drive_dir, engine.pacer(), core.events(), {
+        let tx = cmd_tx.clone();
+        Box::new(move || {
+            let _ = tx.send(EngineCmd::Probe);
+        })
+    });
+    core.runtime.spawn(drive.clone().run_uploads());
     let notices = Arc::new(engine.notices_list(Some(cmd_tx.clone())));
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
@@ -366,7 +398,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
 
     core.edit_bus.register(root.clone(), cmd_tx.clone());
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, notices, _watcher: watcher });
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -518,6 +550,7 @@ fn free_folder(parent: &Path, name: &str) -> PathBuf {
 fn stop_engine(core: &Core, inner: &mut ManagerInner, root: &str) -> bool {
     let Some(handle) = inner.engines.remove(root) else { return false };
     let _ = handle.tx.send(EngineCmd::Shutdown);
+    handle.drive.stop();
     core.edit_bus.unregister(&handle.root);
     // A pass may still be running, and writes the row again as it ends
     // unless the engine is marked stopped under the same lock.
@@ -1618,7 +1651,7 @@ pub async fn cloud_link(core: &Arc<Core>, path: String) -> Result<PageLinkCopy, 
         Ok((tx, rel, entry.domain.clone(), entry.ws_id.clone()))
     })?;
     let linked = ask(tx, |reply| EngineCmd::LinkTo { rel, reply }).await?;
-    let url = link::PageLink { domain, ws_id, space: linked.space, file: linked.file }.url();
+    let url = link::PageLink { domain, ws_id, space: linked.space, file: linked.file, version: None }.url();
     Ok(PageLinkCopy { url, who: linked.who })
 }
 
@@ -1631,8 +1664,11 @@ pub async fn cloud_link(core: &Arc<Core>, path: String) -> Result<PageLinkCopy, 
 /// down (`located.rs`), whatever the engine is busy with. Only one that is
 /// not here asks the engine, which asks the domain first: a page another
 /// device wrote a moment ago reaches this one on a poll.
+///
+/// A Drive file's link is refused, in words: it opens in the Drive, which
+/// the app goes to with what `cloud_link_target` says of it (`drive`).
 pub async fn cloud_follow_link(core: &Arc<Core>, url: String) -> Result<String, String> {
-    let link = link::PageLink::parse(&url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
+    let link = page_link(&url)?;
     let (tx, root, held) = with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let entry = match file.workspaces.iter().find(|w| w.ws_id == link.ws_id) {
@@ -1657,6 +1693,19 @@ pub async fn cloud_follow_link(core: &Arc<Core>, url: String) -> Result<String, 
     Ok(Path::new(&root).join(rel).to_string_lossy().to_string())
 }
 
+/// The link to a page in `url`: never a Drive file's, which opens in the
+/// Drive and not as a page.
+fn page_link(url: &str) -> Result<link::PageLink, String> {
+    let link = link::PageLink::parse(url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
+    if link.is_drive() {
+        return Err(DRIVE_LINK.to_string());
+    }
+    Ok(link)
+}
+
+/// What a Drive file's link followed as a page's is told.
+pub const DRIVE_LINK: &str = "that link is to a file in the Drive, not a page: open it in the Drive";
+
 /// How long a followed link's page that is not on this device yet is waited
 /// for (`cloud_await_link`), and how long between asking for it.
 const ARRIVAL_WAIT: Duration = Duration::from_secs(30);
@@ -1668,7 +1717,7 @@ const ARRIVAL_ASK: Duration = Duration::from_secs(4);
 /// never came. What waits shows it on its way meanwhile: the Mac's window,
 /// the iPhone's arriving screen.
 pub async fn cloud_await_link(core: &Arc<Core>, url: String) -> Result<String, String> {
-    let link = link::PageLink::parse(&url).ok_or_else(|| "that isn't a link to a page in Doklin".to_string())?;
+    let link = page_link(&url)?;
     let changed = located_of(core, &link).map(|located| unit::lock(&located).changed());
     let look = || cloud_link_target(core, url.clone()).ok().and_then(|target| target.path);
     await_arrival(changed, || cloud_follow_link(core, url.clone()), look).await
@@ -1730,7 +1779,8 @@ fn located_of(core: &Arc<Core>, link: &link::PageLink) -> Option<Arc<Mutex<locat
 
 /// Which workspace a link to a page is in, that workspace's folder on this
 /// device when it is connected, and the file's absolute path when it is
-/// here. Reads the link, this device's list of workspaces and where its
+/// here. A Drive file's link names the file in `drive` and never a path:
+/// the app opens it in the Drive. Reads the link, this device's list of workspaces and where its
 /// engine last wrote down each file: nothing is asked of a domain, nor of
 /// the engine's task.
 pub fn cloud_link_target(core: &Arc<Core>, url: String) -> Result<LinkTarget, String> {
@@ -1738,8 +1788,12 @@ pub fn cloud_link_target(core: &Arc<Core>, url: String) -> Result<LinkTarget, St
     with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let root = file.workspaces.iter().find(|w| w.ws_id == link.ws_id).map(|w| w.root.clone());
+        if link.is_drive() {
+            let drive = DriveLinkTarget { space: link.space.clone().unwrap_or_default(), file: link.file.clone(), version: link.version };
+            return Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root, path: None, drive: Some(drive) });
+        }
         let path = root.as_ref().and_then(|root| held_path(inner.engines.get(root)?, root, &link));
-        Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root, path })
+        Ok(LinkTarget { domain: link.domain.clone(), ws_id: link.ws_id.clone(), root, path, drive: None })
     })
 }
 
@@ -1970,6 +2024,23 @@ fn engine_of(core: &Arc<Core>, root: &str) -> Result<mpsc::UnboundedSender<Engin
     })
 }
 
+/// The domain and the workspace id a link to something of the workspace at
+/// `root` names (cloud.json).
+pub(crate) fn link_ids(core: &Arc<Core>, root: &str) -> Result<(String, String), String> {
+    with_inner(core, |inner| {
+        let file = read_cloud_file(&inner.data_dir, core.secrets());
+        let entry = file.by_root(root).ok_or_else(|| "that workspace isn't connected".to_string())?;
+        Ok((entry.domain.clone(), entry.ws_id.clone()))
+    })
+}
+
+/// The Drive client of the workspace at `root`.
+pub(crate) fn drive_of(core: &Arc<Core>, root: &str) -> Result<Arc<drive::Drive<HttpRemote>>, String> {
+    with_inner(core, |inner| {
+        inner.engines.get(root).map(|h| h.drive.clone()).ok_or_else(|| "that workspace isn't connected".to_string())
+    })
+}
+
 /// Share the folder or the document at `path` (absolute) with `members`
 /// (member ids — people already in the workspace). It stays where it is; the
 /// people it is shared with find it under `Shared with me`. Something shared
@@ -2127,8 +2198,8 @@ pub(crate) async fn version_blob(core: &Arc<Core>, path: &str, hash: &str) -> Re
 /// Erase everything on the workspace's domain (owner only) — the step that
 /// frees the domain before the teardown prompt — then forget the workspace
 /// on this Mac, marker included: no engine may re-upload into a domain the
-/// user just emptied. Answers how many objects were purged.
-pub async fn cloud_wipe(core: &Arc<Core>, root: String) -> Result<u64, String> {
+/// user just emptied. Answers what went, and what a bucket lock kept.
+pub async fn cloud_wipe(core: &Arc<Core>, root: String) -> Result<flows::Wiped, String> {
     let (entry, device) = with_inner(core, |inner| {
         let file = read_cloud_file(&inner.data_dir, core.secrets());
         let entry = file.by_root(&root).cloned().ok_or_else(|| "that workspace isn't connected".to_string())?;

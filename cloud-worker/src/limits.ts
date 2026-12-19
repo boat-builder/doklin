@@ -19,6 +19,12 @@
 // reports wrongly can only make devices slower. Public page views and other
 // Workers on the account are not in it; the fleet thresholds leave that room.
 //
+// `drive` is what the Drive takes (docs/drive.md, *Limits and settings*):
+// the largest file and what every section's Drive may hold together, both the
+// superadmin's to set (`settings`, keys `drive.maxFile` and `drive.cap`), and
+// an upload's part. Every other number of the Drive is below too, the
+// worker's to apply: no client holds one.
+//
 // `cutOffsToday` and `cutOffsWeek` are the same kind of number: each client's
 // own count of its requests Cloudflare cut off (`x-doklin-cut`, a `cut_offs`
 // row per credential and day). On Workers Free a request past 10 ms of CPU is
@@ -28,15 +34,133 @@
 
 import type { Env } from "./env";
 import { withDb } from "./schema";
-import type { Limits, Plan, UsageAllowances } from "./wire";
+import type { DriveLimits, Limits, Plan, UsageAllowances } from "./wire";
 
 /** What every client reports and the database sums: none of it the plan's. */
 type Reported = Pick<Limits, "fleetToday" | "cutOffsToday" | "cutOffsWeek">;
 
+/* ---------- The Drive's numbers ---------- */
+
+/** The folders one section's Drive holds, so its folder tree is one answer. */
+export const DRIVE_MAX_FOLDERS = 2000;
+/** The files a page of a Drive folder's listing carries. */
+export const DRIVE_PAGE_ROWS = 100;
+/** An upload's part: every one but the last is exactly this long. R2 wants
+ *  them equal and at least 5 MiB, and Workers Free takes a body of 100 MB. */
+export const DRIVE_PART_BYTES = 50_000_000;
+/** The parts R2 takes of one upload: with a part's length, the largest file
+ *  a superadmin can allow. */
+export const DRIVE_MOST_PARTS = 10_000;
+/** The largest Drive file, and what every section's Drive may hold together,
+ *  until the superadmin says otherwise. */
+export const DRIVE_MAX_FILE_BYTES = 10_000_000_000;
+export const DRIVE_CAP_BYTES = 100_000_000_000;
+/** The least a superadmin can set the cap to. */
+export const DRIVE_MIN_CAP_BYTES = 1_000_000_000;
+/** How long an upload nobody touches is kept before the sweep drops it, and
+ *  how long a finished one answers its commit again. */
+export const DRIVE_UPLOAD_KEPT_MS = 2 * 24 * 60 * 60 * 1000;
+export const DRIVE_UPLOAD_DONE_KEPT_MS = 24 * 60 * 60 * 1000;
+/** A download link's life in hours, when its maker says none, and the most
+ *  they can say. */
+export const DRIVE_LINK_HOURS = 24;
+export const DRIVE_LINK_MOST_HOURS = 72;
+/** How long a `view` link, an app's own player's, lasts. */
+export const DRIVE_VIEW_LINK_MS = 6 * 60 * 60 * 1000;
+/** Calls to the bucket the Drive's duties make in one run of the daily
+ *  sweep. With `SWEEP_CALLS` (sweep.ts) under Workers Free's 50. */
+export const DRIVE_SWEEP_CALLS = 16;
+/** Queries to D1 the Drive's duties make in one run of the daily sweep, at
+ *  most: a share of the run's `D1_QUERIES_PER_INVOCATION`. */
+export const DRIVE_SWEEP_QUERIES = 15;
+/** The thumbnails one run of the daily sweep makes, at most, inside the
+ *  Drive's calls and queries: `later` ones once their month has passed,
+ *  `pending` ones `DRIVE_THUMB_PENDING_MS` old. */
+export const DRIVE_SWEEP_THUMBS = 4;
+/** The waiting thumbnails a commit that made one also takes, after its
+ *  answer: so a month's backlog clears as people upload. */
+export const DRIVE_THUMBS_BESIDE = 2;
+/** How old a `pending` thumbnail is before it is taken again: its maker was
+ *  cut off, or Cloudflare could not answer then. */
+export const DRIVE_THUMB_PENDING_MS = 60 * 60 * 1000;
+/** The largest image the Images binding is given, and the largest video
+ *  Media Transformations is: Cloudflare's own limits. Larger: no thumbnail. */
+export const DRIVE_IMAGE_THUMB_BYTES = 20_000_000;
+export const DRIVE_VIDEO_THUMB_BYTES = 100_000_000;
+/** The box each thumbnail fits in: the small one, sent with every listing,
+ *  and the larger one, `preview`'s. */
+export const DRIVE_THUMB_SMALL_PX = 192;
+export const DRIVE_THUMB_LARGE_PX = 1280;
+/** The small thumbnail is kept in D1 only up to this many bytes of WebP. */
+export const DRIVE_THUMB_SMALL_BYTES = 8000;
+/** An SVG up to this size is drawn by the apps themselves (`self`). */
+export const DRIVE_SVG_SELF_BYTES = 1_000_000;
+/** The longest comment on a Drive file, in characters. */
+export const DRIVE_COMMENT_CHARS = 10_000;
+/** The longest description of a Drive file, in characters. */
+export const DRIVE_DESC_MAX = 1_000;
+/** Queries to D1 erasing what is over makes, at most: in a run of the daily
+ *  sweep, where the shares leave one document's erasing of it for the
+ *  documents never filled, and in a `DELETE /api/spaces/<id>` that erases
+ *  one holding nothing. */
+export const ERASE_QUERIES = 20;
+
+/** What the Drive takes until the superadmin says otherwise. */
+export const DRIVE_LIMITS: DriveLimits = { maxFileBytes: DRIVE_MAX_FILE_BYTES, capBytes: DRIVE_CAP_BYTES, partBytes: DRIVE_PART_BYTES };
+
+const DRIVE_MAX_FILE_KEY = "drive.maxFile";
+const DRIVE_CAP_KEY = "drive.cap";
+
+/** A size as a sentence says one: decimal units, one decimal at most. */
+export function sayBytes(bytes: number): string {
+  for (const [unit, size] of [["GB", 1e9], ["MB", 1e6], ["KB", 1e3]] as const) {
+    if (bytes >= size) return `${Math.round((bytes / size) * 10) / 10} ${unit}`;
+  }
+  return `${bytes} bytes`;
+}
+
+/** Why a largest file or a cap is not one a superadmin can set, or null. */
+const maxFileProblem = (n: unknown): string | null =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= DRIVE_PART_BYTES && n <= DRIVE_MOST_PARTS * DRIVE_PART_BYTES
+    ? null
+    : `The largest file the Drive takes is set between ${sayBytes(DRIVE_PART_BYTES)} and ${sayBytes(DRIVE_MOST_PARTS * DRIVE_PART_BYTES)}.`;
+const capProblem = (n: unknown): string | null =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= DRIVE_MIN_CAP_BYTES
+    ? null
+    : `The Drive holds at least ${sayBytes(DRIVE_MIN_CAP_BYTES)}: set its limit to that or more.`;
+
+/** The Drive's limits out of `settings` rows: a value that is not one a
+ *  superadmin could have set is the default. */
+function driveLimitsFrom(rows: readonly { key?: unknown; value?: unknown }[]): DriveLimits {
+  const said = (key: string, problem: (n: unknown) => string | null, otherwise: number): number => {
+    const value = rows.find((r) => r.key === key)?.value;
+    const n = typeof value === "string" && /^\d{1,16}$/.test(value) ? Number(value) : null;
+    return n !== null && problem(n) === null ? n : otherwise;
+  };
+  return {
+    maxFileBytes: said(DRIVE_MAX_FILE_KEY, maxFileProblem, DRIVE_MAX_FILE_BYTES),
+    capBytes: said(DRIVE_CAP_KEY, capProblem, DRIVE_CAP_BYTES),
+    partBytes: DRIVE_PART_BYTES,
+  };
+}
+
+const SETTINGS_READ = `SELECT key, value FROM settings WHERE key IN ('plan', '${DRIVE_MAX_FILE_KEY}', '${DRIVE_CAP_KEY}')`;
+
+/** The Drive's limits as they are now, for a route that applies them. */
+export async function readDriveLimits(db: D1Database): Promise<DriveLimits> {
+  return driveLimitsFrom((await db.prepare(SETTINGS_READ).all<{ key: string; value: string }>()).results);
+}
+
+/** The queries one Worker invocation may make to D1 on Workers Free: a
+ *  statement run on its own is one, a batch is one, whatever it holds. Past
+ *  it D1 refuses every query the invocation makes. The daily sweep's run
+ *  makes at most this many, every round trip of it counted (sweep.ts). */
+export const D1_QUERIES_PER_INVOCATION = 50;
+
 /** Requests a day the whole account answers on Workers Free. */
 const FREE_REQUESTS = 100_000;
 
-const TABLE: Readonly<Record<Plan, Omit<Limits, "plan" | keyof Reported>>> = {
+const TABLE: Readonly<Record<Plan, Omit<Limits, "plan" | "drive" | keyof Reported>>> = {
   free: {
     cap: FREE_REQUESTS,
     bulkPerSecond: 4,
@@ -95,7 +219,12 @@ export const ALLOWANCES: Readonly<Record<Plan, UsageAllowances>> = {
 
 const NOT_SAID: Reported = { fleetToday: null, cutOffsToday: null, cutOffsWeek: null };
 
-export const limitsFor = (plan: Plan, reported: Reported = NOT_SAID): Limits => ({ plan, ...TABLE[plan], ...reported });
+export const limitsFor = (plan: Plan, reported: Reported = NOT_SAID, drive: DriveLimits = DRIVE_LIMITS): Limits => ({
+  plan,
+  ...TABLE[plan],
+  drive,
+  ...reported,
+});
 
 /** What a client is told when the database cannot say: Free, and nothing reported. */
 export const UNKNOWN_LIMITS: Limits = limitsFor("free");
@@ -112,7 +241,7 @@ export const CUT_OFF_DAYS = 7;
  *  makes — the poll's, so a poll costs no round trip more — and are read back
  *  by `limitsFrom` from the batch's results. */
 export const limitsReads = (db: D1Database, now: number): D1PreparedStatement[] => [
-  db.prepare("SELECT value FROM settings WHERE key = 'plan'"),
+  db.prepare(SETTINGS_READ),
   db.prepare("SELECT COALESCE(SUM(requests), 0) AS n FROM usage WHERE day = ?").bind(dayOf(now)),
   db
     .prepare("SELECT COALESCE(SUM(CASE WHEN day = ?1 THEN count END), 0) AS today, COALESCE(SUM(count), 0) AS week FROM cut_offs WHERE day > ?1 - ?2")
@@ -120,18 +249,19 @@ export const limitsReads = (db: D1Database, now: number): D1PreparedStatement[] 
 ];
 
 /** `limits` out of the results of `limitsReads`, in the order it made them. */
-export function limitsFrom([plan, fleet, cut]: D1Result[]): Limits {
-  const value = (plan?.results?.[0] as { value?: unknown } | undefined)?.value;
+export function limitsFrom([settings, fleet, cut]: D1Result[]): Limits {
+  const rows = (settings?.results ?? []) as { key?: unknown; value?: unknown }[];
+  const value = rows.find((r) => r.key === "plan")?.value;
   const count = (result: D1Result | undefined, name: string): number | null => {
     const row = result?.results?.[0] as Record<string, unknown> | undefined;
     const n = Number(row?.[name]);
     return row && Number.isFinite(n) ? n : null;
   };
-  return limitsFor(isPlan(value) ? value : "free", {
-    fleetToday: count(fleet, "n"),
-    cutOffsToday: count(cut, "today"),
-    cutOffsWeek: count(cut, "week"),
-  });
+  return limitsFor(
+    isPlan(value) ? value : "free",
+    { fleetToday: count(fleet, "n"), cutOffsToday: count(cut, "today"), cutOffsWeek: count(cut, "week") },
+    driveLimitsFrom(rows),
+  );
 }
 
 /** The domain's `limits` on a route that makes no batch of its own. */
@@ -150,6 +280,31 @@ export async function setPlan(env: Env, plan: Plan, now = Date.now()): Promise<L
       ...limitsReads(db, now),
     ]);
     return limitsFrom(results.slice(1));
+  });
+}
+
+/**
+ * Set the largest file the Drive takes, what it holds, or both, and answer
+ * the limits as they now are. A sentence when a number is outside its
+ * bounds; null when the database could not take it. A cap below what is
+ * stored is taken: uploads are refused until the Drive is under it.
+ */
+export async function setDriveLimits(
+  env: Env,
+  to: { maxFileBytes?: unknown; capBytes?: unknown },
+  now = Date.now(),
+): Promise<Limits | string | null> {
+  if (to.maxFileBytes === undefined && to.capBytes === undefined) return "Say maxFileBytes, capBytes or both, in bytes.";
+  const problem = (to.maxFileBytes === undefined ? null : maxFileProblem(to.maxFileBytes)) ?? (to.capBytes === undefined ? null : capProblem(to.capBytes));
+  if (problem) return problem;
+  return withDb(env, async (db) => {
+    const set = (key: string, value: unknown): D1PreparedStatement[] =>
+      value === undefined
+        ? []
+        : [db.prepare("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(key, String(value))];
+    const writes = [...set(DRIVE_MAX_FILE_KEY, to.maxFileBytes), ...set(DRIVE_CAP_KEY, to.capBytes)];
+    const results = await db.batch([...writes, ...limitsReads(db, now)]);
+    return limitsFrom(results.slice(writes.length));
   });
 }
 
