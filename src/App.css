@@ -3929,7 +3929,9 @@ body.sidebar-resizing {
   gap: 20px;
 }
 
-.table-switch {
+/* A switch: the table menu's stripes, the Cloud window's notifications. */
+.switch {
+  flex: none;
   display: flex;
   align-items: center;
   width: 30px;
@@ -3942,7 +3944,7 @@ body.sidebar-resizing {
   transition: background var(--dur-fast);
 }
 
-.table-switch > span {
+.switch > span {
   width: 14px;
   height: 14px;
   border-radius: 7px;
@@ -3951,11 +3953,11 @@ body.sidebar-resizing {
   transition: transform var(--dur-fast);
 }
 
-.table-switch[aria-checked="true"] {
+.switch[aria-checked="true"] {
   background: var(--accent);
 }
 
-.table-switch[aria-checked="true"] > span {
+.switch[aria-checked="true"] > span {
   transform: translateX(12px);
 }
 
@@ -5439,27 +5441,6 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-1);
 }
 
-/* A drill-in view's way back, at the head of the modal title. */
-.modal-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-right: 6px;
-  padding: 0;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-
-.modal-back:hover {
-  background: var(--hover);
-  color: var(--text-1);
-}
-
 /* ---------- The title above a note ----------
    The document's name (DocTitle.tsx), in the H1's face and size, on the
    note's column: the measure, page width and side padding of
@@ -6376,10 +6357,6 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-3);
 }
 
-.cloud-danger-label {
-  color: var(--error-ink);
-}
-
 .cloud-doors,
 .cloud-actions {
   display: flex;
@@ -6395,10 +6372,63 @@ body.tree-dragging.tree-drag-invalid * {
   gap: 6px;
 }
 
-.cloud-head {
+/* ---------- The Cloud window (CloudPanel.tsx) ----------
+   Its pages down the left, the one showing on the right under its name and
+   what it is for. The window keeps one size whatever the page, so moving
+   between pages never moves the rail. Narrow, the rail lies across the top
+   and scrolls sideways. */
+
+.modal.cloud-window {
+  max-width: 900px;
+  height: min(680px, calc(100vh - 80px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.cloud-window-grid {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.cloud-rail {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--canvas);
+}
+
+.cloud-rail-head {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  padding: 2px 6px 12px;
+}
+
+.cloud-rail-tile {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-lg);
+}
+
+.cloud-rail-names {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.cloud-rail-names > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cloud-head-name {
@@ -6412,8 +6442,8 @@ body.tree-dragging.tree-drag-invalid * {
   border: none;
   background: none;
   font: inherit;
-  font-size: var(--fs-md);
-  color: var(--accent);
+  font-size: var(--fs-sm);
+  color: var(--link);
   cursor: pointer;
 }
 
@@ -6421,21 +6451,225 @@ body.tree-dragging.tree-drag-invalid * {
   text-decoration: underline;
 }
 
-.cloud-phase-row {
+.cloud-rail-group {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--sheet);
+  flex-direction: column;
+  gap: 2px;
 }
 
-.cloud-phase-text {
+.cloud-rail-label {
+  padding: 12px 10px 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.cloud-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cloud-rail-item:hover:not(:disabled):not(.is-active) {
+  background: var(--hover);
+}
+
+.cloud-rail-item.is-active {
+  background: var(--accent-wash);
+  color: var(--link);
+}
+
+.cloud-rail-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cloud-rail-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.cloud-rail-text {
   flex: 1;
   min-width: 0;
-  font-size: var(--fs-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-rail-count {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.cloud-rail-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+/* The last item, away from the rest: the one that cannot be undone. */
+.cloud-rail-danger {
+  margin-top: auto;
+  color: var(--error-ink);
+}
+
+.cloud-rail-danger.is-active {
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--error-ink);
+}
+
+.cloud-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--raised);
+}
+
+.cloud-page-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 22px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cloud-page-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cloud-page-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
   color: var(--text-1);
+}
+
+.cloud-page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 22px 22px;
+}
+
+.cloud-page-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-page-body[hidden] {
+  display: none;
+}
+
+/* Sync's first card: the phase, and sync now / pause. */
+.cloud-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cloud-status .cloud-dot {
+  width: 10px;
+  height: 10px;
+}
+
+.cloud-status-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+/* A word in a sentence that goes to another page of the window. */
+.cloud-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cloud-link:hover {
+  text-decoration: underline;
+}
+
+.cloud-hint.cloud-hint--strong {
+  color: var(--text-1);
+}
+
+.cloud-card--danger {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-color: color-mix(in srgb, var(--error) 35%, transparent);
+}
+
+/* A setting that is on or off: its name, then the switch at the far end. */
+.cloud-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .cloud-window-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .cloud-rail {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cloud-rail-head,
+  .cloud-rail-label {
+    display: none;
+  }
+
+  .cloud-rail-group {
+    flex-direction: row;
+  }
+
+  .cloud-rail-item {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .cloud-rail-danger {
+    margin-top: 0;
+  }
 }
 
 .cloud-phase-actions {
@@ -6504,7 +6738,10 @@ body.tree-dragging.tree-drag-invalid * {
    ringed end dots, hairline grid, a dashed limit with its name and number.
    This domain's part wears the accent; the rest of the account a grey. */
 
-.usage-modal {
+.usage-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   --usage-domain: var(--accent);
   --usage-rest: color-mix(in srgb, var(--text-3) 70%, transparent);
   --usage-surface: var(--raised);
@@ -6781,12 +7018,9 @@ body.tree-dragging.tree-drag-invalid * {
 .cloud-plan-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   font-size: var(--fs-md);
-}
-
-.cloud-plan-label {
-  color: var(--text-3);
 }
 
 .cloud-plan-value {
@@ -6916,44 +7150,8 @@ body.tree-dragging.tree-drag-invalid * {
   overflow-wrap: anywhere;
 }
 
-/* People | Agents — the two tabs of one view. The MD/HTML control's look
-   (a tinted track, the chosen side lifted) at the panel's size, across its
-   whole width so that neither half reads as the lesser one. */
-.cloud-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  flex-shrink: 0;
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--text-1) 7%, transparent);
-}
-
-.cloud-tab {
-  flex: 1;
-  height: 28px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background var(--dur-fast), color var(--dur-fast);
-}
-
-.cloud-tab:hover:not(.is-active) {
-  color: var(--text-1);
-}
-
-.cloud-tab.is-active {
-  background: var(--raised);
-  color: var(--text-1);
-  box-shadow: var(--shadow-card);
-}
-
-/* A column inside the panel's column, spaced the same: a tab's contents, and
-   the door-form-code group at the top of one. A hidden tab stays mounted. */
+/* A column inside the page's column, spaced the same: a page's contents, and
+   the door-form-code group at the top of one. A hidden page stays mounted. */
 .cloud-stack {
   display: flex;
   flex-direction: column;

@@ -24,20 +24,13 @@
 // superadmin's to set (`settings`, keys `drive.maxFile` and `drive.cap`), and
 // an upload's part. Every other number of the Drive is below too, the
 // worker's to apply: no client holds one.
-//
-// `cutOffsToday` and `cutOffsWeek` are the same kind of number: each client's
-// own count of its requests Cloudflare cut off (`x-doklin-cut`, a `cut_offs`
-// row per credential and day). On Workers Free a request past 10 ms of CPU is
-// stopped and answered with Cloudflare's error page — the worker never knows,
-// so only whoever was answered can say. Shown in the Cloud panel, so whoever
-// looks after the domain sees it happen.
 
 import type { Env } from "./env";
 import { withDb } from "./schema";
 import type { DriveLimits, Limits, Plan, UsageAllowances } from "./wire";
 
 /** What every client reports and the database sums: none of it the plan's. */
-type Reported = Pick<Limits, "fleetToday" | "cutOffsToday" | "cutOffsWeek">;
+type Reported = Pick<Limits, "fleetToday">;
 
 /* ---------- The Drive's numbers ---------- */
 
@@ -217,7 +210,7 @@ export const ALLOWANCES: Readonly<Record<Plan, UsageAllowances>> = {
   },
 };
 
-const NOT_SAID: Reported = { fleetToday: null, cutOffsToday: null, cutOffsWeek: null };
+const NOT_SAID: Reported = { fleetToday: null };
 
 export const limitsFor = (plan: Plan, reported: Reported = NOT_SAID, drive: DriveLimits = DRIVE_LIMITS): Limits => ({
   plan,
@@ -232,24 +225,16 @@ export const UNKNOWN_LIMITS: Limits = limitsFor("free");
 /** The UTC day a moment is in — what `usage.day` holds and the reset is at. */
 export const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
 
-/** How many UTC days a cut-off is counted for: today and the six before.
- *  Every client keeps as many (pace.rs, cli/src/usage.rs, src/web/http.ts):
- *  change all, as a test in the engine holds them. */
-export const CUT_OFF_DAYS = 7;
-
-/** The three reads `limits` is made of. They ride any batch a route already
+/** The two reads `limits` is made of. They ride any batch a route already
  *  makes — the poll's, so a poll costs no round trip more — and are read back
  *  by `limitsFrom` from the batch's results. */
 export const limitsReads = (db: D1Database, now: number): D1PreparedStatement[] => [
   db.prepare(SETTINGS_READ),
   db.prepare("SELECT COALESCE(SUM(requests), 0) AS n FROM usage WHERE day = ?").bind(dayOf(now)),
-  db
-    .prepare("SELECT COALESCE(SUM(CASE WHEN day = ?1 THEN count END), 0) AS today, COALESCE(SUM(count), 0) AS week FROM cut_offs WHERE day > ?1 - ?2")
-    .bind(dayOf(now), CUT_OFF_DAYS),
 ];
 
 /** `limits` out of the results of `limitsReads`, in the order it made them. */
-export function limitsFrom([settings, fleet, cut]: D1Result[]): Limits {
+export function limitsFrom([settings, fleet]: D1Result[]): Limits {
   const rows = (settings?.results ?? []) as { key?: unknown; value?: unknown }[];
   const value = rows.find((r) => r.key === "plan")?.value;
   const count = (result: D1Result | undefined, name: string): number | null => {
@@ -259,7 +244,7 @@ export function limitsFrom([settings, fleet, cut]: D1Result[]): Limits {
   };
   return limitsFor(
     isPlan(value) ? value : "free",
-    { fleetToday: count(fleet, "n"), cutOffsToday: count(cut, "today"), cutOffsWeek: count(cut, "week") },
+    { fleetToday: count(fleet, "n") },
     driveLimitsFrom(rows),
   );
 }
@@ -318,43 +303,6 @@ const USAGE_GRAIN_MS = 60_000;
 export function usedOf(request: Request): number | null {
   const raw = request.headers.get("x-doklin-used")?.trim() ?? "";
   return /^\d{1,9}$/.test(raw) ? Number(raw) : null;
-}
-
-/** The caller's own count of its requests Cloudflare cut off, by UTC day,
- *  from `x-doklin-cut`: `<day>:<count>` pairs, comma-separated, for the days
- *  of the last week it had any. Null when the header is missing or says
- *  nothing this can count. */
-export function cutOffsOf(request: Request, now = Date.now()): Map<number, number> | null {
-  const raw = request.headers.get("x-doklin-cut")?.trim() ?? "";
-  if (raw === "") return null;
-  const today = dayOf(now);
-  const days = new Map<number, number>();
-  for (const pair of raw.split(",").slice(0, CUT_OFF_DAYS)) {
-    const m = /^\s*(\d{1,6}):(\d{1,6})\s*$/.exec(pair);
-    if (!m) return null;
-    const day = Number(m[1]);
-    if (day > today || day <= today - CUT_OFF_DAYS) continue;
-    days.set(day, Number(m[2]));
-  }
-  return days.size > 0 ? days : null;
-}
-
-/**
- * Record a credential's report of its requests cut off: a row per day it
- * names, replaced — so a report sent again counts once — and rows past the
- * week swept in the same batch. Best effort, as `recordUsage`.
- */
-export async function recordCutOffs(env: Env, who: string, days: ReadonlyMap<number, number>, now = Date.now()): Promise<void> {
-  await withDb(env, (db) =>
-    db.batch([
-      ...[...days].map(([day, count]) =>
-        db
-          .prepare("INSERT INTO cut_offs (who, day, count) VALUES (?, ?, ?) ON CONFLICT(who, day) DO UPDATE SET count = excluded.count")
-          .bind(who, day, count),
-      ),
-      db.prepare("DELETE FROM cut_offs WHERE day <= ?").bind(dayOf(now) - CUT_OFF_DAYS),
-    ]),
-  );
 }
 
 /**

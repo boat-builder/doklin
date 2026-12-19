@@ -25,7 +25,7 @@ use super::engine::{
 use super::flows::{bind_domain, seed_download, seed_upload, wipe_all, FlowError};
 use super::invite;
 use super::manifest::*;
-use super::pace::{today, Cause, Limits, Mode, Plan, Report, Usage};
+use super::pace::{Cause, Limits, Mode, Plan, Usage};
 use super::push::{Push, PushDevice, PushEnv, SharedPush, SignUp};
 use super::remote::*;
 use super::scan::{hash16, now_ms, random_id, scan_local, stat_pair, write_atomic};
@@ -689,8 +689,6 @@ fn free_limits() -> Limits {
         many_new: 200,
         drive: None,
         fleet_today: Some(0),
-        cut_offs_today: Some(0),
-        cut_offs_week: Some(0),
     }
 }
 
@@ -812,8 +810,6 @@ impl FakeRemote {
         }
         if be.cut_off > 0 {
             be.cut_off -= 1;
-            // Counted where it is heard, as `HttpRemote::expect_status` counts it.
-            self.usage.cut_off();
             return Err(RemoteError::CutOff);
         }
         Ok(())
@@ -10959,50 +10955,29 @@ async fn a_request_cloudflare_cut_off_says_so_and_the_next_pass_sends_it() {
 }
 
 #[tokio::test]
-async fn a_cut_off_is_counted_and_said_on_the_next_request() {
+async fn a_device_says_its_requests_today_every_15_minutes() {
     let dir = tempfile::tempdir().unwrap();
     let usage = Usage::at(dir.path());
-    let first = usage.count().expect("the first request of a day reports");
-    assert_eq!(first, Report { used: 1, cut: None });
+    assert_eq!(usage.count(), Some(1), "the first request of a day reports");
     assert_eq!(usage.count(), None, "then every 15 minutes");
-    usage.cut_off();
-    usage.cut_off();
-    let said = usage.count().expect("a cut-off is said at once");
-    assert_eq!(said, Report { used: 3, cut: Some(format!("{}:2", today())) });
     usage.save();
     let again = Usage::at(dir.path());
-    again.cut_off();
-    let kept = again.count().unwrap();
-    assert_eq!(kept.cut, Some(format!("{}:3", today())), "kept across a restart");
-}
-
-#[tokio::test]
-async fn the_cloud_panel_has_everyone_s_cut_offs_as_the_domain_says_them() {
-    let be = fake_worker();
-    let mut a = device("Alice", &be);
-    a.cycle().await;
-    assert_eq!((a.status().usage.cut_offs_today, a.status().usage.cut_offs_week), (Some(0), Some(0)));
-    be.lock().unwrap().limits = Some(Limits { cut_offs_today: Some(2), cut_offs_week: Some(9), ..free_limits() });
-    a.engine.poll_for_test().await;
-    let usage = a.status().usage;
-    assert_eq!((usage.cut_offs_today, usage.cut_offs_week), (Some(2), Some(9)));
-    // A worker from before the counts says nothing of them, and nothing is shown.
+    assert_eq!(again.count(), None, "the last report is kept across a restart");
+    assert_eq!(again.today(), 3);
+    // A worker before 69 also sends everyone's reported cut-offs: passed over.
     let old: Limits = serde_json::from_value(serde_json::json!({
         "plan": "free", "cap": 100000, "bulkPerSecond": 4, "deviceBulk": 10000, "deviceCeiling": 15000,
         "fleetBulkWaits": 60000, "fleetSlow": 85000, "cliDaily": 5000, "manyNew": 200, "fleetToday": 0,
+        "cutOffsToday": 2, "cutOffsWeek": 9,
     }))
     .unwrap();
-    assert_eq!(old, Limits { cut_offs_today: None, cut_offs_week: None, ..free_limits() });
+    assert_eq!(old, free_limits());
 }
 
-/// Every client keeps the same week of cut-offs the worker counts, and knows
-/// Cloudflare's two pages by the same codes.
+/// Every client knows Cloudflare's two pages by the same codes.
 #[test]
-fn every_client_keeps_the_worker_s_week_of_cut_offs() {
+fn every_client_knows_cloudflare_s_pages_by_the_same_codes() {
     let says = |file: &str, source: &str, line: &str| assert!(source.contains(line), "{file} has no `{line}`: change all");
-    says("cloud-worker/src/limits.ts", include_str!("../../../cloud-worker/src/limits.ts"), "export const CUT_OFF_DAYS = 7;");
-    says("cli/src/usage.rs", include_str!("../../../cli/src/usage.rs"), "const CUT_OFF_DAYS: u64 = 7;");
-    says("src/web/http.ts", include_str!("../../../src/web/http.ts"), "const CUT_OFF_DAYS = 7;");
     let cli = include_str!("../../../cli/src/http.rs");
     let web = include_str!("../../../src/web/http.ts");
     for code in ["1027", "1102"] {

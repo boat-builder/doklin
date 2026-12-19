@@ -313,7 +313,7 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(PushWords.ask(tells: false), "Show the count on Doklin’s icon")
     }
 
-    /// The switch and what is under it say what the Mac's Cloud panel says
+    /// The switch and what is under it say what the Mac's Cloud window says
     /// (src/cloud.ts): change both.
     func testTheSwitchIsCalledWhatTheMacCallsIt() throws {
         let mac = try String(contentsOf: repository.appendingPathComponent("src/cloud.ts"), encoding: .utf8)

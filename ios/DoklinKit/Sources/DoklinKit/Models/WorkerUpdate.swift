@@ -31,7 +31,8 @@ public struct WorkerProgress: Equatable, Sendable {
 /// The worker's update in the Mac's words (`workerStepLine`, src/cloud.ts;
 /// the rest src/WorkerUpdate.tsx — change both).
 public enum WorkerWords {
-    public static let title = "Update the worker"
+    /// The row in Settings and its screen: the Mac's Worker page (src/CloudPanel.tsx).
+    public static let title = "Worker"
 
     /// What an update under way is doing, in a line.
     public static func step(_ progress: WorkerProgress) -> String {

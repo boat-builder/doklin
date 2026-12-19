@@ -1,15 +1,17 @@
-// The Drive's part of the Cloud panel (docs/drive.md, *What the apps
+// The Cloud window's Drive storage page (docs/drive.md, *What the apps
 // show*), the superadmin's: what the Drive holds against its limit, by state,
 // by section and by who uploaded, the two limits, and the bucket lock's
-// recommendation. The storage view is read when the panel opens, never by a
-// timer. A private library the superadmin is not in is one line with no
+// recommendation, whose prompt is a step of the page. The storage view is
+// read when the page first opens, never by a timer. What Cloudflare counts
+// for the bucket against the plan is the Cloudflare usage page's. A private library the superadmin is not in is one line with no
 // name, no count of files and no people: the worker sends no more.
 
 import { useCallback, useEffect, useState } from "react";
 import { backend } from "./backend";
-import type { DriveLimits, DriveStorage } from "./drive";
+import type { DriveLimits, DriveState, DriveStorage } from "./drive";
 import { useDriveNames } from "./drivePeople";
 import * as words from "./driveWords";
+import { buildBucketLockPrompt } from "./cloudPrompts";
 import "./styles/driveCloud.css";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -245,23 +247,65 @@ function Limits({
   );
 }
 
-/** Drawn in the Cloud panel for the superadmin. Nothing until the workspace
- *  says it has a Drive: a worker from before it has the update's card. */
+/** The lock's step: the prompt that adds it, for the agent. */
+function LockStep({ endpoint, onBack }: { endpoint: string; onBack: () => void }) {
+  const prompt = buildBucketLockPrompt({ endpoint });
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* selectable text — copy by hand */
+    }
+  };
+  return (
+    <div className="drive-cloud" data-testid="drive-lock-step">
+      <div className="cloud-step-title">{words.LOCK_TITLE}</div>
+      <p className="cloud-hint">{words.LOCK_INTRO}</p>
+      <pre className="cloud-prompt" data-testid="lock-prompt">
+        {prompt}
+      </pre>
+      <div className="modal-buttons">
+        <button className="modal-btn is-primary" data-testid="lock-copy" onClick={() => void copy()}>
+          {copied ? words.PROMPT_COPIED : words.COPY_PROMPT}
+        </button>
+        <button className="modal-btn" data-testid="lock-back" onClick={onBack}>
+          {words.BACK}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The page, for the superadmin. Its storage is read once the workspace says
+ *  it has a Drive; a worker from before it says to update it. */
 export default function DriveCloud({
   root,
   meId,
-  onShowLock,
+  heard,
+  endpoint,
+  onUsage,
 }: {
   root: string;
   meId: string | null;
-  /** *Show me how*: the panel's step with the lock's prompt. */
-  onShowLock: () => void;
+  /** Whether the domain has said its limits since this Mac started — what
+   *  the engine knows of a Drive by. Asked again when it has. */
+  heard: boolean;
+  /** The domain's address, which the lock's prompt names. */
+  endpoint: string;
+  /** The Cloudflare usage page, where the window has one for this person. */
+  onUsage: (() => void) | null;
 }) {
   const drive = backend.drive;
   const [limits, setLimits] = useState<DriveLimits | null>(null);
-  const [ready, setReady] = useState(false);
+  // What the workspace says of its Drive; null until it has.
+  const [state, setState] = useState<DriveState["state"] | null>(null);
+  const ready = state === "ready";
   const [storage, setStorage] = useState<DriveStorage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lock, setLock] = useState(false);
   // Counts the reads asked for: Try again is one more.
   const [asked, setAsked] = useState(0);
 
@@ -271,15 +315,17 @@ export default function DriveCloud({
     drive
       .state(root)
       .then((s) => {
-        if (gone || s?.state !== "ready") return;
-        setReady(true);
-        setLimits(s.limits ?? null);
+        if (gone) return;
+        setState(s?.state ?? null);
+        setLimits(s?.limits ?? null);
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (!gone) setError(errText(e));
+      });
     return () => {
       gone = true;
     };
-  }, [drive, root]);
+  }, [drive, root, asked, heard]);
 
   useEffect(() => {
     if (!drive || !ready) return;
@@ -303,10 +349,17 @@ export default function DriveCloud({
     setStorage((s) => (s ? { ...s, capBytes: next.capBytes } : s));
   }, []);
 
-  if (!drive || !ready) return null;
+  if (!drive) return null;
+  if (lock) return <LockStep endpoint={endpoint} onBack={() => setLock(false)} />;
+  if (state === "needs-worker") {
+    return (
+      <p className="cloud-hint" data-testid="drive-cloud-none">
+        {words.STORAGE_NEEDS_WORKER}
+      </p>
+    );
+  }
   return (
     <div className="drive-cloud" data-testid="drive-cloud">
-      <div className="cloud-section-label">{words.STORAGE_TITLE}</div>
       {storage ? (
         <Storage root={root} meId={meId} storage={storage} />
       ) : error ? (
@@ -340,10 +393,19 @@ export default function DriveCloud({
           </div>
           <p className="cloud-hint">{words.LOCK_TEXT}</p>
         </div>
-        <button className="modal-btn" data-testid="drive-lock-show" onClick={onShowLock}>
+        <button className="modal-btn" data-testid="drive-lock-show" onClick={() => setLock(true)}>
           {words.LOCK_SHOW}
         </button>
       </div>
+      {onUsage && (
+        <p className="cloud-hint">
+          What Cloudflare counts for this storage against the plan is under{" "}
+          <button className="cloud-link" data-testid="drive-to-usage" onClick={onUsage}>
+            Cloudflare usage
+          </button>
+          .
+        </p>
+      )}
     </div>
   );
 }

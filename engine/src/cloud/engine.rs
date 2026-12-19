@@ -1516,7 +1516,6 @@ impl<R: Remote> Engine<R> {
         let pacer = lock(&self.pacer);
         let (mode, cause) = pacer.mode();
         let limits = pacer.limits();
-        let (cut_offs_today, cut_offs_week) = pacer.cut_offs();
         let resumes_at = match &self.limited {
             Some(limited) => Some(limited.until_ms),
             None => (mode != Mode::Normal).then(next_midnight_ms),
@@ -1532,8 +1531,6 @@ impl<R: Remote> Engine<R> {
             waiting: self.units.values().map(|u| u.waiting).sum(),
             liftable: pacer.liftable(),
             lifted: pacer.lifted(),
-            cut_offs_today,
-            cut_offs_week,
         }
     }
 
@@ -1961,7 +1958,7 @@ impl<R: Remote> Engine<R> {
                 Some(format!("The domain asked this {} to slow down.", self.cfg.device_kind)),
             ),
             // Cloudflare's, not the domain's: what was sent is sent again by
-            // the next pass, and the Cloud panel counts how often.
+            // the next pass, and Cloudflare usage counts how often.
             RemoteError::CutOff => self.set_status(
                 self.settled_phase(),
                 Some("Cloudflare cut a request off before it finished. Sync tries again in a moment.".into()),

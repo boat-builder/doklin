@@ -759,9 +759,6 @@ impl HttpRemote {
             (403 | 413, Some(sentence)) => RemoteError::Other(sentence),
             _ => failure_of(status, retry_after, body),
         };
-        if matches!(failure, RemoteError::CutOff) {
-            self.heard_cut_off();
-        }
         DriveError::Remote(failure)
     }
 }

@@ -1,16 +1,16 @@
-// Every published page you can open — from Library, your My files and what
-// is shared with you: by path (the engine's order), path · slug · by / when,
-// copy / open / stop, and "Use as home page". A page lives as long as its
-// document, so every one here opens. Reached from the Cloud panel and from
-// the Publish popover.
+// The Cloud window's Published pages page (CloudPanel.tsx): every published
+// page you can open — from Library, your My files and what is shared with
+// you: by path (the engine's order), path · slug · by / when, copy / open /
+// stop, and "Use as home page". A page lives as long as its document, so
+// every one here opens. The Publish popover's list of pages opens the
+// window here too.
 //
 // An owner also sees the rest: every address on the domain that some other
 // section published. Of those the domain tells only what the address itself
 // tells anyone — its title, who published it, when — and an owner can take
 // any of them down.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useDismiss } from "./dismiss";
+import { useCallback, useEffect, useState } from "react";
 import {
   pageUrl,
   placeOf,
@@ -25,15 +25,6 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
 const stemOf = (p: string) => basename(p).replace(/\.(md|markdown|mdown|mkd|html)$/i, "");
 
-function CloseIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
-      <line x1="5" y1="5" x2="19" y2="19" />
-      <line x1="19" y1="5" x2="5" y2="19" />
-    </svg>
-  );
-}
-
 function PageIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -45,12 +36,10 @@ function PageIcon() {
 
 export default function PublishedPages({
   cloud,
-  onClose,
   onOpenExternal,
   onOpenFile,
 }: {
   cloud: CloudStatus;
-  onClose: () => void;
   onOpenExternal: (url: string) => void;
   /** Open a published note in a tab (absolute path). */
   onOpenFile: (path: string) => void;
@@ -80,9 +69,6 @@ export default function PublishedPages({
       live = false;
     };
   }, [seesAll, cloud.root, everyToken]);
-
-  const cardRef = useRef<HTMLDivElement>(null);
-  useDismiss(onClose, cardRef);
 
   useEffect(() => {
     const h = window.setInterval(() => setNow(Date.now()), 15000);
@@ -115,153 +101,143 @@ export default function PublishedPages({
   const elsewhere = (every?.pages ?? []).filter((p) => !p.shared && !pages.some((mine) => mine.slug === p.slug));
 
   return (
-    <div className="modal-overlay">
-      <div ref={cardRef} className="modal cloud-modal" role="dialog" aria-modal="true" aria-label="Published pages">
-        <div className="modal-header">
-          <div className="modal-title">Published pages · {cloud.domain}</div>
-          <button className="modal-close" onClick={onClose} aria-label="Close">
-            <CloseIcon />
-          </button>
-        </div>
-        <div className="cloud-body">
-          {pages.length === 0 ? (
-            <p className="cloud-hint" data-testid="published-empty">
-              Nothing is published yet. Use the Publish pill on a note.
+    <>
+      {pages.length === 0 ? (
+        <p className="cloud-hint" data-testid="published-empty">
+          Nothing is published yet. Use the Publish pill on a note.
+        </p>
+      ) : (
+        <ul className="published-list" data-testid="published-list">
+          {pages.map((page) => {
+            const url = pageUrl(cloud, page);
+            return (
+              <li className="published-row" key={page.slug} data-testid="published-row" data-slug={page.slug}>
+                <div className="published-row-main">
+                  <span className="published-row-icon">
+                    <PageIcon />
+                  </span>
+                  <button className="published-row-name" title={abs(page)} onClick={() => onOpenFile(abs(page))}>
+                    {nameOf(page)}
+                  </button>
+                  {page.root && <span className="published-badge">Home page</span>}
+                </div>
+                <div className="published-row-sub">
+                  {page.path} · /{page.slug} · {page.by || "someone"} · {timeAgo(page.at, now)}
+                </div>
+                <div className="published-row-actions">
+                  <button className="modal-btn" onClick={() => void copy(page.slug, url)}>
+                    {copied === page.slug ? "Copied ✓" : "Copy link"}
+                  </button>
+                  <button className="modal-btn" onClick={() => onOpenExternal(url)}>
+                    Open
+                  </button>
+                  {/* The home page is chosen from what everyone has. */}
+                  {placeOf(cloud, page.path).kind === "library" && (
+                    <button
+                      className="modal-btn"
+                      data-testid="published-home"
+                      onClick={() => void act(() => backend.cloud.setRoot(cloud.root, page.root ? null : page.slug))}
+                    >
+                      {page.root ? "Unset as home page" : "Use as home page"}
+                    </button>
+                  )}
+                  {stopping === page.slug ? (
+                    <>
+                      <button
+                        className="modal-btn is-danger-solid"
+                        data-testid="published-stop-yes"
+                        onClick={() => void act(() => backend.cloud.unpublish(cloud.root, page.slug)).then(() => setStopping(null))}
+                      >
+                        Stop
+                      </button>
+                      <button className="modal-btn" onClick={() => setStopping(null)}>
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="modal-btn is-danger-outline"
+                      data-testid="published-stop"
+                      onClick={() => setStopping(page.slug)}
+                    >
+                      Stop
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {seesAll && (elsewhere.length > 0 || elsewhereNote) && (
+        <>
+          <div className="cloud-section-label">From sections you are not in</div>
+          <p className="cloud-hint">
+            Published from somebody’s My files or something shared. You cannot open the files, but as an owner
+            you can take a page down.
+          </p>
+          {elsewhereNote && (
+            <p className="cloud-hint cloud-warn" data-testid="published-elsewhere-note">
+              {elsewhereNote}
             </p>
-          ) : (
-            <ul className="published-list" data-testid="published-list">
-              {pages.map((page) => {
-                const url = pageUrl(cloud, page);
-                return (
-                  <li className="published-row" key={page.slug} data-testid="published-row" data-slug={page.slug}>
-                    <div className="published-row-main">
-                      <span className="published-row-icon">
-                        <PageIcon />
-                      </span>
-                      <button className="published-row-name" title={abs(page)} onClick={() => onOpenFile(abs(page))}>
-                        {nameOf(page)}
-                      </button>
-                      {page.root && <span className="published-badge">Home page</span>}
-                    </div>
-                    <div className="published-row-sub">
-                      {page.path} · /{page.slug} · {page.by || "someone"} · {timeAgo(page.at, now)}
-                    </div>
-                    <div className="published-row-actions">
-                      <button className="modal-btn" onClick={() => void copy(page.slug, url)}>
-                        {copied === page.slug ? "Copied ✓" : "Copy link"}
-                      </button>
-                      <button className="modal-btn" onClick={() => onOpenExternal(url)}>
-                        Open
-                      </button>
-                      {/* The home page is chosen from what everyone has. */}
-                      {placeOf(cloud, page.path).kind === "library" && (
-                        <button
-                          className="modal-btn"
-                          data-testid="published-home"
-                          onClick={() => void act(() => backend.cloud.setRoot(cloud.root, page.root ? null : page.slug))}
-                        >
-                          {page.root ? "Unset as home page" : "Use as home page"}
-                        </button>
-                      )}
-                      {stopping === page.slug ? (
-                        <>
-                          <button
-                            className="modal-btn is-danger-solid"
-                            data-testid="published-stop-yes"
-                            onClick={() => void act(() => backend.cloud.unpublish(cloud.root, page.slug)).then(() => setStopping(null))}
-                          >
-                            Stop
-                          </button>
-                          <button className="modal-btn" onClick={() => setStopping(null)}>
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          className="modal-btn is-danger-outline"
-                          data-testid="published-stop"
-                          onClick={() => setStopping(page.slug)}
-                        >
-                          Stop
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
           )}
-          {seesAll && (elsewhere.length > 0 || elsewhereNote) && (
-            <>
-              <div className="cloud-section-label">From sections you are not in</div>
-              <p className="cloud-hint">
-                Published from somebody’s My files or something shared. You cannot open the files, but as an owner
-                you can take a page down.
-              </p>
-              {elsewhereNote && (
-                <p className="cloud-hint cloud-warn" data-testid="published-elsewhere-note">
-                  {elsewhereNote}
-                </p>
-              )}
-              <ul className="published-list" data-testid="published-elsewhere">
-                {elsewhere.map((page) => {
-                  const url = `${cloud.endpoint}/${page.slug}`;
-                  return (
-                    <li className="published-row" key={page.slug} data-testid="published-elsewhere-row" data-slug={page.slug}>
-                      <div className="published-row-main">
-                        <span className="published-row-icon">
-                          <PageIcon />
-                        </span>
-                        <span className="published-row-name">{page.title || page.slug}</span>
-                      </div>
-                      <div className="published-row-sub">
-                        /{page.slug} · {page.by || "someone"}
-                        {page.at > 0 && ` · ${timeAgo(page.at, now)}`}
-                      </div>
-                      <div className="published-row-actions">
-                        <button className="modal-btn" onClick={() => void copy(page.slug, url)}>
-                          {copied === page.slug ? "Copied ✓" : "Copy link"}
+          <ul className="published-list" data-testid="published-elsewhere">
+            {elsewhere.map((page) => {
+              const url = `${cloud.endpoint}/${page.slug}`;
+              return (
+                <li className="published-row" key={page.slug} data-testid="published-elsewhere-row" data-slug={page.slug}>
+                  <div className="published-row-main">
+                    <span className="published-row-icon">
+                      <PageIcon />
+                    </span>
+                    <span className="published-row-name">{page.title || page.slug}</span>
+                  </div>
+                  <div className="published-row-sub">
+                    /{page.slug} · {page.by || "someone"}
+                    {page.at > 0 && ` · ${timeAgo(page.at, now)}`}
+                  </div>
+                  <div className="published-row-actions">
+                    <button className="modal-btn" onClick={() => void copy(page.slug, url)}>
+                      {copied === page.slug ? "Copied ✓" : "Copy link"}
+                    </button>
+                    <button className="modal-btn" onClick={() => onOpenExternal(url)}>
+                      Open
+                    </button>
+                    {stopping === page.slug ? (
+                      <>
+                        <button
+                          className="modal-btn is-danger-solid"
+                          data-testid="published-takedown-yes"
+                          onClick={() =>
+                            void act(() => backend.cloud.pageTakeDown(cloud.root, page.slug)).then(() => {
+                              setStopping(null);
+                              setEveryToken((t) => t + 1);
+                            })
+                          }
+                        >
+                          Take down
                         </button>
-                        <button className="modal-btn" onClick={() => onOpenExternal(url)}>
-                          Open
+                        <button className="modal-btn" onClick={() => setStopping(null)}>
+                          Cancel
                         </button>
-                        {stopping === page.slug ? (
-                          <>
-                            <button
-                              className="modal-btn is-danger-solid"
-                              data-testid="published-takedown-yes"
-                              onClick={() =>
-                                void act(() => backend.cloud.pageTakeDown(cloud.root, page.slug)).then(() => {
-                                  setStopping(null);
-                                  setEveryToken((t) => t + 1);
-                                })
-                              }
-                            >
-                              Take down
-                            </button>
-                            <button className="modal-btn" onClick={() => setStopping(null)}>
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            className="modal-btn is-danger-outline"
-                            data-testid="published-takedown"
-                            onClick={() => setStopping(page.slug)}
-                          >
-                            Take down
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-          {error && <div className="modal-error">{error}</div>}
-        </div>
-      </div>
-    </div>
+                      </>
+                    ) : (
+                      <button
+                        className="modal-btn is-danger-outline"
+                        data-testid="published-takedown"
+                        onClick={() => setStopping(page.slug)}
+                      >
+                        Take down
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {error && <div className="modal-error">{error}</div>}
+    </>
   );
 }

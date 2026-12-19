@@ -1,6 +1,7 @@
-// The workspace's "People, devices and agents" view (PeopleDialog.tsx draws
-// its frame). Three kinds of access, a tab each, because they are let in
-// differently and nobody should have to scroll past one to find another:
+// The Cloud window's People, Devices and Agents pages (CloudPanel.tsx draws
+// the window, its rail the three). Three kinds of access, a page each,
+// because they are let in differently and nobody should have to scroll past
+// one to find another:
 //
 //   People   work in the Doklin app or in a browser, on devices of their own.
 //            Everybody here sees who is in it; an owner also lets people in,
@@ -8,19 +9,19 @@
 //            nobody changes, removes or signs out but themselves.
 //   Devices  a person's own Macs, iPhones and browsers (CloudDevices.tsx).
 //            Everybody adds and signs out their own; an owner signs out
-//            anybody's, from the People tab.
+//            anybody's, from the People page.
 //   Agents   bots that work through the `doklin` command line with no copy of
 //            the folder (CloudAgents.tsx). Everybody has their own; an owner
 //            also sees everyone else's.
 //
-// Every tab stays mounted while the view is open — a code that is shown once
-// must not be lost to a look at another tab. In each, what its person came to
+// Every page stays mounted while the window is open — a code that is shown
+// once must not be lost to a look at another page. In each, what its person came to
 // do is at the top: the door ("Invite someone", "Add a device", "Add an
 // agent"), its form, and the one-time code it ends in; the lists follow.
 //
 // Everything comes from the backend's `people` in one answer — including who
 // this device is here and what it may do, which the domain is asked every
-// time the view opens: a role is the person's, and an owner can change it.
+// time one of the pages first opens: a role is the person's, and an owner can change it.
 // Every button below is offered by `may(people, …)`, the same table the
 // domain decides by (cloud-worker/src/roles.ts), so nothing is drawn that
 // would be refused. No `fetch` here either; the backend makes every call.
@@ -53,15 +54,9 @@ const EXPIRY_CHOICES: { days: number; label: string }[] = [
 
 type Draft = { email: string; name: string; days: number };
 
-/** The view's tabs. The app owns which one is showing: each has a door of
- *  its own in the workspace menu. */
+/** The page showing. The window owns which: each has a door of its own in
+ *  the workspace menu. */
 export type AccessTab = "people" | "devices" | "agents";
-
-const TABS: { tab: AccessTab; label: string }[] = [
-  { tab: "people", label: "People" },
-  { tab: "devices", label: "Devices" },
-  { tab: "agents", label: "Agents" },
-];
 
 export default function CloudPeople({
   access,
@@ -71,7 +66,6 @@ export default function CloudPeople({
   toSend,
   browserAt,
   tab,
-  onTab,
   copy,
   copied,
 }: {
@@ -86,8 +80,7 @@ export default function CloudPeople({
   /** Where the workspace opens in a browser (`browserAddress`, cloud.ts). */
   browserAt: string | null;
   tab: AccessTab;
-  onTab: (tab: AccessTab) => void;
-  /** The dialog's clipboard helper, so "Copied ✓" reads the same everywhere. */
+  /** The window's clipboard helper, so "Copied ✓" reads the same everywhere. */
   copy: (key: string, text: string) => void;
   copied: string | null;
 }) {
@@ -175,35 +168,15 @@ export default function CloudPeople({
   const canSetRoles = may(people, "people.roles");
   const canAgents = may(people, "agents.own");
   const canDevices = may(people, "devices.own");
-  // The tabs this person has, and the one showing: a tab the domain does not
-  // offer them falls back to People.
-  const tabs = TABS.filter((t) => t.tab === "people" || (t.tab === "devices" ? canDevices : canAgents));
-  const tabbed = tabs.length > 1;
-  const showing: AccessTab = tabs.some((t) => t.tab === tab) ? tab : "people";
+  // The page showing: one the domain does not offer this person falls back
+  // to People.
+  const showing: AccessTab = tab === "devices" ? (canDevices ? tab : "people") : tab === "agents" ? (canAgents ? tab : "people") : "people";
   const macsOf = (m: CloudMember) => people.devices.filter((d) => d.memberId === m.id);
 
   return (
     <>
-      {tabbed && (
-        <div className="cloud-tabs" role="tablist" aria-label="People, devices and agents">
-          {tabs.map((t) => (
-            <button
-              key={t.tab}
-              role="tab"
-              aria-selected={showing === t.tab}
-              className={`cloud-tab ${showing === t.tab ? "is-active" : ""}`}
-              data-testid={`tab-${t.tab}`}
-              onClick={() => onTab(t.tab)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      )}
-
       <div
         className="cloud-stack"
-        role={tabbed ? "tabpanel" : undefined}
         data-testid="pane-people"
         hidden={showing !== "people"}
       >
@@ -530,7 +503,7 @@ export default function CloudPeople({
       </div>
 
       {canDevices && (
-        <div className="cloud-stack" role="tabpanel" data-testid="pane-devices" hidden={showing !== "devices"}>
+        <div className="cloud-stack" data-testid="pane-devices" hidden={showing !== "devices"}>
           <CloudDevices
             access={access}
             root={root}
@@ -547,7 +520,7 @@ export default function CloudPeople({
       )}
 
       {canAgents && (
-        <div className="cloud-stack" role="tabpanel" data-testid="pane-agents" hidden={showing !== "agents"}>
+        <div className="cloud-stack" data-testid="pane-agents" hidden={showing !== "agents"}>
           <CloudAgents
             access={access}
             root={root}

@@ -14,7 +14,7 @@ leases*) and `cloud-worker/README.md`.
 
 ## When to build it
 
-- The Cloud panel's usage line shows polls still take more than a quarter of
+- Cloudflare usage shows polls still take more than a quarter of
   a day's requests;
 - live work becomes a product goal (watching an agent write, handing a note
   over instantly);

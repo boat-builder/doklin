@@ -2,8 +2,8 @@
 // over an IPC stub whose cloud_* commands answer from a scripted fake of
 // the engine): the not-connected state, the setup wizard's three outcomes
 // (a fresh domain, a domain that already holds a workspace, a folder that
-// carries that workspace's marker), the panel's phases, sync now / pause,
-// the held mass-deletion (toast → panel → confirm), a conflict copy's toast,
+// carries that workspace's marker), the Cloud window's Sync page: phases, sync now / pause,
+// the held mass-deletion (toast → Sync page → confirm), a conflict copy's toast,
 // `cloud-applied` refreshing the tree, presence chips, a document another
 // Mac holds opening view-only under its banner and Take over, the worker update
 // card and its badge, the version rail reading a revision another Mac
@@ -173,13 +173,13 @@ step(
     (await page.locator(".settings-fab-badge").count()) === 0,
 );
 
-/* 2 — the panel, not connected: three doors, worded as what they do to a
+/* 2 — the Cloud window, not connected: three doors, worded as what they do to a
    workspace — join one, create one, recover one with its Cloudflare account */
 await tid("settings-cloud").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
 const doorNames = (await page.locator(".cloud-doors button").allTextContents()).map((t) => t.trim());
 step(
-  "panel (not connected): Join a workspace, Create a workspace (enabled: a folder is open), Recover with your Cloudflare account",
+  "Cloud window (not connected): Join a workspace, Create a workspace (enabled: a folder is open), Recover with your Cloudflare account",
   doorNames.join("|") === "Join a workspace|Create a workspace|Recover with your Cloudflare account" &&
     (await tid("connect-domain").isEnabled()) &&
     (await tid("recover-domain").count()) === 1,
@@ -317,7 +317,7 @@ step(
     (await tid("sync-status").getAttribute("title")).includes("notes.example.com"),
 );
 
-/* 9 — the panel, connected: phase line, sync now, pause / resume */
+/* 9 — the Cloud window, connected: the Sync page's phase line, sync now, pause / resume */
 await tid("sync-status").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
 const phaseText = await tid("phase-text").textContent();
@@ -330,7 +330,7 @@ const pausedOk =
 await tid("pause-toggle").click();
 await poll(async () => (await tid("phase-text").textContent()).startsWith("Synced"));
 step(
-  "panel (connected): 'Synced just now', Sync now calls the engine, Pause → 'Paused' + Resume, Resume → synced",
+  "Cloud window (connected): the Sync page says 'Synced just now', Sync now calls the engine, Pause → 'Paused' + Resume, Resume → synced",
   phaseText === "Synced just now" &&
     pausedOk &&
     (await tid("presence-empty").count()) === 1 &&
@@ -498,10 +498,10 @@ await page.screenshot({ path: SHOTS + "cloud-10-note-in-folder-published.png" })
 
 /* 9d — the published list: one row per note, by path, home page, stop */
 await tid("sync-status").click();
-await poll(async () => (await tid("published-pages").count()) === 1);
-const doorText = await tid("published-pages").textContent();
-await tid("published-pages").click();
-await poll(async () => (await dialog("Published pages").count()) === 1);
+await poll(async () => (await tid("cloud-page-pages").count()) === 1);
+const doorText = `${await tid("cloud-page-pages").locator(".cloud-rail-text").textContent()} (${await tid("cloud-page-pages").locator(".cloud-rail-count").textContent()})`;
+await tid("cloud-page-pages").click();
+await poll(async () => (await tid("cloud-page-title").textContent()) === "Published pages");
 await poll(async () => (await tid("published-row").count()) === 2);
 const rowSlugs = await page.locator('[data-testid="published-row"]').evaluateAll((els) => els.map((e) => e.dataset.slug));
 const notesRow = page.locator('[data-testid="published-row"][data-slug="team-notes"]');
@@ -509,15 +509,11 @@ await notesRow.locator('[data-testid="published-home"]').click();
 await poll(async () => (await lastCall("cloud_set_root")).args.slug === "team-notes");
 await poll(async () => (await notesRow.locator(".published-badge", { hasText: "Home page" }).count()) === 1);
 step(
-  "published list: the panel's door counts 2, a row for each note in the order of its path, Use as home page sets the root",
+  "published list: the window's rail counts 2, a row for each note in the order of its path, Use as home page sets the root",
   doorText === "Published pages (2)" && rowSlugs.join(",") === `${planSlug},team-notes`,
   `${doorText} · ${rowSlugs.join(",")}`,
 );
 await page.screenshot({ path: SHOTS + "cloud-11-published-list.png" });
-await page.keyboard.press("Escape");
-await poll(async () => (await dialog("Published pages").count()) === 0);
-await tid("sync-status").click();
-await poll(async () => (await dialog("Cloud").count()) === 1);
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Cloud").count()) === 0);
 
@@ -567,7 +563,7 @@ await poll(async () => (await page.locator(".ProseMirror h1").first().textConten
 await tid("sync-status").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
 
-/* 10 — every phase reaches the panel's line and dot, and the footer's words.
+/* 10 — every phase reaches the Sync page's line and dot (and the rail's), and the footer's words.
    A sync pass shows as Syncing… only once it has run a moment: the engine
    passes through "syncing" every 15 s, and most passes end in a blink. */
 const phases = [
@@ -594,19 +590,21 @@ for (const [phase, words, footer] of phases) {
     status({ phase, error: phase === "error" ? "disk full" : null, pendingDeletes: phase === "pending-deletes" ? 3 : 0 }),
   ]);
   await poll(async () => (await tid("phase-text").textContent()).toLowerCase().includes(words.toLowerCase()));
-  phasesOk &&= (await page.locator(`.cloud-dot.phase-${phase}`).count()) === 1;
+  phasesOk &&= (await tid("phase-row").locator(`.cloud-dot.phase-${phase}`).count()) === 1;
+  phasesOk &&= (await tid("cloud-page-sync").locator(`.cloud-dot.phase-${phase}`).count()) === 1;
   phasesOk &&= await poll(async () => (await tid("sync-status").getAttribute("data-phase")) === phase).catch(() => false);
   footerWords.push(await tid("sync-status").textContent());
   phasesOk &&= footerWords.at(-1) === footer;
 }
 step(
-  "phases: each reaches the panel's line and dot, and the footer says it in words; a pass that ends in a blink never says Syncing…",
+  "phases: each reaches the Sync page's line and dot, and the rail's dot, and the footer says it in words; a pass that ends in a blink never says Syncing…",
   phasesOk && blinkStayedSynced,
   footerWords.join(" / "),
 );
 
-/* 11 — worker behind: the card in the panel, the badge on the gear and its menu item */
+/* 11 — worker behind: the card on the Sync page, the rail's pill, the badge on the gear and its menu item */
 const behindCard = (await tid("worker-behind").count()) === 1;
+const railPill = ((await tid("cloud-page-worker").locator(".cloud-rail-pill").textContent()) ?? "").trim();
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Cloud").count()) === 0);
 const gearBadge = (await page.locator(".settings-fab-badge").count()) === 1;
@@ -614,13 +612,16 @@ await page.locator(".settings-fab").click();
 await poll(async () => (await tid("settings-cloud").count()) === 1);
 const menuDot = (await tid("settings-cloud").locator(".settings-option-dot").count()) === 1;
 await page.keyboard.press("Escape");
-step("worker behind: the panel's card, the gear badge, the menu item's dot", behindCard && gearBadge && menuDot);
+step("worker behind: the Sync page's card, Update on the rail's Worker, the gear badge, the menu item's dot", behindCard && railPill === "Update" && gearBadge && menuDot, railPill);
 
-/* 11b — the version store's line: how much of this Mac's history the domain
-   holds, and what it says while the domain holds none */
+/* 11b — the version store's line, first on Version history: how much of
+   this Mac's history the domain holds, and what it says while the domain
+   holds none */
 await setStatuses([status({ versions: { mirrored: 12, cloud: 30, lastMirrorMs: Date.now() - 5 * 60000, horizonDays: null } })]);
 await tid("sync-status").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
+await tid("cloud-page-history").click();
+await poll(async () => (await tid("versions-line").count()) === 1);
 const mirrorLine = await tid("versions-line").textContent();
 await setStatuses([status({ versions: { mirrored: 0, cloud: 0, lastMirrorMs: null, horizonDays: null } })]);
 await poll(async () => (await tid("versions-line").textContent()).includes("Nothing on"));
@@ -628,24 +629,25 @@ const emptyLine = await tid("versions-line").textContent();
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Cloud").count()) === 0);
 step(
-  "version history: the panel says what the domain holds, and when it holds none, that this Mac's history goes up",
+  "version history: the page says what the domain holds, and when it holds none, that this Mac's history goes up",
   mirrorLine.includes("30 snapshots on notes.example.com") &&
     mirrorLine.includes("12 from this Mac") &&
     emptyLine.includes("Nothing on notes.example.com yet"),
   `${mirrorLine} / ${emptyLine}`,
 );
 
-/* 12 — the update card: connecting Cloudflare once, then the update walked
-   step by step, and an update that didn't go through */
+/* 12 — the Worker page, where the window opens while the worker is behind:
+   connecting Cloudflare once, then the update walked step by step, and an
+   update that didn't go through */
 await setStatuses([status({ phase: "worker-outdated", workerVersion: 0 })]);
 await page.evaluate((latest) => {
   window.__cloud.workerVersion = 0;
   Object.assign(window.__cloud.worker, { connected: false, latest, update: null, connectError: "Cloudflare didn't accept this token.", updateError: null });
 }, { worker: WORKER_VERSION, tag: "v0.1.300" });
 await tid("sync-status").click();
-await poll(async () => (await tid("update-worker").count()) === 1);
-await tid("update-worker").click();
-await poll(async () => (await dialog("Update the worker").count()) === 1);
+await poll(async () => (await dialog("Cloud").count()) === 1);
+const opensOnWorker = (await tid("cloud-page-worker").getAttribute("aria-current")) === "page";
+const workerPage = page.locator('[data-page="worker"]');
 await poll(async () => (await tid("worker-token-steps").count()) === 1);
 const versionLine = await page.locator(".cloud-version-line").textContent();
 const scopeNote = await tid("worker-token-scope").textContent();
@@ -653,7 +655,7 @@ const CF_PASTE = "cf_harness-token-0123456789abcdef";
 await tid("worker-token").fill(CF_PASTE);
 await page.screenshot({ path: SHOTS + "cloud-04-connect-card.png" });
 await tid("worker-connect").click();
-await poll(async () => (await dialog("Update the worker").textContent()).includes("Cloudflare didn't accept this token."));
+await poll(async () => (await workerPage.textContent()).includes("Cloudflare didn't accept this token."));
 const refusedConnect = (await calls("cloud_worker_connect")).length === 1 && (await tid("worker-update").count()) === 0;
 await page.evaluate(() => {
   window.__cloud.worker.connectError = null;
@@ -671,7 +673,7 @@ await page.evaluate((why) => {
 await tid("worker-update").click();
 await poll(async () => (await tid("worker-progress").count()) === 1);
 const sawWorkerProgress = (await tid("worker-progress").textContent()).length > 0;
-await poll(async () => (await dialog("Update the worker").textContent()).includes(DIDNT));
+await poll(async () => (await workerPage.textContent()).includes(DIDNT));
 const offeredAgain = (await tid("worker-update").count()) === 1;
 
 await page.evaluate(() => {
@@ -681,8 +683,9 @@ await tid("worker-update").click();
 await poll(async () => (await tid("worker-updated").count()) === 1, 8000);
 const updatedLine = await tid("worker-updated").textContent();
 step(
-  "update card: v0 → current; connect Cloudflare once with the pasted token made for the worker the card names (a refusal said in its own words), then Update walks the steps — one the new worker didn't answer for says why and is offered again, the next switches and the badge goes",
-  versionLine.includes("v0") &&
+  "Worker page: the window opens on it; v0 → current; connect Cloudflare once with the pasted token made for the worker the page names (a refusal said in its own words), then Update walks the steps — one the new worker didn't answer for says why and is offered again, the next switches and the badge goes",
+  opensOnWorker &&
+    versionLine.includes("v0") &&
     versionLine.includes(`v${WORKER_VERSION}`) &&
     scopeNote.includes("to the one worker doklin-notes-example-com") &&
     scopeNote.includes("tick Editor on the Workers row") &&
@@ -697,16 +700,17 @@ step(
     (await page.locator(".settings-fab-badge").count()) === 0,
   `${versionLine} / ${scopeNote} / ${updatedLine}`,
 );
-await page.locator(".modal-btn", { hasText: "Done" }).click();
-await poll(async () => (await dialog("Update the worker").count()) === 0);
+await page.keyboard.press("Escape");
+await poll(async () => (await dialog("Cloud").count()) === 0);
 await page.evaluate((v) => {
   window.__cloud.workerVersion = v;
 }, WORKER_VERSION);
 
-/* 12a — a worker behind this app: the card offers the update the latest
-   release brings; a latest release the worker couldn't read off GitHub is
-   said as that, never as no release having the update yet; and only a
-   latest release no newer than the worker is this app being newer than any */
+/* 12a — a worker behind this app: the Worker page offers the update the
+   latest release brings; a latest release the worker couldn't read off
+   GitHub is said as that, never as no release having the update yet; and
+   only a latest release no newer than the worker is this app being newer
+   than any */
 const statusesBefore = await page.evaluate(() => window.__cloud.statuses);
 const workerBefore = await page.evaluate(() => ({ ...window.__cloud.worker }));
 const cardBehind = async (latest) => {
@@ -718,14 +722,17 @@ const cardBehind = async (latest) => {
     },
     { version: WORKER_VERSION - 1, latest },
   );
-  if ((await tid("update-worker").count()) === 0) await tid("sync-status").click();
-  await poll(async () => (await tid("update-worker").count()) === 1);
-  await tid("update-worker").click();
-  await poll(async () => (await dialog("Update the worker").count()) === 1);
-  await poll(async () => !(await dialog("Update the worker").textContent()).includes("Asking the worker…"));
-  const seen = { text: await dialog("Update the worker").textContent(), offered: await tid("worker-update").count() };
-  await dialog("Update the worker").locator(".modal-close").click();
-  await poll(async () => (await dialog("Update the worker").count()) === 0);
+  await tid("sync-status").click();
+  await poll(async () => (await dialog("Cloud").count()) === 1);
+  await poll(async () => (await tid("worker-card").count()) === 1);
+  await poll(async () => !(await workerPage.textContent()).includes("Asking the worker…"));
+  const seen = {
+    opened: (await tid("cloud-page-worker").getAttribute("aria-current")) === "page",
+    text: await workerPage.textContent(),
+    offered: await tid("worker-update").count(),
+  };
+  await page.keyboard.press("Escape");
+  await poll(async () => (await dialog("Cloud").count()) === 0);
   return seen;
 };
 const released = await cardBehind({ worker: WORKER_VERSION, tag: "v0.1.300" });
@@ -740,8 +747,11 @@ await page.evaluate(
   { version: WORKER_VERSION, worker: workerBefore },
 );
 step(
-  "update card, the worker behind this app: the latest release's update offered; GitHub unread said as that, not as no release having it; only a release no newer than the worker is this app being newer than any",
-  released.offered === 1 &&
+  "Worker page, the worker behind this app: the window opens on it; the latest release's update offered; GitHub unread said as that, not as no release having it; only a release no newer than the worker is this app being newer than any",
+  released.opened &&
+    unread.opened &&
+    unreleased.opened &&
+    released.offered === 1 &&
     released.text.includes(`Update to v${WORKER_VERSION}`) &&
     unread.offered === 0 &&
     unread.text.includes("couldn’t be read from GitHub just now") &&
@@ -751,7 +761,7 @@ step(
   `${released.text} / ${unread.text} / ${unreleased.text}`,
 );
 
-/* 12b — Cloudflare usage: the panel's door, the account's month in charts
+/* 12b — Cloudflare usage: the window's page, the account's month in charts
    with the database first, the numbers by day, and a refusal said as the
    worker said it */
 const DAY_MS = 86_400_000;
@@ -803,11 +813,11 @@ await page.evaluate((answer) => {
   window.__cloud.usage_ = { answer, error: null };
 }, usageAnswer());
 await tid("sync-status").click();
-await poll(async () => (await tid("open-usage").count()) === 1);
-await tid("open-usage").click();
-await poll(async () => (await dialog("Cloudflare usage").count()) === 1);
+await poll(async () => (await tid("cloud-page-usage").count()) === 1);
+await tid("cloud-page-usage").click();
+const usagePage = page.locator('[data-page="usage"]');
 await poll(async () => (await page.locator(".usage-chart").count()) === 4);
-const usageText = await dialog("Cloudflare usage").textContent();
+const usageText = await usagePage.textContent();
 const sections = await page.locator(".usage-section .cloud-section-label").allTextContents();
 const usageCall = await lastCall("cloud_usage");
 await settle(500);
@@ -817,22 +827,22 @@ const chartBox = await firstChart.boundingBox();
 await firstChart.hover({ position: { x: chartBox.width - 14, y: chartBox.height / 2 } });
 await poll(async () => (await page.locator(".usage-tip").count()) === 1);
 const tip = await page.locator(".usage-tip").textContent();
-const buttons = await dialog("Cloudflare usage").locator("button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent));
+const buttons = await usagePage.locator("button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent));
 const asked = (await calls("cloud_usage")).length;
 await page.keyboard.press("Escape");
-await poll(async () => (await dialog("Cloudflare usage").count()) === 0);
+await poll(async () => (await dialog("Cloud").count()) === 0);
 const REFUSAL = "Cloudflare won’t show its analytics to the worker’s token. On Cloudflare, under Manage Account → Account API Tokens, edit the token you connected and add Account Analytics with Read.";
 await page.evaluate((error) => {
   window.__cloud.usage_.error = error;
 }, REFUSAL);
-if ((await tid("open-usage").count()) === 0) await tid("sync-status").click();
-await poll(async () => (await tid("open-usage").count()) === 1);
-await tid("open-usage").click();
+await tid("sync-status").click();
+await poll(async () => (await tid("cloud-page-usage").count()) === 1);
+await tid("cloud-page-usage").click();
 await poll(async () => (await tid("usage-error").count()) === 1);
 const refusal = await tid("usage-error").textContent();
 const askedAgain = (await calls("cloud_usage")).length;
 step(
-  "usage: the Cloud panel opens Cloudflare usage — the month in charts and nothing to switch: the database first, rows written against 100,000 a day with the busiest day, Cloudflare's cut-offs, CPU against 10 ms, R2 against the free month — asked again by the next look, and a refusal in the worker's words",
+  "usage: the Cloud window's Cloudflare usage — the plan, the month in charts and nothing else to switch: the database first, rows written against 100,000 a day with the busiest day, Cloudflare's cut-offs, CPU against 10 ms, R2 against the free month — asked again by the next look, and a refusal in the worker's words",
   usageCall?.args.root === "/docs" &&
     sections.join("|") === "Database (D1)|Worker|Files (R2)" &&
     usageText.includes("busiest 62K on") &&
@@ -845,15 +855,15 @@ step(
     !usageText.includes("This domain’s part") &&
     tip.includes("Today, so far") &&
     tip.includes("of 100,000 a day") &&
-    buttons.join("|") === "Close" &&
+    buttons.join("|") === "Free|Workers Paid|Drive storage" &&
     askedAgain > asked &&
     refusal === REFUSAL,
   `${sections.join("|")} / ${tip} / ${buttons.join("|")} / ${asked} → ${askedAgain} / ${usageText}`,
 );
 await page.keyboard.press("Escape");
-await poll(async () => (await dialog("Cloudflare usage").count()) === 0);
+await poll(async () => (await dialog("Cloud").count()) === 0);
 
-/* 13 — pending deletes: toast → Review… → the panel lists the paths → confirm */
+/* 13 — pending deletes: toast → Review… → the Sync page lists the paths → confirm */
 await setStatuses([status({ phase: "pending-deletes", pendingDeletes: 6 })]);
 await emit("cloud-pending-deletes", {
   root: "/docs",
@@ -871,7 +881,7 @@ await tid("confirm-deletes").click();
 await poll(async () => (await calls("cloud_confirm_deletes")).length === 1);
 await poll(async () => (await tid("pending-deletes").count()) === 0);
 step(
-  "pending deletes: the toast, Review… opens the panel's list of paths, confirming releases them",
+  "pending deletes: the toast, Review… opens the Sync page's list of paths, confirming releases them",
   deletesToast.includes("6 files disappeared") &&
     listed === 6 &&
     (await tid("phase-text").textContent()).startsWith("Synced") &&
@@ -919,7 +929,7 @@ await emit("cloud-applied", { root: "/docs", paths: ["Library/fresh.md"] });
 await poll(async () => (await page.locator('[data-tree-path="/docs/Library/fresh.md"]').count()) === 1);
 step("cloud-applied: the tree picks up the file sync wrote", true);
 
-/* 16 — presence: a chip on the row being edited, and the panel's list. The
+/* 16 — presence: a chip on the row being edited, and the Sync page's list. The
    engine names people (worker v7): Bob is a person on his Mac, and your own
    other Mac is named as a Mac, since "you are editing" would say nothing. */
 await setStatuses([
@@ -936,7 +946,7 @@ await tid("sync-status").click();
 await poll(async () => (await tid("presence-list").count()) === 1);
 const hereNow = await tid("presence-list").textContent();
 step(
-  "presence: Bob Mbeki's face on other.md's row; the panel names the person, his Mac, and your own other Mac once",
+  "presence: Bob Mbeki's face on other.md's row; the Sync page names the person, his Mac, and your own other Mac once",
   (await tid("tree-presence").textContent()) === "BM" &&
     (await tid("tree-presence").getAttribute("title")) === "Bob Mbeki — editing now" &&
     chipRow === "/docs/Library/other.md" &&
@@ -1031,21 +1041,20 @@ await setStatuses([status()]);
 await tid("sync-status").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
 
-/* 17 — Add a device: the panel's door is the Devices tab. The superadmin's
-   own Mac is a device like anybody's — listed, tagged this Mac, never offered
-   for signing out — and the way back in after every device is lost is the
-   Cloudflare account, never a token to keep */
-await tid("add-device").click();
-await poll(async () => (await dialog("People, devices and agents").count()) === 1);
+/* 17 — Devices, a page of the window. The superadmin's own Mac is a device
+   like anybody's — listed, tagged this Mac, never offered for signing out —
+   and the way back in after every device is lost is the Cloudflare account,
+   never a token to keep */
+await tid("cloud-page-devices").click();
 await poll(async () => (await tid("device-list").count()) === 1);
 const devicesTabOpen =
-  (await dialog("Cloud").count()) === 0 &&
-  (await tid("tab-devices").getAttribute("aria-selected")) === "true" &&
+  (await tid("cloud-page-devices").getAttribute("aria-current")) === "page" &&
+  (await tid("cloud-page-title").textContent()) === "Devices" &&
   (await tid("pane-devices").isVisible()) &&
   !(await tid("pane-people").isVisible());
 const devicesPane = await tid("pane-devices").textContent();
 step(
-  "Add a device (the superadmin): the panel opens the Devices tab; this Mac is a row, tagged and never offered for signing out; losing every device is answered by the Cloudflare account; no token anywhere",
+  "Devices (the superadmin): the window's Devices page; this Mac is a row, tagged and never offered for signing out; losing every device is answered by the Cloudflare account; no token anywhere",
   devicesTabOpen &&
     (await tid("device-add").count()) === 1 &&
     (await tid("device-t-this-mac").textContent()).includes("this Mac") &&
@@ -1055,7 +1064,7 @@ step(
     (await calls("cloud_device_code")).length === 0,
 );
 await page.keyboard.press("Escape");
-await poll(async () => (await dialog("People, devices and agents").count()) === 0);
+await poll(async () => (await dialog("Cloud").count()) === 0);
 
 /* 18 — history: the one thing only a connected workspace puts on the rail —
    a version another Mac mirrored, read like a local one and restored as the
@@ -1141,7 +1150,7 @@ await page.screenshot({ path: SHOTS + "cloud-05-history.png" });
 await page.locator(".history-rail-close").click();
 await poll(async () => (await tid("history-rail").count()) === 0);
 
-/* 19 — disconnect: inline confirm, then the panel is back to its two doors, no dot */
+/* 19 — disconnect: inline confirm, then the Cloud window is back to its doors, no dot */
 await tid("sync-status").click();
 await poll(async () => (await tid("disconnect").count()) === 1);
 await tid("disconnect").click();
@@ -1194,10 +1203,10 @@ await page.screenshot({ path: SHOTS + "cloud-06-wizard-bound.png" });
 await page.locator(".modal-btn", { hasText: "Done" }).click();
 await poll(async () => (await tid("sync-status").count()) === 1);
 
-/* 21 — the danger zone: erase needs the domain typed, then the teardown prompt */
+/* 21 — Delete everything: erase needs the domain typed, then the teardown prompt */
 await tid("sync-status").click();
-await poll(async () => (await tid("wipe-open").count()) === 1);
-await tid("wipe-open").click();
+await poll(async () => (await tid("cloud-page-delete").count()) === 1);
+await tid("cloud-page-delete").click();
 await poll(async () => (await tid("wipe-button").count()) === 1);
 const wipeDisabled = await tid("wipe-button").isDisabled();
 await tid("wipe-confirm-input").fill("notes.example.com");
@@ -1486,10 +1495,10 @@ await tid("sidebar-menu-workspace").filter({ hasText: "Notes" }).click();
 await poll(async () => (await page.locator(".sidebar-header-name").textContent()) === "Notes");
 await setStatuses((await page.evaluate(() => window.__cloud.statuses)).filter((s) => s.root !== "/docs"));
 
-/* 24 — People, devices and agents: one window, a tab each, and a door for each in the
-   workspace menu — who is here is the workspace's business, not sync's, and
-   neither has to be found behind the other. The Cloud panel has no door to
-   either. People… lands on the People tab, with the invite door above the list */
+/* 24 — People, devices and agents: a page each in the Cloud window, under
+   People on its rail, and a door for each in the workspace menu that opens
+   the window at that page. People… lands on People, with the invite door
+   above the list */
 const openAccess = async (door) => {
   await page.locator(".sidebar-header-button").click();
   await poll(async () => (await tid(`sidebar-menu-${door}`).count()) === 1);
@@ -1497,7 +1506,7 @@ const openAccess = async (door) => {
 };
 await tid("sync-status").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
-const panelDoors = (await tid("people-open").count()) + (await tid("agents-open").count());
+const railGroup = await tid("cloud-page-people").evaluate((el) => el.closest(".cloud-rail-group")?.querySelector(".cloud-rail-label")?.textContent ?? "");
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Cloud").count()) === 0);
 await page.locator(".sidebar-header-button").click();
@@ -1505,17 +1514,18 @@ await poll(async () => (await tid("sidebar-menu-people").count()) === 1);
 const doors = [];
 for (const door of ["people", "devices", "agents"]) doors.push((await tid(`sidebar-menu-${door}`).textContent()).trim());
 await tid("sidebar-menu-people").click();
-await poll(async () => (await dialog("People, devices and agents").count()) === 1);
+await poll(async () => (await dialog("Cloud").count()) === 1);
 await poll(async () => (await tid("people-list").count()) === 1);
-const selected = async (tab) => (await tid(`tab-${tab}`).getAttribute("aria-selected")) === "true";
+const selected = async (tab) => (await tid(`cloud-page-${tab}`).getAttribute("aria-current")) === "page";
+const railName = async (tab) => ((await tid(`cloud-page-${tab}`).locator(".cloud-rail-text").textContent()) ?? "").trim();
 const above = async (a, b) => (await tid(a).boundingBox()).y < (await tid(b).boundingBox()).y;
 step(
-  "People, devices and agents: the workspace menu has a door for each and the Cloud panel none; People… opens the view on its People tab — what a person is, the invite door above the list — with the agents a tab away",
-  panelDoors === 0 &&
+  "People, devices and agents: a page each under People on the Cloud window's rail, and a door for each in the workspace menu; People… opens the window on People — what a person is, the invite door above the list — with the agents a click away",
+  railGroup === "People" &&
     doors.join("|") === "People…|Devices…|Agents…" &&
-    (await tid("tab-people").textContent()).trim() === "People" &&
-    (await tid("tab-devices").textContent()).trim() === "Devices" &&
-    (await tid("tab-agents").textContent()).trim() === "Agents" &&
+    (await railName("people")) === "People" &&
+    (await railName("devices")) === "Devices" &&
+    (await railName("agents")) === "Agents" &&
     (await selected("people")) &&
     !(await selected("devices")) &&
     !(await selected("agents")) &&
@@ -1570,7 +1580,7 @@ step(
 /* 24a — Add a device: one click makes a code, the line is shown once and
    copied whole, and nothing in it is a token */
 await tid("minted-done").click();
-await tid("tab-devices").click();
+await tid("cloud-page-devices").click();
 await poll(async () => (await tid("device-add").count()) === 1);
 await tid("device-add").click();
 await poll(async () => (await tid("minted-device").count()) === 1);
@@ -1600,7 +1610,7 @@ step(
 await page.screenshot({ path: SHOTS + "cloud-10a-add-device.png" });
 await tid("minted-device-done").click();
 await poll(async () => (await tid("device-add").count()) === 1);
-await tid("tab-people").click();
+await tid("cloud-page-people").click();
 await poll(async () => (await tid("people-list").isVisible()));
 
 /* 24b — and each way of taking access away takes exactly one thing */
@@ -1662,7 +1672,7 @@ step(
    Doklin is and carries the command that installs `doklin` and the one that
    logs it in. One button copies it; a look at the other tab does not lose it */
 const INSTALL_LINE = "curl -fsSL https://github.com/boat-builder/doklin/releases/latest/download/install-doklin.sh | sh";
-await tid("tab-agents").click();
+await tid("cloud-page-agents").click();
 await poll(async () => (await tid("agent-list").count()) === 1);
 const agentsTab =
   (await selected("agents")) &&
@@ -1714,9 +1724,9 @@ const copiedPrompt = await poll(async () => {
 const grokRow = await tid("agent-a-new-1").textContent();
 await page.screenshot({ path: SHOTS + "cloud-10b-agents.png" });
 // the code is shown once: a look at the People tab must not cost it
-await tid("tab-people").click();
+await tid("cloud-page-people").click();
 const hiddenNotGone = !(await tid("agent-login").isVisible()) && (await tid("agent-login").count()) === 1;
-await tid("tab-agents").click();
+await tid("cloud-page-agents").click();
 const promptKept = (await tid("agent-prompt").isVisible()) && (await tid("agent-prompt").textContent()) === prompt;
 const LOGIN_1 = "doklin login https://notes.example.com dkla-7QK2M-9XVR4-8TBHN-3WGYD";
 step(
@@ -1858,13 +1868,13 @@ step(
 
 /* 25 — the same workspace on a Mac that joined with a code: who is here
    is everybody's to see, and nothing that is an owner's to do is offered —
-   not in the panel (no worker update, no danger zone) and not in the view
+   not in the Cloud window (no Worker page, no Delete everything) and not in the view
    (no invite door, no Remove, no role button). Devices and agents are
    everybody's own: the menu has a door for each, and each tab lists this
    person's and nobody else's */
 const MEMBER_CAN = ["work", "people.see", "agents.own", "devices.own"];
 await page.keyboard.press("Escape");
-await poll(async () => (await dialog("People, devices and agents").count()) === 0);
+await poll(async () => (await dialog("Cloud").count()) === 0);
 
 /* 24f — an owner who is not the superadmin: this Mac's row is tagged and
    never offered for signing out — that would delete the copy in hand — and
@@ -1940,7 +1950,7 @@ step(
 );
 await setCloud({ people: peopleBefore });
 await page.keyboard.press("Escape");
-await poll(async () => (await dialog("People, devices and agents").count()) === 0);
+await poll(async () => (await dialog("Cloud").count()) === 0);
 await setCloud({ can: MEMBER_CAN });
 await setStatuses((await page.evaluate(() => window.__cloud.statuses)).map((s) => ({ ...s, can: MEMBER_CAN })));
 const people = await page.evaluate(() => window.__cloud.people);
@@ -1967,10 +1977,12 @@ await setCloud({
 });
 await tid("sync-status").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
-await poll(async () => (await tid("wipe-open").count()) === 0);
+await poll(async () => (await tid("cloud-page-delete").count()) === 0);
 const memberPanel =
-  (await tid("update-worker-quiet").count()) === 0 &&
-  (await tid("add-device").count()) === 1 &&
+  (await tid("cloud-page-worker").count()) === 0 &&
+  (await tid("cloud-page-usage").count()) === 0 &&
+  (await tid("cloud-page-drive").count()) === 0 &&
+  (await tid("cloud-page-devices").count()) === 1 &&
   (await tid("disconnect").count()) === 1;
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Cloud").count()) === 0);
@@ -1978,11 +1990,11 @@ await page.locator(".sidebar-header-button").click();
 await poll(async () => (await tid("sidebar-menu-people").count()) === 1);
 const memberMenu = (await tid("sidebar-menu-agents").count()) === 1 && (await tid("sidebar-menu-devices").count()) === 1;
 await tid("sidebar-menu-people").click();
-await poll(async () => (await dialog("People, devices and agents").count()) === 1);
+await poll(async () => (await dialog("Cloud").count()) === 1);
 await poll(async () => (await tid("people-list").count()) === 1);
 const memberIntro = await tid("people-intro").textContent();
 step(
-  "People (a member): the menu offers People…, Devices… and Agents…, the panel nothing that is an owner's; the view lists everyone — the superadmin tagged so, this person tagged you — with no invite door, no Remove and no role button, and no error",
+  "People (a member): the menu offers People…, Devices… and Agents…, the window no page that is an owner's; People lists everyone — the superadmin tagged so, this person tagged you — with no invite door, no Remove and no role button, and no error",
   memberPanel &&
     memberMenu &&
     memberIntro.includes("Everyone in Notes") &&
@@ -1990,16 +2002,16 @@ step(
     (await tid("person-m-owner").textContent()).includes("superadmin") &&
     (await tid("person-m-bob").textContent()).includes("you") &&
     !(await tid("person-m-owner").textContent()).includes("you") &&
-    (await tid("tab-people").count()) === 1 &&
-    (await tid("tab-devices").count()) === 1 &&
-    (await tid("tab-agents").count()) === 1 &&
+    (await tid("cloud-page-people").count()) === 1 &&
+    (await tid("cloud-page-devices").count()) === 1 &&
+    (await tid("cloud-page-agents").count()) === 1 &&
     (await tid("invite-open").count()) === 0 &&
     (await page.locator('[data-testid^="remove-person-"]').count()) === 0 &&
     (await page.locator('[data-testid^="set-role-"]').count()) === 0 &&
     // Their own other device is theirs to sign out; this Mac never is.
     (await tid("revoke-mac-t-bob-9").count()) === 0 &&
     (await page.locator('[data-testid^="revoke-mac-"]').count()) === 1 &&
-    (await dialog("People, devices and agents").locator(".modal-error").count()) === 0,
+    (await dialog("Cloud").locator(".modal-error").count()) === 0,
   memberIntro.trim(),
 );
 await page.screenshot({ path: SHOTS + "cloud-11-people-member.png" });
@@ -2007,7 +2019,7 @@ await page.screenshot({ path: SHOTS + "cloud-11-people-member.png" });
 /* 25a — a member's devices: their own, and theirs to add to and sign out.
    This Mac is tagged and has no Sign out; the phone has, and signing it out
    names that one row. No token is shown to a member, anywhere */
-await tid("tab-devices").click();
+await tid("cloud-page-devices").click();
 await poll(async () => (await tid("device-list").isVisible()));
 const memberDevices =
   (await tid("device-add").count()) === 1 &&
@@ -2032,7 +2044,7 @@ await page.screenshot({ path: SHOTS + "cloud-11a-devices-member.png" });
 /* 25b — a member's agents: their own, and only their own. Bob's helper is
    his to change, log in and remove; the superadmin's Review bot is not shown to
    him at all; and he adds one for himself, which is his from the start */
-await tid("tab-agents").click();
+await tid("cloud-page-agents").click();
 await poll(async () => (await tid("agent-list").count()) === 1);
 const bobsOwn = await tid("agent-a-22222222").textContent();
 const bobsList =
@@ -2068,10 +2080,10 @@ await page.screenshot({ path: SHOTS + "cloud-11b-agents-member.png" });
 
 /* 26 — an owner removes this Mac. The engine deletes the copy and says so;
    the window lets go of the workspace — its tabs close, the sidebar goes, the
-   panel shuts — and a notice says what happened, in words that do not
+   Cloud window shuts — and a notice says what happened, in words that do not
    pretend anything was deleted in the cloud */
 await page.keyboard.press("Escape");
-await poll(async () => (await dialog("People, devices and agents").count()) === 0);
+await poll(async () => (await dialog("Cloud").count()) === 0);
 const removedRoot = await page.evaluate(() => window.__cloud.statuses.at(-1).root);
 await setStatuses([]); // the engine forgets the workspace first, then says why
 await emit("cloud-removed", { root: removedRoot, name: "Notes", domain: "notes.example.com", deleted: true, at: Date.now() });

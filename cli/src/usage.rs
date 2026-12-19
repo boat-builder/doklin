@@ -3,17 +3,12 @@
 //!
 //! `usage.json` in the config folder (`creds::config_dir`), beside the
 //! credentials and kept the same way: `{"<domain>": {day, requests,
-//! reportedAt, limits, cutOffs}}`. Every request is counted here before it
+//! reportedAt, limits}}`. Every request is counted here before it
 //! goes — a refused one has reached Cloudflare all the same — by UTC day, as
 //! the worker counts, so the count starts again at 00:00 UTC. The allowance
 //! is the domain's own number (`limits.cliDaily`, from `GET /api/agent/me`
 //! and `login`): this program has none of its own, and until a domain has
 //! said one, none applies.
-//!
-//! `cutOffs` is how many of this machine's requests Cloudflare cut off, by
-//! UTC day, for the last week: what `x-doklin-cut` reports beside the count
-//! (cloud-worker/src/limits.ts, `cutOffsOf`), so the domain's Cloud panel
-//! says how often it happens.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -31,20 +26,6 @@ const FILE: &str = "usage.json";
 /// worker is only as fresh as this.
 const REPORT_EVERY_MS: u64 = 15 * 60 * 1000;
 
-/// How many UTC days of cut-offs are kept and reported: today and the six
-/// before (`CUT_OFF_DAYS`, cloud-worker/src/limits.ts; the engine and the
-/// browser keep it too). Change all: a test in the engine holds them.
-const CUT_OFF_DAYS: u64 = 7;
-
-/// What a request carries of this machine's counts, when it is one that
-/// reports: its requests today (`x-doklin-used`), and its requests cut off
-/// by day this week (`x-doklin-cut`, none when there were none).
-#[derive(Debug, PartialEq)]
-pub struct Report {
-    pub used: u64,
-    pub cut: Option<String>,
-}
-
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
@@ -59,9 +40,6 @@ pub struct Entry {
     /// The domain's last `limits`, as it sent them.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub limits: Value,
-    /// Requests Cloudflare cut off, by UTC day: the last week's.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub cut_offs: BTreeMap<u64, u64>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -70,33 +48,21 @@ pub struct Usage(BTreeMap<String, Entry>);
 
 impl Usage {
     /// `domain`'s entry for the day `now` is in, begun afresh when the day
-    /// it counted is over. The limits outlast the day, and so does the
-    /// week's count of cut-offs.
+    /// it counted is over. The limits outlast the day.
     fn today(&mut self, domain: &str, now: u64) -> &mut Entry {
         let day = now / DAY_MS;
         let entry = self.0.entry(domain.to_string()).or_default();
         if entry.day != day {
-            let mut cut_offs = std::mem::take(&mut entry.cut_offs);
-            cut_offs.retain(|&d, _| d <= day && d + CUT_OFF_DAYS > day);
-            *entry = Entry { day, limits: std::mem::take(&mut entry.limits), cut_offs, ..Entry::default() };
+            *entry = Entry { day, limits: std::mem::take(&mut entry.limits), ..Entry::default() };
         }
         entry
     }
 
-    /// One more of this machine's requests to `domain` cut off by
-    /// Cloudflare, at `now`. The next request that reports says so at once,
-    /// not in 15 minutes.
-    pub fn cut_off(&mut self, domain: &str, now: u64) {
-        let entry = self.today(domain, now);
-        *entry.cut_offs.entry(now / DAY_MS).or_default() += 1;
-        entry.reported_at = 0;
-    }
-
     /// One more request to `domain`, at `now`. Refused — exit 8, and nothing
-    /// is sent — once today's allowance is spent; else counted. `Some` when
-    /// this request carries the counts (`Report`): one that `reports`, at
-    /// most every 15 minutes.
-    pub fn spend(&mut self, domain: &str, now: u64, reports: bool) -> Result<Option<Report>, Failure> {
+    /// is sent — once today's allowance is spent; else counted. `Some(n)`
+    /// when this request carries the count as `x-doklin-used`: one that
+    /// `reports`, at most every 15 minutes.
+    pub fn spend(&mut self, domain: &str, now: u64, reports: bool) -> Result<Option<u64>, Failure> {
         let entry = self.today(domain, now);
         if let Some(allowance) = entry.limits.get("cliDaily").and_then(Value::as_u64) {
             if entry.requests >= allowance {
@@ -112,8 +78,7 @@ impl Usage {
         // A clock set back is a report owed, not a wait of hours.
         if reports && (now < entry.reported_at || now - entry.reported_at >= REPORT_EVERY_MS) {
             entry.reported_at = now;
-            let cut = entry.cut_offs.iter().map(|(day, n)| format!("{}:{}", day, n)).collect::<Vec<_>>().join(",");
-            return Ok(Some(Report { used: entry.requests, cut: (!cut.is_empty()).then_some(cut) }));
+            return Ok(Some(entry.requests));
         }
         Ok(None)
     }
@@ -142,22 +107,13 @@ pub fn save(dir: &Path, usage: &Usage) -> Result<(), Failure> {
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Count one request to `domain` in the usage file (`Usage::spend`).
-pub fn count(domain: &str, reports: bool) -> Result<Option<Report>, Failure> {
+pub fn count(domain: &str, reports: bool) -> Result<Option<u64>, Failure> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = config_dir()?;
     let mut usage = load(&dir);
     let report = usage.spend(domain, now_ms(), reports)?;
     save(&dir, &usage)?;
     Ok(report)
-}
-
-/// Count one request to `domain` that Cloudflare cut off (`Usage::cut_off`).
-pub fn count_cut_off(domain: &str) -> Result<(), Failure> {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = config_dir()?;
-    let mut usage = load(&dir);
-    usage.cut_off(domain, now_ms());
-    save(&dir, &usage)
 }
 
 /// Keep the `limits` in a domain's answer, for the next request's allowance.
@@ -265,32 +221,8 @@ mod tests {
         assert_eq!(usage.spend("other.example.com", t + 16 * MIN, true).unwrap(), used(1));
     }
 
-    fn used(n: u64) -> Option<Report> {
-        Some(Report { used: n, cut: None })
-    }
-
-    #[test]
-    fn a_cut_off_is_counted_by_day_reported_with_the_next_request_and_kept_a_week() {
-        let mut usage = Usage::default();
-        let day = MIDNIGHT / DAY_MS;
-        let t = MIDNIGHT + 10 * 60 * MIN;
-        assert_eq!(usage.spend(DOMAIN, t, true).unwrap(), used(1));
-        usage.cut_off(DOMAIN, t + MIN);
-        usage.cut_off(DOMAIN, t + MIN);
-        let said = usage.spend(DOMAIN, t + 2 * MIN, true).unwrap();
-        assert_eq!(said, Some(Report { used: 2, cut: Some(format!("{}:2", day)) }), "said at once, not in 15 minutes");
-        assert_eq!(usage.spend(DOMAIN, t + 3 * MIN, true).unwrap(), None);
-        // Said again with every report for the rest of the week, beside the day's own.
-        let tomorrow = MIDNIGHT + DAY_MS + MIN;
-        usage.cut_off(DOMAIN, tomorrow);
-        let next = usage.spend(DOMAIN, tomorrow, true).unwrap();
-        assert_eq!(next, Some(Report { used: 1, cut: Some(format!("{}:2,{}:1", day, day + 1)) }));
-        let week_on = MIDNIGHT + 7 * DAY_MS;
-        assert_eq!(usage.spend(DOMAIN, week_on, true).unwrap(), Some(Report { used: 1, cut: Some(format!("{}:1", day + 1)) }));
-        assert_eq!(usage.spend(DOMAIN, week_on + DAY_MS, true).unwrap(), used(1), "a week on, nothing is left to say");
-        // A request that does not report says nothing of it.
-        usage.cut_off(DOMAIN, week_on + DAY_MS);
-        assert_eq!(usage.spend(DOMAIN, week_on + DAY_MS, false).unwrap(), None);
+    fn used(n: u64) -> Option<u64> {
+        Some(n)
     }
 
     #[test]
@@ -311,13 +243,10 @@ mod tests {
         assert_eq!(on_disk[DOMAIN]["requests"], 1);
         assert_eq!(on_disk[DOMAIN]["reportedAt"], MIDNIGHT + MIN);
         assert_eq!(on_disk[DOMAIN]["limits"]["cliDaily"], 5_000);
-        assert!(on_disk[DOMAIN].get("cutOffs").is_none(), "none cut off: nothing said");
         assert_eq!(entry(&load(&dir), DOMAIN).requests, 1);
-        usage.cut_off(DOMAIN, MIDNIGHT + 2 * MIN);
-        save(&dir, &usage).unwrap();
-        let on_disk: Value = serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
-        assert_eq!(on_disk[DOMAIN]["cutOffs"][(MIDNIGHT / DAY_MS).to_string()], 1);
-        assert_eq!(entry(&load(&dir), DOMAIN).cut_offs.get(&(MIDNIGHT / DAY_MS)), Some(&1));
+        // A file an older doklin wrote, with its count of cut-offs, reads back.
+        std::fs::write(dir.join(FILE), br#"{"notes.example.com": {"day": 1, "requests": 4, "reportedAt": 0, "cutOffs": {"1": 2}}}"#).unwrap();
+        assert_eq!(entry(&load(&dir), DOMAIN).requests, 4);
 
         std::fs::write(dir.join(FILE), b"{ not json").unwrap();
         assert_eq!(load(&dir).0.len(), 0, "a file that does not parse is a count begun afresh");

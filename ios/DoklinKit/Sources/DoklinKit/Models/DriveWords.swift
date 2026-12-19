@@ -854,9 +854,10 @@ public enum DriveWords {
     /// A rename's last line when the Drive could not be told.
     public static func renameLeft(_ why: String) -> String { "Drive files keep the old tag for now. \(why)" }
 
-    /* ---------- The limits, in Settings (the superadmin's) ---------- */
+    /* ---------- Drive storage, in Settings (the superadmin's) ---------- */
 
-    public static let limitsTitle = "Drive limits"
+    /// The screen's name, the Mac's page's too (`STORAGE_TITLE`, src/driveWords.ts): change both.
+    public static let storageTitle = "Drive storage"
     public static let holdsUpTo = "The Drive holds up to"
     public static let largestFile = "The largest file it takes"
     public static let saveLimits = "Save limits"

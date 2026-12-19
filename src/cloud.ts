@@ -58,11 +58,6 @@ export type CloudUsage = {
   liftable: boolean;
   /** This Mac's person lifted the wait for today. */
   lifted: boolean;
-  /** Everyone's requests Cloudflare cut off (on Workers Free, past 10 ms of
-   *  CPU), today and over the last 7 UTC days, as they reported them; null
-   *  when the domain could not say. */
-  cutOffsToday: number | null;
-  cutOffsWeek: number | null;
 };
 
 /** One published page, as the engine believes it (the file list plus this
@@ -1111,26 +1106,25 @@ export function usageWords(u: CloudUsage): { tone: SyncTone; text: string; whole
   }
 }
 
-/** The Cloud panel's quiet line: "This Mac today: 1,240 requests · everyone
- *  ≈ 8,900 of 100,000". A number the domain could not give is left out.
- *  `device` is what this one is called (`Backend.device`). */
+/** Cloudflare usage's quiet line under the plan: "This Mac today: 1,240
+ *  requests · everyone ≈ 8,900 of 100,000". A number the domain could not
+ *  give is left out. `device` is what this one is called (`Backend.device`).
+ *  The iPhone says the same (`LimitWords.usageLine`) — change both. */
 export function usageLine(u: CloudUsage, device: string): string {
   const mine = `This ${device} today: ${counted(u.today, "request", "requests")}`;
   if (u.fleetToday == null) return mine;
   return `${mine} · everyone ≈ ${u.fleetToday.toLocaleString()}${u.cap == null ? "" : ` of ${u.cap.toLocaleString()}`}`;
 }
 
-/** The Cloud panel's line for requests Cloudflare cut off: "Cut off by
- *  Cloudflare: 2 today, 9 in the last 7 days". None in a week with none, or
- *  when the domain could not say. The iPhone says the same
- *  (ios/DoklinKit/Sources/DoklinKit/Models/Limits.swift) — change both. */
-export function cutOffLine(u: CloudUsage): string | null {
-  if (!u.cutOffsWeek) return null;
-  return `Cut off by Cloudflare: ${(u.cutOffsToday ?? 0).toLocaleString()} today, ${u.cutOffsWeek.toLocaleString()} in the last 7 days`;
-}
-
 /** The plan in words, as Cloudflare names it. */
 export const planName = (plan: CloudPlan): string => (plan === "paid" ? "Workers Paid" : "Free");
+
+/** What the plan means for sync, under it on Cloudflare usage. The iPhone
+ *  says the same (`LimitWords.planNote`) — change both. */
+export const planNote = (plan: CloudPlan | null): string =>
+  plan === "paid"
+    ? "Workers Paid lifts the daily limits; the worker still slows a device that loops."
+    : "Doklin paces sync to stay inside Cloudflare’s free daily allowances. Workers Paid lifts the daily limits.";
 
 /** The many-new-documents question: "212 new documents appeared in
  *  Library/Projects. Sync them?" — one folder by its path, several by how
@@ -1279,7 +1273,7 @@ export function pageStateLine(s: CloudStatus, state: PageState, now = Date.now()
   }
 }
 
-/** What the Cloud panel's *Version history* line says: how much of this
+/** The first line of the Cloud window's Version history page: how much of this
  *  folder's history the domain is holding. History is never gated on the
  *  cloud, so a domain that holds none yet is a note, not a warning. */
 export function versionsLine(s: CloudStatus, now = Date.now()): string {
@@ -1321,6 +1315,29 @@ export function inviteToSend(line: string, s: CloudStatus): string {
 /** Whether the gear's badge should light for the cloud: some connected
  *  workspace's worker is behind. */
 export const cloudNeedsAttention = (statuses: CloudStatus[]): boolean => statuses.some(workerBehind);
+
+/** The Cloud window's pages (CloudPanel.tsx), in the order its rail lists
+ *  them. The iPhone's Settings groups the same things under the same names
+ *  (ios/Doklin/WorkspaceSettings.swift): change both. */
+export type CloudPage =
+  | "sync"
+  | "pages"
+  | "history"
+  | "notify"
+  | "people"
+  | "devices"
+  | "agents"
+  | "usage"
+  | "drive"
+  | "worker"
+  | "delete";
+
+/** Where the Cloud window opens when nothing asked for a page: on the
+ *  worker when it is behind and this person can update it — the gear's
+ *  badge said so — else on Sync, which leads with whatever is waiting. */
+export function cloudOpening(cloud: CloudStatus | null, updatesWorker: boolean): CloudPage {
+  return cloud && updatesWorker && mayOn(cloud, "workspace.manage") && workerBehind(cloud) ? "worker" : "sync";
+}
 
 /* ---------- Publishing ---------- */
 

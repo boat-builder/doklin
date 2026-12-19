@@ -213,7 +213,7 @@ const panel = async () => {
       tints: [...root.querySelectorAll(".table-tint")]
         .map((el) => (el.getAttribute("aria-pressed") === "true" ? `(${el.getAttribute("aria-label")})` : el.getAttribute("aria-label")))
         .join(" "),
-      stripes: root.querySelector(".table-switch").getAttribute("aria-checked") === "true",
+      stripes: root.querySelector(".switch").getAttribute("aria-checked") === "true",
     };
   });
 };
@@ -222,7 +222,7 @@ const tint = async (label) => {
   await sleep(250);
 };
 const stripes = async () => {
-  await page.locator(".table-switch").click();
+  await page.locator(".switch").click();
   await sleep(250);
 };
 const tinting = () => page.evaluate(() => document.querySelector(".milkdown").classList.contains("is-tinting"));

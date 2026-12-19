@@ -5,6 +5,7 @@ import {
   agentPath,
   cloudForWorkspace,
   cloudNeedsAttention,
+  cloudOpening,
   documentStem,
   fromLibraryLayout,
   isShare,
@@ -38,13 +39,12 @@ import {
   type CloudSpaceLeftEvent,
   type CloudSpaceMovedEvent,
   type CloudUnowned,
+  type CloudPage,
   type CloudStatus,
   type PublicPage,
 } from "./cloud";
 import CloudPanel from "./CloudPanel";
-import type { AccessTab } from "./CloudPeople";
 import InfoDialog from "./InfoDialog";
-import PeopleDialog from "./PeopleDialog";
 import ShareChip from "./ShareChip";
 import ShareDialog, { type ShareTarget } from "./ShareDialog";
 import LibraryDialog, { type LibraryTarget } from "./LibraryDialog";
@@ -68,9 +68,6 @@ import { driveStore, type NewFileTag } from "./driveStore";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
-import PublishedPages from "./PublishedPages";
-import WorkerUpdate from "./WorkerUpdate";
-import UsageView from "./UsageView";
 import HistoryRail from "./HistoryRail";
 import VersionPreview, { momentLabel } from "./VersionPreview";
 import WorkspaceHistory from "./WorkspaceHistory";
@@ -1422,18 +1419,14 @@ export default function App() {
   );
   // The pages of the open workspace, for the glyph on a live page's tab.
   const livePaths = useMemo(() => livePathsOf(cloudForRoot), [cloudForRoot]);
-  // The cloud surfaces: the panel, the setup
-  // wizard (connect this folder, or open a workspace from a domain), the
-  // worker update card, and the transient notices. The held mass-deletion's paths ride the event that
-  // announced it; the panel lists them.
-  const [cloudPanelOpen, setCloudPanelOpen] = useState(false);
+  // The cloud surfaces: the Cloud window on one of its pages (null: closed),
+  // the setup wizard (connect this folder, or open a workspace from a
+  // domain), and the transient notices. The held mass-deletion's paths ride
+  // the event that announced it; the Sync page lists them.
+  const [cloudPage, setCloudPage] = useState<CloudPage | null>(null);
   const [cloudSetup, setCloudSetup] = useState<CloudSetupMode | null>(null);
-  const [workerUpdateOpen, setWorkerUpdateOpen] = useState(false);
-  const [usageOpen, setUsageOpen] = useState(false);
   // The workspace's own surfaces, reached from its menu and its sections:
-  // who is in it and its agents (one window, a tab each); and the Share
-  // dialog, with the folder or the document it is open on.
-  const [accessTab, setAccessTab] = useState<AccessTab | null>(null);
+  // the Share dialog, with the folder or the document it is open on.
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   // A private library's dialog: one to make, or the people of one.
   const [libraryDialog, setLibraryDialog] = useState<LibraryTarget | null>(null);
@@ -1483,7 +1476,7 @@ export default function App() {
   const [deletedFor, setDeletedFor] = useState<string | null>(null);
   const [sectionDeleted, setSectionDeleted] = useState<DeletedIn[]>([]);
   // Every store's status — the settings surface's whole model, the same way
-  // the cloud statuses are the Cloud panel's.
+  // the cloud statuses are the Cloud window's.
   const [versionStatuses, setVersionStatuses] = useState<VersionsStatus[]>([]);
   const [versionsSettingsOpen, setVersionsSettingsOpen] = useState(false);
   const historyForRef = useRef<string | null>(null);
@@ -1526,9 +1519,11 @@ export default function App() {
     },
     [dismissToast],
   );
-  // Publishing: the list of every published page. The Live chip lives in
-  // the title row (LiveChip).
-  const [publishedOpen, setPublishedOpen] = useState(false);
+  // The Cloud window, on `page`, or where it opens of itself: on the worker
+  // when the gear's badge is for it, else on Sync.
+  const openCloud = useCallback((page?: CloudPage) => {
+    setCloudPage(page ?? cloudOpening(cloudForRootRef.current, backend.worker != null));
+  }, []);
   // Stopping from the sidebar is immediate and undoable: the toast's Undo
   // publishes the same path again under the same slug.
   const stopPublishing = useCallback(
@@ -3787,7 +3782,7 @@ export default function App() {
   // the manager's own init.
   useEffect(() => {
     const versions = backend.versions;
-    if (!versionsSettingsOpen || !versions) return;
+    if ((!versionsSettingsOpen && cloudPage !== "history") || !versions) return;
     let cancelled = false;
     void versions
       .status()
@@ -3798,7 +3793,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [versionsSettingsOpen]);
+  }, [versionsSettingsOpen, cloudPage]);
 
   // The last content of a deleted file, read-only — the same preview a
   // version gets, over the focused pane because the file has no tab.
@@ -6774,7 +6769,7 @@ export default function App() {
   // menu row that is not shown; the surfaces behind it are rendered only
   // with the group they call.
   const versionStore = backend.versions;
-  const { setup, sync, worker, usage, access } = backend;
+  const { setup, sync, access } = backend;
   // Sharing is offered where it can be done and where there is a list of
   // people to share with.
   const sharing = access && backend.shares ? { access, shares: backend.shares } : undefined;
@@ -6892,9 +6887,7 @@ export default function App() {
       setVersionPreview(null);
       await closeGoneTabs(under);
       if (here) {
-        setCloudPanelOpen(false);
-        setPublishedOpen(false);
-        setAccessTab(null);
+        setCloudPage(null);
         setShareTarget(null);
         setLibraryDialog(null);
         setHistoryRoot(null);
@@ -7008,7 +7001,7 @@ export default function App() {
             pushToast(
               "warn",
               `${e.count} files disappeared from ${basename(e.root)} — sync is holding the deletion.`,
-              { label: "Review…", run: () => setCloudPanelOpen(true) },
+              { label: "Review…", run: () => openCloud("sync") },
             );
           }
         }),
@@ -7050,8 +7043,8 @@ export default function App() {
     return () => {
       for (const un of uns) un();
     };
-  }, [openTab, pushToast, dismissToast, reloadFromDisk, leaveRemovedWorkspace, leaveSpaceFolder, followSpaceMoved]);
-  // Answered somewhere else — the Cloud panel, another window — the question
+  }, [openTab, pushToast, dismissToast, reloadFromDisk, leaveRemovedWorkspace, leaveSpaceFolder, followSpaceMoved, openCloud]);
+  // Answered somewhere else — the Cloud window, another window — the question
   // leaves the notice too. A pass runs through "syncing" while it waits.
   const cloudPhase = cloudForRoot?.phase;
   useEffect(() => {
@@ -8187,7 +8180,7 @@ export default function App() {
       onCopyWithComments={() => void copyWithComments()}
       update={update}
       onOpenExternal={openExternal}
-      onOpenCloud={() => setCloudPanelOpen(true)}
+      onOpenCloud={() => openCloud()}
       onCopyAgentInstructions={copyAgentInstructions}
       cloudAttention={cloudNeedsAttention(cloudStatuses)}
       onOpenVersions={versionStore ? () => setVersionsSettingsOpen(true) : undefined}
@@ -8291,7 +8284,7 @@ export default function App() {
                   dirty={dirty}
                   onConnect={() => setCloudSetup("connect")}
                   onOpenExternal={openExternal}
-                  onOpenPublished={() => setPublishedOpen(true)}
+                  onOpenPublished={() => openCloud("pages")}
                 />
               )}
               {/* One switch for a note's comments and a page's: shown only
@@ -8438,10 +8431,10 @@ export default function App() {
           onDropFileToEditor={handleTreeDropToEditor}
           onDragFileCancel={handleTreeDragCancel}
           onResizeWidth={resizeSidebar}
-          onOpenCloud={() => setCloudPanelOpen(true)}
-          onOpenPeople={access && cloudForRoot ? () => setAccessTab("people") : undefined}
-          onOpenDevices={access && mayOn(cloudForRoot, "devices.own") ? () => setAccessTab("devices") : undefined}
-          onOpenAgents={access && mayOn(cloudForRoot, "agents.own") ? () => setAccessTab("agents") : undefined}
+          onOpenCloud={() => openCloud()}
+          onOpenPeople={access && cloudForRoot ? () => openCloud("people") : undefined}
+          onOpenDevices={access && mayOn(cloudForRoot, "devices.own") ? () => openCloud("devices") : undefined}
+          onOpenAgents={access && mayOn(cloudForRoot, "agents.own") ? () => openCloud("agents") : undefined}
           onOpenNotifications={cloudForRoot ? () => setSidebarMode("notifications") : undefined}
           onShare={sharing && cloudForRoot ? (path, kind) => setShareTarget({ path, kind }) : undefined}
           onCopyToMine={cloudForRoot ? (path, kind) => void copyToMine(path, kind) : undefined}
@@ -8495,15 +8488,6 @@ export default function App() {
           facts={infoFor.facts}
           nameOf={nameOfMember}
           onClose={() => setInfoFor(null)}
-        />
-      )}
-      {accessTab && cloudForRoot && access && (
-        <PeopleDialog
-          access={access}
-          cloud={cloudForRoot}
-          tab={accessTab}
-          onTab={setAccessTab}
-          onClose={() => setAccessTab(null)}
         />
       )}
       {shareTarget && cloudForRoot && sharing && (
@@ -8697,83 +8681,45 @@ export default function App() {
           </div>
         )}
       </main>
-      {cloudPanelOpen && (cloudForRoot || setup) && (
+      {cloudPage && (cloudForRoot || setup) && (
         <CloudPanel
           root={workspaceRoot}
           cloud={cloudForRoot}
+          page={cloudPage}
+          onPage={setCloudPage}
           pendingDeletePaths={
             pendingDeletes && pendingDeletes.root === workspaceRoot ? pendingDeletes.paths : []
           }
           pendingAdds={pendingAdds && pendingAdds.root === workspaceRoot ? pendingAdds : null}
-          onClose={() => setCloudPanelOpen(false)}
+          versions={versionStore ? { store: versionStore, statuses: versionStatuses } : null}
+          banners={cloudStatuses.length > 0 ? banners : null}
+          onToggleBanners={toggleBanners}
+          onClose={() => setCloudPage(null)}
           onConnect={() => {
-            setCloudPanelOpen(false);
+            setCloudPage(null);
             setCloudSetup("connect");
           }}
           onRecover={() => {
-            setCloudPanelOpen(false);
+            setCloudPage(null);
             setCloudSetup("recover");
           }}
           onRedeem={() => {
-            setCloudPanelOpen(false);
+            setCloudPage(null);
             setCloudSetup("redeem");
           }}
-          onAddDevice={
-            access
-              ? () => {
-                  setCloudPanelOpen(false);
-                  setAccessTab("devices");
-                }
-              : undefined
-          }
-          onUpdateWorker={
-            worker
-              ? () => {
-                  setCloudPanelOpen(false);
-                  setWorkerUpdateOpen(true);
-                }
-              : undefined
-          }
-          onOpenUsage={
-            usage
-              ? () => {
-                  setCloudPanelOpen(false);
-                  setUsageOpen(true);
-                }
-              : undefined
-          }
           onWorkspaceHistory={
             versionStore
               ? () => {
-                  setCloudPanelOpen(false);
+                  setCloudPage(null);
                   setHistoryRoot(libraryDir);
                 }
               : undefined
           }
-          onOpenVersions={
-            versionStore
-              ? () => {
-                  setCloudPanelOpen(false);
-                  setVersionsSettingsOpen(true);
-                }
-              : undefined
-          }
-          onOpenPublished={() => {
-            setCloudPanelOpen(false);
-            setPublishedOpen(true);
-          }}
-          onOpenExternal={openExternal}
-        />
-      )}
-      {publishedOpen && cloudForRoot && (
-        <PublishedPages
-          cloud={cloudForRoot}
-          onClose={() => setPublishedOpen(false)}
-          onOpenExternal={openExternal}
           onOpenFile={(p) => {
-            setPublishedOpen(false);
+            setCloudPage(null);
             void openTab(p);
           }}
+          onOpenExternal={openExternal}
         />
       )}
       {cloudSetup && setup && sync && (
@@ -8792,17 +8738,6 @@ export default function App() {
             setCloudSetup(null);
             void openWorkspace(root);
           }}
-        />
-      )}
-      {usageOpen && cloudForRoot && usage && (
-        <UsageView usage={usage} cloud={cloudForRoot} onClose={() => setUsageOpen(false)} />
-      )}
-      {workerUpdateOpen && cloudForRoot && worker && (
-        <WorkerUpdate
-          worker={worker}
-          cloud={cloudForRoot}
-          onClose={() => setWorkerUpdateOpen(false)}
-          onOpenExternal={openExternal}
         />
       )}
       {removedNotice && (
@@ -8868,7 +8803,7 @@ export default function App() {
             </button>
           )}
           {showSidebar && cloudForRoot && (
-            <SyncStatus cloud={cloudForRoot} onOpen={() => setCloudPanelOpen(true)} />
+            <SyncStatus cloud={cloudForRoot} onOpen={() => openCloud()} />
           )}
         </div>
       ) : (
@@ -9534,7 +9469,7 @@ function Settings({
   /** Null where the app does not update itself. */
   update: UpdateController | null;
   onOpenExternal: (url: string) => void;
-  // Open the Cloud panel; `cloudAttention` lights the item (and the gear)
+  // Open the Cloud window; `cloudAttention` lights the item (and the gear)
   // when a connected domain's worker is behind this app.
   onOpenCloud: () => void;
   /** Copy the note that tells an agent what Doklin is (`AGENT_INSTRUCTIONS`). */

@@ -162,9 +162,11 @@ struct WorkspaceBadge: View {
     }
 }
 
-/// A workspace's settings: how it syncs and on which plan, its tags, its
-/// people, agents and devices, its pages and history, and taking it off this
-/// iPhone.
+/// A workspace's settings, grouped as the Mac's Cloud window is
+/// (src/CloudPanel.tsx; `CloudPage`, src/cloud.ts — change both): how it
+/// syncs and who is here, its pages and history, notifications, its people,
+/// devices and agents, its tags, its domain (Cloudflare usage, Drive storage
+/// and the worker), and taking it off this iPhone.
 struct SettingsView: View {
     let workspace: Workspace
     @Binding var path: [Route]
@@ -176,7 +178,6 @@ struct SettingsView: View {
     @State private var confirmingUnsynced = false
     @State private var leaving = false
     @State private var failure: String?
-    @State private var question: Question?
     /// *Show banners*, as the engine last said: nil until it has.
     @State private var banners: Bool?
     /// The workspace's switch for phones as just set here, until the status
@@ -191,8 +192,10 @@ struct SettingsView: View {
         _worker = State(initialValue: WorkerUpdateModel(workspace: workspace))
     }
 
-    /// The superadmin's: the worker, the plan, the phones' switch.
+    /// The superadmin's: the worker, Drive storage, the phones' switch.
     private var manages: Bool { workspace.status?.can.contains("workspace.manage") == true }
+    /// Cloudflare usage: the superadmin's and the owners'.
+    private var seesUsage: Bool { workspace.status?.can.contains("usage.see") == true }
 
     var body: some View {
         List {
@@ -204,28 +207,17 @@ struct SettingsView: View {
                         Task { await device.syncNow(workspace.root) }
                     }
                 }
-                plan
-                cutOffs
-                usage
-                driveLimits
-                tellsPhones
-                updatesWorker
-            } header: {
-                Text(workspace.domain)
-            } footer: {
-                if let status = workspace.status, let on = status.push.on {
-                    Text(PushWords.hint(on: on, manages: status.can.contains("workspace.manage"), superadmin: status.superadmin))
-                }
-            }
-            Section {
-                row("Tags", "tag", .tags, count: workspace.tagList.count)
-            }
-            Section("People and access") {
-                row("People", "person.2", .people)
-                if workspace.may("agents.own") { row("Your agents", "terminal", .agents) }
-                if workspace.may("devices.own") { row("Your devices", "laptopcomputer.and.iphone", .devices) }
                 row("Here now", "dot.radiowaves.left.and.right", .hereNow, count: workspace.status?.presence.count)
+            } header: {
+                Text("Sync · \(workspace.domain)")
             }
+            Section("Pages and history") {
+                row("Published pages", "globe", .publishedPages, count: workspace.status?.public.count)
+                row("Workspace history", "clock.arrow.circlepath", .history(.timeline))
+                row("Recently deleted", "trash", .history(.deleted))
+            }
+            // As the Mac's Notifications page: this device's banners, then
+            // the workspace's switch for phones, each with what it does.
             if let banners {
                 Section {
                     Toggle(isOn: Binding(get: { banners }, set: { show(banners: $0) })) {
@@ -239,10 +231,33 @@ struct SettingsView: View {
                     Text("Say so on this \(device.kind) when something is shared with you or you are mentioned. The Notifications tab counts either way.")
                 }
             }
-            Section("Pages and history") {
-                row("Published pages", "globe", .publishedPages, count: workspace.status?.public.count)
-                row("Workspace history", "clock.arrow.circlepath", .history(.timeline))
-                row("Recently deleted", "trash", .history(.deleted))
+            if let status = workspace.status, let on = status.push.on {
+                Section {
+                    tellsPhones
+                } footer: {
+                    Text((on || manages ? "For everyone in \(status.name). " : "") + PushWords.hint(on: on, manages: manages, superadmin: status.superadmin))
+                }
+            }
+            Section("People") {
+                row("People", "person.2", .people)
+                if workspace.may("devices.own") { row("Your devices", "laptopcomputer.and.iphone", .devices) }
+                if workspace.may("agents.own") { row("Your agents", "terminal", .agents) }
+            }
+            Section {
+                row("Tags", "tag", .tags, count: workspace.tagList.count)
+            }
+            if seesUsage || manages {
+                Section {
+                    usage
+                    driveStorage
+                    updatesWorker
+                } header: {
+                    Text("Domain")
+                } footer: {
+                    if seesUsage {
+                        Text("The Cloudflare plan is at the top of Cloudflare usage.")
+                    }
+                }
             }
             Section {
                 Button(role: .destructive) {
@@ -287,7 +302,6 @@ struct SettingsView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .asking($question)
         .alert("That did not work", isPresented: failureShown) {
             Button("OK", role: .cancel) { failure = nil }
         } message: {
@@ -327,59 +341,31 @@ struct SettingsView: View {
         }
     }
 
-    /// The Cloudflare plan the domain's limits come from: the superadmin's to
-    /// change, from any device of theirs; everybody else reads it.
-    @ViewBuilder private var plan: some View {
-        if let status = workspace.status, let plan = status.usage.plan {
-            if status.can.contains("workspace.manage") {
-                Picker(selection: Binding(get: { plan }, set: { ask(plan: $0, from: plan) })) {
-                    ForEach(CloudPlan.allCases, id: \.self) { choice in
-                        Text(LimitWords.plan(choice)).tag(choice)
-                    }
-                } label: {
-                    Label("Cloudflare plan", systemImage: "cloud")
-                }
-            } else {
-                LabeledContent {
-                    Text(LimitWords.plan(plan))
-                } label: {
-                    Label("Cloudflare plan", systemImage: "cloud")
-                }
-            }
-        }
-    }
-
-    /// How many requests Cloudflare cut off, everyone's: only in a week that
-    /// had some.
-    @ViewBuilder private var cutOffs: some View {
-        if let status = workspace.status, let said = LimitWords.cutOffs(status.usage) {
-            LabeledContent {
-                Text(said)
-            } label: {
-                Label(LimitWords.cutOffsLabel, systemImage: "scissors")
-            }
-            .accessibilityIdentifier("settings-cut-offs")
-        }
-    }
-
-    /// Cloudflare usage, for the superadmin and the owners: what the
-    /// account used, against the plan.
+    /// Cloudflare usage, for the superadmin and the owners: the plan, then
+    /// what the account used against it. The plan shows beside it.
     @ViewBuilder private var usage: some View {
-        if workspace.status?.can.contains("usage.see") == true {
+        if seesUsage {
             NavigationLink(value: Route.usage) {
-                Label(UsageWords.title, systemImage: "chart.bar.xaxis")
+                HStack {
+                    Label(UsageWords.title, systemImage: "chart.bar.xaxis")
+                    if let plan = workspace.status?.usage.plan {
+                        Spacer()
+                        Text(LimitWords.plan(plan))
+                            .foregroundStyle(Theme.text3)
+                    }
+                }
             }
             .accessibilityIdentifier("settings-usage")
         }
     }
 
-    /// The Drive's limits, for the superadmin.
-    @ViewBuilder private var driveLimits: some View {
+    /// Drive storage, for the superadmin: what the Drive holds, and its limits.
+    @ViewBuilder private var driveStorage: some View {
         if manages {
-            NavigationLink(value: Route.driveLimits) {
-                Label(DriveWords.limitsTitle, systemImage: "externaldrive")
+            NavigationLink(value: Route.driveStorage) {
+                Label(DriveWords.storageTitle, systemImage: "externaldrive")
             }
-            .accessibilityIdentifier("settings-drive-limits")
+            .accessibilityIdentifier("settings-drive-storage")
         }
     }
 
@@ -404,8 +390,8 @@ struct SettingsView: View {
         }
     }
 
-    /// Update the worker, for the superadmin: what the domain runs and, when
-    /// a release brings a newer one, what it would go to.
+    /// The worker, for the superadmin: what the domain runs and, when a
+    /// release brings a newer one, what it would go to.
     @ViewBuilder private var updatesWorker: some View {
         if manages {
             NavigationLink(value: Route.worker) {
@@ -465,20 +451,6 @@ struct SettingsView: View {
                 }
             }
             .padding(.vertical, 2)
-        }
-    }
-
-    private func ask(plan: CloudPlan, from current: CloudPlan) {
-        guard plan != current else { return }
-        let named = LimitWords.plan(plan)
-        question = Question(
-            "Change the Cloudflare plan to \(named)?", LimitWords.planChange(to: plan), button: "Use \(named)", destructive: false
-        ) {
-            do {
-                try await workspace.setPlan(plan)
-            } catch {
-                failure = (error as? DoklinError)?.message ?? error.localizedDescription
-            }
         }
     }
 

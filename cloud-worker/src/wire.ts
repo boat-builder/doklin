@@ -154,11 +154,6 @@ export type Limits = {
   drive: DriveLimits;
   /** Everyone's requests today, as they reported them; null when the database could not say. */
   fleetToday: number | null;
-  /** Everyone's requests Cloudflare cut off today (on Workers Free, past 10 ms
-   *  of CPU), as they reported them; null when the database could not say. */
-  cutOffsToday: number | null;
-  /** The same over the last 7 UTC days, today among them. */
-  cutOffsWeek: number | null;
 };
 
 /* ---------- Who is here ---------- */

@@ -59,9 +59,9 @@ fn staging(root: &Path) -> PathBuf {
     root.join(MARKER_DIR).join(STAGING)
 }
 
-const NO_MARKER: &str = "This folder's hidden .doklin folder is missing, so Doklin can't tell how its files are laid out. Disconnect it in Cloud settings and download the workspace again.";
+const NO_MARKER: &str = "This folder's hidden .doklin folder is missing, so Doklin can't tell how its files are laid out. Disconnect it under Cloud → Sync and download the workspace again.";
 const NEWER: &str = "A newer version of Doklin set this folder up. Update Doklin to sync it.";
-const UNFINISHED: &str = "This folder's files aren't in Library yet. Disconnect it in the Cloud panel, then join again with this folder open and choose Resume syncing this folder: Doklin moves them into Library first.";
+const UNFINISHED: &str = "This folder's files aren't in Library yet. Disconnect it under Cloud → Sync, then join again with this folder open and choose Resume syncing this folder: Doklin moves them into Library first.";
 const NAMES_TAKEN: &str = "Doklin calls your own files “My files” now, and what others share with you “Shared with me”. Something at the top of this workspace's folder already has one of those names. Rename it, then open Doklin again.";
 
 /// Whether a sync engine may run on the workspace at `root`: only once it

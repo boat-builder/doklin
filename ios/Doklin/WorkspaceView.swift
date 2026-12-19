@@ -270,8 +270,8 @@ struct RouteView: View {
             WorkerUpdateView(workspace: workspace)
         case .usage:
             UsageView(workspace: workspace)
-        case .driveLimits:
-            DriveLimitsView(workspace: workspace)
+        case .driveStorage:
+            DriveStorageView(workspace: workspace)
         case .drive(let spot):
             DriveSpotView(spot: spot, workspace: workspace)
         }

@@ -442,7 +442,7 @@ export default function CloudSetup({
     if (!probed) return null;
     const { workerVersion, bundledVersion } = probed.result;
     if (workerVersion < bundledVersion) {
-      return `The worker is behind this app (v${workerVersion}, the app expects v${bundledVersion}) — connect, then update it from the Cloud panel.`;
+      return `The worker is behind this app (v${workerVersion}, the app expects v${bundledVersion}) — connect, then update it under Cloud → Worker.`;
     }
     if (workerVersion > bundledVersion) {
       return `The worker is newer than this app (v${workerVersion}) — update Doklin soon.`;

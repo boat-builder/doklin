@@ -1,21 +1,24 @@
-// Cloudflare usage: what the domain's Cloudflare account used, as
+// The Cloud window's Cloudflare usage page (CloudPanel.tsx), for the
+// superadmin and the owners (`usage.see`): the Cloudflare plan the domain
+// paces sync for — the superadmin's to change, everybody else's to read —
+// today's requests as the domain counts them, and what the account used, as
 // Cloudflare's analytics count it, against what its plan allows
-// (cloud-worker/src/usage.ts). The superadmin's and the owners' (`usage.see`),
-// opened from the Cloud panel on a Mac and in a browser. Asked when it opens,
-// never on a timer: each look is one request.
+// (cloud-worker/src/usage.ts). Asked when the page first opens, never on a
+// timer: each look is one request.
 //
 // The database leads: D1's rows written are the allowance a workspace comes
 // nearest. The allowances are the account's — every worker, database and
 // bucket on it shares them — so each chart is the account's, with this
-// domain's part in the accent and the rest in grey.
+// domain's part in the accent and the rest in grey. What the Drive holds, by
+// section and by person, is the Drive storage page's.
 //
 // The words are usageWords.ts's; the iPhone draws the same (UsageView.swift).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { UsageAnswer, UsageDay } from "../cloud-worker/src/wire";
 import type { CloudUsage } from "./backend";
-import type { CloudStatus } from "./cloud";
-import { useDismiss } from "./dismiss";
+import { backend } from "./backend";
+import { mayOn, planName, planNote, usageLine, type CloudPlan, type CloudStatus } from "./cloud";
 import {
   DAILY,
   allowanceOf,
@@ -36,15 +39,6 @@ import {
   todayOf,
   type DailyKey,
 } from "./usageWords";
-
-function CloseIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
-      <line x1="5" y1="5" x2="19" y2="19" />
-      <line x1="19" y1="5" x2="5" y2="19" />
-    </svg>
-  );
-}
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -339,11 +333,102 @@ function MeterRow({ title, value, of, line, note }: { title: string; value: numb
   );
 }
 
-export default function UsageView({ usage, cloud, onClose }: { usage: CloudUsage; cloud: CloudStatus; onClose: () => void }) {
+/** What changing the plan does, said before it is changed. The iPhone asks
+ *  with the same words (ios/DoklinKit/Sources/DoklinKit/Models/Limits.swift)
+ *  — change both. */
+const PLAN_CONFIRM: Record<CloudPlan, string> = {
+  paid: "Doklin stops pacing sync for Cloudflare’s free daily requests. Choose this only once the account is on Workers Paid, or Cloudflare stops every request once today’s are used up.",
+  free: "Doklin paces sync to stay inside Cloudflare’s free daily requests: big changes may wait until the next day.",
+};
+
+/** The plan the domain paces sync for, and today's requests as it counts
+ *  them: there before Cloudflare has answered, and without it. */
+function Plan({ cloud }: { cloud: CloudStatus }) {
+  const { domain, device } = backend;
+  // Only the superadmin says the account moved, from a backend that keeps
+  // the domain up; everybody else reads it.
+  const manages = domain != null && mayOn(cloud, "workspace.manage");
+  const plan = cloud.usage.plan;
+  const [ask, setAsk] = useState<CloudPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const change = async (to: CloudPlan) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await domain?.setPlan(cloud.root, to);
+      setAsk(null);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="cloud-card" data-testid="plan-card">
+      {(manages || plan) && (
+        <div className="cloud-plan-row" data-testid="plan-row">
+          <span className="cloud-card-title">Cloudflare plan</span>
+          {manages ? (
+            <div className="view-toggle" role="radiogroup" aria-label="Cloudflare plan">
+              {(["free", "paid"] as const).map((p) => (
+                <button
+                  key={p}
+                  role="radio"
+                  aria-checked={plan === p}
+                  className={`view-toggle-seg ${plan === p ? "is-active" : ""}`}
+                  data-testid={`plan-${p}`}
+                  disabled={busy}
+                  onClick={() => setAsk(p === plan ? null : p)}
+                >
+                  {planName(p)}
+                </button>
+              ))}
+            </div>
+          ) : (
+            plan && (
+              <span className="cloud-plan-value" data-testid="plan-value">
+                {planName(plan)}
+              </span>
+            )
+          )}
+        </div>
+      )}
+      {manages && ask && ask !== plan ? (
+        <span className="cloud-inline-confirm" data-testid="plan-confirm">
+          <span className="cloud-hint">{PLAN_CONFIRM[ask]}</span>
+          <button className="modal-btn is-primary" data-testid="plan-yes" disabled={busy} onClick={() => void change(ask)}>
+            Switch to {planName(ask)}
+          </button>
+          <button className="modal-btn" disabled={busy} onClick={() => setAsk(null)}>
+            Cancel
+          </button>
+        </span>
+      ) : (
+        <p className="cloud-hint">{planNote(plan)}</p>
+      )}
+      <p className="cloud-hint cloud-hint--strong" data-testid="usage-line">
+        {usageLine(cloud.usage, device)}
+      </p>
+      {error && <div className="modal-error">{error}</div>}
+    </div>
+  );
+}
+
+export default function UsageView({
+  usage,
+  cloud,
+  onDrive,
+}: {
+  usage: CloudUsage;
+  cloud: CloudStatus;
+  /** The Drive storage page, where the window has one for this person. */
+  onDrive: (() => void) | null;
+}) {
   const [answer, setAnswer] = useState<UsageAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  useDismiss(onClose, cardRef);
 
   useEffect(() => {
     let live = true;
@@ -361,59 +446,58 @@ export default function UsageView({ usage, cloud, onClose }: { usage: CloudUsage
   const cutOffs = answer ? answer.days.reduce((n, d) => n + d.cutOff, 0) : 0;
 
   return (
-    <div className="modal-overlay">
-      <div ref={cardRef} className="modal cloud-modal cloud-modal--wide usage-modal" role="dialog" aria-modal="true" aria-label="Cloudflare usage">
-        <div className="modal-header">
-          <div className="modal-title">Cloudflare usage</div>
-          <button className="modal-close" onClick={onClose} aria-label="Close">
-            <CloseIcon />
-          </button>
-        </div>
-        <div className="cloud-body" data-testid="usage-view">
-          <p className="cloud-hint">
-            Cloudflare’s own counts for the whole account {cloud.domain} is on, since the plan’s allowances are the account’s.
-            Days are UTC: {free ? "the daily allowances start again at midnight UTC" : "the month’s allowances start again on the 1st"}.
-            {answer &&
-              ` As of ${new Date(answer.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}; Cloudflare’s counts run a few minutes behind.`}
-          </p>
+    <div className="usage-page" data-testid="usage-view">
+      <Plan cloud={cloud} />
 
-          {error && (
-            <p className="cloud-hint cloud-warn" data-testid="usage-error">
-              {error}
+      <p className="cloud-hint">
+        Cloudflare’s own counts for the whole account {cloud.domain} is on, since the plan’s allowances are the account’s.
+        Days are UTC: {free ? "the daily allowances start again at midnight UTC" : "the month’s allowances start again on the 1st"}.
+        {answer &&
+          ` As of ${new Date(answer.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}; Cloudflare’s counts run a few minutes behind.`}
+      </p>
+
+      {error && (
+        <p className="cloud-hint cloud-warn" data-testid="usage-error">
+          {error}
+        </p>
+      )}
+      {!answer && !error && <p className="cloud-hint">Asking Cloudflare…</p>}
+
+      {answer && (
+        <>
+          <section className="usage-section usage-section--lead" aria-label="Database">
+            <div className="cloud-section-label">Database (D1)</div>
+            <DayColumns answer={answer} which="rowsWritten" domain={cloud.domain} />
+            <DayColumns answer={answer} which="rowsRead" domain={cloud.domain} />
+            {db && <MeterRow title="Stored" value={answer.database.domain} of={answer.allowances.database} line={db.line} note={db.account} />}
+          </section>
+
+          <section className="usage-section" aria-label="Requests">
+            <div className="cloud-section-label">Worker</div>
+            <DayColumns answer={answer} which="requests" domain={cloud.domain} />
+            <p className={`cloud-hint ${cutOffs > 0 ? "cloud-warn" : ""}`} data-testid="usage-cut-offs">
+              {cutOffWords(answer)}
             </p>
-          )}
-          {!answer && !error && <p className="cloud-hint">Asking Cloudflare…</p>}
+            <CpuLines answer={answer} />
+          </section>
 
-          {answer && (
-            <>
-              <section className="usage-section usage-section--lead" aria-label="Database">
-                <div className="cloud-section-label">Database (D1)</div>
-                <DayColumns answer={answer} which="rowsWritten" domain={cloud.domain} />
-                <DayColumns answer={answer} which="rowsRead" domain={cloud.domain} />
-                {db && (
-                  <MeterRow title="Stored" value={answer.database.domain} of={answer.allowances.database} line={db.line} note={db.account} />
-                )}
-              </section>
-
-              <section className="usage-section" aria-label="Requests">
-                <div className="cloud-section-label">Worker</div>
-                <DayColumns answer={answer} which="requests" domain={cloud.domain} />
-                <p className={`cloud-hint ${cutOffs > 0 ? "cloud-warn" : ""}`} data-testid="usage-cut-offs">
-                  {cutOffWords(answer)}
-                </p>
-                <CpuLines answer={answer} />
-              </section>
-
-              <section className="usage-section" aria-label="Files">
-                <div className="cloud-section-label">Files (R2)</div>
-                {bucketMeters(answer).map((m) => (
-                  <MeterRow key={m.title} {...m} />
-                ))}
-              </section>
-            </>
-          )}
-        </div>
-      </div>
+          <section className="usage-section" aria-label="Files">
+            <div className="cloud-section-label">Files (R2)</div>
+            {bucketMeters(answer).map((m) => (
+              <MeterRow key={m.title} {...m} />
+            ))}
+            {onDrive && (
+              <p className="cloud-hint">
+                What the Drive holds, by section and by who uploaded, is under{" "}
+                <button className="cloud-link" data-testid="usage-to-drive" onClick={onDrive}>
+                  Drive storage
+                </button>
+                .
+              </p>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

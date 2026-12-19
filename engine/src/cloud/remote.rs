@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::manifest::{Beat, Change, ListPage, PollResponse, SpaceEntry, SpaceKind, Stored};
-use super::pace::{Limits, Report, Usage};
+use super::pace::{Limits, Usage};
 use super::push::SignUp;
 use super::versions::VersionsIndex;
 
@@ -511,8 +511,7 @@ pub enum RemoteError {
     /// Cloudflare's own page for a request it cut off (error 1102: on
     /// Workers Free, past 10 ms of CPU). The request may have landed: what
     /// sync sends is safe to send again — a change by the rows it was made
-    /// over, a blob by its hash — and the next pass does. Counted where it is heard
-    /// (`HttpRemote::expect_status`), for the Cloud panel.
+    /// over, a blob by its hash — and the next pass does.
     CutOff,
     Other(String),
 }
@@ -881,14 +880,11 @@ impl HttpRemote {
     /// The bearer, plus the attribution headers — and the one place every
     /// request with a bearer is counted. Every so often one also says how
     /// many this device has sent today (`x-doklin-used`), which is how the
-    /// domain knows what everyone together has spent, and how many of them
-    /// Cloudflare cut off this week (`x-doklin-cut`), which is how its Cloud
-    /// panel knows.
+    /// domain knows what everyone together has spent.
     fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let req = self.tags(req).header("authorization", format!("Bearer {}", self.token));
         match self.usage.count() {
-            Some(Report { used, cut: Some(cut) }) => req.header("x-doklin-used", used.to_string()).header("x-doklin-cut", cut),
-            Some(Report { used, cut: None }) => req.header("x-doklin-used", used.to_string()),
+            Some(used) => req.header("x-doklin-used", used.to_string()),
             None => req,
         }
     }
@@ -902,7 +898,7 @@ impl HttpRemote {
         let url = self.url(&format!("auth/{}/{}", kind, id));
         async move {
             let res = self.auth(self.client.delete(url)).send().await.map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -914,7 +910,7 @@ impl HttpRemote {
         let url = self.url(&format!("auth/{}", kind));
         async move {
             let res = self.auth(self.client.get(url)).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             read_list(res, kind).await
         }
     }
@@ -938,7 +934,7 @@ impl HttpRemote {
             .send()
             .await
             .map_err(transport_err)?;
-        let res = self.expect_status(res).await?;
+        let res = status_of(res).await?;
         res.json::<RedeemedToken>().await.map_err(transport_err)
     }
 }
@@ -952,7 +948,7 @@ impl HttpRemote {
     /// machines and pending code.
     pub async fn list_agents(&self) -> RemoteResult<AgentLists> {
         let res = self.auth(self.client.get(self.url("auth/agents"))).send().await.map_err(transport_err)?;
-        let res = self.expect_status(res).await?;
+        let res = status_of(res).await?;
         res.json::<AgentLists>()
             .await
             .map_err(|e| RemoteError::Other(format!("the domain's agents didn't parse: {}", e)))
@@ -1018,7 +1014,7 @@ impl HttpRemote {
             .send()
             .await
             .map_err(transport_err)?;
-        self.expect_status(res).await.map(|_| ())
+        status_of(res).await.map(|_| ())
     }
 
     /// `PUT /api/settings/push`: whether the domain tells phones whose app is
@@ -1032,21 +1028,21 @@ impl HttpRemote {
             .send()
             .await
             .map_err(transport_err)?;
-        self.expect_status(res).await.map(|_| ())
+        status_of(res).await.map(|_| ())
     }
 
     /// `GET /api/pages`: every public address on the domain, whichever
     /// section published the page — an owner's to read.
     pub async fn list_every_page(&self) -> RemoteResult<EveryPages> {
         let res = self.auth(self.client.get(self.url("pages"))).send().await.map_err(transport_err)?;
-        let res = self.expect_status(res).await?;
+        let res = status_of(res).await?;
         res.json::<EveryPages>().await.map_err(transport_err)
     }
 
     /// `DELETE /api/pages/<slug>`: take a page down, whoever published it.
     pub async fn take_down_page(&self, slug: &str) -> RemoteResult<()> {
         let res = self.auth(self.client.delete(self.url(&format!("pages/{}", slug)))).send().await.map_err(transport_err)?;
-        self.expect_status(res).await.map(|_| ())
+        status_of(res).await.map(|_| ())
     }
 
     /// POST a JSON body with the bearer and read the JSON answer.
@@ -1058,14 +1054,14 @@ impl HttpRemote {
             .send()
             .await
             .map_err(transport_err)?;
-        let res = self.expect_status(res).await?;
+        let res = status_of(res).await?;
         res.json::<serde_json::Value>().await.map_err(transport_err)
     }
 }
 
 /// The worker updating itself (cloud-worker/src/update.ts): the
 /// superadmin's. Inherent for the reason the agent routes are — the engine
-/// never updates a worker; the Cloud panel's command does (worker.rs).
+/// never updates a worker; the Worker page's command does (worker.rs).
 impl HttpRemote {
     /// `GET /api/worker`: what the worker runs, whether it holds a
     /// Cloudflare token, the latest release, and its update.
@@ -1147,13 +1143,12 @@ impl HttpRemote {
             let body = res.text().await.unwrap_or_default();
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             if v.is_null() && names_code(&body, CUT_OFF_CODE) {
-                self.usage.cut_off();
                 return Err(StepFailure::Again("Cloudflare cut the request short".into()));
             }
             let said = body_error(&v).unwrap_or_else(|| format!("the domain answered {}", status));
             return Err(if status >= 502 { StepFailure::Again(said) } else { StepFailure::Said(said) });
         }
-        let res = self.expect_status(res).await.map_err(|e| match e {
+        let res = status_of(res).await.map_err(|e| match e {
             RemoteError::Offline(m) => StepFailure::Again(m),
             RemoteError::CutOff => StepFailure::Again("Cloudflare cut the request short".into()),
             RemoteError::Slowed(n) => StepFailure::Slowed(n),
@@ -1216,7 +1211,7 @@ pub struct WorkerUpdateRow {
 
 /// `GET /api/usage` (cloud-worker/src/usage.ts): what the Cloudflare account
 /// has used, as its analytics count it, against the plan's allowances. The
-/// engine only carries it to the Cloud panel. Change all three:
+/// engine only carries it to the Cloudflare usage page. Change all three:
 /// cloud-worker/src/wire.ts `UsageAnswer`, ios/DoklinKit/…/Payloads.swift.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1418,20 +1413,6 @@ impl HttpRemote {
         self.auth(self.client.request(method, self.url(tail)))
     }
 
-    /// One more of this device's requests Cloudflare cut off.
-    pub(crate) fn heard_cut_off(&self) {
-        self.usage.cut_off();
-    }
-
-    /// What an answer is (`status_of`) — and a request Cloudflare cut off
-    /// counted, whichever request it was (`Usage::cut_off`).
-    async fn expect_status(&self, res: reqwest::Response) -> RemoteResult<reqwest::Response> {
-        let checked = status_of(res).await;
-        if matches!(checked, Err(RemoteError::CutOff)) {
-            self.usage.cut_off();
-        }
-        checked
-    }
 }
 
 impl Remote for HttpRemote {
@@ -1442,7 +1423,7 @@ impl Remote for HttpRemote {
     fn meta(&self) -> impl std::future::Future<Output = RemoteResult<Meta>> + Send {
         async move {
             let res = self.auth(self.client.get(self.url("meta"))).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await.map_err(|e| match e {
+            let res = status_of(res).await.map_err(|e| match e {
                 // Only a worker answers /api/meta; anything else lives here.
                 RemoteError::NotFound => RemoteError::Other("no Doklin cloud worker answers at that address".into()),
                 other => other,
@@ -1469,7 +1450,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             let workspace: WorkspaceRecord = res
                 .json()
                 .await
@@ -1493,7 +1474,7 @@ impl Remote for HttpRemote {
                     .body(serde_json::to_vec(body).unwrap_or_default()),
             };
             let res = self.auth(req).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             res.json::<PollResponse>().await.map_err(transport_err)
         }
     }
@@ -1510,7 +1491,7 @@ impl Remote for HttpRemote {
                 req = req.query(&[("before", before)]);
             }
             let res = self.auth(req).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             res.json::<NotificationsPage>().await.map_err(transport_err)
         }
     }
@@ -1544,14 +1525,14 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
     fn push_sign_off(&self) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
         async move {
             let res = self.auth(self.client.delete(self.url("push"))).send().await.map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1563,7 +1544,7 @@ impl Remote for HttpRemote {
         async move {
             let res =
                 self.auth(self.client.put(self.url("spaces/private"))).send().await.map_err(transport_err)?;
-            read_space(self.expect_status(res).await?).await
+            read_space(status_of(res).await?).await
         }
     }
 
@@ -1606,7 +1587,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            read_space(self.expect_status(res).await?).await
+            read_space(status_of(res).await?).await
         }
     }
 
@@ -1623,7 +1604,7 @@ impl Remote for HttpRemote {
         }
         async move {
             let res = self.auth(self.client.get(self.url("spaces/unowned"))).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             Ok(res.json::<Answer>().await.map_err(transport_err)?.libraries)
         }
     }
@@ -1641,7 +1622,7 @@ impl Remote for HttpRemote {
         let url = self.url(&format!("spaces/{}/members/{}", id, member));
         async move {
             let res = self.auth(self.client.put(url)).send().await.map_err(transport_err)?;
-            read_space(self.expect_status(res).await?).await
+            read_space(status_of(res).await?).await
         }
     }
 
@@ -1653,7 +1634,7 @@ impl Remote for HttpRemote {
         let url = self.url(&format!("spaces/{}/members/{}", id, member));
         async move {
             let res = self.auth(self.client.delete(url)).send().await.map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1661,7 +1642,7 @@ impl Remote for HttpRemote {
         let url = self.url(&format!("spaces/{}", id));
         async move {
             let res = self.auth(self.client.delete(url)).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             res.json::<DeleteRound>().await.map_err(transport_err)
         }
     }
@@ -1677,7 +1658,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1689,7 +1670,7 @@ impl Remote for HttpRemote {
         async move {
             let req = self.client.get(self.sync_url("files")).query(&query);
             let res = self.auth(req).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             res.json::<ListPage>().await.map_err(|e| RemoteError::Other(format!("unreadable file list: {}", e)))
         }
     }
@@ -1704,7 +1685,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             res.json::<Stored>()
                 .await
                 .map_err(|e| RemoteError::Other(format!("the domain's answer to a stored change is unreadable: {}", e)))
@@ -1719,7 +1700,7 @@ impl Remote for HttpRemote {
         let url = self.sync_url(&format!("blobs/{}/{}", file_id, hash));
         async move {
             let res = self.auth(self.client.get(url)).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             Ok(res.bytes().await.map_err(transport_err)?.to_vec())
         }
     }
@@ -1741,7 +1722,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1751,7 +1732,7 @@ impl Remote for HttpRemote {
         async move {
             let res =
                 self.auth(self.client.get(self.sync_url("versions/index"))).send().await.map_err(transport_err)?;
-            match self.expect_status(res).await {
+            match status_of(res).await {
                 Ok(res) => {
                     let etag = res
                         .headers()
@@ -1787,7 +1768,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
             Ok(v.get("etag").and_then(|e| e.as_str()).unwrap_or_default().to_string())
         }
@@ -1797,7 +1778,7 @@ impl Remote for HttpRemote {
         let url = self.sync_url(&format!("versions/snapshots/{}", id));
         async move {
             let res = self.auth(self.client.get(url)).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             Ok(res.bytes().await.map_err(transport_err)?.to_vec())
         }
     }
@@ -1816,7 +1797,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1824,7 +1805,7 @@ impl Remote for HttpRemote {
         let url = self.sync_url(&format!("versions/snapshots/{}", id));
         async move {
             let res = self.auth(self.client.delete(url)).send().await.map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1839,7 +1820,7 @@ impl Remote for HttpRemote {
                 req = req.query(&[("cursor", c.as_str())]);
             }
             let res = self.auth(req).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
             let blobs = v
                 .get("blobs")
@@ -1868,7 +1849,7 @@ impl Remote for HttpRemote {
         let url = self.sync_url(&format!("versions/blobs/{}", hash));
         async move {
             let res = self.auth(self.client.get(url)).send().await.map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             Ok(res.bytes().await.map_err(transport_err)?.to_vec())
         }
     }
@@ -1883,7 +1864,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1891,7 +1872,7 @@ impl Remote for HttpRemote {
         let url = self.sync_url(&format!("versions/blobs/{}", hash));
         async move {
             let res = self.auth(self.client.delete(url)).send().await.map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -1904,7 +1885,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             res.json::<WipeRound>().await.map_err(transport_err)
         }
     }
@@ -1925,7 +1906,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
             serde_json::from_value(v.get("invite").cloned().unwrap_or_default())
                 .map_err(|e| RemoteError::Other(format!("the domain's answer wasn't an invite: {}", e)))
@@ -1949,7 +1930,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             res.json::<RedeemedToken>().await.map_err(transport_err)
         }
     }
@@ -1972,7 +1953,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            let res = self.expect_status(res).await?;
+            let res = status_of(res).await?;
             let v = res.json::<serde_json::Value>().await.map_err(transport_err)?;
             serde_json::from_value(v.get("member").cloned().unwrap_or_default())
                 .map_err(|e| RemoteError::Other(format!("the domain's answer wasn't a person: {}", e)))
@@ -2005,7 +1986,7 @@ impl Remote for HttpRemote {
                 .send()
                 .await
                 .map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 
@@ -2021,7 +2002,7 @@ impl Remote for HttpRemote {
         let url = self.url("auth/session");
         async move {
             let res = self.auth(self.client.delete(url)).send().await.map_err(transport_err)?;
-            self.expect_status(res).await.map(|_| ())
+            status_of(res).await.map(|_| ())
         }
     }
 }

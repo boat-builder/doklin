@@ -75,7 +75,7 @@ function Tints({ menu, pick }: { menu: ColourMenu; pick: (command: Command) => (
         <button
           type="button"
           role="switch"
-          className="table-switch"
+          className="switch"
           aria-checked={menu.stripes.on}
           aria-label={menu.stripes.label}
           onMouseDown={(event) => event.preventDefault()}

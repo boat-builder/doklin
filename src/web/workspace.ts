@@ -894,8 +894,6 @@ export class Workspace {
       waiting: 0,
       liftable: false,
       lifted: false,
-      cutOffsToday: l.cutOffsToday,
-      cutOffsWeek: l.cutOffsWeek,
     };
   }
 
@@ -1740,7 +1738,7 @@ export class Workspace {
           this.waitUntil = Date.now() + (e.retryAfter ?? 60) * 1000;
         } else if (e instanceof Refused && e.cutOff) {
           // Cloudflare's, not the domain's: the next ask goes as it would
-          // have, and the Cloud panel counts it.
+          // have, and Cloudflare usage counts it.
         } else if (!(e instanceof Refused && e.status === 401)) {
           this.phase = "error";
           this.error = e instanceof Error ? e.message : String(e);

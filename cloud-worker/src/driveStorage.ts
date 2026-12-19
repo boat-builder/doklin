@@ -1,6 +1,6 @@
-// The storage view: what the Drive holds, for the superadmin, beside the
-// Cloudflare usage in the Cloud panel. Read when the panel is opened, never
-// by a timer.
+// The storage view: what the Drive holds, for the superadmin: the Cloud
+// window's Drive storage page, beside its Cloudflare usage. Read when the page
+// is opened, never by a timer.
 //
 // What a private library holds is its people's alone, and the superadmin is
 // not always one of them. So the sections named are Library and the private
