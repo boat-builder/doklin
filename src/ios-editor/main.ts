@@ -153,6 +153,9 @@ import { setUpTables } from "../tables";
 import { focusSheet } from "../tableSheet";
 import { readTableWidths, type TableCols } from "../tableWidths";
 import { firstBlockPlugin } from "../blockClasses";
+import { configureTrailing, viewSectionPlugins } from "../viewSections";
+import { showView, viewDrawPlugin } from "../viewDraw";
+import "../styles/views.css";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
 import { TablePanelSession, tableAt, tableCommand, type PanelPart, type TableAt, type TablePanel } from "./tableBar";
@@ -182,6 +185,9 @@ CodeMirrorBlock.TEARDOWN_DELAY = 2 ** 31 - 1;
 export type Load = {
   /** The file, as it is on disk. */
   markdown: string;
+  /** SPIKE (custom views): the note's `.view`, drawn over it; null or
+   *  absent for none. The app does not send it yet. */
+  view?: string | null;
   /** Where the note's pictures are, relative to: its folder, as the app
    *  serves the workspace (`/doc/<folder>/`). */
   base: string | null;
@@ -462,6 +468,9 @@ async function load(input: Load): Promise<void> {
       grips: "touch",
       sheets: sheets.host,
     });
+    // SPIKE (custom views): sections and the view, as on the Mac.
+    editor.editor.use(viewSectionPlugins).config(configureTrailing);
+    editor.editor.use(viewDrawPlugin({ page: "/verify-harness/island.html" }));
     editor.editor.use(panelFollows);
     editor.editor.use(firstBlockPlugin);
     // Last, so the menus and the editor's own keys have them first.
@@ -488,6 +497,7 @@ async function load(input: Load): Promise<void> {
     // is measured from this, so opening a note never rewrites it.
     post({ kind: "loaded", ...toDisk(editor.getMarkdown()) });
     const v = view();
+    if (v && input.view) showView(v, input.view, true);
     if (v) {
       // Named, so it is told apart from the title above it.
       v.dom.setAttribute("aria-label", "Note");
