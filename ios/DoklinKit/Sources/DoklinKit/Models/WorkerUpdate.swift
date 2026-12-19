@@ -53,12 +53,13 @@ public enum WorkerWords {
         if waiting {
             return "This \(device)’s changes are waiting on the update: the worker doesn’t understand what the app is trying to sync yet. Everything else keeps working."
         }
-        guard let latest = answer.latest else {
-            return "Doklin’s latest release couldn’t be read from GitHub just now — try again in a while."
-        }
+        guard let latest = answer.latest else { return noLatest }
         if latest.worker > answer.version { return "Doklin \(latest.tag) brings a newer worker." }
         return "Up to date: this is the latest release’s worker."
     }
+
+    /// Said when the worker couldn't say which release is the latest.
+    public static let noLatest = "Doklin’s latest release couldn’t be read from GitHub just now — try again in a while."
 
     /// Said when this device waits on an update no release has yet.
     public static let noReleaseYet =

@@ -2992,6 +2992,69 @@ await test("poll: a database that fails past the sign-in and the list's number c
   }
 });
 
+await test("trips: a list read — Library's, or a space's with its gate — a poll, a beat's included, and the probe wait on the database once, their sign-in read beside them; an isolate new to the schema or to the caller waits for those first", async () => {
+  /** What a request made of the database: its queries, as D1 bills them,
+   *  and the times it waited on it — queries sent together wait once. */
+  const tripsOf = async (path, init, w = worker) => {
+    db.trips = [];
+    db.waits = 0;
+    try {
+      const headers = { "x-doklin-client": "0.0.0-test", "x-doklin-device": "d-trips", authorization: `Bearer ${init.token}` };
+      const body = init.body === undefined ? {} : { body: JSON.stringify(init.body), headers: { ...headers, "content-type": "application/json" } };
+      const res = await w.fetch(new Request(`https://notes.example.com${path}`, { method: init.method ?? "GET", headers, ...body }), env);
+      assert.equal(res.status, init.status ?? 200, `${path}: ${await res.text()}`);
+      return { queries: db.trips.length, waits: db.waits };
+    } finally {
+      db.trips = null;
+      db.waits = null;
+    }
+  };
+  const at = seqNow();
+  assert.deepEqual(await tripsOf(`/api/files?since=${at}`, { token: MEMBER }), { queries: 2, waits: 1 }, "the list, and the sign-in read beside it");
+  assert.deepEqual(await tripsOf("/api/files", { token: MEMBER }), { queries: 2, waits: 1 }, "a whole one, its pages and mounts with it");
+  const mine = (await myFiles(MEMBER)).id;
+  const space = `/api/spaces/${mine}/files`;
+  assert.deepEqual(await tripsOf(`${space}?since=${seqNow(mine)}`, { token: MEMBER }), { queries: 2, waits: 1 }, "a space's, its gate in the list's batch");
+  assert.deepEqual(await tripsOf(space, { token: KIM.token, status: 404 }), { queries: 2, waits: 1 }, "and one the caller cannot open answers the gate's 404 from it");
+  assert.deepEqual(await tripsOf("/api/poll", { token: MEMBER }), { queries: 2, waits: 1 });
+  assert.deepEqual(await tripsOf("/api/poll", { method: "POST", token: MEMBER, body: { name: "Mac", path: "Home.md" } }), { queries: 2, waits: 1 }, "a beat, and what the poll answers, in one batch");
+  assert.equal((await tripsOf("/api/meta", { token: MEMBER })).waits, 1, "the probe's reads, all at once");
+  assert.deepEqual(await tripsOf(`/api/files?since=${at + 100}`, { token: MEMBER }), { queries: 3, waits: 2 }, "a number past the list's: its row says whole, and the rows are read again");
+  assert.deepEqual(await tripsOf("/api/workspace", { token: MEMBER }), { queries: 2, waits: 2 }, "any other route reads the sign-in first");
+  const fresh = await anotherIsolate("trips");
+  assert.deepEqual(await tripsOf(`/api/files?since=${at}`, { token: MEMBER }, fresh), { queries: 3, waits: 3 }, "an isolate new to the schema reads its number, then the sign-in, then the list");
+  assert.deepEqual(await tripsOf(`/api/files?since=${at}`, { token: MEMBER }, fresh), { queries: 2, waits: 1 }, "and from then on, the two at once");
+  db.run("DELETE FROM leases WHERE device_id = 'd-trips'");
+  db.run("DELETE FROM presence WHERE device_id = 'd-trips'");
+});
+
+await test("sign-in ahead: a caller the isolate has read is answered only as their sign-in stands now — revoked, the list, the poll and the probe say so and a beat writes nothing; given another role, the probe says the new one", async () => {
+  await call("/api/auth/invites", { method: "POST", token: OWNER, body: { email: "ivy@example.com", codeHash: sha256("VVVVVVVVVVVVVVVVVVVV"), expiresAt: Date.now() + DAY } });
+  const ivy = (await call("/api/auth/join", { method: "POST", body: { code: code("VVVVVVVVVVVVVVVVVVVV"), deviceId: "d-ivy", deviceName: "Air" } })).json;
+  const as = { token: ivy.token, device: "d-ivy" };
+  assert.equal((await call("/api/meta", as)).json.you.role, "member");
+  assert.equal((await call("/api/poll", { method: "POST", ...as, body: { name: "Air", path: "Ivy.md" } })).status, 200);
+  assert.ok(presenceRows().some((r) => r.device_id === "d-ivy"));
+
+  assert.equal((await call(`/api/auth/members/${ivy.member.id}`, { method: "PATCH", token: OWNER, body: { role: "owner" } })).status, 200);
+  assert.equal((await call("/api/meta", as)).json.you.role, "owner", "the role the database says now, not the one this isolate read");
+
+  assert.equal((await call(`/api/auth/devices/${ivy.tokenId}`, { method: "DELETE", token: OWNER })).status, 204);
+  // Each while this isolate still holds the sign-in it read: the read beside
+  // the route says it is gone, and the isolate forgets it — so the row is
+  // put back, read, and taken away again before each.
+  for (const [path, init] of [["/api/poll", { method: "POST", body: { name: "Air", path: "Ivy.md" } }], ["/api/files?since=1", {}], ["/api/poll", {}], ["/api/meta", {}]]) {
+    db.run("INSERT INTO tokens (hash, id, member_id, device_id, device_name, created_at) VALUES (?, ?, ?, 'd-ivy', 'Air', 0)", sha256(ivy.token), ivy.tokenId, ivy.member.id);
+    assert.equal((await call("/api/meta", as)).status, 200);
+    db.run("DELETE FROM tokens WHERE hash = ?", sha256(ivy.token));
+    const res = await call(path, { ...as, ...init });
+    assert.deepEqual([res.status, res.json.removed], [401, true], `${init.method ?? "GET"} ${path}: told, not answered`);
+  }
+  assert.ok(!presenceRows().some((r) => r.device_id === "d-ivy"), "a beat of a revoked sign-in is never recorded");
+  assert.ok(!leaseRows().some((r) => r.device_id === "d-ivy"), "…nor its lease");
+  assert.equal((await call(`/api/auth/members/${ivy.member.id}`, { method: "DELETE", token: OWNER })).status, 204);
+});
+
 /* ---------- Private libraries ---------- */
 
 let FOUNDERS;
@@ -14329,6 +14392,9 @@ await test("drive comments: threads on a whole file, written, answered, resolved
   const second = await say(alice, "And the colour?");
   const second2 = await alice(`/files/${file.id}/comments`, { method: "POST", body: { body: "And the colour?" }, headers: sentAgainHeader });
   assert.deepEqual([second2.status, second2.json.thread, second2.json.comment], [201, second.json.thread, second.json.comment], "a new thread's one comment, too");
+  // Requests this near can read the same millisecond, and threads of one
+  // millisecond are in no order a person would call oldest.
+  await new Promise((r) => setTimeout(r, 5));
   const anew = await say(alice, "And the colour?");
   assert.notEqual(anew.json.thread, second.json.thread, "asked anew, it is said anew");
   assert.equal((await comments(owner)).json.threads.length, 3);
@@ -15062,10 +15128,15 @@ async function withCloudflare(world, fn) {
     asked.push(seen);
     if (world.offline) throw new TypeError("fetch failed");
     if (url.host === "github.com") {
-      const latest = url.pathname === "/boat-builder/doklin/releases/latest/download/doklin-cloud-deploy.json";
-      if (latest) return Response.json(world.release.deploy);
+      // The latest release is a redirect to its tag, which the worker reads
+      // without following.
+      if (url.pathname === "/boat-builder/doklin/releases/latest") {
+        assert.equal(init.redirect, "manual");
+        return new Response(null, { status: 302, headers: { location: `https://github.com/boat-builder/doklin/releases/tag/${world.release.tag}` } });
+      }
       const m = url.pathname.match(/^\/boat-builder\/doklin\/releases\/download\/([^/]+)\/([^/]+)$/);
       if (!m || m[1] !== world.release.tag) return new Response("Not Found", { status: 404 });
+      if (m[2] === "doklin-cloud-deploy.json") return Response.json(world.release.deploy);
       if (m[2] === "doklin-cloud-worker.js") return new Response(world.release.code);
       if (m[2] === "doklin-cloud-web.b64") {
         const [, from, to] = headers.get("range").match(/^bytes=(\d+)-(\d+)$/).map(Number);
@@ -15210,9 +15281,6 @@ await test("worker update: connecting Cloudflare finds this worker with the past
       latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" },
       update: null,
     });
-    const githubAsks = asked.filter((a) => a.url.includes("github.com")).length;
-    await call("/api/worker", { token: OWNER });
-    assert.equal(asked.filter((a) => a.url.includes("github.com")).length, githubAsks, "the latest release is looked up at most hourly");
 
     for (const paste of ["", "not a token", `${CF_TOKEN} ${CF_TOKEN}x`, 42]) {
       const bad = await call("/api/worker/cloudflare", { method: "PUT", token: OWNER, body: { paste } });
@@ -15372,6 +15440,38 @@ await test("worker update: the latest release goes up beside the running worker 
     const twice = await owner("/api/worker/update/switch", { method: "POST", body: { ok: true } });
     assert.equal(twice.status, 200, "a switch whose answer was lost, asked again, is done");
     assert.deepEqual(world.deployed, [{ version_id: second.id, percentage: 100 }]);
+  });
+});
+
+await test("worker update: the latest release is GitHub's every time it is asked — one out a minute ago is offered at once, a tag's description is read once, and GitHub out of reach is no latest release rather than an older one", async () => {
+  const world = cloudWorld(releaseOf("v1.0.0", THIS_WORKER, { "/app.html": "same" }));
+  await withCloudflare(world, async (asked) => {
+    const ask = async () => {
+      const from = asked.length;
+      const answer = await call("/api/worker", { token: OWNER });
+      assert.equal(answer.status, 200, answer.text);
+      return { latest: answer.json.latest, github: asked.slice(from).filter((a) => a.url.includes("github.com")).map((a) => a.path) };
+    };
+    const first = await ask();
+    assert.deepEqual(first.latest, { worker: THIS_WORKER, tag: "v1.0.0" }, "nothing newer than this worker");
+    assert.deepEqual(await ask(), { latest: first.latest, github: ["/boat-builder/doklin/releases/latest"] }, "the same tag: its description isn't read again");
+
+    // A release out a minute ago, carrying a newer worker: an app of it
+    // already says this worker is behind.
+    world.release = NEXT;
+    assert.deepEqual(
+      await ask(),
+      {
+        latest: { worker: THIS_WORKER + 1, tag: "v9.9.9" },
+        github: ["/boat-builder/doklin/releases/latest", "/boat-builder/doklin/releases/download/v9.9.9/doklin-cloud-deploy.json"],
+      },
+      "offered at once",
+    );
+
+    world.offline = true;
+    assert.equal((await ask()).latest, null, "GitHub out of reach: no latest release, never the one it said before");
+    world.offline = false;
+    assert.deepEqual((await ask()).github, ["/boat-builder/doklin/releases/latest"], "and back, the tag it knows isn't read again");
   });
 });
 

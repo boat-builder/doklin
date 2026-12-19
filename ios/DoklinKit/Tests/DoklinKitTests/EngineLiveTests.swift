@@ -462,6 +462,12 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse(sharedRow.read)
         XCTAssertEqual(NotificationWords.sub(sharedRow, now: sharedRow.at), "Shared with me · just now")
         XCTAssertEqual(NotificationWords.banner([sharedRow]), sharedRow.text)
+        // The list opened again shows that page the moment it opens,
+        // before it asks the domain anything.
+        let again = NotificationsModel(workspace: workspace)
+        await again.showHeld()
+        XCTAssertEqual(again.items, told.items)
+        XCTAssertEqual(again.next, told.next)
 
         // The same was handed to the relay for this iPhone, sealed: it names
         // the service the address is from, and opens under this device's

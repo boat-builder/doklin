@@ -418,6 +418,12 @@ export interface Cloud {
    *  can open now is in it; how many are unread is the status's
    *  (`CloudStatus.notifications`). */
   notifications(root: string, before?: string | null): Promise<CloudNotifications>;
+  /** The newest page this device last read, each row named as it has things
+   *  now, at once and asking the domain nothing: what the list shows the
+   *  moment it opens, while `notifications` reads the page again. Null before
+   *  it has read one. A Mac keeps it on disk; a browser while the page is
+   *  open, as it keeps nothing of a workspace between loads. */
+  notificationsHeld(root: string): Promise<CloudNotifications | null>;
   /** Mark notifications read, by their ids, or — `null` — every one shown.
    *  Read is the person's, on every device of theirs. Resolves to how many
    *  are unread after; the status says so at once. */

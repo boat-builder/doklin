@@ -1923,6 +1923,14 @@ pub async fn cloud_notifications(core: &Arc<Core>, root: String, before: Option<
     notices_of(core, &root)?.page(before.as_deref()).await
 }
 
+/// The newest page of the list this device last read, each row named as it
+/// has things now, at once and asking the domain nothing: what the list
+/// shows the moment it opens, while `cloud_notifications` reads the page
+/// again. None before this device has read one.
+pub fn cloud_notifications_held(core: &Arc<Core>, root: String) -> Result<Option<Notifications>, String> {
+    Ok(notices_of(core, &root)?.held())
+}
+
 /// Mark notifications read, by their ids — or, with no `ids`, every one this
 /// person is shown. Read is the person's: it holds on every device of
 /// theirs. Answers how many are unread after, which the status says too.

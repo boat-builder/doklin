@@ -202,7 +202,7 @@
 //   *      /api/web/…                a browser's sign-in only: listed in web.ts
 
 import { agentLogin, handleAgent, handleAgentAdmin } from "./agentApi";
-import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, sessionOf, type Auth } from "./auth";
+import { NO_SESSION_COOKIE, SIGNED_OUT, authenticate, keyHashOf, sessionCookie, sessionOf, signedInAhead, type Auth, type SignIn } from "./auth";
 import { randomHex } from "./crypto";
 import { readWorkspace } from "./bucket";
 import { ignoredName } from "./documents";
@@ -280,10 +280,13 @@ import {
   moveSpace,
   openDeleted,
   openSpace,
+  opensList,
   removeFromSpace,
   renameSpace,
   restoreSpace,
   spaceEnv,
+  spaceOf,
+  spaceStatement,
 } from "./spaces";
 import { Refusal } from "./commit";
 import { makeSection, readHead, readTotals } from "./files";
@@ -356,6 +359,22 @@ export async function handleApi(
   const keyHash = await keyHashOf(request, env);
   if (keyHash) return handleKey(request, env, parts, keyHash);
 
+  // What a device asks most — its lists, the poll, the probe — runs on the
+  // caller as this isolate last read their sign-in while the request reads
+  // it again beside the route's own reads, and is answered only when that
+  // read says the same: a far device waits for one trip, not two. Anything
+  // else, and any caller the isolate has not read, goes the whole way.
+  if (runsAhead(request.method, parts)) {
+    const ahead = await signedInAhead(request, env);
+    if (ahead) {
+      const [answer, stands] = await Promise.all([signedIn(request, env, url, ctx, parts, ahead).catch((e: unknown) => e), ahead.standing]);
+      if (stands) {
+        if (answer instanceof Response) return answer;
+        throw answer;
+      }
+    }
+  }
+
   const auth = await authenticate(request, env);
   // Said only of a credential the database remembers an owner taking away:
   // the Mac that hears `removed` deletes its copy of the workspace. A browser
@@ -368,7 +387,33 @@ export async function handleApi(
   // Never a 401: a database that cannot answer has refused nobody.
   if (auth === "unavailable") return unavailable(env);
   if (!auth) return json({ error: "unauthorized" }, 401, session ? { "set-cookie": NO_SESSION_COOKIE } : {});
+  return signedIn(request, env, url, ctx, parts, { auth, standing: true });
+}
 
+/**
+ * The routes that may run ahead of the sign-in's read (`signedInAhead`,
+ * auth.ts): they read, and what they write — the poll's beat — is written
+ * only for a sign-in its own batch finds standing (presence.ts). A route
+ * added here must be one of those two kinds.
+ */
+function runsAhead(method: string, parts: string[]): boolean {
+  const [, section, id, rest] = parts;
+  if (section === "poll") return parts.length === 2 && (method === "GET" || method === "POST");
+  if (method !== "GET") return false;
+  if (section === "meta" || section === "files") return parts.length === 2;
+  return section === "spaces" && parts.length === 4 && SPACE_ID_RE.test(id) && rest === "files";
+}
+
+/** Everything past the sign-in, for `auth` — which, run ahead of its read,
+ *  writes nothing of its own until that read says it stands. */
+async function signedIn(
+  request: Request,
+  env: Env,
+  url: URL,
+  ctx: ExecutionContext | undefined,
+  parts: string[],
+  { auth, standing }: SignIn,
+): Promise<Response> {
   // A loop, caught: a person's device past what a person does in a minute,
   // or an agent's machine past what a tool does. Approximate, and only ever
   // a backstop — a request refused here has been counted against the account
@@ -380,9 +425,13 @@ export async function handleApi(
 
   // The caller's own count of its requests today, for everyone's sum. After
   // the answer: it is nothing the answer waits on.
+  // A sign-in run ahead of its read records nothing until that read says it
+  // stands.
+  const whenStanding = (record: () => Promise<void>): Promise<void> =>
+    standing === true ? record() : standing.then((stands) => (stands ? record() : undefined));
   const used = usedOf(request);
   if (used !== null) {
-    const report = recordUsage(env, auth.tokenId, used);
+    const report = whenStanding(() => recordUsage(env, auth.tokenId, used));
     if (ctx) ctx.waitUntil(report);
     else await report;
   }
@@ -947,7 +996,7 @@ async function sync(request: Request, env: Env, url: URL, rest: string[]): Promi
   const method = request.method;
 
   if (section === "files" && rest.length === 1) {
-    if (method === "GET") return getFiles(env, url);
+    if (method === "GET") return getFiles(await dbOf(env), spaceOf(env), url);
     if (method === "POST") return postFiles(request, env);
     return methodNotAllowed();
   }
@@ -1050,6 +1099,14 @@ async function handleSpaces(
     const mine = await adoptTeam(env, auth, id);
     if (mine === null) return noDatabase();
     return mine === "none" ? json({ error: "not found" }, 404) : json({ space: mine });
+  }
+
+  // A list read — what a device asks of a space most — sends the gate in the
+  // same trip to the database as the read, and answers what it read only
+  // once the gate lets the caller in: the gate's answer and the gate's 404.
+  if (parts[3] === "files" && parts.length === 4 && method === "GET") {
+    const db = await dbOf(env);
+    return getFiles(db, id, url, { statement: spaceStatement(db, auth, id), lets: opensList });
   }
 
   // The gate: one read, before anything under the space. Not being able to
@@ -1463,19 +1520,15 @@ async function poll(request: Request, env: Env, auth: Auth): Promise<Response> {
     };
     return json(said);
   };
+  // One trip to the database: the beat, when there is one, and every read
+  // the poll answers with, the number among them. A domain that holds no
+  // workspace answers 404, and its beat recorded nobody (presence.ts).
   const deviceId = auth.deviceId;
-  if (beat && deviceId) {
-    // In order, for a beat: a domain that holds no workspace answers 404 and
-    // records nobody as being in it, or as holding anything. Most polls
-    // carry no beat, so the round trip this costs is rare; the idle read
-    // below stays parallel.
-    const head = await readHead(await dbOf(env), "");
-    if (!head) return notBound();
-    return answer(head.seq, await recordBeat(env, auth, deviceId, beat));
-  }
-  const [head, here] = await Promise.all([dbOf(env).then((db) => readHead(db, "")), readHere(env, auth)]);
+  const polled = beat && deviceId ? await recordBeat(env, auth, deviceId, beat) : await readHere(env, auth);
+  // A database that could not take all that is asked for the number alone.
+  const head = polled ? polled.head : await readHead(await dbOf(env), "");
   if (!head) return notBound();
-  return answer(head.seq, here);
+  return answer(head.seq, polled?.here ?? null);
 }
 
 /* ---------- Wipe ---------- */

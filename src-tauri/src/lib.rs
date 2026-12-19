@@ -2058,6 +2058,7 @@ pub fn run() {
             cloud::cloud_linkers,
             cloud::cloud_links_moved,
             cloud::cloud_notifications,
+            cloud::cloud_notifications_held,
             cloud::cloud_notifications_read,
             cloud::cloud_drive_state,
             cloud::cloud_drive_places,

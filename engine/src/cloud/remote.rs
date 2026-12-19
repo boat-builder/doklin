@@ -129,8 +129,9 @@ pub enum NotificationKind {
 
 /// One notification as the worker tells it: ids, and no name of anything
 /// (`Notification`, cloud-worker/src/wire.ts). The engine names the thing as
-/// this device has it (`notices::named`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+/// this device has it (`notices::named`). Kept as it came where the newest
+/// page the list read is kept (`notices::Held`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NotificationRecord {
     pub id: String,
     /// As the worker spells it: one this app does not know is a kind from a

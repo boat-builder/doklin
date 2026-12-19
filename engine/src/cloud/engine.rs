@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::stream::{self, StreamExt};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -447,13 +448,21 @@ pub struct EngineConfig {
 
 /// Which units a pass cycles besides the ones whose folder changed.
 pub(crate) enum Which {
-    /// Every one: first contact, *Sync now*.
+    /// Every one: first contact, *Sync now*, the day's limit lifted.
     All,
     /// None: something on this Mac changed, and the survey says where.
     Dirty,
     /// The ones a poll said moved on the domain.
     Moved(BTreeSet<String>),
 }
+
+/// What a poll said each section's list is at, by unit: the one answer that
+/// tells a pass which lists it need not read.
+pub(crate) type Heard = BTreeMap<String, u64>;
+
+/// How many lists a pass reads at once: as many as a browser opens to one
+/// host.
+const LISTS_AT_ONCE: usize = 6;
 
 /// The account's daily requests are used up (`Phase::Limited`).
 struct Limited {
@@ -1246,7 +1255,8 @@ impl<R: Remote> Engine<R> {
     /// (`cloud_set_banners`) reads no page and says nothing, and has nothing
     /// kept for when they are shown again. The list read meanwhile beside
     /// the task (`notices::List`) showed what it held. A browser does the
-    /// same (`showNew`, src/web/workspace.ts): change both.
+    /// same (`showNew`, src/web/workspace.ts): change both. The page read is
+    /// the one the list shows the moment it opens (`List::held`).
     async fn show_new(&mut self, heard: Unread) {
         let shown = lock(&self.notices).shown();
         let Some(shown) = shown else {
@@ -1277,7 +1287,12 @@ impl<R: Remote> Engine<R> {
         self.write_down();
         let items = notices::all_named(&self.notices, &self.located, fresh);
         let newest = page.notifications.first().map(|n| n.at).unwrap_or(0);
-        lock(&self.notices).show_up_to(heard.latest.max(newest));
+        {
+            let mut notices = lock(&self.notices);
+            notices.show_up_to(heard.latest.max(newest));
+            // The newest page: what the list shows the moment it opens.
+            notices.hold(&page);
+        }
         self.heard_unread(page.unread, page.notifications.iter().find(|n| !n.read).map(|n| n.at));
         if !items.is_empty() {
             self.events.emit_json(
@@ -1645,15 +1660,31 @@ impl<R: Remote> Engine<R> {
 
     /* ----- the pass ----- */
 
-    /// Every unit, cycled: what first contact and *Sync now* run.
+    /// Every unit, cycled, each reading its list: what *Sync now* runs.
     pub async fn cycle(&mut self) -> RemoteResult<()> {
-        self.pass(Which::All).await
+        self.pass(Which::All, &Heard::new()).await
+    }
+
+    /// Read the lists of the units `ids` names that hold none to apply yet,
+    /// a few at a time rather than one after another: each is a trip to the
+    /// domain, which from far away is nearly all that a read costs. A failure
+    /// is the unit's cycle's to report, which reads again.
+    async fn fetch_lists(&mut self, ids: &[String]) {
+        let reads: Vec<_> = self
+            .units
+            .iter_mut()
+            .filter(|(id, unit)| unit.incoming.is_none() && ids.contains(id))
+            .map(|(_, unit)| unit.fetch())
+            .collect();
+        let _: Vec<RemoteResult<()>> = stream::iter(reads).buffer_unordered(LISTS_AT_ONCE).collect().await;
     }
 
     /// One pass over the workspace: the units with something to say each run
     /// a cycle, in an order that writes a moved file's new section before it
     /// leaves the old one, and the workspace's one status says how it went.
-    pub(crate) async fn pass(&mut self, which: Which) -> RemoteResult<()> {
+    /// `heard` is what the poll that brought it said of each section's
+    /// number; nothing, for a pass no poll brought.
+    pub(crate) async fn pass(&mut self, which: Which, heard: &Heard) -> RemoteResult<()> {
         if !self.answered() {
             return Ok(()); // waiting on an update, or to be told who this device is
         }
@@ -1748,15 +1779,20 @@ impl<R: Remote> Engine<R> {
         order.sort_by_key(|id| !arriving.contains(id.as_str()));
 
         self.set_status(Phase::Syncing, None);
+        // A section the poll that brought this pass says is at the number
+        // this device applied has nothing new to read: the list it holds is
+        // where the domain is. A change it sends still goes over that number,
+        // so one that moved since is answered stale, and read then.
+        for id in &order {
+            if let (Some(unit), Some(seq)) = (self.units.get_mut(id), heard.get(id)) {
+                unit.hold_at(*seq);
+            }
+        }
         // With more than one unit in the pass, where the domain is gets read
         // for all of them before any is applied: a file that moved between
         // two sections is then found in the one it went to (`relocate`).
         if order.len() > 1 {
-            for id in &order {
-                if let Some(unit) = self.units.get_mut(id) {
-                    let _ = unit.fetch().await; // a failure is the cycle's to report
-                }
-            }
+            self.fetch_lists(&order).await;
         }
         let mut changed: Vec<String> = Vec::new();
         let mut failure: Option<RemoteError> = None;
@@ -2373,16 +2409,19 @@ impl<R: Remote> Engine<R> {
         }
 
         // Where a share sits is the file list of the section it sits in's
-        // to say: read the one the spaces speak of before placing by it.
-        for parent in order.iter().filter(|p| order.iter().any(|s| s.parent.as_deref() == Some(p.id.as_str()))) {
-            if let Some(unit) = self.units.get_mut(&parent.id) {
+        // to say: read the one the spaces speak of before placing by it
+        // (a failure is the cycle's to report)…
+        let stale: Vec<String> = order
+            .iter()
+            .filter(|p| order.iter().any(|s| s.parent.as_deref() == Some(p.id.as_str())))
+            .filter(|p| {
                 // …and the one a share was just made in, whatever the spaces said of it.
-                let stale = unit.state.seq != Some(parent.seq) || made_in.as_deref() == Some(parent.id.as_str());
-                if unit.incoming.is_none() && stale {
-                    let _ = unit.fetch().await; // a failure is the cycle's to report
-                }
-            }
-        }
+                self.units.get(&p.id).is_some_and(|unit| unit.state.seq != Some(p.seq))
+                    || made_in.as_deref() == Some(p.id.as_str())
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        self.fetch_lists(&stale).await;
 
         // The folders that say they are spaces: asked of the disk only when
         // some folder is not where its unit has it, or has no unit yet.
@@ -3797,14 +3836,25 @@ impl<R: Remote> Engine<R> {
 
     #[cfg(test)]
     pub(crate) async fn poll_for_test(&mut self) {
-        let _ = self.poll_and_maybe_cycle().await;
+        let _ = self.poll_and_maybe_cycle(false).await;
     }
 
-    /// Poll cheaply; a moved etag is what makes a cycle worth running — the
-    /// shared workspace's, or any space's, all in the one answer. This Mac's
-    /// beat rides along when one is owed, and the others' presence comes
-    /// back in the answer and only re-emits when it changed.
-    async fn poll_and_maybe_cycle(&mut self) -> RemoteResult<()> {
+    #[cfg(test)]
+    pub(crate) async fn first_contact_for_test(&mut self) -> RemoteResult<()> {
+        self.poll_and_maybe_cycle(true).await
+    }
+
+    /// Poll cheaply; a moved number is what makes a cycle worth running —
+    /// Library's, or any space's, all in the one answer. This Mac's beat
+    /// rides along when one is owed, and the others' presence comes back in
+    /// the answer and only re-emits when it changed.
+    ///
+    /// `everywhere` is first contact's: every section is cycled, whatever
+    /// moved — what changed on this device while the app was closed is
+    /// found and sent, and what it owes the domain goes — but a list is read
+    /// only where its number moved: each read is a trip to the domain,
+    /// however far away it is.
+    async fn poll_and_maybe_cycle(&mut self, everywhere: bool) -> RemoteResult<()> {
         let beat = self.beat_due().then(|| {
             let place = self.activity_place();
             let take = place.is_some() && self.take_over.is_some() && self.take_over == self.activity_rel();
@@ -3821,8 +3871,10 @@ impl<R: Remote> Engine<R> {
             Err(e) => {
                 // What the domain says of this device is the status, whichever
                 // request heard it. An idle device sends nothing but polls:
-                // dropped here, it would look in step while turned away.
-                if e.about_this_device() {
+                // dropped here, it would look in step while turned away. And
+                // first contact's poll is its pass's first request: what
+                // stopped it is said as a pass's failure is.
+                if everywhere || e.about_this_device() {
                     self.heard_failure(&e);
                 }
                 // A lock nobody can confirm is no lock: an editor kept
@@ -3880,27 +3932,23 @@ impl<R: Remote> Engine<R> {
         // None changes nothing: the database could not say.
         let unread_changed = poll.notifications.is_some_and(|heard| lock(&self.notices).set_unread(heard));
 
-        let mut moved: BTreeSet<String> = BTreeSet::new();
-        if Some(poll.seq) != self.library().state.seq {
-            moved.insert(LIBRARY.to_string());
-        }
+        let mut heard = Heard::from([(LIBRARY.to_string(), poll.seq)]);
         if listed {
             // Read off the list as `reconcile_spaces` left it: a space made a
             // moment ago is in it, and its unit has everything to download.
-            for entry in self.spaces.iter().flatten() {
-                let behind = self
-                    .units
-                    .get(&entry.id)
-                    .is_some_and(|unit| unit.state.seq != Some(entry.seq));
-                if behind {
-                    moved.insert(entry.id.clone());
-                }
-            }
+            heard.extend(self.spaces.iter().flatten().map(|entry| (entry.id.clone(), entry.seq)));
         }
+        let moved: BTreeSet<String> = heard
+            .iter()
+            .filter(|(id, seq)| self.units.get(*id).is_some_and(|unit| unit.state.seq != Some(**seq)))
+            .map(|(id, _)| id.clone())
+            .collect();
         // The domain answering again after a pass that could not reach it is
         // itself a reason for one: what that pass was carrying is still here.
-        if !moved.is_empty() || self.phase == Phase::Offline || self.units.values().any(|u| u.poke) {
-            self.pass(Which::Moved(moved)).await?;
+        if everywhere {
+            self.pass(Which::All, &heard).await?;
+        } else if !moved.is_empty() || self.phase == Phase::Offline || self.units.values().any(|u| u.poke) {
+            self.pass(Which::Moved(moved), &heard).await?;
         } else {
             if presence_changed || leases_changed || unread_changed {
                 self.refresh_status();
@@ -4020,12 +4068,14 @@ impl<R: Remote> Engine<R> {
         mut cmds: mpsc::UnboundedReceiver<EngineCmd>,
         mut fs_events: mpsc::UnboundedReceiver<()>,
     ) -> Exit {
-        // First contact: learn the worker, then a full pass brings a stale
-        // device current.
+        // First contact: learn the worker, then the poll and a pass over
+        // every section bring a stale device current.
         let probed = self.probe().await;
         self.clock(&probed);
+        let mut polled_at: Option<Instant> = None;
         if self.can_cycle() && !self.removed && self.limited.is_none() {
-            let result = self.cycle().await;
+            polled_at = Some(Instant::now());
+            let result = self.poll_and_maybe_cycle(true).await;
             self.clock(&result);
         } else {
             // No first pass: the syncing it was listed with (`list`) is not
@@ -4044,9 +4094,8 @@ impl<R: Remote> Engine<R> {
         let mut touch_dirty_at: Option<Instant> = None;
         // When the bulk lane is owed a pass (`Unit::owes`).
         let mut bulk_at: Option<Instant> = self.bulk_due();
-        let mut polled_at: Option<Instant> = None;
-        // A Mac that has never beaten owes one now, so it shows up as soon as
-        // it has synced rather than a poll later.
+        // A Mac whose first contact carried no beat owes one now, so it shows
+        // up as soon as it has synced rather than a poll later.
         let mut next_poll = self.next_poll_after_cycle();
         // False once the watcher channel is closed — either it never started
         // (`spawn_engine` says so) or it has gone away. The engine carries on
@@ -4220,7 +4269,7 @@ impl<R: Remote> Engine<R> {
                             Err("that file is in no section, so it syncs nowhere and has no link".to_string())
                         } else {
                             if self.linked(&rel).is_none() && self.can_cycle() {
-                                let _ = self.pass(Which::Dirty).await;
+                                let _ = self.pass(Which::Dirty, &Heard::new()).await;
                                 next_poll = self.next_poll_after_cycle();
                             }
                             self.linked(&rel).ok_or_else(|| {
@@ -4254,7 +4303,7 @@ impl<R: Remote> Engine<R> {
                     Some(EngineCmd::Heard(e)) => self.heard_failure(&e),
                     Some(EngineCmd::Follow { space, file, reply }) => {
                         if self.follow(space.as_deref(), &file).is_none() && self.can_cycle() {
-                            let _ = self.poll_and_maybe_cycle().await;
+                            let _ = self.poll_and_maybe_cycle(false).await;
                             next_poll = Instant::now() + POLL_INTERVAL;
                         }
                         let _ = reply.send(self.follow(space.as_deref(), &file).ok_or_else(|| {
@@ -4312,7 +4361,7 @@ impl<R: Remote> Engine<R> {
                 touch_dirty_at = None;
                 fs_dirty_at = None;
                 if self.can_cycle() {
-                    let result = self.pass(if everywhere { Which::All } else { Which::Dirty }).await;
+                    let result = self.pass(if everywhere { Which::All } else { Which::Dirty }, &Heard::new()).await;
                     self.clock(&result);
                 }
                 bulk_at = self.bulk_due();
@@ -4325,14 +4374,15 @@ impl<R: Remote> Engine<R> {
                     let probed = self.probe().await;
                     self.clock(&probed);
                     if self.can_cycle() && self.limited.is_none() {
-                        let result = self.cycle().await;
+                        polled_at = Some(Instant::now());
+                        let result = self.poll_and_maybe_cycle(true).await;
                         self.clock(&result);
                     } else {
                         self.refresh_status();
                     }
                 } else {
                     polled_at = Some(Instant::now());
-                    let result = self.poll_and_maybe_cycle().await;
+                    let result = self.poll_and_maybe_cycle(false).await;
                     self.clock(&result);
                 }
                 if self.hourly_due() && !self.removed {

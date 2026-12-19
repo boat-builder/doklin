@@ -47,6 +47,7 @@
 
 import type { Auth } from "./auth";
 import type { Env } from "./env";
+import { headIn, headStatement, type Head } from "./files";
 import { MAX_PRESENCE_TTL_MS, PRESENCE_TTL_MS } from "./layout";
 import { limitsFrom, limitsReads } from "./limits";
 import { withDb } from "./schema";
@@ -136,35 +137,45 @@ function toHere(presenceRows: PresenceRow[], leaseRows: LeaseRow[], spaces: Spac
   return { presence, leases, spaces, notifications, limits };
 }
 
+/** What a poll reads, in its one trip to the database: Library's row, whose
+ *  number is the poll's to answer — none on a domain that holds no
+ *  workspace — and who is here. */
+export type Polled = { head: Head | null; here: Here };
+
 /** The reads every poll ends on, and what their results — the last of a
  *  batch, as many as there were reads — come to. */
 const reads = (db: D1Database, auth: Auth, now: number): D1PreparedStatement[] => [
+  headStatement(db, ""),
   db.prepare(PRESENCE_SQL).bind(auth.memberId, now),
   db.prepare(LEASES_SQL).bind(auth.memberId, now),
   spacesStatement(db, auth),
   unreadStatement(db, auth.memberId),
   ...limitsReads(db, now),
 ];
-const answer = (results: D1Result[]): Here => {
-  const [presence, leases, spaces, unread, ...limits] = results;
-  return toHere(
-    (presence?.results ?? []) as PresenceRow[],
-    (leases?.results ?? []) as LeaseRow[],
-    ((spaces?.results ?? []) as SpaceRow[]).map(toSpace).filter(isDocSpace),
-    unreadFrom(unread),
-    limitsFrom(limits),
-  );
+const answer = (results: D1Result[]): Polled => {
+  const [head, presence, leases, spaces, unread, ...limits] = results;
+  return {
+    head: headIn(head),
+    here: toHere(
+      (presence?.results ?? []) as PresenceRow[],
+      (leases?.results ?? []) as LeaseRow[],
+      ((spaces?.results ?? []) as SpaceRow[]).map(toSpace).filter(isDocSpace),
+      unreadFrom(unread),
+      limitsFrom(limits),
+    ),
+  };
 };
 
-/** Everyone whose last beat still holds, what they hold, the spaces the
- *  caller can open, how many of their notifications are unread, and the
- *  domain's limits. Reads only — the idle poll. */
-export async function readHere(env: Env, auth: Auth, now = Date.now()): Promise<Here | null> {
+/** Library's row, everyone whose last beat still holds, what they hold, the
+ *  spaces the caller can open, how many of their notifications are unread,
+ *  and the domain's limits. Reads only — the idle poll. */
+export async function readHere(env: Env, auth: Auth, now = Date.now()): Promise<Polled | null> {
   return withDb(env, async (db) => answer(await db.batch(reads(db, auth, now))));
 }
 
 /**
- * Record a beat and answer who is here and what they hold, in one round trip.
+ * Record a beat and answer what the idle poll does (`readHere`), in one
+ * round trip.
  *
  * The batch, for a beat that names a path: the caller's presence row, held
  * for the beat's ttl, the person's `last_seen_at` when it is more than an
@@ -177,7 +188,10 @@ export async function readHere(env: Env, auth: Auth, now = Date.now()): Promise<
  * whatever lapsed.
  *
  * A beat that names a space the caller cannot open is a beat with no path: the
- * presence row is written without one, so nothing is claimed.
+ * presence row is written without one, so nothing is claimed. A domain that
+ * holds no workspace — Library has no list — records nobody as being in it,
+ * and so nobody as holding anything: the poll answers it 404. A sign-in that
+ * no longer stands writes nothing: the batch fails whole.
  */
 export async function recordBeat(
   env: Env,
@@ -185,7 +199,7 @@ export async function recordBeat(
   deviceId: string,
   beat: Beat,
   now = Date.now(),
-): Promise<Here | null> {
+): Promise<Polled | null> {
   return withDb(env, async (db) => {
     const leasing =
       beat.kind === "leave" || beat.path == null
@@ -231,7 +245,7 @@ export async function recordBeat(
                         CASE WHEN ?4 = '' OR ?4 IN ${MINE} THEN ?4 ELSE '' END,
                         CASE WHEN ?4 = '' OR ?4 IN ${MINE} THEN ?5 END,
                         ?6, ?7
-                  WHERE true
+                  WHERE EXISTS (SELECT 1 FROM sections WHERE space_id = '')
                  ON CONFLICT(device_id) DO UPDATE SET
                    member_id = excluded.member_id, device_name = excluded.device_name,
                    space_id = excluded.space_id, path = excluded.path, ts = excluded.ts,
@@ -250,6 +264,16 @@ export async function recordBeat(
           ];
     const asked = reads(db, auth, now);
     const results = await db.batch([
+      // Nothing for a sign-in that no longer stands: a poll may run ahead
+      // of the sign-in's read (api.ts, `runsAhead`), so the beat reads it
+      // again in the batch it writes in, and fails whole without it.
+      db
+        .prepare(
+          `INSERT INTO guard_fail (stale) SELECT 1 WHERE NOT EXISTS (
+             SELECT 1 FROM tokens t JOIN members m ON m.id = t.member_id
+              WHERE t.member_id = ?1 AND t.id = ?2 AND m.disabled = 0)`,
+        )
+        .bind(auth.memberId, auth.tokenId),
       ...write,
       ...leasing,
       db.prepare("DELETE FROM presence WHERE until <= ?").bind(now),

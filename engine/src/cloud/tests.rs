@@ -75,6 +75,9 @@ struct FakeWorker {
     worker_version: u32,
     /// Every change of a file list that reached the worker.
     list_writes: u64,
+    /// Every page of a file list a device read, by its section ("" for
+    /// Library): what "a launch reads only what moved" is counted in.
+    list_reads: Vec<String>,
     /// Every blob a device asked for — what "a move fetches no bytes" is
     /// counted in.
     blob_gets: u64,
@@ -1598,6 +1601,7 @@ impl Remote for FakeRemote {
             let mut b = this.be.lock().unwrap();
             let library = this.space.is_none();
             let page = this.section(&mut b, caller)?.page(since, after.as_deref(), library);
+            b.list_reads.push(this.space.clone().unwrap_or_default());
             if page.next.is_some() {
                 if let Some(meanwhile) = b.between_pages.take() {
                     meanwhile(this.section(&mut b, caller)?);
@@ -2422,6 +2426,12 @@ impl Device {
     async fn notifications(&self, before: Option<&str>) -> Result<Notifications, String> {
         self.engine.write_down();
         self.engine.notices_list(None).page(before).await
+    }
+    /// What the list shows the moment it opens: the newest page it last
+    /// read, named from what the task wrote down at the end of its last turn.
+    fn held_notifications(&self) -> Option<Notifications> {
+        self.engine.write_down();
+        self.engine.notices_list(None).held()
     }
     /// Notifications marked read as the app marks them: beside the task.
     async fn read_notifications(&self, ids: Option<&[String]>) -> Result<u32, String> {
@@ -9613,6 +9623,51 @@ async fn the_first_poll_shows_nothing_and_what_comes_after_is_shown_once() {
     assert_eq!((folder.path.as_deref(), folder.dir), (Some("Shared with me/Plans"), true), "a folder, once it is here");
 }
 
+/// The list shows the newest page this device last read the moment it
+/// opens, before the domain is asked again: named as this device has things
+/// now, what was marked read here marked, and a page a poll read to show
+/// what is new is that page. Across a restart too, where who did it is named
+/// as they were called before the directory is heard again.
+#[tokio::test]
+async fn the_list_shows_the_page_it_last_read_at_once() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.cycle().await;
+    alice.write("My files/Budget.md", "numbers\n");
+    alice.write("My files/Plans/q3.md", "the plan\n");
+    alice.sync().await;
+    share(&mut alice, "My files/Budget.md", &[&ada]).await;
+    alice.cycle().await;
+    ada.sync().await;
+    assert_eq!(ada.held_notifications(), None, "nothing read yet: the list waits for its domain");
+
+    let page = ada.notifications(None).await.unwrap();
+    assert_eq!(ada.held_notifications().as_ref(), Some(&page), "the page as it was read");
+    let budget = page.items[0].id.clone();
+    ada.read_notifications(Some(&[budget])).await.unwrap();
+    let held = ada.held_notifications().unwrap();
+    assert!(held.items[0].read, "what was marked read here is marked");
+    assert_eq!(held.unread, 0);
+
+    // What is new, shown by a poll: the list has it at once.
+    share(&mut alice, "My files/Plans", &[&ada]).await;
+    alice.cycle().await;
+    ada.engine.poll_for_test().await;
+    assert_eq!(notified(&ada).len(), 1);
+    let texts = |page: &Notifications| page.items.iter().map(|n| (n.text.clone(), n.read)).collect::<Vec<_>>();
+    let said = vec![("Alice shared “Plans” with you".to_string(), false), ("Alice shared “Budget” with you".to_string(), true)];
+    assert_eq!(texts(&ada.held_notifications().unwrap()), said);
+
+    // Restarted, its domain asked nothing yet.
+    let Device { root, _state, .. } = ada;
+    let ada = device_at("Ada", &be, root, _state);
+    let held = ada.held_notifications().expect("kept across a restart");
+    assert_eq!(texts(&held), said, "Alice is named as she was called");
+    assert_eq!((held.items[0].path.as_deref(), held.items[0].dir), (Some("Shared with me/Plans"), true));
+    assert_eq!(held.items[1].path.as_deref(), Some("Shared with me/Budget.md"), "where each is on this device");
+}
+
 /// Somebody who joined after this device last asked who is here is named in
 /// what they tell its person all the same: a notification from an id it
 /// cannot name asks the domain who that is, without waiting out the gap a
@@ -10616,7 +10671,7 @@ async fn a_script_a_picture_and_a_pdf_never_reach_the_worker() {
     // An agent writing more scripts costs nothing at all.
     let before = be.lock().unwrap().requests;
     a.write("tool2.py", "print('again')\n");
-    a.engine.pass(super::engine::Which::Dirty).await.unwrap();
+    a.engine.pass(super::engine::Which::Dirty, &Default::default()).await.unwrap();
     assert_eq!(be.lock().unwrap().requests, before, "a .py is invisible: no cycle, no request");
     assert_eq!(a.read("tool.py").as_deref(), Some("print('hi')\n"), "and it stays where it is");
 }
@@ -11487,6 +11542,8 @@ async fn the_notifications_list_never_waits_on_the_engines_pass() {
     let row = &page.items[0];
     assert_eq!(row.text, "Cy mentioned you in “q3”", "named from what the engine last wrote down");
     assert_eq!(row.path.as_deref(), Some("Library/Plans/q3.md"));
+    let held = super::cloud_notifications_held(&core, root_str.clone()).unwrap();
+    assert_eq!(held.as_ref(), Some(&page), "what the list shows the next time it opens");
     let unread = || super::cloud_status(&core).unwrap().all.into_iter().find(|s| s.root == root_str).map(|s| s.notifications.unread);
     assert_eq!(unread(), Some(1), "the status has the page's count at once");
 
@@ -11940,4 +11997,70 @@ fn each_section_of_a_moved_workspace_keeps_its_own_history() {
     assert_eq!(doc.rel_of(&root.join("My files/Work/Plan (Dave).md")).as_deref(), Some("Plan.md"));
     assert_eq!(doc.rel_of(&root.join("My files/Work/Other.md")), None);
     assert_eq!(doc.abs("Plan.html"), root.join("My files/Work/Plan (Dave).html"));
+}
+
+/// At launch a device asks for one poll, which says every section's number,
+/// and reads only the lists whose number moved while the app was closed:
+/// from far away each read is most of a second, and a workspace has a list
+/// per section. Everything else first contact did, it still does: what
+/// changed here goes, over the number it holds.
+#[tokio::test]
+async fn a_launch_reads_only_the_lists_that_moved_while_the_app_was_closed() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    alice.write("Plans/q3.md", "the plan\n");
+    alice.sync().await;
+    alice.write("My files/Team/a.md", "a\n");
+    alice.sync().await;
+    let team = share(&mut alice, "My files/Team", &[&bob]).await.id;
+    alice.sync().await;
+    alice.sync().await;
+    bob.sync().await;
+    bob.sync().await;
+    assert_eq!(bob.read("Shared with me/Team/a.md").as_deref(), Some("a\n"));
+    let reads = || std::mem::take(&mut be.lock().unwrap().list_reads);
+    let launch = |d: Device| async {
+        let mut d = restart_as(d, &be);
+        d.engine.probe_worker().await;
+        reads();
+        d.engine.first_contact_for_test().await.expect("first contact");
+        d
+    };
+
+    // Nothing moved while she was away: Library, her My files and Team
+    // are where she left them, and her launch reads none of them.
+    let alice = launch(alice).await;
+    assert_eq!(reads(), Vec::<String>::new(), "a launch with nothing new reads no list");
+    assert_eq!(alice.phase(), Phase::Idle);
+
+    // Bob edits Team while she is away, and she edits Library's plan.
+    bob.write("Shared with me/Team/a.md", "a, by Bob\n");
+    bob.cycle().await;
+    alice.write("Plans/q3.md", "the plan, by Alice\n");
+    let writes = be.lock().unwrap().list_writes;
+    let alice = launch(alice).await;
+    assert_eq!(reads(), [team.clone()], "only Team's number moved");
+    assert_eq!(alice.read("My files/Team/a.md").as_deref(), Some("a, by Bob\n"), "what Bob wrote arrived");
+    assert_eq!(be.lock().unwrap().list_writes, writes + 1, "her edit went, over the number she held");
+    bob.sync().await;
+    assert_eq!(bob.read("Plans/q3.md").as_deref(), Some("the plan, by Alice\n"));
+
+    // A list that moved between the poll and her change is a stale answer,
+    // and read then.
+    alice.write("Plans/q3.md", "the plan, again\n");
+    be.lock().unwrap().stale = 1;
+    let alice = launch(alice).await;
+    assert_eq!(reads(), [String::new()], "Library is read once its change is answered stale");
+    bob.sync().await;
+    assert_eq!(bob.read("Plans/q3.md").as_deref(), Some("the plan, again\n"));
+    assert_eq!(alice.phase(), Phase::Idle);
+
+    // A domain that answered the probe and not the poll is a launch that did
+    // not get through, said as a pass says it.
+    let mut alice = restart_as(alice, &be);
+    alice.engine.probe_worker().await;
+    be.lock().unwrap().offline = true;
+    assert!(alice.engine.first_contact_for_test().await.is_err());
+    assert_eq!(alice.phase(), Phase::Offline);
 }

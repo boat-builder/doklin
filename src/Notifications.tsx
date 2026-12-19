@@ -9,9 +9,12 @@
 //
 // The domain's rows hold ids alone, and the backend names each as this
 // device has it (`CloudNotification`, src/cloud.ts). How many are unread is
-// the status's, so the bell costs no request; this list reads a page when it
-// opens, the page after on *Show older*, and the newest again when the
-// status says something moved that this list did not move itself.
+// the status's, so the bell costs no request. The list is never blank: it
+// shows the newest page this device last read the moment it opens
+// (`notificationsHeld`), reads the newest page at once and puts it in place,
+// the page after on *Show older*, and the newest again when the status says
+// something moved that this list did not move itself. A page that cannot be
+// read says so above what is held.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
@@ -48,6 +51,9 @@ export default function Notifications({
   // else, and the newest page is read again.
   const known = useRef<{ unread: number; newest: number } | null>(null);
   const asked = useRef(0);
+  // The workspace whose newest page this list has read: what is held is
+  // shown only until then.
+  const read = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     asked.current += 1;
@@ -55,6 +61,7 @@ export default function Notifications({
     try {
       const page = await backend.cloud.notifications(root);
       if (mine !== asked.current) return;
+      read.current = root;
       known.current = { unread: page.unread, newest: page.items[0]?.at ?? 0 };
       setItems(page.items);
       setNext(page.next);
@@ -63,6 +70,21 @@ export default function Notifications({
       if (mine !== asked.current) return;
       setError(errText(e));
     }
+  }, [root]);
+
+  useEffect(() => {
+    let gone = false;
+    backend.cloud.notificationsHeld(root).then(
+      (page) => {
+        if (gone || page === null || read.current === root) return;
+        setItems(page.items);
+        setNext(page.next);
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
   }, [root]);
 
   useEffect(() => {

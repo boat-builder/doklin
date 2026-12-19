@@ -41,15 +41,15 @@ import { ChangedIndex, StoredIndex } from "./documents";
 import type { Env } from "./env";
 import {
   changeStatements,
-  changedSince,
   failedOn,
   FileList,
   overPages,
   readHead,
-  readPages,
+  readList,
   storedAnswer,
   wireRow,
   type ChangeSet,
+  type Head,
   type RowChange,
 } from "./files";
 import { json } from "./http";
@@ -78,26 +78,44 @@ const wholeNumber = (raw: string | null): number | null => {
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 };
 
-export async function getFiles(env: Env, url: URL): Promise<Response> {
+/** What a space's list is read behind: the gate's statement, sent in the
+ *  same trip to the database as the read, and whether its answer lets the
+ *  caller in. Nothing read is answered before it has. */
+export type Gate = { statement: D1PreparedStatement; lets: (answer: D1Result) => boolean };
+
+/** A page of a section's list as a device reads it — in one trip to the
+ *  database, the gate's included, whenever the device's number says what
+ *  to read (`readList`, files.ts). */
+export async function getFiles(db: D1Database, space: string, url: URL, gate?: Gate): Promise<Response> {
   const since = wholeNumber(url.searchParams.get("since"));
   const after = cursorOf(url.searchParams.get("after"));
   if (since === null || after === "bad") return json({ error: "since is the number of the last change a device has, and after a page's next" }, 400);
-  const db = await dbOf(env);
-  const head = await readHead(db, spaceOf(env));
-  if (!head) return notBound();
-  // Past the list's own number, the device read another list than this one
-  // — a domain wiped and bound again: it reads this one whole.
-  const whole = since === 0 || since < head.horizon || since > head.seq;
   // A whole list read from where its last page ended; one that becomes
   // whole between two pages starts over.
-  const from = after && after.whole === whole ? { seq: after.seq, fid: after.fid } : null;
-  const page = await changedSince(db, head.space, whole ? 0 : since, from);
-  const answer: FilesAnswer = { files: page.rows.map(wireRow), ...(whole ? { whole: true as const } : {}) };
-  if (page.more) return json({ ...answer, next: `${whole ? "w" : ""}${page.more.seq}:${page.more.fid}` });
+  const from = (whole: boolean) => (after && after.whole === whole ? { seq: after.seq, fid: after.fid } : null);
+  // Whether the read is whole is the section's row's to say, which comes in
+  // the same trip as the rows: it is taken to be what the device asked for,
+  // and when the row says otherwise the rows are read again.
+  let whole = since === 0 || after?.whole === true;
+  const first = await readList(db, space, whole ? 0 : since, from(whole), gate?.statement);
+  if (gate && !(first.led && gate.lets(first.led))) return json({ error: "not found" }, 404);
+  let { read } = first;
+  if (!read.head) return notBound();
+  // Past the list's own number, the device read another list than this one
+  // — a domain wiped and bound again: it reads this one whole.
+  const wholeBy = (head: Head) => since === 0 || since < head.horizon || since > head.seq;
+  if (wholeBy(read.head) !== whole) {
+    whole = !whole;
+    ({ read } = await readList(db, space, whole ? 0 : since, from(whole)));
+    if (!read.head) return notBound();
+  }
+  const head = read.head;
+  const answer: FilesAnswer = { files: read.page.rows.map(wireRow), ...(whole ? { whole: true as const } : {}) };
+  if (read.page.more) return json({ ...answer, next: `${whole ? "w" : ""}${read.page.more.seq}:${read.page.more.fid}` });
   answer.seq = head.seq;
   answer.name = head.name;
-  if (whole || head.pagesSeq > since) answer.pages = await readPages(db, head.space);
-  if (whole || head.mountsSeq > since) answer.mounts = await new FileList(db, head).mounts();
+  if (read.pages) answer.pages = read.pages;
+  if (read.mounts) answer.mounts = read.mounts;
   if (head.space === "" && (whole || head.tagsSeq > since)) answer.tags = head.tags ?? null;
   return json(answer);
 }
