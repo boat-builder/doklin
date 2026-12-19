@@ -9655,6 +9655,39 @@ async fn a_notification_from_somebody_new_asks_who_they_are() {
     assert_eq!(be.lock().unwrap().meta_calls, before + 2, "once for an id, not once a page or a poll");
 }
 
+/// What a row is named with is written down once the sections are placed,
+/// not only at the end of the task's turn: the list read in the middle of
+/// one, while a section's files are already on this device, names it.
+#[tokio::test]
+async fn a_share_is_named_as_soon_as_it_is_here() {
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    alice.sync().await;
+    let finance = shared_folder(&mut alice, "Finance").await;
+    alice.write("My files/Finance/q1.md", "the numbers\n");
+    alice.sync().await;
+    alice.engine.change_share_member(&finance, ADA, true).await.unwrap();
+    // Her list, open before her device has heard of the share: what a poll
+    // then hears is not news, and it writes nothing down for one.
+    let page = ada.engine.notices_list(None).page(None).await.unwrap();
+    assert_eq!(page.items.iter().map(|n| n.name.clone()).collect::<Vec<_>>(), vec![None], "the share, not here yet");
+    // A poll lists the share, and the pass it runs places it and brings its file.
+    ada.sync().await;
+    assert_eq!(ada.read("Shared with me/Finance/q1.md").as_deref(), Some("the numbers\n"), "the share's file, here");
+
+    // As the app reads it beside the task, which has not ended its turn.
+    let page = ada.engine.notices_list(None).page(None).await.unwrap();
+    let shared = page.items.iter().find(|n| n.kind == NotificationKind::Shared).expect("the share's row");
+    assert_eq!(
+        (shared.name.as_deref(), shared.path.as_deref(), shared.dir),
+        (Some("Finance"), Some("Shared with me/Finance"), true),
+        "{}",
+        shared.text
+    );
+}
+
 /// A row holds ids alone, so each device names what it is about from what it
 /// has: a mention says only which section it is in until its document is on
 /// this device, and names the document from then on — wherever it is by then.

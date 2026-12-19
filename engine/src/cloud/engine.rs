@@ -1176,7 +1176,9 @@ impl<R: Remote> Engine<R> {
 
     /// Write down what a notification is named with (`notices.rs`): the
     /// sections as they stand. The directory is written down as it is heard
-    /// (`heard_meta`). Between turns of the task, as `publish_located`.
+    /// (`heard_meta`). Between turns of the task, as `publish_located`, and
+    /// as soon as the sections are placed (`reconcile_spaces`), never inside
+    /// a unit's cycle, where its section is out of the map.
     fn publish_sections(&self) {
         let sections = self.sections_named();
         lock(&self.notices).name_sections(sections);
@@ -2427,6 +2429,10 @@ impl<R: Remote> Engine<R> {
 
         self.spaces = Some(list);
         self.set_reaches();
+        // What a notification is named with follows the sections at once,
+        // not at the end of the turn: a section is in the status, and its
+        // files come down, before that, and the list reads it meanwhile.
+        self.publish_sections();
         if !changed.removed.is_empty() || moved {
             if let Some(tell) = &self.cfg.on_spaces {
                 tell(changed);
