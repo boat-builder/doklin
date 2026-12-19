@@ -389,11 +389,8 @@ export async function handleApi(
   // Never a 401: a database that cannot answer has refused nobody.
   if (auth === "unavailable") return unavailable(env);
   if (!auth) return json({ error: "unauthorized" }, 401, session ? { "set-cookie": NO_SESSION_COOKIE } : {});
-  return signedIn(request, env, url, ctx, parts, { auth, standing: STANDS });
+  return signedIn(request, env, url, ctx, parts, { auth, standing: true });
 }
-
-/** A sign-in read before the route ran. */
-const STANDS: Promise<boolean> = Promise.resolve(true);
 
 /**
  * The routes that may run ahead of the sign-in's read (`signedInAhead`,
@@ -430,15 +427,19 @@ async function signedIn(
 
   // The caller's own count of its requests today, for everyone's sum. After
   // the answer: it is nothing the answer waits on.
+  // A sign-in run ahead of its read records nothing until that read says it
+  // stands.
+  const whenStanding = (record: () => Promise<void>): Promise<void> =>
+    standing === true ? record() : standing.then((stands) => (stands ? record() : undefined));
   const used = usedOf(request);
   if (used !== null) {
-    const report = standing.then((stands) => (stands ? recordUsage(env, auth.tokenId, used) : undefined));
+    const report = whenStanding(() => recordUsage(env, auth.tokenId, used));
     if (ctx) ctx.waitUntil(report);
     else await report;
   }
   const cut = cutOffsOf(request);
   if (cut !== null) {
-    const report = standing.then((stands) => (stands ? recordCutOffs(env, auth.tokenId, cut) : undefined));
+    const report = whenStanding(() => recordCutOffs(env, auth.tokenId, cut));
     if (ctx) ctx.waitUntil(report);
     else await report;
   }

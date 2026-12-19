@@ -243,9 +243,10 @@ function remember(bearerHash: string, identity: TokenIdentity | "nobody"): void 
 const same = (a: TokenIdentity, b: TokenIdentity): boolean =>
   a.tokenId === b.tokenId && a.memberId === b.memberId && a.email === b.email && a.name === b.name && a.role === b.role;
 
-/** A caller taken ahead of their sign-in's read, and whether that read
- *  says the same; a sign-in read before the route ran always does. */
-export type SignIn = { auth: Auth; standing: Promise<boolean> };
+/** A caller, and whether their sign-in stands: `true` for one read before
+ *  the route ran; for one taken ahead of its read, whether that read says
+ *  the same. */
+export type SignIn = { auth: Auth; standing: true | Promise<boolean> };
 
 /**
  * The caller as this isolate last read their sign-in, with the read of it
@@ -262,7 +263,7 @@ export async function signedInAhead(request: Request, env: Env): Promise<SignIn 
   const bearerHash = await sha256Hex(bearer);
   const taken = known.get(bearerHash);
   if (!taken) return null;
-  const standing = resolveToken(env, bearerHash).then(
+  const standing: Promise<boolean> = resolveToken(env, bearerHash).then(
     (now) => {
       if (now !== null) remember(bearerHash, now);
       return now !== null && now !== "nobody" && same(now, taken);
