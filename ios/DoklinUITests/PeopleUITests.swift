@@ -341,7 +341,10 @@ final class PeopleUITests: UITestCase {
         marked("restore-share-Money").tap()
         gone(marked("deleted-share-Money"), "the restored folder, from Recently deleted")
         browse()
-        let restored = expect(marked("entry-Money"), "the folder, restored", timeout: 60)
+        expect(marked("entry-Money"), "the folder, restored", timeout: 60)
+        // In reach, not just there: the restore's word, over the tab bar,
+        // can cover a row at the foot of the list, and a tap there opens it.
+        let restored = reveal(marked("entry-Money"), "the restored folder, in reach")
         says(restored, "Shared with nobody yet", "the folder is restored as the share it was")
         if (restored.value as? String) == "Closed" { restored.tap() }
         expect(marked("entry-Salaries"), "the note in the folder, back with it", timeout: 60)
