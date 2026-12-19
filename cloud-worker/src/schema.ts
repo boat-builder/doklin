@@ -1071,8 +1071,12 @@ async function takeStep(db: D1Database, step: Step, version: number): Promise<bo
 
 /** `meta` itself, created outside the step list because the runner reads its
  *  own bookkeeping before it can know which steps to run. Both statements are
- *  idempotent, so a second isolate through here changes nothing. */
+ *  idempotent, so a second isolate through here changes nothing. A database
+ *  that has its row already — every one but a new one — is read in one trip:
+ *  the one an isolate's first request waits on. */
 async function bootstrap(db: D1Database): Promise<number> {
+  const known = await readVersion(db).catch(() => 0);
+  if (known > 0) return known;
   await db.prepare("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, schema_version INTEGER NOT NULL)").run();
   await db.prepare("INSERT OR IGNORE INTO meta (key, schema_version) VALUES ('schema', ?)").bind(BASE_VERSION).run();
   return readVersion(db);

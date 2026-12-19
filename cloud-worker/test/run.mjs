@@ -2976,6 +2976,35 @@ await test("poll: a database that fails past the sign-in and the list's number c
   }
 });
 
+await test("trips: past the sign-in, a list read — Library's, or a space's with its gate — and a poll, a beat's included, go to the database once, as does an isolate's first look at the schema; a device far from the database waits on each", async () => {
+  /** How many times a request went to the database, as D1 counts them. */
+  const tripsOf = async (path, init, w = worker) => {
+    db.trips = [];
+    try {
+      const headers = { "x-doklin-client": "0.0.0-test", "x-doklin-device": "d-trips", authorization: `Bearer ${init.token}` };
+      const body = init.body === undefined ? {} : { body: JSON.stringify(init.body), headers: { ...headers, "content-type": "application/json" } };
+      const res = await w.fetch(new Request(`https://notes.example.com${path}`, { method: init.method ?? "GET", headers, ...body }), env);
+      assert.equal(res.status, init.status ?? 200, `${path}: ${await res.text()}`);
+      return db.trips.length;
+    } finally {
+      db.trips = null;
+    }
+  };
+  const at = seqNow();
+  assert.equal(await tripsOf(`/api/files?since=${at}`, { token: MEMBER }), 2, "the sign-in, then the list");
+  assert.equal(await tripsOf("/api/files", { token: MEMBER }), 2, "a whole one, its pages and mounts with it");
+  const mine = (await myFiles(MEMBER)).id;
+  const space = `/api/spaces/${mine}/files`;
+  assert.equal(await tripsOf(`${space}?since=${seqNow(mine)}`, { token: MEMBER }), 2, "a space's, its gate in the same trip");
+  assert.equal(await tripsOf(space, { token: KIM.token, status: 404 }), 2, "and one the caller cannot open answers the gate's 404 from it");
+  assert.equal(await tripsOf("/api/poll", { token: MEMBER }), 2);
+  assert.equal(await tripsOf("/api/poll", { method: "POST", token: MEMBER, body: { name: "Mac", path: "Home.md" } }), 2, "a beat, and what the poll answers, in one");
+  assert.equal(await tripsOf(`/api/files?since=${at + 100}`, { token: MEMBER }), 3, "a number past the list's: its row says whole, and the rows are read again");
+  assert.equal(await tripsOf(`/api/files?since=${at}`, { token: MEMBER }, await anotherIsolate("trips")), 3, "an isolate new to the schema reads its number first, once");
+  db.run("DELETE FROM leases WHERE device_id = 'd-trips'");
+  db.run("DELETE FROM presence WHERE device_id = 'd-trips'");
+});
+
 /* ---------- Private libraries ---------- */
 
 let FOUNDERS;

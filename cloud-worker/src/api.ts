@@ -282,10 +282,13 @@ import {
   moveSpace,
   openDeleted,
   openSpace,
+  opensList,
   removeFromSpace,
   renameSpace,
   restoreSpace,
   spaceEnv,
+  spaceOf,
+  spaceStatement,
 } from "./spaces";
 import { Refusal } from "./commit";
 import { makeSection, readHead, readTotals } from "./files";
@@ -955,7 +958,7 @@ async function sync(request: Request, env: Env, url: URL, rest: string[]): Promi
   const method = request.method;
 
   if (section === "files" && rest.length === 1) {
-    if (method === "GET") return getFiles(env, url);
+    if (method === "GET") return getFiles(await dbOf(env), spaceOf(env), url);
     if (method === "POST") return postFiles(request, env);
     return methodNotAllowed();
   }
@@ -1058,6 +1061,14 @@ async function handleSpaces(
     const mine = await adoptTeam(env, auth, id);
     if (mine === null) return noDatabase();
     return mine === "none" ? json({ error: "not found" }, 404) : json({ space: mine });
+  }
+
+  // A list read — what a device asks of a space most — sends the gate in the
+  // same trip to the database as the read, and answers what it read only
+  // once the gate lets the caller in: the gate's answer and the gate's 404.
+  if (parts[3] === "files" && parts.length === 4 && method === "GET") {
+    const db = await dbOf(env);
+    return getFiles(db, id, url, { statement: spaceStatement(db, auth, id), lets: opensList });
   }
 
   // The gate: one read, before anything under the space. Not being able to
@@ -1471,19 +1482,15 @@ async function poll(request: Request, env: Env, auth: Auth): Promise<Response> {
     };
     return json(said);
   };
+  // One trip to the database: the beat, when there is one, and every read
+  // the poll answers with, the number among them. A domain that holds no
+  // workspace answers 404, and its beat recorded nobody (presence.ts).
   const deviceId = auth.deviceId;
-  if (beat && deviceId) {
-    // In order, for a beat: a domain that holds no workspace answers 404 and
-    // records nobody as being in it, or as holding anything. Most polls
-    // carry no beat, so the round trip this costs is rare; the idle read
-    // below stays parallel.
-    const head = await readHead(await dbOf(env), "");
-    if (!head) return notBound();
-    return answer(head.seq, await recordBeat(env, auth, deviceId, beat));
-  }
-  const [head, here] = await Promise.all([dbOf(env).then((db) => readHead(db, "")), readHere(env, auth)]);
+  const polled = beat && deviceId ? await recordBeat(env, auth, deviceId, beat) : await readHere(env, auth);
+  // A database that could not take all that is asked for the number alone.
+  const head = polled ? polled.head : await readHead(await dbOf(env), "");
   if (!head) return notBound();
-  return answer(head.seq, here);
+  return answer(head.seq, polled?.here ?? null);
 }
 
 /* ---------- Wipe ---------- */

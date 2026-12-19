@@ -964,6 +964,17 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   section's rows. The worker's tests check every hot query's plan: two
   shapes read every row — several path keys in one `IN`, and a join sorted
   by path — and are not used.
+- **A hot route goes to the database once after the sign-in.** Each trip is
+  a far device's wait: a Worker runs where the request came in, and every
+  statement or batch it sends crosses to the database and back (about
+  0.16 s from Marseille to Singapore). A list read sends the section's row,
+  the rows, and the pages and mounts (read only when their number is past
+  the device's) in one batch (`readList`); a space's sends its gate in it
+  too, and answers nothing read until the gate lets the caller in
+  (`opensList`). Whether a read is whole is guessed from what the device
+  sent and read again when the row says otherwise. The poll's batch carries
+  Library's row, and a beat's writes (`readHere`, `recordBeat`). The
+  worker's tests count the trips.
 
 ## D1 (`src/schema.ts`, schema 23)
 

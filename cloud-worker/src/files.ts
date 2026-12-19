@@ -180,9 +180,16 @@ const LAST_KEY = String.fromCodePoint(0x10ffff);
 /** The section's row, or null when it has none: a section whose list was
  *  never made. */
 export async function readHead(db: D1Database, space: string): Promise<Head | null> {
-  const r = await db.prepare("SELECT * FROM sections WHERE space_id = ?1").bind(space).first<RawHead>();
-  return r ? headOf(r) : null;
+  return headIn(await headStatement(db, space).all());
 }
+
+/** The statement behind `readHead`, for a batch, and what its answer comes to. */
+export const headStatement = (db: D1Database, space: string): D1PreparedStatement =>
+  db.prepare("SELECT * FROM sections WHERE space_id = ?1").bind(space);
+export const headIn = (result: D1Result): Head | null => {
+  const r = result.results[0] as RawHead | undefined;
+  return r ? headOf(r) : null;
+};
 
 /** Every section's row among `spaces`. */
 export async function readHeads(db: D1Database, spaces: readonly string[]): Promise<Map<string, Head>> {
@@ -467,13 +474,7 @@ export class FileList {
 
   /** Where the shares in this section sit, by share. */
   async mounts(): Promise<Record<string, Mount>> {
-    const { results } = await this.db
-      .prepare("SELECT id, dir, rev, by_id, was FROM mounts WHERE space_id = ?1")
-      .bind(this.space)
-      .all<{ id: string; dir: string; rev: number; by_id: string; was: string | null }>();
-    const out: Record<string, Mount> = {};
-    for (const m of results) out[m.id] = { dir: m.dir, rev: Number(m.rev), by: m.by_id, ...(m.was === null ? {} : { was: m.was }) };
-    return out;
+    return mountsIn(await this.db.prepare(MOUNTS_SQL).bind(this.space).all());
   }
 
   /** How many of its gone rows are past their time at `now`: the next
@@ -517,16 +518,27 @@ export async function readTotals(db: D1Database, space: string): Promise<{ files
   return { files: Number(row?.files ?? 0), bytes: Number(row?.bytes ?? 0) };
 }
 
+const PAGES_SQL = "SELECT * FROM pages WHERE space_id = ?1";
+const MOUNTS_SQL = "SELECT id, dir, rev, by_id, was FROM mounts WHERE space_id = ?1";
+
 /** A section's pages, by slug. */
 export async function readPages(db: D1Database, space: string): Promise<Record<string, PublicEntry>> {
-  const { results } = await db
-    .prepare("SELECT * FROM pages WHERE space_id = ?1")
-    .bind(space)
-    .all<RawPage>();
-  const out: Record<string, PublicEntry> = {};
-  for (const p of results) out[p.slug] = pageOf(p);
-  return out;
+  return pagesIn(await db.prepare(PAGES_SQL).bind(space).all());
 }
+
+const pagesIn = (result: D1Result): Record<string, PublicEntry> => {
+  const out: Record<string, PublicEntry> = {};
+  for (const p of result.results as RawPage[]) out[p.slug] = pageOf(p);
+  return out;
+};
+
+const mountsIn = (result: D1Result): Record<string, Mount> => {
+  const out: Record<string, Mount> = {};
+  for (const m of result.results as { id: string; dir: string; rev: number; by_id: string; was: string | null }[]) {
+    out[m.id] = { dir: m.dir, rev: Number(m.rev), by: m.by_id, ...(m.was === null ? {} : { was: m.was }) };
+  }
+  return out;
+};
 
 /** The page at `slug`, and the section it is in, or null. */
 export async function pageAt(db: D1Database, slug: string): Promise<{ space: string; page: PublicEntry } | null> {
@@ -921,20 +933,76 @@ export async function changedSince(
   space: string,
   since: number,
   after: { seq: number; fid: string } | null,
-): Promise<{ rows: Row[]; more: { seq: number; fid: string } | null }> {
+): Promise<ChangedPage> {
+  return changedIn(await changedStatement(db, space, since, after).all());
+}
+
+/** A page of a list's rows, in the order they changed, and where the next
+ *  page starts: null on the last. */
+export type ChangedPage = { rows: Row[]; more: { seq: number; fid: string } | null };
+
+const changedStatement = (db: D1Database, space: string, since: number, after: { seq: number; fid: string } | null): D1PreparedStatement => {
   // Past every id of the number `since`: an id is ASCII (ID_RE).
   const from = after ?? { seq: since, fid: "~" };
-  const { results } = await db
+  return db
     .prepare(
       `SELECT ${ROW_COLUMNS} FROM files INDEXED BY files_seq
         WHERE space_id = ?1 AND (seq, fid) > (?2, ?3)
         ORDER BY seq, fid LIMIT ?4`,
     )
-    .bind(space, from.seq, from.fid, PAGE_ROWS + 1)
-    .all<RawRow>();
+    .bind(space, from.seq, from.fid, PAGE_ROWS + 1);
+};
+
+const changedIn = (result: D1Result): ChangedPage => {
+  const results = result.results as RawRow[];
   const rows = results.slice(0, PAGE_ROWS).map(rowOf);
   const last = rows.at(-1);
   return { rows, more: results.length > PAGE_ROWS && last ? { seq: last.seq, fid: last.fid } : null };
+};
+
+/** A list as a device reads it (syncFiles.ts): the section's row, a page of
+ *  the rows changed since a number, and the section's pages and mounts —
+ *  each null unless its own number is past that one. */
+export type ListRead = {
+  head: Head | null;
+  page: ChangedPage;
+  pages: Record<string, PublicEntry> | null;
+  mounts: Record<string, Mount> | null;
+};
+
+/**
+ * A list read in one trip to the database, behind `lead` when there is one —
+ * a gate, whose answer is handed back beside the read for its caller to judge
+ * before any of the read is answered (api.ts). `since` is the number the rows
+ * are read from, 0 for every row; `after`, where a page starts. A trip is what
+ * a device far from the database waits on: each is its time there and back.
+ */
+export async function readList(
+  db: D1Database,
+  space: string,
+  since: number,
+  after: { seq: number; fid: string } | null,
+  lead?: D1PreparedStatement,
+): Promise<{ led: D1Result | null; read: ListRead }> {
+  // A part is read only when it changed since: the batch sends its
+  // statement every time, and its rows come back when its number is past.
+  // A read of every row reads every part with it, whatever its number.
+  const past = since === 0 ? -1 : since;
+  const changed = (sql: string, column: string): D1PreparedStatement =>
+    db.prepare(`${sql} AND (SELECT ${column} FROM sections WHERE space_id = ?1) > ?2`).bind(space, past);
+  const asked = [headStatement(db, space), changedStatement(db, space, since, after), changed(PAGES_SQL, "pages_seq"), changed(MOUNTS_SQL, "mounts_seq")];
+  const results = await db.batch(lead ? [lead, ...asked] : asked);
+  const [head, page, pages, mounts] = results.slice(-asked.length);
+  const at = headIn(head);
+  return {
+    led: lead ? results[0] : null,
+    read: {
+      head: at,
+      page: changedIn(page),
+      pages: at && at.pagesSeq > past ? pagesIn(pages) : null,
+      mounts: at && at.mountsSeq > past ? mountsIn(mounts) : null,
+    },
+  };
 }
 
 /** Whether `hash` is a content address a row may hold. */
