@@ -50,7 +50,6 @@ enum DriveItem: Identifiable, Hashable {
         case .file(_, let share): share
         }
     }
-
 }
 
 /// A name taken in the folder shown, asked about before its upload starts
