@@ -1087,6 +1087,58 @@ pub(crate) fn cloud_drive_hold(app: AppHandle, request: tauri::ipc::Request<'_>)
     cloud::cloud_drive_hold(&core(&app)?, header("root")?, header("name")?, bytes)
 }
 
+/// The scheme a Drive page is served on (src/mac/backend.ts: change both).
+pub(crate) const DRIVE_PAGE_SCHEME: &str = "drive-page";
+
+/// What a Drive page is sandboxed by, as its frame is (`DRIVE_PAGE_SANDBOX`,
+/// src/drivePage.ts: change all).
+const DRIVE_PAGE_SANDBOX: &str = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
+
+/// An HTML file's page in the Drive's viewer (docs/drive.md, *The viewer*):
+/// the version's copy in the engine's cache, asked for by the viewer's frame
+/// as `drive-page://localhost/<its path>` (src/mac/backend.ts, `page`) and
+/// served as the page it is: UTF-8, under the sandbox its frame has too.
+/// The asset protocol would serve the same copy with no charset and no
+/// policy. Only an HTML file that protocol may show (tauri.conf.json: the
+/// Drive's cache) is answered; anything else is a 404.
+pub(crate) fn drive_page(
+    ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let app = ctx.app_handle().clone();
+    let asked = request.uri().path().to_string();
+    tauri::async_runtime::spawn_blocking(move || responder.respond(drive_page_answer(&app, &asked)));
+}
+
+/// The file a Drive page's address names: its path, percent-encoded whole
+/// after the first slash (`convertFileSrc`). None for anything that is not
+/// an HTML file's path, or that has a way up out of where it says.
+fn drive_page_path(asked: &str) -> Option<std::path::PathBuf> {
+    let path = percent_encoding::percent_decode_str(asked.strip_prefix('/').unwrap_or(asked)).decode_utf8().ok()?;
+    let path = std::path::PathBuf::from(path.as_ref());
+    if !path.is_absolute() || tauri::path::SafePathBuf::new(path.clone()).is_err() {
+        return None;
+    }
+    let ext = path.extension()?.to_str()?;
+    (ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")).then_some(path)
+}
+
+fn drive_page_answer(app: &AppHandle, asked: &str) -> tauri::http::Response<Vec<u8>> {
+    let none = || tauri::http::Response::builder().status(404).body(Vec::new()).expect("a bare 404");
+    let Some(path) = drive_page_path(asked) else { return none() };
+    if !app.asset_protocol_scope().is_allowed(&path) {
+        return none();
+    }
+    let Ok(bytes) = std::fs::read(&path) else { return none() };
+    tauri::http::Response::builder()
+        .header("content-type", "text/html; charset=utf-8")
+        .header("content-security-policy", format!("sandbox {DRIVE_PAGE_SANDBOX}"))
+        .header("cache-control", "no-store")
+        .body(bytes)
+        .unwrap_or_else(|_| none())
+}
+
 /// The file an upload on this device is sending, let into the web view's
 /// asset protocol (that file alone) so the question that shows "yours"
 /// beside theirs can draw it: its path, or none when there is no such
@@ -1097,4 +1149,31 @@ pub(crate) fn cloud_drive_upload_picture(app: AppHandle, root: String, id: Strin
     let Some(job) = jobs.into_iter().find(|job| job.id == id) else { return Ok(None) };
     app.asset_protocol_scope().allow_file(&job.path).map_err(|e| e.to_string())?;
     Ok(Some(job.path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drive_page_path;
+    use std::path::PathBuf;
+
+    /// The address `convertFileSrc` makes of a path: all of it encoded after one slash.
+    fn asked(path: &str) -> String {
+        format!("/{}", percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC))
+    }
+
+    #[test]
+    fn a_drive_page_is_the_whole_path_of_an_html_file_and_nothing_else() {
+        let cache = "/Users/me/Library/Application Support/com.sherin.doklin/cloud/ws/drive/cache/v-0123456789abcdef";
+        for name in ["Launch tracker “final”.html", "old.HTM"] {
+            let path = format!("{cache}/{name}");
+            assert_eq!(drive_page_path(&asked(&path)), Some(PathBuf::from(&path)), "{name}");
+        }
+        assert_eq!(drive_page_path(&asked(&format!("{cache}/logo.svg"))), None, "not a page");
+        assert_eq!(drive_page_path(&asked(&format!("{cache}/page"))), None, "no extension");
+        assert_eq!(drive_page_path(&asked(&format!("{cache}/../v-1111111111111111/page.html"))), None, "a way up");
+        assert_eq!(drive_page_path(&asked("page.html")), None, "not a whole path");
+        // What a page's own relative link asks for.
+        assert_eq!(drive_page_path("/style.css"), None);
+        assert_eq!(drive_page_path("/other.html"), None);
+    }
 }

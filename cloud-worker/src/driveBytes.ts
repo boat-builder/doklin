@@ -1,13 +1,17 @@
 // A Drive version's bytes, streamed from the bucket with ranges. They go
 // through the worker, never on a signed link, and are served from the origin
 // people sign in on: so the type is the worker's own by extension, never the
-// uploader's, and every response says a browser may run nothing in it.
+// uploader's, and every response says a browser may run nothing in it as
+// this origin. An HTML file is served as its page, under a sandbox that
+// lets its scripts run under an origin that is nobody's (src/drivePage.ts).
 
+import { DRIVE_PAGE_SANDBOX } from "../../src/drivePage";
 import type { FileRow, VersionRow } from "./driveFiles";
 import { typeOf } from "./driveTypes";
 import type { Env } from "./env";
 import { json } from "./http";
 import { driveKey } from "./layout";
+import type { DriveView } from "./wire";
 
 /** The bucket itself: a Drive key names no section, whichever one the
  *  request is answered in. */
@@ -28,6 +32,16 @@ function rangeOf(header: string | null, size: number): { offset: number; length:
   const offset = Number(m[1]);
   const end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
   return offset < size && end >= offset ? { offset, length: end - offset + 1 } : null;
+}
+
+/** What a browser may do with a version's bytes. Nothing in a stored file
+ *  runs as this origin: a page runs sandboxed, loading what it likes from
+ *  the web; a PDF's own viewer does not draw in a sandbox, so a PDF runs
+ *  nothing at all; anything else is sandboxed and loads nothing. */
+function policyOf(view: DriveView): string {
+  if (view === "html") return `sandbox ${DRIVE_PAGE_SANDBOX}`;
+  if (view === "pdf") return "default-src 'none'";
+  return "sandbox; default-src 'none'";
 }
 
 /** `Content-Disposition` for a name: as it is for whoever reads RFC 5987,
@@ -58,8 +72,7 @@ export async function serveBytes(
   const headers: Record<string, string> = {
     "content-type": type.mime,
     "content-disposition": disposition(attachment || type.view === "none" ? "attachment" : "inline", file.name),
-    // Nothing in a stored file runs here. A PDF's own viewer does not draw in a sandbox.
-    "content-security-policy": type.view === "pdf" ? "default-src 'none'" : "sandbox; default-src 'none'",
+    "content-security-policy": policyOf(type.view),
     "accept-ranges": "bytes",
     etag: `"${version.id}"`,
     "cache-control": pinned ? "private, max-age=31536000, immutable" : "private, no-cache",

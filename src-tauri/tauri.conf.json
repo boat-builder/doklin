@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "Doklin",
         "width": 960,
         "height": 720,

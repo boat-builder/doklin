@@ -5,21 +5,26 @@ import WebKit
 
 /// The viewer's web view (docs/drive.md, *File types*): what Apple's
 /// own viewers do not show dependably — an SVG and a picture that moves, as
-/// an `<img>`, and a WebM, as a `<video>` on its `view` link.
+/// an `<img>`, and a WebM, as a `<video>` on its `view` link — and an HTML
+/// file's page (`DriveViewerWebPage`, below, which has rules of its own).
 ///
-/// Nothing of the Drive is ever a page. The page is a few lines written
-/// here, served from a scheme of the app's own (`doklin-drive://`) that
-/// answers with the cached file and the poster and nothing else; the file
-/// is an `<img>`'s, where an SVG runs no script and loads nothing. The
-/// page's own JavaScript is off, a content rule list blocks every load
-/// from the network (but, for a WebM, its domain's `view` links), and the
-/// page is never left for another.
+/// For a picture or a video the page is a few lines written here, served
+/// from a scheme of the app's own (`doklin-drive://`) that answers with the
+/// cached file and the poster and nothing else; the file is an `<img>`'s,
+/// where an SVG runs no script and loads nothing. The page's own JavaScript
+/// is off, a content rule list blocks every load from the network (but, for
+/// a WebM, its domain's `view` links), and the page is never left for
+/// another.
 @MainActor
 enum DriveViewerWeb {
     static let scheme = "doklin-drive"
     static let page = URL(string: "\(scheme)://stage/")
     static let picture = "\(scheme)://file/picture"
     static let poster = "\(scheme)://file/poster"
+
+    /// What an HTML file's page is sandboxed by (`DRIVE_PAGE_SANDBOX`,
+    /// src/drivePage.ts: change all).
+    static let pageSandbox = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
 
     /// The rule lists already compiled, by name.
     private static var lists: [String: WKContentRuleList] = [:]
@@ -106,6 +111,8 @@ final class DriveViewerWebFiles: NSObject, WKURLSchemeHandler {
     struct Served {
         let url: URL
         let mime: String
+        /// Its `Content-Security-Policy`, when it is a page.
+        var policy: String? = nil
     }
 
     var files: [String: Served] = [:]
@@ -120,7 +127,8 @@ final class DriveViewerWebFiles: NSObject, WKURLSchemeHandler {
         let id = ObjectIdentifier(task)
         live.insert(id)
         let file = served.url
-        let mime = served.mime
+        var fields = ["Content-Type": served.mime, "Cache-Control": "no-store"]
+        if let policy = served.policy { fields["Content-Security-Policy"] = policy }
         DispatchQueue.global(qos: .userInitiated).async {
             let data = try? Data(contentsOf: file, options: .mappedIfSafe)
             DispatchQueue.main.async { [weak self] in
@@ -128,7 +136,7 @@ final class DriveViewerWebFiles: NSObject, WKURLSchemeHandler {
                 guard let data,
                     let response = HTTPURLResponse(
                         url: asked, statusCode: 200, httpVersion: "HTTP/1.1",
-                        headerFields: ["Content-Type": mime, "Content-Length": String(data.count), "Cache-Control": "no-store"]
+                        headerFields: fields.merging(["Content-Length": String(data.count)]) { held, _ in held }
                     )
                 else {
                     task.didFailWithError(URLError(.cannotOpenFile))
@@ -254,6 +262,110 @@ struct DriveViewerWebPicture: UIViewRepresentable {
                 }
                 self.parent.drew()
             }
+        }
+    }
+}
+
+/* ---------- An HTML file's page ---------- */
+
+/// An HTML file's page (docs/drive.md, *The viewer*): the cached file,
+/// served by the app's scheme as `doklin-drive://file/<its name>` under the
+/// Drive's page sandbox, in a web view of its own. Its scripts run and it
+/// loads what it likes from the web, under an origin that is nobody's; and
+/// the web view keeps nothing and is handed nothing of the app, so the page
+/// reaches no document, no other file and no sign-in. Loaded as the web
+/// view's own page, not in a frame of one, so it is laid out as Safari lays
+/// it out, its viewport and pinch included.
+///
+/// The page is never left: a link within it moves within it, a frame inside
+/// it loads where it says, and a link elsewhere, or a window it opens,
+/// opens in Safari (a web or mail address; anything else goes nowhere).
+struct DriveViewerWebPage: UIViewRepresentable {
+    let file: URL
+    let name: String
+    /// The page has loaded.
+    let loaded: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let coordinator = context.coordinator
+        // Under its own name, so a relative address in it names nothing the
+        // scheme serves.
+        let served = Self.served(name)
+        coordinator.page = URL(string: "\(DriveViewerWeb.scheme)://file/")?.appendingPathComponent(served)
+        coordinator.files.files[served] = DriveViewerWebFiles.Served(
+            url: file, mime: "text/html; charset=utf-8", policy: "sandbox \(DriveViewerWeb.pageSandbox)"
+        )
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.setURLSchemeHandler(coordinator.files, forURLScheme: DriveViewerWeb.scheme)
+        configuration.allowsInlineMediaPlayback = true
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = coordinator
+        view.uiDelegate = coordinator
+        view.backgroundColor = .white
+        view.scrollView.backgroundColor = .white
+        view.allowsLinkPreview = false
+        view.allowsBackForwardNavigationGestures = false
+        view.accessibilityLabel = name
+        if let page = coordinator.page { view.load(URLRequest(url: page)) }
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    /// The name the page is served under: the file's, as one path segment.
+    private static func served(_ name: String) -> String {
+        let plain = name.replacingOccurrences(of: "/", with: "_")
+        return plain.isEmpty ? "page.html" : plain
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        var parent: DriveViewerWebPage
+        let files = DriveViewerWebFiles()
+        var page: URL?
+
+        init(_ parent: DriveViewerWebPage) {
+            self.parent = parent
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard let url = action.request.url else { return .cancel }
+            // A frame inside the page loads where it says.
+            if let frame = action.targetFrame, !frame.isMainFrame { return .allow }
+            // The page itself, and a move within it.
+            if let page, Self.sameDocument(url, page) { return .allow }
+            Self.openOutside(url)
+            return .cancel
+        }
+
+        /// A window the page opens: in Safari, never in here.
+        func webView(
+            _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = action.request.url { Self.openOutside(url) }
+            return nil
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            parent.loaded()
+        }
+
+        private static func sameDocument(_ url: URL, _ page: URL) -> Bool {
+            var a = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            var b = URLComponents(url: page, resolvingAgainstBaseURL: false)
+            a?.fragment = nil
+            b?.fragment = nil
+            return a != nil && a?.url == b?.url
+        }
+
+        private static func openOutside(_ url: URL) {
+            guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
+            UIApplication.shared.open(url)
         }
     }
 }

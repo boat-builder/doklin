@@ -758,6 +758,14 @@ Tags and descriptions
     doklin search logo --drive --kind image     Drive files alone
     doklin search logo --docs                   documents alone
 
+HTML files
+  An HTML file is shown in the Doklin app as its page, and its scripts run,
+  walled off from Doklin: the page reaches no document, no other Drive file
+  and nobody's sign-in, and keeps nothing between visits (no storage, no
+  cookies). Make it one file that holds its styles, scripts and pictures, or
+  loads them from the web: a path to another file of the Drive finds nothing.
+  Give a link to another site target="_blank", so it opens in the browser.
+
 Who sees it
   A file is seen by whoever sees its section or the shared folder it is in.
   Moving it elsewhere changes that, so move between sections only when asked.

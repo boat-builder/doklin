@@ -27,10 +27,11 @@ public enum DriveKind: String, Codable, Sendable, CaseIterable {
 }
 
 /// How the viewer shows a Drive file (`DriveView`): `preview` by its larger
-/// thumbnail, `audio` played in place, `none` by its thumbnail or icon. One
-/// this build does not know is `none`.
+/// thumbnail, `audio` played in place, `html` as its page, in a sandboxed
+/// frame, `none` by its thumbnail or icon. One this build does not know is
+/// `none`.
 public enum DriveViewKind: String, Codable, Sendable {
-    case image, preview, svg, pdf, video, audio, none
+    case image, preview, svg, pdf, video, audio, html, none
 
     public init(from decoder: Decoder) throws {
         self = DriveViewKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .none

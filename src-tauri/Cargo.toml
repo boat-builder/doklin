@@ -20,6 +20,8 @@ tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+# The path a Drive page is asked for by (cloud.rs, `drive_page`).
+percent-encoding = "2"
 # links.rs waits for the engine on tokio's timer (tauri already ships tokio;
 # the direct dep names the feature it uses).
 tokio = { version = "1", features = ["time"] }

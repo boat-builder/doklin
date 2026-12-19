@@ -11,6 +11,7 @@
 //
 //   ?mac=1     a backend that can Open a file in its app, and whose files
 //              arrive before they show ("Loading 12 of 48 MB")
+//   ?page=1    an HTML file after the rest, whose script says what it reached
 //   ?file=3    which file is open first
 //   ?v=4       an older version to show first
 //   ?comments=1  opened from a mention: the panel is the file's Comments
@@ -295,7 +296,28 @@ async function fill() {
 
   // ?audio=1: two seconds of a tone, after the rest.
   if (params.get("audio") === "1") add("jingle", "jingle.wav", "audio", "audio", 2, makeWav(), { state: "none" });
+
+  // ?page=1: a page whose script says what it could reach from its frame.
+  if (params.get("page") === "1") {
+    add("tracker", "launch-tracker.html", "text", "html", 2, new Blob([TRACKER], { type: "text/html;charset=utf-8" }), { state: "none" }, { seen: 1 });
+  }
 }
+
+const TRACKER = `<!doctype html>
+<meta charset="utf-8">
+<title>Launch tracker</title>
+<h1>Launch tracker — “Q3”</h1>
+<p id="reached">its script did not run</p>
+<p><a id="out" href="https://example.com/" target="_blank">The launch plan</a></p>
+<script>
+  var said = [];
+  function tryIt(what, fn) { try { fn(); said.push(what + ": reached"); } catch (e) { said.push(what + ": walled"); } }
+  tryIt("parent", function () { return parent.document.title; });
+  tryIt("storage", function () { return localStorage.length; });
+  tryIt("cookie", function () { return document.cookie; });
+  said.push("origin: " + self.origin);
+  document.getElementById("reached").textContent = said.join(" · ");
+</script>`;
 
 /* ---------- The backend ---------- */
 
@@ -386,6 +408,11 @@ const drive = {
       }
     } else await wait(a.file === "banner" ? 500 : 40);
     return { url: urlOf(`${a.file}:${a.version}`, blob), size: blob.size };
+  },
+  page: async (_root: string, a: DriveAt) => {
+    said("page", a.file, a.version);
+    await wait(40);
+    return urlOf(`${a.file}:${a.version}`, bytesOf(a));
   },
   read: async (_root: string, a: DriveAt, start: number, end: number) => {
     said("read", a.file, a.version, start, end);

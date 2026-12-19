@@ -33,7 +33,7 @@ import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { backend } from "./backend";
-import { thumbSrc, type DriveFile } from "./drive";
+import { thumbSrc, viewInNote, type DriveFile } from "./drive";
 import { fileOf, insertDriveFile, insertDriveLink, linkAsEmbed, loneDriveLink, wouldEmbed } from "./driveEmbed";
 import { DRIVE_ICON_PATHS, noteKindIcon, type DriveIconName } from "./driveIconPaths";
 import type { DriveTarget } from "./driveLink";
@@ -286,7 +286,7 @@ class LinkCard {
         const asLink = make("button", "is-on", EMBED_LINK);
         asLink.type = "button";
         asLink.setAttribute("aria-pressed", "true");
-        const asBlock = make("button", "", linked.file.view === "none" ? EMBED_CARD : EMBED_PREVIEW);
+        const asBlock = make("button", "", viewInNote(linked.file.view) === "none" ? EMBED_CARD : EMBED_PREVIEW);
         asBlock.type = "button";
         asBlock.setAttribute("aria-pressed", "false");
         asBlock.addEventListener("click", () => {

@@ -5,10 +5,11 @@
 // is the file's Comments or its Details. ← and → go to the file before and after in the
 // folder's own order, and never seek.
 //
-// The stage is one of four by the file's `view`, the worker's word for how
+// The stage is one of six by the file's `view`, the worker's word for how
 // it is shown (rule 8): a picture (DriveViewerImage.tsx), a PDF
-// (DriveViewerPdf.tsx), a video (DriveViewerVideo.tsx), or the file's card
-// with Download and Open for what cannot be shown here.
+// (DriveViewerPdf.tsx), a video (DriveViewerVideo.tsx), an audio file
+// (DriveViewerAudio.tsx), an HTML file's page (DriveViewerHtml.tsx), or the
+// file's card with Download and Open for what cannot be shown here.
 //
 // Copy link is the file's link (*Links*); a version's row in the Versions
 // menu copies one pinned to it. The side panel is Comments
@@ -16,7 +17,8 @@
 // file's count of open threads; C writes a comment, I shows Details.
 //
 // Every byte comes through `backend.drive`: nothing here fetches, and
-// nothing of the Drive is ever framed (*Downloads*, the trap).
+// nothing of the Drive is framed but an HTML file's page, under its
+// sandbox (*Downloads*, the trap).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -67,6 +69,7 @@ import {
 import DriveViewerImage from "./DriveViewerImage";
 import { Arriving, Ic, StageSays, keep, kept, sentence, type Cant, type StageKeys, type StageProps } from "./DriveViewerParts";
 import DriveViewerAudio from "./DriveViewerAudio";
+import DriveViewerHtml from "./DriveViewerHtml";
 import { driveLinks } from "./driveLinks";
 import DriveViewerPdf from "./DriveViewerPdf";
 import DriveViewerVideo from "./DriveViewerVideo";
@@ -381,7 +384,7 @@ function Viewer({
       }
       if (e.key === "Tab") {
         // Focus goes round inside the viewer, never to what lies under it.
-        const stops = [...el.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]")].filter(
+        const stops = [...el.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], iframe, [tabindex]")].filter(
           (node) => node.tabIndex >= 0 && !(node as HTMLButtonElement).disabled && node.getClientRects().length > 0,
         );
         if (stops.length === 0) return take();
@@ -463,6 +466,8 @@ function Viewer({
     stage = <DriveViewerVideo key={stageKey} {...stageProps} />;
   } else if (file.view === "audio") {
     stage = <DriveViewerAudio key={stageKey} {...stageProps} />;
+  } else if (file.view === "html") {
+    stage = <DriveViewerHtml key={stageKey} {...stageProps} />;
   } else {
     stage = <DriveViewerImage key={stageKey} {...stageProps} previewOnly={file.view === "preview"} />;
   }

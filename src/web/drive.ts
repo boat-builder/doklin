@@ -683,6 +683,8 @@ export function driveOf(limits: () => DriveLimits | undefined, workspace: () => 
     },
 
     show: async (_root, a) => ({ url: await viewLink(a), size: 0 }),
+    // The worker serves a page's view link as the page, under its sandbox.
+    page: (_root, a) => viewLink(a),
     async read(_root, a, start, end) {
       let res: Response;
       try {

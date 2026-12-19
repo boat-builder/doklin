@@ -11,7 +11,8 @@ the code says; the CLI's help is tested word for word against *The CLI*.
 
 - **A place for files that are not documents**, beside the documents and never
   inside them: exported assets people share (SVG, PNG, PDF, MP4, GIF, WebP,
-  MOV, WebM) and any other file, which is stored and shown by an icon.
+  MOV, WebM), HTML pages, shown as the page they are, and any other file,
+  which is stored and shown by an icon.
 - **Online only.** Nothing syncs and nothing merges. A file is uploaded, and
   downloaded when it is opened.
 - **The documents' sections are its top level**: Library (everyone), each
@@ -699,6 +700,14 @@ Tags and descriptions
     doklin search logo --drive --kind image     Drive files alone
     doklin search logo --docs                   documents alone
 
+HTML files
+  An HTML file is shown in the Doklin app as its page, and its scripts run,
+  walled off from Doklin: the page reaches no document, no other Drive file
+  and nobody's sign-in, and keeps nothing between visits (no storage, no
+  cookies). Make it one file that holds its styles, scripts and pictures, or
+  loads them from the web: a path to another file of the Drive finds nothing.
+  Give a link to another site target="_blank", so it opens in the browser.
+
 Who sees it
   A file is seen by whoever sees its section or the shared folder it is in.
   Moving it elsewhere changes that, so move between sections only when asked.
@@ -810,14 +819,24 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   `Content-Range`.
 - **A served type comes from the Worker's table by extension, never from the
   uploader** (*File types*): an extension outside it is
-  `application/octet-stream`, and `html` is `text/plain`, never a page. Every Drive response with file bytes carries
-  `Content-Security-Policy: sandbox; default-src 'none'` and
+  `application/octet-stream`. Every Drive response with file bytes carries
   `Content-Disposition` (`inline` for a type the table views, else
-  `attachment`). Trap: the bytes are
-  served from the origin the browser version signs in on; an SVG or an HTML
-  file that ran there could act as its reader. For the same reason a browser
-  never frames or navigates to a `blob:` of Drive bytes: `<img>` and
-  `<video>` only; a PDF is drawn by the app from its bytes (*The viewer*).
+  `attachment`) and a `Content-Security-Policy` by its `view`
+  (`policyOf`, `driveBytes.ts`): `sandbox; default-src 'none'`; a PDF's
+  `default-src 'none'`; an HTML file's (`view` `html`, `text/html;
+  charset=utf-8`) `sandbox` with `DRIVE_PAGE_SANDBOX` (`src/drivePage.ts`:
+  `allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox`)
+  and nothing else, so its page runs and loads from the web. Trap: the
+  bytes are served from the origin the browser version signs in on; an SVG
+  or an HTML file that ran there as that origin could act as its reader.
+  The sandbox, without `allow-same-origin` or `allow-top-navigation`, gives
+  a page an origin that is nobody's: it reads no cookie or storage of the
+  domain, and its requests carry no sign-in (`__Host-doklin` is
+  `SameSite=Strict` and counts only for `ownScript`). Never add either flag.
+  For the same reason a browser never frames or navigates to a `blob:` of
+  Drive bytes (a `blob:` is the app's origin, under the app's policy):
+  `<img>` and `<video>`, a PDF drawn by the app from its bytes, and an HTML
+  file framed from its `view` link (*The viewer*).
 - Trap: a browser's cookie counts only on a request the app's own script made
   (`ownScript`), so `<img src>`, `<video src>` and a download by navigation
   cannot use these routes. A browser shows thumbnails from the listing and
@@ -1146,7 +1165,8 @@ client holds one icon per `kind` and one viewer per `view`.
 | `m4v` `avi` `mkv` | `video` | none | `none` |
 | `mp3` `wav` `m4a` `aac` `flac` `ogg` | `audio` | none | `audio`: played in place |
 | `fig` `sketch` `psd` `ai` `eps` `xd` `indd` | `design` | none | `none` |
-| `doc` `docx` `pages` `rtf` `txt` `md` `html` | `text` | none | `none` |
+| `doc` `docx` `pages` `rtf` `txt` `md` | `text` | none | `none` |
+| `html` `htm` | `text` | none | `html`: its page, sandboxed (*The viewer*) |
 | `xls` `xlsx` `numbers` `csv` | `sheet` | none | `none` |
 | `ppt` `pptx` `key` | `slides` | none | `none` |
 | `zip` `tar` `gz` `7z` `rar` `dmg` | `archive` | none | `none` |
@@ -1158,8 +1178,9 @@ client holds one icon per `kind` and one viewer per `view`.
   does a video the player cannot play.
 - **Video** plays MP4, MOV and WebM. The iPhone plays WebM in a web view,
   since Quick Look and Apple's player cannot read it; it draws SVG and an
-  animated WebP in the same web view, as an `<img>`; everything else it
-  shows through Quick Look, PDF included.
+  animated WebP in the same web view, as an `<img>`, and an HTML file's page
+  in a web view of its own; everything else it shows through Quick Look,
+  PDF included.
 - **Thumbnails** (`driveThumbs.ts`). Made after the commit has
   answered (`ctx.waitUntil`), from the stored object, once per version:
   - An image ≤ `DRIVE_IMAGE_THUMB_BYTES` (20 MB) through the Images binding
@@ -1321,8 +1342,33 @@ client holds one icon per `kind` and one viewer per `view`.
   PDF is first opened, reading the file by ranges), never with the web
   view's own PDF viewer in a frame: that one differs between WKWebView and
   each browser, has no page rail or find of ours, and cannot sit under the
-  viewer's bar and beside the comments. So no Drive bytes are ever framed.
-  The iPhone keeps Quick Look for PDF.
+  viewer's bar and beside the comments. The iPhone keeps Quick Look for PDF.
+- **`html`**: the file's page on a white sheet in the stage, its scripts
+  running, sandboxed by `DRIVE_PAGE_SANDBOX` (*Downloads*): an origin that
+  is nobody's, no sign-in, no storage kept, no top navigation; it loads
+  from the web what it names. The one place Drive bytes are framed, and
+  always under that policy, sent with the bytes, never a `blob:` or
+  `srcdoc` of the app's: the web frames the version's `view` link (`/app`
+  has `frame-src 'self'` for it, `cloud-worker/web/_headers`); the Mac the
+  cached copy on `drive-page://` (`src-tauri/src/cloud.rs`, `drive_page`:
+  an absolute path to an `html` or `htm` file inside the Drive cache's
+  scope, no `..`, answered `text/html; charset=utf-8` with the policy);
+  the iPhone loads it as the top page of a web view of its own
+  (`DriveViewerWebPage`: `doklin-drive://`, no data kept, no messages to
+  the app), where a move to another page or a new window opens in Safari.
+  The policy's flags are written in four places, each saying **change
+  all**: `src/drivePage.ts`, `driveBytes.ts` (imports it), `cloud.rs`,
+  `DriveViewerWeb.swift`. While the page has the focus its keys are its
+  own; a press in it puts away an open menu. Download is in the bar, and
+  on the Mac **Open** hands the cached copy to the browser. A window the
+  page opens (`target="_blank"`, `window.open`) is the browser's: a tab on
+  the web; on the Mac every window is built with `windows_go_outside`
+  (`lib.rs`; the main one too, which tauri.conf.json leaves to the code with
+  `create: false`), which hands the address to `open_external` and opens
+  nothing in the app; the iPhone opens in Safari any move off the page. A
+  link with no target moves the frame itself on the Mac and the web. Trap:
+  a page that keeps its state in `localStorage` or cookies finds none there
+  and may stop; a page in several files finds only itself.
 - **`audio`**: the kind's tile, the name, and a player under it: play and
   pause (Space, K), the position, back and on 10 seconds (J, L), mute (M),
   speed. A file the player cannot play is `none`'s card, with "This Mac
@@ -1687,6 +1733,7 @@ text. Nobody has to write markdown: every way in below writes it.
 | `video` | A player in place: the preview as its poster with a play mark, the length once known; play, scrub, time, mute, speed, full screen. Never plays by itself, one plays at a time. ⤢ opens the viewer | Plays |
 | `audio` | One line: play, the name, a scrub bar, the time, speed | Plays |
 | `pdf` | One page at the column's width, "Page 1 of 24" and ‹ › to turn pages in place (pdf.js on the Mac and the web, PDFKit on the iPhone); never a scrolling frame | Viewer at that page (the iPhone's Quick Look, kept for PDF, opens at its first) |
+| `html` | The file card: a page runs in the viewer, never in a note | Viewer |
 | `none`, a video this device cannot play | **The file card**: the kind's tile (its icon, its colour, the extension), the name, "Figma file · 24 MB · v5 · Maya, 2 h ago", **Open** (the Mac, in its app) and **Download** | Viewer |
 
 - Icons are Doklin's own line icons per kind, one colour per kind, the
@@ -1771,7 +1818,7 @@ note shows them in the app, drawn by the worker with no script of its own
   immutable`, kept in Cloudflare's cache under the version's id (whole
   versions up to 100 MB) once the page and the file are checked. Ranges,
   `?download` (`attachment`), `noindex`, no cookie read, the Drive's own
-  `sandbox` and `nosniff`.
+  policy by its `view` (`policyOf`) and `nosniff`.
 - **How each shows**, the embed's classes and kind colours the app's
   (`src/styles/driveEmbed.css`, read when the worker is built, as theme.ts
   reads tokens.css): a picture or an SVG at its own size, never wider than
@@ -1780,7 +1827,8 @@ note shows them in the app, drawn by the worker with no script of its own
   whole one; HEIC and TIFF their larger thumbnail; a video a player with the
   thumbnail as its poster; audio one line; both `preload="none"`. A PDF and
   everything else is the file card: the kind's tile, the name, "PDF · 2 MB",
-  **Open** (a PDF, in the browser's own viewer) and **Download**. A pinned
+  **Open** (a PDF in the browser's own viewer, an HTML file as its page,
+  sandboxed) and **Download**. A pinned
   one is tagged "v1". A page never names a person: a visitor is not in the
   workspace.
 - In a sentence, a list item or a table's cell, a chip that opens the file

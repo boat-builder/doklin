@@ -33,7 +33,7 @@ import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import type { EditorView, NodeView, NodeViewConstructor } from "@milkdown/kit/prose/view";
 import { $prose, $view } from "@milkdown/kit/utils";
 import { backend } from "./backend";
-import { extLabel, thumbSrc, unseen, type DriveAt, type DriveFile, type DriveSource, type DriveUploadJob } from "./drive";
+import { extLabel, thumbSrc, unseen, viewInNote, type DriveAt, type DriveFile, type DriveSource, type DriveUploadJob } from "./drive";
 import {
   DRIVE_EMBED,
   driveEmbedInlineSchema,
@@ -257,7 +257,7 @@ class EmbedView implements NodeView {
     const at: DriveAt = { space: file.space, file: file.id, version, name: file.name };
     const shown: Shown = { file, at, pinned, place: linked.place };
     const stamp = `${file.id}:${version}`;
-    const view = this.cant === stamp ? "none" : this.offline === stamp ? "offline" : file.view;
+    const view = this.cant === stamp ? "none" : this.offline === stamp ? "offline" : viewInNote(file.view);
     dom.dataset.view = view === "svg" || view === "preview" ? "image" : view === "none" || view === "offline" ? "card" : view;
     this.dot.hidden = !(pinned === null && unseen(file));
     this.drawBar(shown, view);
@@ -332,7 +332,7 @@ class EmbedView implements NodeView {
         const pos = this.getPos();
         if (pos !== undefined) embedAsLink(this.view, pos);
       });
-      const asBlock = el("button", "is-on", file.view === "none" || view === "none" ? EMBED_CARD : EMBED_PREVIEW);
+      const asBlock = el("button", "is-on", viewInNote(file.view) === "none" || view === "none" ? EMBED_CARD : EMBED_PREVIEW);
       asBlock.type = "button";
       asBlock.setAttribute("aria-pressed", "true");
       seg.append(asLink, asBlock);

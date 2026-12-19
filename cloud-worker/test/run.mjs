@@ -139,6 +139,8 @@ const D1_TABLES = [
 
 /** The numbers of the two plans (cloud-worker/src/limits.ts), as the plan
  *  fixes them. `fleetToday` is whatever was reported (`reported`). */
+// What an HTML file is served under as its page (src/drivePage.ts), said here in full.
+const PAGE_POLICY = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
 /** What the Drive takes until the superadmin sets it (limits.ts). */
 const DRIVE_DEFAULTS = { maxFileBytes: 10_000_000_000, capBytes: 100_000_000_000, partBytes: 50_000_000 };
 const FREE_LIMITS = {
@@ -12622,7 +12624,8 @@ await test("drive: bytes are served with ranges, by the worker's own type for th
     ["paper.pdf", "application/pdf", "inline", "default-src 'none'"],
     ["clip.mp4", "video/mp4", "inline", "sandbox; default-src 'none'"],
     ["scan.heic", "image/heic", "inline", "sandbox; default-src 'none'"],
-    ["page.html", "text/plain; charset=utf-8", "attachment", "sandbox; default-src 'none'"],
+    ["page.html", "text/html; charset=utf-8", "inline", PAGE_POLICY],
+    ["old.HTM", "text/html; charset=utf-8", "inline", PAGE_POLICY],
     ["notes.md", "text/markdown; charset=utf-8", "attachment", "sandbox; default-src 'none'"],
     ["song.mp3", "audio/mpeg", "inline", "sandbox; default-src 'none'"],
     ["mock.fig", "application/octet-stream", "attachment", "sandbox; default-src 'none'"],
@@ -12636,8 +12639,8 @@ await test("drive: bytes are served with ranges, by the worker's own type for th
   // Each row says the icon and the viewer, so no client holds the table.
   const shown = Object.fromEntries((await owner("/list?folder=")).json.files.map((f) => [f.name, [f.type, f.kind, f.view]]));
   assert.deepEqual(
-    [shown["photo.JPG"], shown["paper.pdf"], shown["clip.mp4"], shown["scan.heic"], shown["page.html"], shown["song.mp3"], shown["mock.fig"], shown["data.xyz"], shown.README],
-    [["jpg", "image", "image"], ["pdf", "pdf", "pdf"], ["mp4", "video", "video"], ["heic", "image", "preview"], ["html", "text", "none"], ["mp3", "audio", "audio"], ["fig", "design", "none"], ["xyz", "file", "none"], ["", "file", "none"]],
+    [shown["photo.JPG"], shown["paper.pdf"], shown["clip.mp4"], shown["scan.heic"], shown["page.html"], shown["old.HTM"], shown["song.mp3"], shown["mock.fig"], shown["data.xyz"], shown.README],
+    [["jpg", "image", "image"], ["pdf", "pdf", "pdf"], ["mp4", "video", "video"], ["heic", "image", "preview"], ["html", "text", "html"], ["htm", "text", "html"], ["mp3", "audio", "audio"], ["fig", "design", "none"], ["xyz", "file", "none"], ["", "file", "none"]],
   );
   // A name that is not ASCII is said both ways.
   const named = await bytesAt(await put("Entwürfe “final”.png", one));
@@ -13408,6 +13411,17 @@ await test("drive: a link for another tool — an address that hands one version
   const view = (await links({ kind: "view", hours: 72 }, alice)).json.link;
   assert.deepEqual([view.kind, view.version, view.until - view.at, view.by], ["view", 3, 6 * HOUR, ALICE.id]);
   assert.equal((await open(view)).status, 200);
+  // An HTML file's is the page a browser's viewer frames: served as its page, under the sandbox, and saved with ?dl=1.
+  const page = await putFile(owner, BRAND.id, "launch tracker.html", "<!doctype html><script>document.title = 'ran'</script>");
+  const pageLink = (await owner(`/files/${page.id}/links`, { method: "POST", body: { kind: "view" } })).json.link;
+  const framed = await open(pageLink);
+  assert.deepEqual(
+    [framed.status, framed.headers.get("content-type"), framed.headers.get("content-security-policy"), framed.headers.get("x-content-type-options"), framed.headers.get("cache-control")],
+    [200, "text/html; charset=utf-8", PAGE_POLICY, "nosniff", "private, no-store"],
+  );
+  assert.match(framed.headers.get("content-disposition"), /^inline; filename="launch tracker.html"/);
+  const saved = await open(pageLink, { query: "?dl=1" });
+  assert.deepEqual([saved.headers.get("content-disposition").split(";")[0], saved.headers.get("content-security-policy")], ["attachment", PAGE_POLICY]);
   // Everyone who can open the section sees the download links, their makers, and no address.
   const listed = (await alice(`/files/${guide.id}`)).json.links;
   assert.deepEqual(listed, [link, first].map(({ url: _url, ...rest }) => rest));
@@ -16183,6 +16197,7 @@ await test("drive pages: a published page shows the Drive files its note names, 
   const song = await put("song.mp3", "mp3 bytes");
   const deck = await put("deck.pdf", "%PDF-1.4 deck");
   const kit = await put("kit.zip", "zip bytes");
+  const tracker = await put("tracker.html", "<!doctype html><p>tracker</p>");
   const unnamed = await put("unnamed.png", "never on the page");
   const mine = (await call("/api/spaces/private", { method: "PUT", token: OWNER })).json.space.id;
   const myDrive = (p, opts = {}) => call(`/api/spaces/${mine}/drive${p}`, { token: OWNER, ...opts });
@@ -16194,7 +16209,7 @@ await test("drive pages: a published page shows the Drive files its note names, 
 
   await write(
     "Library/Shown/page",
-    `# Shown\n\n![pic.png](${copyLink(pic.id)} "0.50")\n\n![song.mp3](${copyLink(song.id)})\n\n![deck.pdf](${copyLink(deck.id)})\n\n![kit.zip](${copyLink(kit.id)})\n\n` +
+    `# Shown\n\n![pic.png](${copyLink(pic.id)} "0.50")\n\n![song.mp3](${copyLink(song.id)})\n\n![deck.pdf](${copyLink(deck.id)})\n\n![kit.zip](${copyLink(kit.id)})\n\n![tracker.html](${copyLink(tracker.id)})\n\n` +
       `> ![pic.png](${copyLink(pic.id, "", 1)})\n\nSee [the kit](${copyLink(kit.id)}) and ![pic.png](${copyLink(pic.id)}) inline.\n\n- ![kit.zip](${copyLink(kit.id)})\n\n` +
       `![secret.png](${copyLink(secret.id, mine)})\n\n[gone](${copyLink("d-0123456789ab")})\n`,
   );
@@ -16210,6 +16225,8 @@ await test("drive pages: a published page shows the Drive files its note names, 
   assert.ok(html.includes(`<audio controls preload="none" src="/shown-files/f/${song.id}/1/song.mp3"`), "audio plays in place, loading nothing first");
   assert.match(html, new RegExp(`dk-drive-card k-pdf.*<a class="dk-drive-btn" href="/shown-files/f/${deck.id}/1/deck.pdf" target="_blank" rel="noopener">Open</a><a class="dk-drive-btn" href="/shown-files/f/${deck.id}/1/deck.pdf\\?download" download>Download</a>`));
   assert.match(html, /dk-drive-card k-archive.*<span class="dk-drive-name">kit\.zip<\/span><span class="dk-drive-line">ZIP archive · 9 bytes<\/span>/);
+  // An HTML file is its card, whose Open is its page.
+  assert.match(html, new RegExp(`dk-drive-card k-text.*<a class="dk-drive-btn" href="/shown-files/f/${tracker.id}/1/tracker.html" target="_blank" rel="noopener">Open</a><a class="dk-drive-btn" href="/shown-files/f/${tracker.id}/1/tracker.html\\?download" download>Download</a>`));
   assert.ok(!html.includes(SHERIN.name), "no person is named on a page");
   // In a quote too; pinned, with its tag.
   assert.match(html, new RegExp(`<blockquote>\\s*<figure class="dk-drive dk-drive-picture"><a href="/shown-files/f/${pic.id}/1/pic.png">.*<span class="dk-drive-v is-on">v1</span></figure>`));
@@ -16225,6 +16242,8 @@ await test("drive pages: a published page shows the Drive files its note names, 
   assert.equal(got.text, "png two");
   assert.equal(got.headers.get("cache-control"), "public, max-age=31536000, immutable");
   assert.equal(got.headers.get("content-security-policy"), "sandbox; default-src 'none'", "the Drive's own sandbox, not the page's policy");
+  const framed = await pub(`/shown-files/f/${tracker.id}/1/tracker.html`);
+  assert.deepEqual([framed.status, framed.headers.get("content-type"), framed.headers.get("content-security-policy")], [200, "text/html; charset=utf-8", PAGE_POLICY], "a page, under the Drive's page sandbox");
   assert.equal(got.headers.get("x-robots-tag"), "noindex");
   assert.equal(got.headers.get("vary"), null);
   assert.equal((await pub(`/shown-files/f/${pic.id}/1/pic.png`)).text, "png one", "the version a pinned embed names");

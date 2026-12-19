@@ -326,10 +326,12 @@ private struct DriveEmbedFace: View {
     private var stuck: Bool { offline && picture == nil && web == nil && sheet == nil }
 
     /// How the block is drawn: the file's `view`, or its card for what this
-    /// iPhone cannot show (a WebM is the viewer's own web view's to play).
+    /// iPhone cannot show (a WebM is the viewer's own web view's to play),
+    /// and for an HTML file, whose page is the viewer's alone.
     private var view: DriveViewKind {
         if cant || stuck { return .none }
         if file.view == .video, file.type.lowercased() == "webm" { return .none }
+        if file.view == .html { return .none }
         return file.view
     }
 
@@ -340,7 +342,7 @@ private struct DriveEmbedFace: View {
             case .video: videoBlock
             case .audio: DriveEmbedAudio(shown: shown, workspace: workspace) { cant = true }
             case .pdf: pdfBlock
-            case .none: card
+            case .html, .none: card
             }
             if let said {
                 Text(said)
@@ -603,7 +605,7 @@ private struct DriveEmbedFace: View {
             if !previewed {
                 if previewFailed { offline = true } else { cant = true }
             }
-        case .video, .audio, .none:
+        case .video, .audio, .html, .none:
             break
         }
     }

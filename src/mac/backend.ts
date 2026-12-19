@@ -54,6 +54,7 @@ import { BOARDS_FILE } from "../boards";
 import type { CloudProgressEvent, CloudRemovedEvent, CloudStatus } from "../cloud";
 import {
   DriveRefused,
+  type DriveAt,
   type DriveCommented,
   type DriveCounts,
   type DriveDeletedPage,
@@ -705,9 +706,14 @@ const localFiles: LocalFiles = {
    `{done}` or `{refused: {status, code, error, body}}`; a refusal is thrown
    as `DriveRefused`, told by its code. A version is shown from the engine's
    cache through the asset protocol, which reaches that cache alone
-   (tauri.conf.json). */
+   (tauri.conf.json); an HTML file's page through the app's own scheme,
+   which reaches what that protocol does, and pages alone. */
 
 type Told<T> = { done: T } | { refused: { status: number; code: string; error: string; body: Record<string, unknown> } };
+
+/** The scheme a Drive page is served on (src-tauri/src/lib.rs, which
+ *  registers it: change both). */
+const DRIVE_PAGE_SCHEME = "drive-page";
 
 const refusedOf = (r: { status: number; code: string; error: string; body: Record<string, unknown> }) =>
   new DriveRefused(r.status, r.code, r.error, r.body ?? {});
@@ -724,6 +730,19 @@ async function told<T>(command: string, args: Record<string, unknown>): Promise<
   if (answer && typeof answer === "object" && "refused" in answer) throw refusedOf(answer.refused);
   return (answer as { done: T }).done;
 }
+
+/** Where a version is on this Mac: the engine's cached copy, downloaded
+ *  first when it holds none (`cloud-drive-loading` says how far). */
+const cachedAt = async (root: string, at: DriveAt): Promise<string> =>
+  (
+    await told<{ path: string; version: number }>("cloud_drive_open", {
+      root,
+      space: at.space,
+      id: at.file,
+      version: at.version,
+      name: at.name,
+    })
+  ).path;
 
 /** Where a picked or dropped file is on this Mac: its path. The engine reads
  *  its size when the upload is added, so it is not read here. */
@@ -942,16 +961,11 @@ const drive: Drive = {
     return () => void un.then((f) => f()).catch(() => {});
   },
 
-  show: async (root, at) => {
-    const opened = await told<{ path: string; version: number }>("cloud_drive_open", {
-      root,
-      space: at.space,
-      id: at.file,
-      version: at.version,
-      name: at.name,
-    });
-    return { url: convertFileSrc(opened.path), size: 0 };
-  },
+  show: async (root, at) => ({ url: convertFileSrc(await cachedAt(root, at)), size: 0 }),
+  // The cached copy through the app's own scheme (src-tauri/src/cloud.rs,
+  // `drive_page`), which serves it as a page under its sandbox: the asset
+  // protocol would say no charset and no policy.
+  page: async (root, at) => convertFileSrc(await cachedAt(root, at), DRIVE_PAGE_SCHEME),
   read: async (root, at, start, end) => {
     try {
       const bytes = await invoke<ArrayBuffer>("cloud_drive_read", {
