@@ -78,7 +78,7 @@ async function select(text, offset = 0, length = 0) {
       });
       if (at < 0) return false;
       view.focus();
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at + offset, at + offset + length)));
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at + offset, at + offset + length)).scrollIntoView());
       return true;
     },
     { text, offset, length },
@@ -303,27 +303,43 @@ async function timeTyping(query, where) {
     };
     requestAnimationFrame(tick);
   });
+  await page.waitForTimeout(800);
+  await select(where, where.length);
+  await page.waitForTimeout(400);
+  // From the key going down to the frame after it is drawn (as measure-table.mjs).
   const times = [];
   for (let i = 0; i < 20; i++) {
-    const p = page.evaluate(
-      () =>
-        new Promise((resolve) => {
-          const start = performance.now();
-          const done = () => requestAnimationFrame(() => setTimeout(() => resolve(performance.now() - start), 0));
-          document.querySelector(".ProseMirror").addEventListener("input", done, { once: true });
-          setTimeout(() => resolve(-1), 3000);
-        }),
-    );
+    await page.evaluate(() => {
+      window.__letter = new Promise((resolve) => {
+        addEventListener(
+          "keydown",
+          () => {
+            const t = performance.now();
+            requestAnimationFrame(() => {
+              const c = new MessageChannel();
+              c.port1.onmessage = () => resolve(performance.now() - t);
+              c.port2.postMessage(0);
+            });
+          },
+          { once: true, capture: true },
+        );
+        setTimeout(() => resolve(-1), 3000);
+      });
+    });
     await page.keyboard.type("x");
-    times.push(await p);
+    times.push(await page.evaluate(() => window.__letter));
+    await page.waitForTimeout(30);
   }
-  if (times.includes(-1)) throw new Error(`a letter typed at "${where}" (${query}) never reached the editor`);
+  await flush();
+  const typed = await md();
+  if (!typed.includes(`${where}${"x".repeat(20)}`)) throw new Error(`the letters typed at "${where}" (${query}) did not land there`);
+  if (times.includes(-1)) throw new Error(`a letter typed at "${where}" (${query}) never reached the editor: ${times.map((t) => t.toFixed(0)).join(" ")}`);
   times.sort((a, b) => a - b);
   return { median: times[10], worst: times[19] };
 }
 const rows = process.env.ROWS ?? "1000";
-const plainCell = await timeTyping(`?doc=big&rows=${rows}&view=0`, "Item 500 ");
-const viewCell = await timeTyping(`?doc=big&rows=${rows}`, "Item 500 ");
+const plainCell = await timeTyping(`?doc=big&rows=${rows}&view=0`, "Item 500");
+const viewCell = await timeTyping(`?doc=big&rows=${rows}`, "Item 500");
 const plainPara = await timeTyping(`?doc=big&rows=${rows}&view=0`, "What has to be true");
 const viewPara = await timeTyping(`?doc=big&rows=${rows}`, "What has to be true");
 results.push(`TIME  a letter in a cell of a ${rows}-row table: plain ${plainCell.median.toFixed(1)} ms (worst ${plainCell.worst.toFixed(1)}), viewed ${viewCell.median.toFixed(1)} ms (worst ${viewCell.worst.toFixed(1)})`);

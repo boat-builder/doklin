@@ -50,6 +50,8 @@ import {
 } from "@milkdown/kit/prose/commands";
 import type { Ctx } from "@milkdown/kit/ctx";
 import { trailingConfig } from "@milkdown/kit/plugin/trailing";
+import { editorViewCtx } from "@milkdown/kit/core";
+import { paragraphSchema } from "@milkdown/kit/preset/commonmark";
 import { $nodeSchema, $prose, $remark, $shortcut } from "@milkdown/kit/utils";
 
 export const SECTION = "dk_section";
@@ -542,4 +544,27 @@ export function configureTrailing(ctx: Ctx): void {
       return !!block && !["heading", "paragraph"].includes(block.type.name);
     },
   }));
+  // Milkdown writes an empty paragraph as `<br />` unless it is the
+  // document's last child; in a folded note that is a section, so "last"
+  // is asked of the flat note here too. The paragraph's own factory is
+  // changed in place: a second paragraph schema would come after the
+  // heading's, and the heading would become the block Enter makes.
+  ctx.update(paragraphSchema.key, (prev) => (c) => {
+    const base = prev(c);
+    return {
+      ...base,
+      toMarkdown: {
+        match: base.toMarkdown.match,
+        runner: (state, node) => {
+          const doc = c.get(editorViewCtx).state?.doc;
+          if (node.content.size === 0 && doc && doc.lastChild !== node && lastFlatBlock(doc.lastChild) === node) {
+            state.openNode("paragraph");
+            state.closeNode();
+            return;
+          }
+          base.toMarkdown.runner(state, node);
+        },
+      },
+    };
+  });
 }
