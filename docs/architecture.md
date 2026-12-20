@@ -992,6 +992,14 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   character again; the tree pass reads them back, and puts back any shield
   no comment took (in code, where a comment is only text). Anything new
   that parses the editor's markdown must go through the same parser.
+  A shield is longer than its words, so every place in the parsed tree
+  (offset, line and column) is taken back to the note's own before
+  anything reads it (`placedInNote`): Milkdown reads each bold's and
+  italic's marker from the note at its node's place, and from a place a
+  shield moved it read a letter or nothing, which the next save wrote in
+  place of the stars. A new parse wrapper that changes the text keeps
+  the tree's places the note's own too.
+  `verify-harness/comments-fixture.json` (`editorRead`) holds it.
 - **A comment's marker holds words and nothing else** (`criticRemark`'s
   writer, `src/criticMark.ts`), since a comment is found only where
   `{==anchor==}` is one run of plain text. Milkdown hands the writer a
