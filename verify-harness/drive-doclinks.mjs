@@ -1119,7 +1119,7 @@ const todayWords = `${MONTHS[today.getMonth()]} ${today.getDate()}, ${today.getF
     list,
   );
   const chips = () =>
-    phone.$$eval("#tags .tag-chip", (els) => els.map((e) => `${e.textContent}${e.classList.contains("is-unknown") ? " (unknown)" : ""}`));
+    phone.$$eval(".dk-note-tags .tag-chip", (els) => els.map((e) => `${e.textContent}${e.classList.contains("is-unknown") ? " (unknown)" : ""}`));
   const shown = await chips();
   step("the iPhone's editor shows the note's tags under its title", JSON.stringify(shown) === JSON.stringify(["StatusDoing"]), JSON.stringify(shown));
   await phone.evaluate((tags) => window.doklin.head({ head: "---\nstatus: Done\npriority: p1\n---\n", tags }), list);

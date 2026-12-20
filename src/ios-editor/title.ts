@@ -1,9 +1,10 @@
-// The title above the note in the iPhone's editor: the document's name,
-// edited in place, as on the Mac (src/DocTitle.tsx). Making a title the
-// name is the app's: a moment after typing stops, and when the title is
-// left, the page hands it over (`rename`); the app renames the file and
-// answers with the name it has now, and why not when it could not
-// (`named`). What a file name can never hold is said here, as it is typed.
+// The title at the top of the note in the iPhone's editor (the first child
+// of its editor, src/noteHead.ts): the document's name, edited in place, as
+// on the Mac (src/DocTitle.tsx). Making a title the name is the app's: a
+// moment after typing stops, and when the title is left, the page hands it
+// over (`rename`); the app renames the file and answers with the name it
+// has now, and why not when it could not (`named`). What a file name can
+// never hold is said here, as it is typed.
 import { oneLine, RENAME_PAUSE_MS, shownTitle, titleProblem } from "../titleText";
 
 type Hooks = {
@@ -28,7 +29,7 @@ export type Title = {
 };
 
 export function makeTitle(root: HTMLElement, hooks: Hooks): Title {
-  root.className = "doc-title";
+  root.classList.add("doc-title");
   // The field grows with its words: a hidden copy of them in the same grid
   // cell gives the cell its height (`::after`, editor.css).
   const wrap = document.createElement("div");

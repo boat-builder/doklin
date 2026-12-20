@@ -4,11 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <!-- A frame in the note is an island of its custom view (src/viewIslands.ts):
+         the sealed page the app serves beside this one, which can't navigate
+         itself out of its frame (docs/views.md, *Islands*). -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
     <title>Doklin editor</title>
   </head>
   <body>
-    <div id="title"></div>
-    <div id="tags" hidden></div>
     <div id="editor"></div>
     <script type="module" src="./main.ts"></script>
   </body>
