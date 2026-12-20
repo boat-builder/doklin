@@ -96,7 +96,8 @@ export type SnapshotDiff = {
 
 /** One file that was here and is not — a row of *Recently deleted*. */
 export type DeletedFile = {
-  /** Workspace-relative, as the snapshot held it. */
+  /** Workspace-relative: where it was last, which is where a restore
+   *  brings it back — renamed or moved since that snapshot, its new name. */
   path: string;
   /** The newest snapshot that still had it. */
   lastSeenMs: number;

@@ -1001,7 +1001,8 @@ public struct ChangedFile: Decodable, Equatable, Sendable {
 
 /// `versions_deleted`: a file that was in the folder and is not now.
 public struct DeletedFile: Decodable, Equatable, Sendable, Identifiable {
-    /// Store-relative.
+    /// Store-relative: where it was last, which is where a restore brings it
+    /// back — renamed or moved since that snapshot, its new name.
     public let path: String
     public let lastSeenMs: Int
     public let hash: String

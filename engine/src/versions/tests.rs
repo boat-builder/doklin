@@ -20,7 +20,7 @@ use crate::cloud::versions::{snapshot_id, VersionsEntry};
 
 use super::capture::{capture, Cadence, Captured, CAPTURE_MIN_INTERVAL, SESSION_IDLE};
 use super::history::{self, FileVersion, MAX_DIFF_BYTES};
-use super::retain::{retain, sweep, GC_GRACE};
+use super::retain::{retain, sweep, GC_GRACE, HOUR_MS};
 use super::settings::Settings;
 use super::status::{Phase, RestoreOutcome, EV_APPLIED};
 use super::workspace::RestoreReport;
@@ -88,6 +88,20 @@ impl Fixture {
 
     fn remove(&self, rel: &str) {
         std::fs::remove_file(self.root.path().join(rel)).unwrap();
+    }
+
+    /// A rename or a move the app made: on disk, then told, as
+    /// `Core::moved` tells the versioner.
+    fn rename(&mut self, from: &str, to: &str) {
+        let to_abs = self.root.path().join(to);
+        std::fs::create_dir_all(to_abs.parent().unwrap()).unwrap();
+        std::fs::rename(self.root.path().join(from), to_abs).unwrap();
+        self.versioner.moved(from.to_string(), Some(to.to_string()));
+    }
+
+    /// *Recently deleted*, as the app asks for it.
+    fn deleted(&self) -> Vec<super::workspace::DeletedFile> {
+        self.versioner.deleted().expect("read the deleted files")
     }
 
     fn at(&self, now_ms: u64) {
@@ -657,6 +671,33 @@ fn edit_bus_routes_a_touch_to_the_versioner_whose_root_holds_it() {
 
     bus.unregister("r-a");
     assert!(!bus.touch(Path::new("/ws/a/notes/x.md")));
+}
+
+/// A move is told to the store it left: a rename inside it, or — when it
+/// went to another store's folder, or to none — a move out of it.
+#[test]
+fn a_move_is_routed_to_the_versioner_whose_folder_it_left() {
+    let bus = VersionBus::default();
+    let (a_tx, mut a_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (b_tx, mut b_rx) = tokio::sync::mpsc::unbounded_channel();
+    let data = Path::new("/data");
+    bus.register(Store::open(data, "r-a", Path::new("/ws/a")), a_tx);
+    bus.register(Store::open(data, "r-b", Path::new("/ws/a/Shared")), b_tx);
+    let mut heard = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<VersionerCmd>| match rx.try_recv() {
+        Ok(VersionerCmd::Moved { from, to }) => Some((from, to)),
+        _ => None,
+    };
+
+    assert!(bus.moved(Path::new("/ws/a/Work"), Some(Path::new("/ws/a/Archive/Work"))));
+    assert_eq!(heard(&mut a_rx), Some(("Work".into(), Some("Archive/Work".into()))), "a folder renamed inside a");
+    assert!(bus.moved(Path::new("/ws/a/plan.md"), Some(Path::new("/ws/a/Shared/plan.md"))));
+    assert_eq!(heard(&mut a_rx), Some(("plan.md".into(), None)), "into a folder with a history of its own: out of a");
+    assert!(bus.moved(Path::new("/ws/a/q1.md"), Some(Path::new("/elsewhere/q1.md"))));
+    assert_eq!(heard(&mut a_rx), Some(("q1.md".into(), None)), "out of every store");
+    assert!(bus.moved(Path::new("/ws/a/Shared/x.md"), None));
+    assert_eq!(heard(&mut b_rx), Some(("x.md".into(), None)), "sync took it to another section");
+    assert!(heard(&mut a_rx).is_none() && heard(&mut b_rx).is_none());
+    assert!(!bus.moved(Path::new("/elsewhere/x.md"), Some(Path::new("/ws/a/x.md"))), "a move into a store is a new file there");
 }
 
 /* ---------- Types the tests lean on ---------- */
@@ -1252,6 +1293,140 @@ fn deleted_lists_what_no_longer_exists() {
         vec![(T0 + 60_000, hash_full(b"bee two\n")), (T0, hash_full(b"bee\n"))],
         "both moments, not just the restore"
     );
+}
+
+/// A note renamed or moved was not deleted: *Recently deleted* lists it
+/// neither before the next capture nor after it — the snapshots from before
+/// the move still hold its old name — nor once the ladder has thinned them.
+#[test]
+fn a_renamed_or_moved_note_is_not_recently_deleted() {
+    let mut f = fixture(T0);
+    f.write("plan.md", "alpha\n");
+    f.write("plan.meta.jsonl", "{\"comments\":[]}\n");
+    f.write("Work/q1.md", "quarter 1\n");
+    f.write("keep.md", "k\n");
+    f.capture(Reason::Seed);
+
+    f.at(T0 + 60_000);
+    f.rename("plan.md", "Notes/roadmap.md");
+    f.rename("plan.meta.jsonl", "Notes/roadmap.meta.jsonl");
+    f.rename("Work", "Archive/Work");
+    assert!(f.deleted().is_empty(), "renamed and moved, nothing was deleted: {:?}", f.deleted());
+
+    f.write("Notes/roadmap.md", "alpha, and beta\n");
+    f.capture(Reason::Closing);
+    assert!(f.deleted().is_empty(), "nor after the next capture: {:?}", f.deleted());
+
+    // Hours later, nothing but the newest of that hour is left.
+    f.at(T0 + 60_000 + 5 * HOUR_MS);
+    f.write("keep.md", "k2\n");
+    f.capture(Reason::Interval);
+    f.versioner.sweep(true);
+    assert!(f.deleted().is_empty(), "nor once the snapshots around the move are thinned");
+
+    // Written down beside the snapshots, it is there when the folder opens again.
+    let reopened = Store::open(f.data.path(), "r-test", f.root.path()).read_index();
+    assert_eq!(reopened.moves.len(), 3);
+}
+
+/// Renamed, moved, then deleted before any capture: it is listed under the
+/// name and in the folder it had last, and comes back there, its comments
+/// with it.
+#[test]
+fn a_note_renamed_then_deleted_comes_back_under_its_new_name() {
+    let mut f = fixture(T0);
+    f.write("plan.md", "alpha\n");
+    f.write("plan.meta.jsonl", "{\"comments\":[]}\n");
+    f.write("keep.md", "k\n");
+    f.capture(Reason::Seed);
+
+    f.at(T0 + 60_000);
+    f.rename("plan.md", "Notes/roadmap.md");
+    f.rename("plan.meta.jsonl", "Notes/roadmap.meta.jsonl");
+    f.remove("Notes/roadmap.md");
+    f.remove("Notes/roadmap.meta.jsonl");
+
+    let gone = f.deleted();
+    let rows: Vec<(&str, u64)> = gone.iter().map(|d| (d.path.as_str(), d.last_seen_ms)).collect();
+    assert_eq!(rows, [("Notes/roadmap.md", T0), ("Notes/roadmap.meta.jsonl", T0)], "under its new name only");
+
+    for file in gone.iter().rev() {
+        f.restore(&file.path, Some(file.last_seen_ms), Some(file.hash.clone()));
+    }
+    assert_eq!(f.on_disk("Notes/roadmap.md").as_deref(), Some("alpha\n"));
+    assert_eq!(f.on_disk("Notes/roadmap.meta.jsonl").as_deref(), Some("{\"comments\":[]}\n"));
+    assert_eq!(f.on_disk("plan.md"), None, "and not under the name it had before");
+    assert!(f.deleted().is_empty());
+    // Its history reads on past the rename, into what it was called then.
+    let versions = f.history("Notes/roadmap.md");
+    assert_eq!(versions.last().map(|v| (v.ts, v.path.as_str())), Some((T0, "plan.md")));
+}
+
+/// Deleted after a capture saw it at its new name: listed once, as that
+/// capture had it. A folder moved and a file in it deleted: listed in the
+/// folder where it was.
+#[test]
+fn what_is_deleted_after_a_move_is_listed_where_it_was_last() {
+    let mut f = fixture(T0);
+    f.write("plan.md", "alpha\n");
+    f.write("Work/q1.md", "quarter 1\n");
+    f.write("Work/q2.md", "quarter 2\n");
+    f.capture(Reason::Seed);
+
+    f.at(T0 + 60_000);
+    f.rename("plan.md", "roadmap.md");
+    f.write("roadmap.md", "alpha, and beta\n");
+    f.rename("Work", "Archive/Work");
+    f.capture(Reason::Closing);
+    f.at(T0 + 120_000);
+    f.remove("roadmap.md");
+    f.remove("Archive/Work/q1.md");
+
+    let gone: Vec<(String, String)> = f.deleted().into_iter().map(|d| (d.path, d.hash)).collect();
+    assert_eq!(
+        gone,
+        [
+            ("Archive/Work/q1.md".to_string(), hash_full(b"quarter 1\n")),
+            ("roadmap.md".to_string(), hash_full(b"alpha, and beta\n")),
+        ],
+        "each once, at its last name, with its last content"
+    );
+}
+
+/// A note moved to another section (its own history) or taken out of this
+/// person's reach by sync was not deleted from this one.
+#[test]
+fn a_note_moved_to_another_section_is_not_deleted_from_this_one() {
+    let mut f = fixture(T0);
+    f.write("Docs/budget.md", "the numbers\n");
+    f.write("keep.md", "k\n");
+    f.capture(Reason::Seed);
+    f.at(T0 + 60_000);
+    f.remove("Docs/budget.md");
+    f.versioner.moved("Docs/budget.md".into(), None);
+    assert!(f.deleted().is_empty(), "{:?}", f.deleted());
+}
+
+/// Renamed in the Finder or a shell, where nobody tells the versioner: the
+/// next capture finds the move by its bytes, and from then on it is not
+/// listed — nor once the snapshots around it are thinned.
+#[test]
+fn a_rename_nobody_told_of_is_found_by_the_next_capture() {
+    let mut f = fixture(T0);
+    f.write("plan.md", "alpha\n");
+    f.write("keep.md", "k\n");
+    f.capture(Reason::Seed);
+    f.at(T0 + 60_000);
+    std::fs::rename(f.root.path().join("plan.md"), f.root.path().join("roadmap.md")).unwrap();
+    f.capture(Reason::Closing);
+    assert!(f.deleted().is_empty(), "{:?}", f.deleted());
+    assert_eq!(f.versioner.index.moves.len(), 1);
+
+    f.at(T0 + 60_000 + 5 * HOUR_MS);
+    f.write("keep.md", "k2\n");
+    f.capture(Reason::Interval);
+    f.versioner.sweep(true);
+    assert!(f.deleted().is_empty());
 }
 
 #[test]
