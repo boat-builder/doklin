@@ -318,19 +318,21 @@ const DRAWN = [
   "stripe stripe yellow stripe",
 ];
 same("each cell is tinted by the narrowest colour said of it", await look(), DRAWN);
-await caret(2, 2);
+// The row whose comments are spelled oddly is edited: it is written with
+// each colour in its place and one spelling; the rows nobody edited as the
+// file has them (src/asWritten.ts).
+await caret(6, 4);
 await page.keyboard.type("x");
-await key("Backspace");
 const WRITTEN = [
   ["Task <!-- table: striped -->", "Owner", "Status <!-- column: yellow -->", "Due"],
   ["Pricing page copy", "Maya", "In review", "12 Dec"],
   ["Onboarding emails", "Jonas", "Drafting", "15 Dec"],
   ["Billing migration <!-- row: red -->", "Priya", "At risk", "19 Dec"],
   ["Help centre articles", "Sam", "Done <!-- cell: green -->", "5 Dec"],
-  ["Launch post <!-- row: grey -->", "Maya", "Not started <!-- cell: pink -->", "20 Dec"],
+  ["Launch post <!-- row: grey -->", "Maya", "Not started <!-- cell: pink -->", "20 Decx"],
   ["Seven <!-- row: blue -->", "a <!-- table: striped -->", "b", "c <!-- column: red -->"],
 ];
-same("written back each in its place and one spelling; what is no colour stays text", said(await md()), WRITTEN);
+same("an edited row is written back each colour in its place and one spelling; what is no colour stays text", said(await md()), WRITTEN);
 
 /* ---------- The panel ---------- */
 

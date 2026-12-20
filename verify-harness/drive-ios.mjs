@@ -604,16 +604,16 @@ const ON_THE_DOMAIN = {
     console.log("the note with a view is on the domain as the app left it");
     return true;
   },
-  // The table the app made, in the bytes a Mac writes: the column the panel
-  // moved left of the other and made yellow (the colour is in its header
-  // cell), and what was typed once the keyboard was back in the cell the
-  // panel was about.
+  // The table the app made, in the bytes a Mac writes (compact, as a table
+  // made in the editor is): the column the panel moved left of the other and
+  // made yellow (the colour is in its header cell), and what was typed once
+  // the keyboard was back in the cell the panel was about.
   TablesUITests: async () => {
     const table = [
-      "| Shade <!-- column: yellow --> | Fruit |    |",
-      "| :---------------------------- | :---- | :- |",
-      "| Reddish                       | Apple |    |",
-      "|                               |       |    |",
+      "| Shade <!-- column: yellow --> | Fruit |  |",
+      "| :--- | :--- | :--- |",
+      "| Reddish | Apple |  |",
+      "|  |  |  |",
       "",
     ].join("\n");
     if (!(await eventually(async () => (await textOnTheDomain("Table try.md"))?.includes(table) ?? false))) {
