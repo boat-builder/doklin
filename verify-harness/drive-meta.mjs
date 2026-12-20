@@ -4,8 +4,10 @@
 // saving as a meta-only write (markdown byte-identical), reload persistence,
 // a comment whose words would be markdown staying a comment,
 // orphan surfacing, deletions updating both files, a save that stops
-// between its two writes, and a comment on words across bold, links and
-// code written so that it reads back as one thread.
+// between its two writes, a comment on words across bold, links and
+// code written so that it reads back as one thread, and bold and italic
+// after a comment written back as the note has them, by the Mac's editor
+// and by the iPhone's page (src/ios-editor/).
 import { chromium } from "playwright";
 
 import { existsSync, mkdirSync } from "node:fs";
@@ -268,6 +270,105 @@ await page.waitForTimeout(400);
       cards.length === 1 &&
       cards[0].includes("on words across marks"),
     `${JSON.stringify(shown)} ${JSON.stringify(anchors)} ${cards.length}`,
+  );
+}
+
+// 11. Bold and italic after a comment keep their stars and underscores.
+//     The parser reads a copy of the note in which what each comment says
+//     is shielded, and longer; Milkdown reads each bold's marker from the
+//     note at the place the parser gives it. A place left as the copy's
+//     pointed past the bold (at a letter, a dot, or past the end), and the
+//     first edit wrote that in place of the stars.
+const STARRED = ["**42%** finish onboarding today", "__60%__ is the _target_"];
+const TOUR = {
+  t: "mthread",
+  id: "tour1",
+  comments: [
+    { author: "Studio", at: 1782900000000, body: "Keep it under a minute, and say why the tour matters to someone who is new." },
+    { author: "Maya", at: 1782903600000, body: "Agreed: three stops at most." },
+  ],
+};
+const TOUR_NOTE =
+  "# Notes\n\nSee [the plan](other.md) before the launch, and {==keep the tour short==}{>>#tour1<<}.\n\n" +
+  `- ${STARRED[0]}\n- ${STARRED[1]}\n\n` +
+  "A closing paragraph, long enough that a place moved by the comment's length lands inside it, as it did in the note this was found in.\n";
+await page.evaluate(
+  ([note, tour]) => {
+    sessionStorage.setItem(
+      "harness-fs",
+      JSON.stringify([
+        ["/docs/notes.md", note],
+        ["/docs/notes.meta.jsonl", `{"doklin":"meta","v":1}\n${JSON.stringify(tour)}\n`],
+        ["/docs/other.md", `# Other\n`],
+      ]),
+    );
+  },
+  [TOUR_NOTE, TOUR],
+);
+await page.reload();
+await poll(async () => (await page.locator(".ProseMirror li").count()) >= 2);
+await poll(async () => (await page.locator(".comment-card").count()) >= 1);
+await page.waitForTimeout(600);
+step("a note with a comment before bold opens without a write", (await page.evaluate(() => window.__writes.length)) === 0);
+await page.locator(".ProseMirror li", { hasText: "finish onboarding" }).click();
+await page.keyboard.press("End");
+await page.keyboard.type(" Done.");
+await poll(async () => (await fsGet("/docs/notes.md")).includes("Done."));
+{
+  const saved = await fsGet("/docs/notes.md");
+  step(
+    "the first edit after it, in the list, writes the bold and italic as the note has them",
+    STARRED.every((part) => saved.includes(part)) && saved.includes("{==keep the tour short==}{>>#tour1<<}"),
+    saved,
+  );
+}
+
+// The iPhone's page reads and writes the note with the same plugins: what
+// it hands back when the note is loaded (the baseline) and after an edit.
+const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+phone.on("pageerror", (e) => console.log("PAGEERROR (iPhone):", e.message));
+await phone.addInitScript(() => {
+  window.doklinMessages = [];
+});
+await phone.goto("http://localhost:1420/src/ios-editor/index.html");
+await phone.waitForFunction(() => window.doklinMessages.some((m) => m.kind === "ready"));
+await phone.evaluate(
+  ([note, tour]) =>
+    window.doklin.load({
+      markdown: note,
+      base: null,
+      meta: `{"doklin":"meta","v":1}\n${JSON.stringify(tour)}\n`,
+      note: "Library/notes.md",
+      name: "notes",
+      documents: [{ path: "Library/other.md", fileId: "f-0123456789ab", section: null }],
+      recent: [],
+      workspace: "Acme",
+      people: null,
+      readers: null,
+      shares: {},
+      block: null,
+      prefix: null,
+      naming: false,
+      tags: [],
+      drive: null,
+    }),
+  [TOUR_NOTE, TOUR],
+);
+await phone.waitForFunction(() => window.doklinMessages.some((m) => m.kind === "loaded"), null, { timeout: 20000 });
+{
+  const loaded = await phone.evaluate(() => window.doklinMessages.find((m) => m.kind === "loaded").markdown);
+  step("iPhone: the note as the page reads it keeps the bold and italic after a comment", STARRED.every((part) => loaded.includes(part)), loaded);
+}
+await phone.locator(".ProseMirror li", { hasText: "finish onboarding" }).click();
+await phone.keyboard.press("End");
+await phone.keyboard.type(" Done.");
+await poll(() => phone.evaluate(() => window.doklinMessages.some((m) => m.kind === "changed" && m.markdown.includes("Done."))));
+{
+  const changed = await phone.evaluate(() => window.doklinMessages.filter((m) => m.kind === "changed").pop().markdown);
+  step(
+    "iPhone: and an edit in the list writes them as the note has them",
+    STARRED.every((part) => changed.includes(part)) && changed.includes("{==keep the tour short==}{>>#tour1<<}"),
+    changed,
   );
 }
 

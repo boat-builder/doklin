@@ -81,6 +81,7 @@ import type { LinkRecord, PersonRecord } from "./metaFile";
 import type { TableCols } from "./tableWidths";
 import { inlineCodeNewlines } from "./inlineCodeNewlines";
 import { codeTheme } from "./codeTheme";
+import { codeScroll } from "./codeScroll";
 import {
   criticCommentSchema,
   criticRemark,
@@ -783,8 +784,10 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       // in the slash menu below.
       features: { [Crepe.Feature.Table]: false },
       featureConfigs: {
-        // Syntax colours from the theme's tokens instead of One Dark (codeTheme.ts).
-        [Crepe.Feature.CodeMirror]: { theme: codeTheme },
+        // Syntax colours from the theme's tokens instead of One Dark
+        // (codeTheme.ts); a scrollbar only under code wider than its block
+        // (codeScroll.ts).
+        [Crepe.Feature.CodeMirror]: { theme: codeTheme, extensions: [codeScroll] },
         [Crepe.Feature.ImageBlock]: { proxyDomURL: pictureAddress },
         placeholder: {
           text: "Type / for commands…",
