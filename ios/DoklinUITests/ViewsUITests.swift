@@ -124,7 +124,7 @@ final class ViewsUITests: UITestCase {
         back()
 
         swipe(reveal(marked("entry-Launch days"), "the renamed note, to move"), for: app.buttons["Move"], "Move, under the swipe").tap()
-        expect(marked("move-to-Projects"), "Projects, to move the note into").tap()
+        expect(marked("move-to-Library/Projects"), "Projects, to move the note into").tap()
         try ask("held?path=Projects/Launch%20days.view")
         let moved = marked("entry-Launch days")
         if !moved.waitForExistence(timeout: 3) { reveal(marked("entry-Projects"), "the Projects folder").tap() }
