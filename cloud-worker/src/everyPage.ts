@@ -16,7 +16,7 @@ import type { Env } from "./env";
 import { listDirectory } from "./members";
 import { withDb } from "./schema";
 import { sharedEnv, spaceStore } from "./spaces";
-import { basename } from "./workspace";
+import { basename, stemOf } from "./workspace";
 
 export type EveryPage = {
   slug: string;
@@ -27,8 +27,6 @@ export type EveryPage = {
   /** In the shared workspace, where everyone here can open its file. */
   shared: boolean;
 };
-
-const DOC_EXT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
 
 /**
  * Every page the domain serves, each with the title it goes by: its
@@ -53,7 +51,7 @@ export async function listEveryPage(env: Env): Promise<{ pages: EveryPage[] } | 
   const names = new Map((await listDirectory(shared))?.map((p) => [p.id, p.name]) ?? []);
   const pages: EveryPage[] = rows.map((r) => ({
     slug: r.slug,
-    title: r.title?.trim() || basename(r.path).replace(DOC_EXT_RE, ""),
+    title: r.title?.trim() || stemOf(basename(r.path)),
     by: r.by_id ? (names.get(r.by_id) ?? r.by_id) : "",
     at: Number(r.at),
     shared: r.space_id === "",

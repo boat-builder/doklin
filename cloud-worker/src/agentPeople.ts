@@ -58,7 +58,7 @@ export type PeopleWritten = {
   answer: MentionsAnswer;
 };
 
-const bodiesOf = (meta: EntityMeta): string[] => [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+const bodiesOf = (meta: EntityMeta): string[] => meta.mthreads.flatMap((t) => t.comments.map((c) => c.body));
 
 /** What a document said of people before a write changes it: its count of
  *  mentions, the records it had, and whom its person tags (of `list`, the

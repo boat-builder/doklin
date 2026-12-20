@@ -1349,7 +1349,6 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "api",
   "__web",
-  "raw",
   "og.png",
   "robots.txt",
   "favicon.ico",

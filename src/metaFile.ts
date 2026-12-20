@@ -1,12 +1,12 @@
 // The entity meta file — one optional sidecar per document entity.
 //
-// A document entity is a stem: `notes.md`, its optional `notes.html`
-// rendition, and an optional `notes.meta.jsonl` holding everything the
-// entity owns that isn't the prose itself: comment-thread BODIES for both
-// renditions, and table column widths. The typed-record format leaves room
-// for more without another sidecar kind.
+// A document entity is a stem: `notes.md` and an optional
+// `notes.meta.jsonl` holding everything the entity owns that isn't the
+// prose itself: comment-thread BODIES, links' and mentions' records, and
+// table column widths. The typed-record format leaves room for more without
+// another sidecar kind.
 //
-//   notes.md  +  notes.html  +  notes.meta.jsonl
+//   notes.md  +  notes.meta.jsonl
 //
 // The file is JSON Lines — a header line, then ONE record per line. Sync
 // merges it by its records, never as text (engine/src/sidecar.rs, the
@@ -16,8 +16,6 @@
 // the same bytes — the engine writes them the same way.
 //
 // Record types:
-//   {"t":"hthread", id, anchor, comments}  — a rendition (html) thread,
-//       exactly htmlComments.ts's HtmlThread.
 //   {"t":"mthread", id, comments}          — a markdown thread's BODY.
 //       The anchor stays in the markdown itself as `{==anchor==}{>>#id<<}`
 //       — a bare CriticMarkup reference. Text-embedded anchors survive
@@ -62,7 +60,6 @@ import {
   formatThreadSpans,
   type CommentEntry,
 } from "./criticMarkup";
-import { storedAnchor, type HtmlThread } from "./htmlComments";
 
 export type MdThread = { id: string; comments: CommentEntry[] };
 
@@ -85,7 +82,6 @@ export type ForeignRecord = { t: string; sortId: string; raw: string };
 
 export type EntityMeta = {
   mthreads: MdThread[];
-  hthreads: HtmlThread[];
   tcols: TableCols[];
   links: LinkRecord[];
   people: PersonRecord[];
@@ -94,7 +90,6 @@ export type EntityMeta = {
 
 export const emptyMeta = (): EntityMeta => ({
   mthreads: [],
-  hthreads: [],
   tcols: [],
   links: [],
   people: [],
@@ -103,20 +98,11 @@ export const emptyMeta = (): EntityMeta => ({
 
 const HEADER = `{"doklin":"meta","v":1}`;
 
-// A document is a markdown file, an html file, or the pair: same stem, side
-// by side ("notes.md" + "notes.html"), where the html is a generated
-// *rendition* of the markdown and not a document of its own. The meta file is
-// named by the shared stem.
+// A document is a markdown file. The meta file is named by its stem.
 export const MD_EXT_RE = /\.(md|markdown|mdown|mkd)$/i;
-export const HTML_EXT_RE = /\.html$/i;
 export const META_SUFFIX = ".meta.jsonl";
 
-export const isHtmlPath = (p: string) => HTML_EXT_RE.test(p);
-export const htmlSiblingOf = (mdPath: string) => mdPath.replace(MD_EXT_RE, "") + ".html";
-export const mdSiblingOf = (htmlPath: string) => htmlPath.replace(HTML_EXT_RE, "") + ".md";
-
-export const stemOf = (docPath: string) =>
-  docPath.replace(MD_EXT_RE, "").replace(HTML_EXT_RE, "");
+export const stemOf = (docPath: string) => docPath.replace(MD_EXT_RE, "");
 
 export const metaFileOf = (docPath: string) => stemOf(docPath) + META_SUFFIX;
 
@@ -182,11 +168,6 @@ export function parseEntityMeta(raw: string): EntityMeta {
       if (id === "" || !Array.isArray(r.comments) || !r.comments.every(isEntry)) continue;
       seen.add(key);
       meta.mthreads.push({ id, comments: r.comments as CommentEntry[] });
-    } else if (r.t === "hthread") {
-      const anchor = storedAnchor(r.anchor);
-      if (id === "" || !anchor || !Array.isArray(r.comments) || !r.comments.every(isEntry)) continue;
-      seen.add(key);
-      meta.hthreads.push({ id, anchor, comments: r.comments as CommentEntry[] });
     } else if (r.t === "tcols") {
       if (id === "" || !isColWidths(r.cols)) continue;
       seen.add(key);
@@ -216,17 +197,6 @@ const canonicalEntry = (e: CommentEntry): CommentEntry => {
 export function serializeEntityMeta(meta: EntityMeta): string {
   type Row = { key: string; line: string };
   const rows: Row[] = [];
-  for (const t of meta.hthreads) {
-    rows.push({
-      key: `hthread ${t.id}`,
-      line: JSON.stringify({
-        t: "hthread",
-        id: t.id,
-        anchor: storedAnchor(t.anchor),
-        comments: t.comments.map(canonicalEntry),
-      }),
-    });
-  }
   for (const t of meta.mthreads) {
     rows.push({
       key: `mthread ${t.id}`,
@@ -282,7 +252,6 @@ export function sidecarWhileWriting(onDisk: string | null, next: string): string
   const haveForeign = new Set(a.foreign.map(foreignKey));
   const extra: EntityMeta = {
     mthreads: missing(a.mthreads, b.mthreads),
-    hthreads: missing(a.hthreads, b.hthreads),
     tcols: missing(a.tcols, b.tcols),
     links: missing(a.links, b.links),
     people: missing(a.people, b.people),
@@ -291,7 +260,6 @@ export function sidecarWhileWriting(onDisk: string | null, next: string): string
   if (metaIsEmpty(extra)) return next;
   return serializeEntityMeta({
     mthreads: [...a.mthreads, ...extra.mthreads],
-    hthreads: [...a.hthreads, ...extra.hthreads],
     tcols: [...a.tcols, ...extra.tcols],
     links: [...a.links, ...extra.links],
     people: [...a.people, ...extra.people],
@@ -302,7 +270,6 @@ export function sidecarWhileWriting(onDisk: string | null, next: string): string
 // Does this meta carry anything worth a file on disk?
 export const metaIsEmpty = (meta: EntityMeta): boolean =>
   meta.mthreads.length === 0 &&
-  meta.hthreads.length === 0 &&
   meta.tcols.length === 0 &&
   meta.links.length === 0 &&
   meta.people.length === 0 &&
@@ -352,8 +319,7 @@ export const deriveThreadId = deriveId;
 export type ExpandResult = {
   md: string;
   // Meta threads that found no marker in the markdown — kept, surfaced as
-  // orphans in the rail, never silently dropped (same posture as html
-  // threads whose anchor stopped resolving).
+  // orphans in the rail, never silently dropped.
   orphanIds: string[];
 };
 

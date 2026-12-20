@@ -33,7 +33,6 @@ pub const MAX_PATH_DEPTH: usize = 12;
 pub const RESERVED_SLUGS: &[&str] = &[
     "api",
     "__web",
-    "raw",
     "og.png",
     "robots.txt",
     "favicon.ico",

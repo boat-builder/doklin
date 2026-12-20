@@ -15,7 +15,6 @@
 //   app.html                 the browser version's page, served at /app (app.html, src/web/)
 //   app/assets/<name>-<hash> its scripts, styles and fonts: a new build is a new name
 //   app/gate.js              what the page runs first (src/web/gate.js), as written
-//   app/frame.html           the page an html document is shown in, served at /app/frame
 //   app/island.html          the page a custom view's island is drawn in (public/island.html),
 //                            served at /app/island
 //
@@ -202,12 +201,11 @@ export async function buildWeb(dir, { app = true } = {}) {
   for (const file of ["og.png", "robots.txt", "_headers"]) copy(file, path.join(workerDir, "web", file));
   if (app) {
     const built = await buildApp();
-    // Cloudflare serves `app.html` at /app, `app/frame.html` at /app/frame
-    // and `app/island.html` at /app/island.
+    // Cloudflare serves `app.html` at /app and `app/island.html` at
+    // /app/island.
     put("app.html", built.page);
     for (const [name, bytes] of built.files) put(`app/${name}`, bytes);
     copy("app/gate.js", path.join(repoRoot, "src", "web", "gate.js"));
-    copy("app/frame.html", path.join(repoRoot, "src", "web", "frame.html"));
     copy("app/island.html", path.join(repoRoot, "public", "island.html"));
   }
   return tag;

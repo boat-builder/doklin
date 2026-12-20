@@ -40,9 +40,9 @@
 # and the page talks to this domain alone. Styles stay open: the editor
 # writes style elements and attributes as it runs. Pictures a note shows
 # from the web load as they do in the Mac app. Its frames are this domain's
-# own: the page an html document is shown in and a custom view's island,
-# below, and an HTML file of the Drive on its `view` link, sandboxed by its
-# own policy (docs/drive.md); so a frame cannot navigate itself away. And
+# own: a custom view's island, below, and an HTML file of the Drive on its
+# `view` link, sandboxed by its own policy (docs/drive.md); so a frame cannot
+# navigate itself away. And
 # nothing may frame the page itself: a public page of this domain may frame
 # anything it likes.
 # The Drive's viewer plays a video from a `view` link, an address of this
@@ -55,17 +55,6 @@
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
-  X-Robots-Tag: noindex
-
-# The page an html document is shown in (src/web/frame.html). A document's
-# own script must run, which the page above allows nowhere, so this one has
-# a policy of its own: sandboxed, as a published html document is
-# (src/pages.ts) — whatever is written into it runs under an origin that is
-# nobody's, is sent no sign-in and can reach nothing of the app. Only this
-# domain's pages may frame it.
-/app/frame
-  Cache-Control: no-cache
-  Content-Security-Policy: sandbox allow-scripts allow-popups; frame-ancestors 'self'
   X-Robots-Tag: noindex
 
 # The page a custom view's island is drawn in (public/island.html,

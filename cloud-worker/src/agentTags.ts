@@ -5,7 +5,7 @@
 //   POST /api/agent/tags  {name, values: [value] | kind: date|person, dryRun?}
 //                                                → {tag, added, created?, unchanged?}
 //   POST /api/agent/tag   {path, set: {<name>: value | null}, today?, dryRun?}
-//                                                → {path, version, rev, tags, unchanged?}
+//                                                → {path, rev, tags, unchanged?}
 //
 // An agent only adds to the list: a new tag with its values, a new date or
 // person tag, or values at the end of a tag's. Renaming and removing are a
@@ -29,7 +29,7 @@ import { change, refuse, type Call } from "./agentCall";
 import { finish, saveSidecar, type Told } from "./agentDocs";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { Refusal } from "./commit";
-import { docExists, locate } from "./documents";
+import { locate } from "./documents";
 import { json, readJsonObject } from "./http";
 import { listDirectory } from "./members";
 import { tellAfter } from "./notifications";
@@ -152,13 +152,10 @@ export async function postTag(c: Call): Promise<Response> {
   const done = await change(
     c,
     async (tx) => {
-      const at = await locate(tx.index, path, null);
+      const at = await locate(tx.index, path);
       if (at instanceof Refusal) return at;
       const { doc } = at;
-      if (!docExists(doc)) return new Refusal(404, `there is no document at "${path}"`);
-      if (at.asked === "html" || !doc.md) {
-        return new Refusal(400, `${doc.stem} has only an html version — tags are a note's, in its markdown`, { code: "html_only" });
-      }
+      if (!doc.md) return new Refusal(404, `there is no document at "${path}"`);
       const now = await tx.readText(doc.md.fid);
       if (now === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
       const meta = doc.meta ? parseEntityMeta((await tx.readText(doc.meta.fid)) ?? "") : emptyMeta();
@@ -170,8 +167,8 @@ export async function postTag(c: Call): Promise<Response> {
         text = writeTag(text, def.name, value === null ? null : { name: def.name, value });
       }
       const target = doc.md.file.path;
-      const written = await finish(tx, doc, "md", doc.md, target, new TextEncoder().encode(text));
-      const answer = { path: written.path, version: "md", rev: written.rev, tags: noteTags(text, list), ...(written.unchanged ? { unchanged: true } : {}) };
+      const written = await finish(tx, doc.md, target, new TextEncoder().encode(text));
+      const answer = { path: written.path, rev: written.rev, tags: noteTags(text, list), ...(written.unchanged ? { unchanged: true } : {}) };
       // Whom its person tags name: their records in the same write, and
       // who is newly put in one, to be told (agentPeople.ts).
       if (!list.some((d) => d.kind === "person")) return { answer, told: null };

@@ -56,17 +56,17 @@
 // until a reading asks for nothing it lacks. A note's text is parsed once.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { ChangedIndex, MD_EXTENSIONS, docExists, filesOf, nameOf, type Entry, type Index } from "./documents";
+import { ChangedIndex, docExists, filesOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { blobKey, contentTypeOf } from "./layout";
-import { afterMove, isStandIn, standIn, type NotePlace } from "./movedLinks";
+import { afterMove, type NotePlace } from "./movedLinks";
 import { madeBefore, notePages, settleMove } from "./moves";
 import { carryPages } from "./changes";
 import { withDb } from "./schema";
 import { catchUpOpen, linkMount, mirrorAfter, type OpenSection } from "./search";
 import { kindOf, sharedEnv, spaceEnv } from "./spaces";
 import type { LinksAnswer } from "./wire";
-import { isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
+import { isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { linksIn } from "./noteLinks";
 import { relativePath, type DocumentIndex, type WorkspaceDocument } from "../../src/docLinks";
 import { emptyMeta, metaFileOf, metaIsEmpty, parseEntityMeta, serializeEntityMeta, type LinkRecord } from "../../src/metaFile";
@@ -217,9 +217,7 @@ function wasAt(around: Around, space: string, fid: string, path: string): { spac
 
 /**
  * The documents a note in `viewer` can link to, before the move or after
- * it. A note's html version is given a stand-in id (movedLinks.ts): the one
- * it has where it was, in both lists, so a link to it by its path follows it.
- * Looked up as a link asks for one (`DocumentIndex`, src/docLinks.ts), in
+ * it. Looked up as a link asks for one (`DocumentIndex`, src/docLinks.ts), in
  * the rows in hand (`Held`): a note's links cost what they name, never a
  * walk over every section's files. Nothing a moved note's links ask reads
  * the list of every document.
@@ -227,20 +225,10 @@ function wasAt(around: Around, space: string, fid: string, path: string): { spac
 function documents(around: Around, viewer: string, when: "before" | "after"): DocumentIndex {
   /** The document `e` of `space` is, as `viewer` sees it then — or none. */
   const documentOf = (space: string, e: Entry | null): WorkspaceDocument | undefined => {
-    if (!e) return undefined;
-    const md = isMarkdownPath(e.file.path);
-    if (!md && !isHtmlPath(e.file.path)) return undefined;
-    const was = wasAt(around, space, e.fid, e.file.path);
-    const at = when === "before" ? was : { space, path: e.file.path };
+    if (!e || !isMarkdownPath(e.file.path)) return undefined;
+    const at = when === "before" ? wasAt(around, space, e.fid, e.file.path) : { space, path: e.file.path };
     if (!sees(viewer, at.space, around.tops)) return undefined;
-    const held = around.files.get(space)!;
-    const stem = nameOf(e.file.path).stem;
-    const rendition = !md && MD_EXTENSIONS.some((ext) => held.at(`${stem}.${ext}`) !== null);
-    return {
-      path: placed(at.space, at.path, around.tops),
-      fileId: rendition ? standIn(placed(was.space, was.path, around.tops)) : e.fid,
-      section: at.space || null,
-    };
+    return { path: placed(at.space, at.path, around.tops), fileId: e.fid, section: at.space || null };
   };
   // Where each file that moved was, by its path there, lower-cased.
   let wasHere: Map<string, string> | undefined;
@@ -281,12 +269,6 @@ function documents(around: Around, viewer: string, when: "before" | "after"): Do
     return doc && doc.path.toLowerCase() === key ? doc : undefined;
   };
   const byId = (id: string): WorkspaceDocument | undefined => {
-    if (isStandIn(id)) {
-      // A note's html, by where it was.
-      const hit = wasAtPath(id.slice(1));
-      const doc = hit ? documentOf(hit.space, hit.e) : undefined;
-      return doc?.fileId === id ? doc : undefined;
-    }
     let found: WorkspaceDocument | undefined;
     for (const [space, index] of around.files) {
       const doc = documentOf(space, index.file(id));
@@ -433,7 +415,7 @@ async function writeNotes(tx: Tx, space: string, notes: readonly string[], aroun
     const before: NotePlace = { path: placed(was.space, was.path, around.tops), section: was.space || null };
     const after: NotePlace = { path: placed(space, file.path, around.tops), section: space || null };
     // What its comments say: a link in one keeps its record (movedLinks.ts).
-    const said = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+    const said = meta.mthreads.flatMap((t) => t.comments.map((c) => c.body));
     const links = linksIn(text);
     const read = () => afterMove({ before, after }, { text, records: meta.links, said }, { before: docs(was.space, "before"), after: docs(space, "after") }, links);
     let next = read();
@@ -626,14 +608,13 @@ async function roundOf(
   if (up instanceof Refusal || "indexing" in up) return up;
   calls.spend(up.reads);
 
-  const documentsMoved = [...steps].filter(([, s]) => isMarkdownPath(s.now) || isHtmlPath(s.now)).map(([fid]) => fid);
-  const notesMoved = documentsMoved.filter((fid) => isMarkdownPath(steps.get(fid)!.now));
+  const notesMoved = [...steps].filter(([, s]) => isMarkdownPath(s.now)).map(([fid]) => fid);
   const leased = [...new Set([from.space, ...walked])];
   const found = await withDb(to.env, async (db) => {
     const among = (n: number): string => Array.from({ length: n }, () => "?").join(",");
     const rows: D1PreparedStatement[] = [];
     for (const [column, ids] of [
-      ["target", documentsMoved],
+      ["target", notesMoved],
       ["fid", notesMoved],
     ] as const) {
       for (let i = 0; i < ids.length; i += IDS_PER_STATEMENT) {

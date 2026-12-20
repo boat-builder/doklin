@@ -229,8 +229,8 @@ export type NotificationsAnswer = {
 
 /* ---------- Searching ---------- */
 
-/** One document `GET /api/web/search` found: its section and its file there
- *  (the markdown, or the html of a document that has no markdown). */
+/** One document `GET /api/web/search` found: its section and its markdown
+ *  file there. */
 export type SearchHit = {
   space: string;
   fid: string;

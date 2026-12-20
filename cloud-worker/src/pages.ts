@@ -1,19 +1,18 @@
 // What a public URL resolves to, read from the synced tree and handed to the
 // renderer: a note (its blob, frontmatter left off, comments stripped, widths
 // and link records from its sidecar, links resolved against the public
-// map, drawn in its custom view when it has one), or its html rendition
-// framed or raw. Nothing else is served: a page
-// shows one document (manifest.ts). public.ts decides which of these a
-// request means; render.ts turns the result into HTML.
+// map, drawn in its custom view when it has one). Nothing else is served: a
+// page shows one document (manifest.ts). public.ts finds the page a request
+// means; render.ts turns the result into HTML.
 
 import { WEB_TAG } from "./assets";
 import { fileOf } from "./files";
 import { notFoundPage } from "./static";
 import { STAMP, driveTargetsIn, pageDrive, readPageFiles, stampOf, type PageFile } from "./pageFiles";
 import type { PublicMap } from "./publicMap";
-import { deriveDescription, framedPageHtml, leadTitle, markdownHtml, notePageHtml, type LinkOutcome, type PageMeta } from "./render";
+import { deriveDescription, leadTitle, markdownHtml, notePageHtml, type LinkOutcome, type PageMeta } from "./render";
 import { pageView } from "./viewPage";
-import { basename, dirOf, htmlSiblingOf, isHtmlPath, isMarkdownPath, stemOf, type Located, type Workspace } from "./workspace";
+import { basename, dirOf, isMarkdownPath, stemOf, type Located, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
 import { documentName, isNamedLink, linkKey, normalizePath } from "../../src/docLinks";
 import { splitFrontmatter } from "../../src/frontmatter";
@@ -56,35 +55,18 @@ export type NoteOptions = {
   /** The page's own title and description, when its publisher gave them. */
   title?: string;
   desc?: string;
-  /** "md" forces the markdown rendering of a note that has an html rendition. */
-  view: "auto" | "md";
 };
 
 /**
- * A published note. Leads with the html rendition when the workspace holds
- * one beside it (`<stem>.html`), the markdown otherwise or on ?v=md; an html
- * file published on its own is framed the same way, with no pill. A note
- * with a custom view (`<stem>.view`) Doklin can read is drawn in it, as the
- * apps draw it (viewPage.ts); with none, or one it cannot read, as a plain
- * page. A visitor has no switch between the two.
+ * A published note. One with a custom view (`<stem>.view`) Doklin can read
+ * is drawn in it, as the apps draw it (viewPage.ts); with none, or one it
+ * cannot read, as a plain page. A visitor has no switch between the two.
  */
 export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Promise<Response> {
   const { ws } = linked;
   const path = loc.file.path;
   const pageUrl = `${o.url.origin}${o.pagePath}`;
-  const rawUrl = o.pagePath.endsWith("/") ? `${o.pagePath}raw` : `${o.pagePath}/raw`;
-  const stemName = stemOf(basename(path)).replace(/\.html$/i, "");
-
-  if (isHtmlPath(path)) {
-    const meta: PageMeta = {
-      title: o.title?.trim() || stemName,
-      description: o.desc?.trim() || `${stemName} on ${o.url.hostname}`,
-      hostname: o.url.hostname,
-      pageUrl,
-      ogType: "article",
-    };
-    return html(framedPageHtml({ meta, hasMd: false, rawUrl }));
-  }
+  const stemName = stemOf(basename(path));
   if (!isMarkdownPath(path)) return notFoundPage();
 
   // The frontmatter is the business of agents and other tools, not of a
@@ -93,17 +75,12 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
   const text = await ws.text(loc);
   if (text === null) return notFoundPage();
   const body = bodyOf(text);
-  const [sibling, viewFile] = await Promise.all([ws.fileAt(htmlSiblingOf(path)), ws.fileAt(viewFileOf(path))]);
-  const hasHtml = sibling !== null;
+  const viewFile = await ws.fileAt(viewFileOf(path));
 
   const lead = leadTitle(body);
   const title = o.title?.trim() || lead || stemName;
   const description = o.desc?.trim() || deriveDescription(body) || `${title} on ${o.url.hostname}`;
   const meta: PageMeta = { title, description, hostname: o.url.hostname, pageUrl, ogType: "article" };
-
-  if (hasHtml && o.view !== "md") {
-    return html(framedPageHtml({ meta, hasMd: true, rawUrl }));
-  }
 
   const [sidecar, viewText] = await Promise.all([ws.meta(stemOf(path)), viewFile ? ws.text(viewFile) : null]);
   const view = viewText === null ? null : pageView(viewText, text, stemName);
@@ -118,7 +95,7 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
   // title is always there, first in the note, and is the page's own title
   // or the document's name, as in the apps.
   const heading = view ? o.title?.trim() || stemName : lead ? null : title;
-  const res = html(notePageHtml({ meta, hasHtml, heading, bodyHtml, view, webTag: WEB_TAG }));
+  const res = html(notePageHtml({ meta, heading, bodyHtml, view, webTag: WEB_TAG }));
   const stamp = stampOf(targets, files);
   if (stamp !== null) res.headers.set(STAMP, stamp);
   return res;
@@ -156,7 +133,7 @@ function relativeTarget(href: string, fromDir: string): { path: string; fragment
 }
 
 /** Whether a file is a document: only a document has a page. */
-const isDocumentFile = (loc: Located | null): loc is Located => loc !== null && (isMarkdownPath(loc.file.path) || isHtmlPath(loc.file.path));
+const isDocumentFile = (loc: Located | null): loc is Located => loc !== null && isMarkdownPath(loc.file.path);
 
 /** What a section's links are looked up in, all at once (`prepare`). */
 class Lookups {
@@ -258,35 +235,4 @@ function linkResolver(linked: Linked, fromDir: string, records: LinkRecord[]) {
     return url ? { kind: "rewrite", href: `${url}${target.fragment}` } : { kind: "text" };
   };
   return { links, prepare };
-}
-
-/* ---------- Renditions ---------- */
-
-/** The html rendition a note keeps beside it (or an html file itself), byte for byte, sandboxed. */
-export async function rawRendition(ws: Workspace, loc: Located): Promise<Response> {
-  const path = loc.file.path;
-  const rendition = isHtmlPath(path) ? loc : await ws.fileAt(htmlSiblingOf(path));
-  if (!rendition) return notFoundPage();
-  return htmlFile(ws, rendition);
-}
-
-/**
- * An html document served as itself: a note's rendition, or a published
- * html document's own. Under a sandbox, so its scripts run under an opaque
- * origin whether it is framed by the note's page or opened directly. Any other file is not served: a note's picture is its alt text
- * (render.ts), because pictures stay on the device that has them.
- */
-async function htmlFile(ws: Workspace, loc: Located): Promise<Response> {
-  if (!isHtmlPath(loc.file.path)) return notFoundPage();
-  const obj = await ws.bytes(loc);
-  if (!obj) return notFoundPage();
-  return new Response(obj.body, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "content-length": String(obj.size),
-      "cache-control": "no-cache",
-      "x-robots-tag": "noindex",
-      "content-security-policy": "sandbox allow-scripts allow-popups",
-    },
-  });
 }

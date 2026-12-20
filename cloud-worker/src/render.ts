@@ -1,7 +1,7 @@
 // The renderer: marked with
 // the app's own reading CSS, light and dark, column widths from the meta
-// sidecar as a <colgroup>, links between public notes rewritten, the MD/HTML
-// pill, and the tags that name the page's modules. Pure string work: what feeds it
+// sidecar as a <colgroup>, links between public notes rewritten, and the
+// tags that name the page's modules. Pure string work: what feeds it
 // (pages.ts) does the reading.
 //
 // Everything renders without JavaScript, and no page carries a script of its
@@ -539,7 +539,7 @@ export type PageMeta = {
   title: string;
   description: string;
   hostname: string;
-  /** Absolute URL of the page — og:url and the pill's links. */
+  /** Absolute URL of the page — og:url. */
   pageUrl: string;
   ogType: "article" | "website";
 };
@@ -567,26 +567,11 @@ ${FAVICON_LINKS}
 <meta name="twitter:image" content="${origin}/og.png">`;
 }
 
-/**
- * The MD/HTML pill, when a note has both versions: the html rendition is the
- * default (the polished, human-facing document) at the page's own URL, the
- * markdown at ?v=md.
- */
-function pillHtml(pageUrl: string, active: "md" | "html"): string {
-  const md = `${pageUrl}${pageUrl.includes("?") ? "&" : "?"}v=md`;
-  return `<div class="page-top"><nav class="view-pill" aria-label="Document version">
-<a class="view-seg ${active === "md" ? "is-active" : ""}" href="${escapeHtml(md)}">MD</a>
-<a class="view-seg ${active === "html" ? "is-active" : ""}" href="${escapeHtml(pageUrl)}">HTML</a>
-</nav></div>`;
-}
-
 const footerHtml = (hostname: string): string =>
   `<footer>published via <a href="/">${escapeHtml(hostname)}</a></footer>`;
 
 export type NotePageInputs = {
   meta: PageMeta;
-  /** Whether the note has an html rendition — the pill shows when it does. */
-  hasHtml: boolean;
   /** The title drawn above the body, or null when the body opens with its
    *  own H1. In a view, the title the note's box opens with. */
   heading: string | null;
@@ -614,7 +599,6 @@ ${FONT_PRELOAD}
 ${styles}
 </head>
 <body>
-${p.hasHtml ? pillHtml(p.meta.pageUrl, "md") : ""}
 <main class="doc">
 ${doc}</main>
 ${footerHtml(p.meta.hostname)}
@@ -625,25 +609,6 @@ ${[
 ]
   .filter(Boolean)
   .join("\n")}
-</body>
-</html>`;
-}
-
-/**
- * The html rendition, framed: serving it at the page's own URL directly would
- * lose the meta tags, the pill and the sandbox — its scripts run under an
- * opaque origin inside the iframe.
- */
-export function framedPageHtml(p: { meta: PageMeta; hasMd: boolean; rawUrl: string }): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-${headHtml(p.meta)}
-<style>${PAGE_CSS}${FRAME_CSS}</style>
-</head>
-<body>
-${p.hasMd ? pillHtml(p.meta.pageUrl, "html") : ""}
-<iframe class="raw-frame" src="${escapeHtml(p.rawUrl)}" sandbox="allow-scripts allow-popups" title="${escapeHtml(p.meta.title)}"></iframe>
 </body>
 </html>`;
 }
@@ -692,8 +657,8 @@ const moduleScript = (path: string): string => `<script type="module" src="${pat
 // below restate the app's DOCUMENT rules (App.css: the editor's type, rhythm,
 // links, quotes, code, tables and figures) for
 // marked's plain HTML, so a published note and the note in the app read as
-// one document. The chrome around the document — the MD/HTML pill, the
-// footer — is the app's UI face at its UI sizes.
+// one document. The chrome around the document, its footer, is the app's
+// UI face at its UI sizes.
 const PAGE_CSS = `${PAGE_THEME}
 * { box-sizing: border-box; }
 /* The document flows vertically and never scrolls sideways — like the app's
@@ -974,41 +939,7 @@ ${TABLE_COLOURS.map((colour) => `.doc [${COLOUR_ATTR}="${colour}"] { --dk-tint: 
 .doc .dk-table-over.is-stuck { visibility: visible; }
 .doc .dk-table-over > table { table-layout: fixed; max-width: none; }
 @media print { .doc .dk-table-over { display: none; } }
-/* ---- The page's own chrome, floating over the document ---- */
-/* MD/HTML version pill (only rendered when a page has both versions), pinned
-   top-right: the app's segmented control — a tinted track, the chosen side
-   lifted — on a frosted float. */
-.page-top {
-  position: fixed;
-  top: 14px;
-  right: 14px;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.view-pill {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--raised) 82%, transparent);
-  box-shadow: var(--shadow-card), 0 0 0 1px var(--border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-.view-seg {
-  padding: 4px 10px;
-  border-radius: var(--r-sm);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-3);
-  text-decoration: none;
-  transition: background var(--dur-fast), color var(--dur-fast);
-}
-.view-seg:hover { color: var(--text-1); }
-.view-seg.is-active { background: var(--hover); color: var(--text-1); }
+/* ---- The page's own chrome ---- */
 footer {
   width: 100%;
   max-width: 1080px;
@@ -1104,19 +1035,4 @@ const UNMOVED_CSS = `
 .doc .note:not([data-live]) [data-tabs] > .body > section > :first-child { padding: 0; border-bottom: 0; cursor: auto; }
 .doc .note:not([data-live]) [data-toggle] > :first-child { padding-left: 0; cursor: auto; }
 .doc .note:not([data-live]) [data-toggle] > :first-child::before { display: none; }
-`;
-
-/* The framed rendition: it owns the whole viewport; only the pill floats
-   above it. A rendition paints its own page on white, as it
-   does in the app. */
-const FRAME_CSS = `
-html, body { height: 100%; overflow: hidden; }
-.raw-frame {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: var(--html-page);
-}
 `;

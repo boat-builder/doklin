@@ -364,8 +364,8 @@ export function mentionCounts(md: string | null, bodies: readonly string[], reco
 
 /** The count of a document as its files hold it: its markdown (null: it has
  *  none) and its sidecar's records and comments. */
-export function countsOf(md: string | null, meta: Pick<EntityMeta, "people" | "mthreads" | "hthreads">): Map<string, number> {
-  const bodies = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+export function countsOf(md: string | null, meta: Pick<EntityMeta, "people" | "mthreads">): Map<string, number> {
+  const bodies = meta.mthreads.flatMap((t) => t.comments.map((c) => c.body));
   return mentionCounts(md, bodies, meta.people);
 }
 
