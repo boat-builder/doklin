@@ -154,6 +154,7 @@ import { setUpTables } from "../tables";
 import { focusSheet } from "../tableSheet";
 import { readTableWidths, type TableCols } from "../tableWidths";
 import { firstBlockPlugin } from "../blockClasses";
+import { asWritten, configureAsWritten } from "../asWritten";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
 import { TablePanelSession, tableAt, tableCommand, type PanelPart, type TableAt, type TablePanel } from "./tableBar";
@@ -437,6 +438,9 @@ async function load(input: Load): Promise<void> {
     // Callouts, as on the Mac (src/callout.ts); a tap on one's title opens
     // this page's own picker.
     editor.editor.use(calloutPlugins);
+    // The note written back as it was written, as on the Mac
+    // (src/asWritten.ts).
+    editor.editor.use(asWritten).config(configureAsWritten);
     // As on the Mac: links to documents, the `@` list, and what a copy
     // holds (src/clipboard.ts).
     editor.editor.use(linkPlugins);

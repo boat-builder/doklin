@@ -31,6 +31,12 @@
 //         table's own in the header row's first. A hard break is written as
 //         `<br>`, an empty cell as nothing, and a cell's comments after its
 //         words.
+//
+// How a table is spelled is the file's (src/asWritten.ts): `aligned` when
+// every row of it ran to the same column as read (remark's padded way),
+// else compact, one `| a | b |` line a row. A row still as read is written
+// as its line, unless it is the header row and the table's own comments
+// changed.
 
 import type { Ctx } from "@milkdown/kit/ctx";
 import { Fragment, type Node, type NodeSpec, type TagParseRule } from "@milkdown/kit/prose/model";
@@ -43,6 +49,7 @@ import {
 } from "@milkdown/kit/preset/gfm";
 import type { MarkdownNode, SerializerState } from "@milkdown/kit/transformer";
 import { $remark } from "@milkdown/kit/utils";
+import { rowAsRead } from "./asWritten";
 import {
   COLOUR_ATTR,
   COLUMN_ATTR,
@@ -118,6 +125,25 @@ function takeMarks(node: Mdast, header: boolean, said: ColourMark[]): void {
   node.children = kept;
 }
 
+type Span = { start?: { column?: number }; end?: { column?: number } };
+
+/** Whether a table's rows, as read, all start and end at the same columns:
+ *  a table written padded, its pipes in line. Two rows at least. */
+function alignedAsRead(rows: Mdast[]): boolean {
+  const spans = rows.map((row) => row.position as Span | undefined);
+  const [first] = spans;
+  return (
+    spans.length > 1 &&
+    spans.every(
+      (span) =>
+        typeof span?.start?.column === "number" &&
+        span.start.column === first?.start?.column &&
+        typeof span.end?.column === "number" &&
+        span.end.column === first?.end?.column,
+    )
+  );
+}
+
 /** One table as the editor reads it. */
 function readTable(table: Mdast): void {
   const rows = table.children ?? [];
@@ -132,6 +158,7 @@ function readTable(table: Mdast): void {
   const colours = tableColours(marks);
   table.striped = colours.striped;
   table.frozen = colours.frozen;
+  table.aligned = alignedAsRead(rows);
   rows.forEach((row, r) => {
     row.colour = colours.rows[r];
     (row.children ?? []).forEach((cell, c) => {
@@ -199,16 +226,26 @@ function marksAt(table: Node, row: Node, cell: Node, r: number, c: number): stri
   return said.map(writeMark);
 }
 
+/** Whether two tables say the same of themselves: striped, and frozen. */
+function sameTableMarks(a: Node, b: Node): boolean {
+  const fa = frozenSaid(a.attrs.frozen);
+  const fb = frozenSaid(b.attrs.frozen);
+  return a.attrs.striped === b.attrs.striped && FROZEN.every((of) => fa[of] === fb[of]);
+}
+
 function writeTable(state: SerializerState, table: Node): void {
   const header = table.firstChild;
   if (!header) return;
   const align: (string | null)[] = [];
   header.forEach((cell) => align.push(cell.attrs.alignment as string | null));
-  state.openNode("table", undefined, { align });
+  state.openNode("table", undefined, { align, aligned: table.attrs.aligned === true });
   table.forEach((row, _at, r) => {
     // A row of no cells is none: remark has nothing to write for it.
     if (row.childCount === 0) return;
-    state.openNode("tableRow", undefined, r === 0 ? { isHeader: true } : undefined);
+    // The header row's line holds the table's own comments too.
+    const read = rowAsRead(table, r);
+    const asRead = read && (r > 0 || sameTableMarks(read.table.node, table)) ? read : null;
+    state.openNode("tableRow", undefined, { ...(r === 0 ? { isHeader: true } : {}), ...(asRead ? { asRead } : {}) } as never);
     row.forEach((cell, _in, c) => {
       state.openNode("tableCell");
       const text = written(cell, marksAt(table, row, cell, r, c));
@@ -246,7 +283,7 @@ export function configureTableMarkdown(ctx: Ctx) {
     const base = prev(c);
     return {
       ...base,
-      attrs: { ...base.attrs, striped: { default: false }, frozen: { default: NOT_FROZEN } },
+      attrs: { ...base.attrs, striped: { default: false }, frozen: { default: NOT_FROZEN }, aligned: { default: false } },
       parseDOM: reading(base.parseDOM as TagParseRule[], (dom) => ({
         striped: dom.hasAttribute(STRIPED_ATTR),
         frozen: frozenSaid(dom.getAttribute(FROZEN_ATTR) ?? ""),
@@ -261,7 +298,10 @@ export function configureTableMarkdown(ctx: Ctx) {
         runner: (state, node, type) => {
           const align = node.align as (string | null)[];
           const rows = (node.children as MarkdownNode[]).map((row, i) => ({ ...row, align, isHeader: i === 0 }));
-          state.openNode(type, { striped: node.striped === true, frozen: frozenSaid(node.frozen) }).next(rows).closeNode();
+          state
+            .openNode(type, { striped: node.striped === true, frozen: frozenSaid(node.frozen), aligned: node.aligned === true })
+            .next(rows)
+            .closeNode();
         },
       },
       toMarkdown: { match: base.toMarkdown.match, runner: writeTable },

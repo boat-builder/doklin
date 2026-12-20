@@ -50,7 +50,8 @@ const md = (page) => page.evaluate(() => window.__note.md());
 const mdIs = (page, test, arg) => page.waitForFunction(test, arg, { timeout: 5000 }).then(() => true, () => false);
 const has = (page, words) => mdIs(page, (w) => window.__note.md().includes(w), words);
 const hasNot = (page, words) => mdIs(page, (w) => !window.__note.md().includes(w), words);
-// A link as the editor writes it in a note: `&` escaped in the destination.
+// A link as the editor writes it fresh in a note: `&` escaped in the
+// destination.
 const esc = (url) => url.replaceAll("&", "\\&");
 const embed = (name, url, title = "") => `![${name}](${esc(url)}${title ? ` "${title}"` : ""})`;
 const chipMd = (name, url) => `[${name}](${esc(url)})`;
@@ -121,7 +122,8 @@ for (const theme of ["light", "dark"]) {
     step(`${theme}: a link in a sentence is a chip, with ! or without`, (await page.locator(`${PM} .drive-chip.is-first`).count()) === 2 && (await page.locator(`${PM} p .drive-embed`).count()) === 0);
 
     const all = await page.evaluate(() => window.__note.every());
-    const written = `${esc(all).trimEnd()}\n`;
+    // Nobody edited it: the editor writes it as it was read (src/asWritten.ts).
+    const written = `${all.trimEnd()}\n`;
     step(`${theme}: the note reads back as the editor writes it`, (await md(page)) === written);
     const records = await page.evaluate(() => window.__note.records().map((r) => r.id ?? r.file ?? JSON.stringify(r)).length);
     step(`${theme}: each file in the note has its record`, records >= 7, String(records));
