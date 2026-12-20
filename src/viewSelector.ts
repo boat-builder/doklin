@@ -397,6 +397,9 @@ function matchFrom(n: ViewNode, c: Complex, k: number, root: ViewNode): boolean 
 }
 
 function compoundMatches(n: ViewNode, c: Compound, root: ViewNode): boolean {
+  // The note is what a view is drawn in: only `.note` is it, as a page's
+  // stylesheet scoped to it finds only what is inside it.
+  if (n === root && !c.classes.includes("note")) return false;
   if (c.tag && c.tag !== "*" && c.tag !== n.tag) return false;
   for (const name of c.classes) if (name === "note" ? n !== root : !n.classes.includes(name)) return false;
   for (const a of c.attrs) if (!attrMatches(n.attrs[a.name], a)) return false;
