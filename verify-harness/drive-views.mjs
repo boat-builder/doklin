@@ -565,7 +565,19 @@ if (part("draw")) {
     await page.evaluate(() => document.activeElement?.blur());
     await page.waitForTimeout(300);
   };
+  // Each made on words in sight (a caret can't stand in hidden words in
+  // WebKit), then hidden again below.
+  await page.locator(".ProseMirror section.phases h3", { hasText: "Launch" }).click();
+  await page.waitForTimeout(150);
   await comment("three waves", "Why three?");
+  const opener = await page.evaluate(() => {
+    const section = document.querySelectorAll(".ProseMirror section.faq > .body > section")[1];
+    if (section.hasAttribute("data-open")) return null;
+    const r = section.querySelector(":scope > h3").getBoundingClientRect();
+    return { x: r.left + 10, y: r.top + r.height / 2 };
+  });
+  if (opener) await page.mouse.click(opener.x, opener.y);
+  await page.waitForTimeout(150);
   await comment("shorter tour", "How short?");
   // The caret to the first tab: a click right after a card's box lost
   // its focus by script would only bring the focus back.

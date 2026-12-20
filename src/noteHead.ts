@@ -75,16 +75,35 @@ const holders = new WeakMap<NoteHead, EditorView>();
 const put = (view: EditorView, head: NoteHead | null) =>
   view.dispatch(view.state.tr.setMeta(headKey, head).setMeta("addToHistory", false));
 
+/** What has the focus in `head`, given back once its elements stand in
+ *  another editor: an element taken out of the page loses the focus. */
+function focusIn(head: NoteHead): (() => void) | null {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || !(head.title.contains(el) || head.tags.contains(el))) return null;
+  const field = el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? el : null;
+  const range = field && ([field.selectionStart, field.selectionEnd, field.selectionDirection] as const);
+  return () => {
+    if (!el.isConnected || document.activeElement === el) return;
+    el.focus({ preventScroll: true });
+    if (field && range && range[0] !== null && range[1] !== null) field.setSelectionRange(range[0], range[1], range[2] ?? undefined);
+  };
+}
+
 /** Put `head` at the note's start, taking it from the editor that had it,
  *  or take the title and tags out (null). */
 export function showHead(view: EditorView, head: NoteHead | null): void {
   const had = headKey.getState(view.state)?.head ?? null;
   if (had === head) return;
   if (had && holders.get(had) === view) holders.delete(had);
+  let focusBack: (() => void) | null = null;
   if (head) {
     const other = holders.get(head);
-    if (other && other !== view && !other.isDestroyed) put(other, null);
+    if (other && other !== view && !other.isDestroyed) {
+      focusBack = focusIn(head);
+      put(other, null);
+    }
     holders.set(head, view);
   }
   put(view, head);
+  focusBack?.();
 }
