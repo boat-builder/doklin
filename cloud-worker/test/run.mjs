@@ -11147,6 +11147,64 @@ await test("web: a document or a folder is moved to exactly where the browser sa
   assert.equal((await remove("doc", "Diary.md", `&space=${space}`)).status, 200);
 });
 
+await test("views: a note's view syncs as one of its files — never an agent's document or a row; moved and carried to another section with its note, removed with it; a browser takes it away alone", async () => {
+  const VIEW = '<view v="1">\n<style>.note { color: red }</style>\n</view>\n';
+  await macWrite((m, put) => {
+    put("views/Plan.md", "# Plan\n");
+    put("views/Plan.view", VIEW);
+    put("views/Lone.view", VIEW);
+  });
+  let m = await sharedManifest();
+  const [viewFid, view] = fileAt(m, "views/Plan.view");
+  assert.ok(viewFid, "a view is a file that syncs");
+  assert.equal(await blobText(viewFid, view.hash), VIEW);
+
+  // Never an agent's document, and never a row.
+  const api = as(await addAgent("Viewer", ["edit"]));
+  for (const [method, body] of [["GET"], ["PUT", "x"], ["DELETE"]]) {
+    const res = await api(docUrl("Library/views/Plan.view", "", method === "PUT" ? "&force=1" : ""), { method, ...(body ? { body } : {}) });
+    assert.equal(res.status, 400, `${method} the view's file`);
+    assert.match(res.json.error, /a note's custom view/);
+  }
+  const listed = (await api("/api/agent/tree?dir=Library/views")).json;
+  assert.deepEqual(listed.documents.map((d) => d.path), ["Library/views/Plan"], "the note alone; a view with no note is nobody's row");
+
+  // Moved with its note, by a browser or an agent; carried to another section.
+  const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
+  const renamed = await move({ from: { path: "views/Plan.md" }, to: { path: "views/Roadmap.md" }, kind: "document" });
+  assert.deepEqual([renamed.status, renamed.json.files], [200, 2]);
+  assert.equal((await sharedManifest()).files[viewFid].path, "views/Roadmap.view");
+  const byAgent = await api("/api/agent/move", { method: "POST", body: { from: "Library/views/Roadmap", to: "Library/views/Plan" } });
+  assert.deepEqual([byAgent.status, byAgent.json.files], [200, 2]);
+  assert.equal((await sharedManifest()).files[viewFid].path, "views/Plan.view");
+  const space = (await browser("/api/spaces/private", { method: "PUT", cookie: WEB })).json.space.id;
+  const across = await move({ from: { path: "views/Plan.md" }, to: { space, path: "Plan.md" }, kind: "document" });
+  assert.deepEqual([across.status, across.json.files], [200, 2]);
+  assert.equal(fileAt(await listNow(OWNER, space), "Plan.view")[0], viewFid, "under the id it had");
+  assert.equal((await move({ from: { space, path: "Plan.md" }, to: { path: "views/Plan.md" }, kind: "document" })).status, 200);
+
+  // A browser takes the view away, and leaves the note.
+  const unview = (path, headers = {}) => browser(`/api/web/view?path=${encodeURIComponent(path)}`, { method: "DELETE", cookie: WEB, headers });
+  const gone = await unview("views/Plan.md");
+  assert.deepEqual([gone.status, gone.json.kind, gone.json.path], [200, "view", "views/Plan"]);
+  m = await sharedManifest();
+  assert.ok(!m.files[viewFid] && m.tombstones[viewFid], "the view went, with the tombstone a Mac honours");
+  assert.ok(fileAt(m, "views/Plan.md")[0], "the note stays");
+  const settled = seqNow();
+  assert.deepEqual([(await unview("views/Plan.md", AGAIN)).status, seqNow()], [200, settled], "asked again, answered as it was");
+  const none = await unview("views/Plan.md");
+  assert.deepEqual([none.status, none.json.error], [404, "Plan has no custom view"]);
+  assert.equal((await unview("views/Nope.md")).status, 404);
+
+  // Removed with its note.
+  await macWrite((m, put) => put("views/Plan.view", VIEW));
+  const [again] = fileAt(await sharedManifest(), "views/Plan.view");
+  assert.equal((await browser("/api/web/doc?path=views/Plan.md", { method: "DELETE", cookie: WEB })).status, 200);
+  m = await sharedManifest();
+  assert.ok(!m.files[again] && m.tombstones[again], "a document's view goes with it");
+  assert.equal((await browser("/api/web/folder?path=views", { method: "DELETE", cookie: WEB })).status, 200);
+});
+
 await test("web: a document or a folder is copied to exactly where the browser said, every file of it a new one, in its section or in another", async () => {
   const save = (path, body, extra = "") => browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, { method: "PUT", cookie: WEB, body });
   const copy = (body) => browser("/api/web/copy", { method: "POST", cookie: WEB, body });

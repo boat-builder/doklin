@@ -125,24 +125,23 @@ public enum Sections {
         return path == folder || path.hasPrefix(folder + "/")
     }
 
-    /// A document's path without its extension: its markdown, its html and
-    /// its comments are one document, under one name (`documentStem`,
+    /// A document's path without its extension: its markdown, its html, its
+    /// comments and its view are one document, under one name (`documentStem`,
     /// src/cloud.ts; `split_name`, engine/src/cloud/space.rs; `splitName`,
     /// cloud-worker/src/mount.ts — change all four).
     public static func documentStem(_ path: String) -> String {
         let name = DocLinks.name(of: path)
-        let meta = ".meta.jsonl"
-        if name.lowercased().hasSuffix(meta), name.count > meta.count { return String(path.dropLast(meta.count)) }
+        if let part = DocLinks.partSuffix(of: name) { return String(path.dropLast(part.count)) }
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return path }
         return String(path.dropLast(name.distance(from: dot, to: name.endIndex)))
     }
 
     /// Whether `path` names one of a document's files: its markdown, its
-    /// html or its comments. Anything else that only begins like a document
+    /// html, its comments or its view. Anything else that only begins like a document
     /// — a picture beside it, a folder called `Plan.1` — is not that
     /// document (`isDocumentFile`, src/cloud.ts — change both).
     static func isDocumentFile(_ path: String) -> Bool {
-        DocLinks.isDocument(path) || path.lowercased().hasSuffix(".meta.jsonl")
+        DocLinks.isDocument(path) || DocLinks.partSuffix(of: path) != nil
     }
 
     /// The share whose own item is at `path` (`shareAt`, src/cloud.ts —

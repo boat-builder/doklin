@@ -33,9 +33,12 @@
 - A Rust command or event is named in one place, `src/mac/backend.ts`. A new
   one is a method on the interface first, then its line there.
 - A document is one thing: `open`, `save`, `move`, `copy` and `remove` take the
-  document's path and carry its sidecar and its html rendition with it. The UI
-  never names a `.meta.jsonl`, and never does to a document's parts in turn
-  what it did to the document.
+  document's path and carry its sidecar, its view and its html rendition with
+  it. The UI never names a `.meta.jsonl` or a `.view`, and never does to a
+  document's parts in turn what it did to the document. A note's view
+  ([views.md](views.md)) comes with `open` as its file's text, unread, and
+  alone from `view`; `removeView` takes it away; the app writes no view
+  itself.
 - A save is the text and the sidecar together (`writeToDisk` composes the
   sidecar before it writes, for a document that isn't the active one too).
   The text lands only over the `Rev` it was read at and rejects with
@@ -93,8 +96,8 @@
   renders.
 - `watch` is given the documents on screen, by path, each time the set
   changes. A backend hears of every file each one is or can come to have,
-  there or not (`filesOfDocument`, `src/docFiles.ts`): its sidecar and the
-  other half of its pair. The Mac watches the folders they are in, so a file
+  there or not (`filesOfDocument`, `src/docFiles.ts`): its sidecar, its view
+  and the other half of its pair. The Mac watches the folders they are in, so a file
   that comes or goes is heard of; both backends say what a file is to a
   document through `changeOf`.
 - **A document on screen follows its pair as it changes**: a page that comes

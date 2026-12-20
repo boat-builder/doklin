@@ -482,10 +482,11 @@ extension DeletedDocument {
         let targets = targets(at: { workspace.files.absolute(workspace.path($0, in: store)) }) {
             FileManager.default.fileExists(atPath: $0)
         }
-        // The sidecar first, as a save writes it: the note on disk always
-        // finds the records it uses.
-        let sidecarFirst = targets.filter { $0.path.lowercased().hasSuffix(".meta.jsonl") }
-            + targets.filter { !$0.path.lowercased().hasSuffix(".meta.jsonl") }
+        // The sidecar and the view first, as a save writes the sidecar: the
+        // note on disk always finds the records it uses (`restore`,
+        // src/RecentlyDeleted.tsx — change both).
+        let sidecarFirst = targets.filter { DocLinks.partSuffix(of: $0.path) != nil }
+            + targets.filter { DocLinks.partSuffix(of: $0.path) == nil }
         for (file, path) in sidecarFirst {
             try await Engine.shared.run("versions_restore_file", [
                 "root": .string(store),

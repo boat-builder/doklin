@@ -66,7 +66,7 @@ import type {
 import { isShare } from "../cloud";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
 import { changeOf } from "../docFiles";
-import { HTML_EXT_RE, MD_EXT_RE, META_SUFFIX, htmlSiblingOf, mdSiblingOf } from "../metaFile";
+import { HTML_EXT_RE, MD_EXT_RE, htmlSiblingOf, isDocumentPart, mdSiblingOf } from "../metaFile";
 import { Refused, Unreachable, ask, askJson, deviceId, deviceName, nextDay, send, usedToday } from "./http";
 import { tabs, type Tabs } from "./tabs";
 
@@ -345,7 +345,7 @@ export class Workspace {
    *  as its space is named until it holds one. */
   private documentName(section: Section): string {
     const paths = Object.values(section.list.files).map((f) => f.path);
-    const named = paths.find((path) => !path.toLowerCase().endsWith(META_SUFFIX)) ?? paths[0];
+    const named = paths.find((path) => !isDocumentPart(path)) ?? paths[0];
     return named === undefined ? folderName(section.space?.name ?? "") : splitName(nameIn(named))[0];
   }
 
@@ -523,7 +523,7 @@ export class Workspace {
     const dirs = new Set(paths.filter((p) => p.includes("/")).map((p) => p.split("/", 1)[0]));
     const flat = paths.filter((p) => !p.includes("/"));
     const documents = flat.filter(
-      (p) => !p.toLowerCase().endsWith(META_SUFFIX) && !(HTML_EXT_RE.test(p) && flat.some((q) => MD_EXT_RE.test(q) && q.replace(MD_EXT_RE, "") === p.replace(HTML_EXT_RE, ""))),
+      (p) => !isDocumentPart(p) && !(HTML_EXT_RE.test(p) && flat.some((q) => MD_EXT_RE.test(q) && q.replace(MD_EXT_RE, "") === p.replace(HTML_EXT_RE, ""))),
     );
     return [...[...dirs].map((name) => ({ name, dir: true })), ...documents.map((name) => ({ name, dir: false }))];
   }
@@ -552,7 +552,7 @@ export class Workspace {
       return [...around.files.keys()].some((p) => p.startsWith(`${was}/`)) ? { space: around.id, path: was } : null;
     }
     const files = [...around.files.keys()].filter((p) => join(dirIn(p), splitName(nameIn(p))[0]) === was);
-    const file = files.find((p) => MD_EXT_RE.test(p)) ?? files.find((p) => !p.toLowerCase().endsWith(META_SUFFIX));
+    const file = files.find((p) => MD_EXT_RE.test(p)) ?? files.find((p) => !isDocumentPart(p));
     return file === undefined ? null : { space: around.id, path: file };
   }
 
@@ -750,7 +750,8 @@ export class Workspace {
       let board = false;
       for (const path of row.files) {
         const name = nameIn(path);
-        if (name.endsWith(META_SUFFIX)) continue;
+        // A document's sidecar and view go with it, never rows of their own.
+        if (isDocumentPart(name)) continue;
         // How the folder is shown, never a row of its own.
         if (isBoardsFile(name)) {
           board = true;
@@ -1259,7 +1260,7 @@ export class Workspace {
         dir = true;
       } else if (section) {
         // A shared document's own file: its markdown, else its html.
-        const files = [...section.files.keys()].filter((p) => !p.toLowerCase().endsWith(META_SUFFIX));
+        const files = [...section.files.keys()].filter((p) => !isDocumentPart(p));
         const file = files.find((p) => MD_EXT_RE.test(p)) ?? files[0];
         path = file === undefined ? null : shownPath(section.at, file);
       }

@@ -923,6 +923,44 @@ fn restoring_a_note_brings_back_its_sidecar_records_from_then() {
     assert!(f.store().read_snapshot(made).unwrap().files.contains_key("a.meta.jsonl"), "one capture after both");
 }
 
+/// A note restored to an earlier version gets the view it had then, written
+/// before the text; one restored to a version that had no view keeps the
+/// view it has. A view is captured like any file that syncs.
+#[test]
+fn restoring_a_note_brings_back_its_view_from_then() {
+    let mut f = fixture(T0);
+    f.write("a.md", "one\n");
+    f.capture(Reason::Seed);
+    f.at(T0 + 60_000);
+    f.write("a.md", "two\n");
+    f.write("a.view", "<view v=\"1\"><style>.note{color:red}</style></view>\n");
+    f.capture(Reason::Interval);
+    f.at(T0 + 120_000);
+    f.write("a.md", "three\n");
+    f.write("a.view", "<view v=\"1\"><style>.note{color:blue}</style></view>\n");
+    f.capture(Reason::Interval);
+    f.at(T0 + 180_000);
+    assert!(f.store().read_snapshot(T0 + 60_000).unwrap().files.contains_key("a.view"), "a view is captured");
+
+    let history = f.history("a.md");
+    let two = history.iter().find(|row| row.ts == T0 + 60_000).unwrap().clone();
+    f.restore("a.md", Some(two.ts), Some(two.hash.clone()));
+    assert_eq!(std::fs::read_to_string(f.root.path().join("a.md")).unwrap(), "two\n");
+    assert_eq!(std::fs::read_to_string(f.root.path().join("a.view")).unwrap(), "<view v=\"1\"><style>.note{color:red}</style></view>\n");
+    let applied = f.events.last(EV_APPLIED).expect("applied");
+    assert_eq!(applied["paths"][1], f.root.path().join("a.view").to_string_lossy().to_string());
+
+    f.at(T0 + 240_000);
+    let one = f.history("a.md").into_iter().find(|row| row.ts == T0).unwrap();
+    f.restore("a.md", Some(one.ts), Some(one.hash.clone()));
+    assert_eq!(std::fs::read_to_string(f.root.path().join("a.md")).unwrap(), "one\n");
+    assert_eq!(
+        std::fs::read_to_string(f.root.path().join("a.view")).unwrap(),
+        "<view v=\"1\"><style>.note{color:red}</style></view>\n",
+        "a version from before the view leaves the view as it is"
+    );
+}
+
 #[test]
 fn restore_names_its_source() {
     let mut f = with_unsaved_work();

@@ -19,13 +19,13 @@
 // folder is in both places.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { VERSION_WORD, basename, docExists, locate, nameOf, pathProblem, without, type Doc, type Entry, type Index, type Named, type Version } from "./documents";
+import { VERSION_WORD, basename, docExists, filesOf, locate, nameOf, pathProblem, without, type Doc, type Entry, type Index, type Named, type Version } from "./documents";
 import { blobKey, contentTypeOf } from "./layout";
 import type { PublicEntry } from "./manifest";
 import { mirrorAfter, type Known } from "./search";
 import type { Where } from "./spaces";
 import { openWorkspace } from "./workspace";
-import { META_SUFFIX, metaIsEmpty, parseEntityMeta, serializeEntityMeta } from "../../src/metaFile";
+import { META_SUFFIX, VIEW_SUFFIX, metaIsEmpty, parseEntityMeta, partSuffixOf, serializeEntityMeta } from "../../src/metaFile";
 
 /** Who is making a change that is more than one write. */
 export type Mover = {
@@ -108,9 +108,9 @@ export async function removedAgain(tx: Tx, at: { stem: string; version: Version 
   return named.length > 0 ? { kind: "document", path: at.stem, versions: named } : null;
 }
 
-/** Remove a document whole: both versions and its comments. */
+/** Remove a document whole: both versions, its comments and its view. */
 export async function removeDocument(tx: Tx, doc: Doc, origin: string): Promise<Record<string, unknown>> {
-  const parts = [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null);
+  const parts = filesOf(doc);
   for (const part of parts) await tx.remove(part.fid);
   return {
     kind: "document",
@@ -119,6 +119,18 @@ export async function removeDocument(tx: Tx, doc: Doc, origin: string): Promise<
     // Its pages went with it.
     ...unpublishedBy(tx, origin),
   };
+}
+
+/** Take a note's view away: the file goes, the note stays as it is. Asked
+ *  again by whoever took it a moment ago, it is answered as it was. */
+export async function removeView(tx: Tx, doc: Doc, again: boolean): Promise<Record<string, unknown> | Refusal> {
+  const answer = { kind: "view", path: doc.stem };
+  if (doc.view) {
+    await tx.remove(doc.view.fid);
+    return answer;
+  }
+  if (again && (await tx.laidSince(tx.now - AGAIN_MS)).some((t) => sameName(t.path, `${doc.stem}${VIEW_SUFFIX}`))) return answer;
+  return new Refusal(404, `${basename(doc.stem)} has no custom view`);
 }
 
 /** Remove one version of a document that has both. */
@@ -202,7 +214,7 @@ async function pick(index: Index, from: string, what: MoveAsk["what"]): Promise<
   if (at instanceof Refusal) return at;
   if (at && docExists(at.doc)) {
     const doc = at.doc;
-    return { kind: "document", from, moving: [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null), doc };
+    return { kind: "document", from, moving: filesOf(doc), doc };
   }
   if (what !== "document") {
     const moving = await index.under(from);
@@ -237,6 +249,7 @@ async function route(there: Index, picked: Picked, to: string, into: boolean): P
     if (doc.md) plan.push({ fid: doc.md.fid, to: `${stem}${doc.md.file.path.slice(doc.stem.length)}` });
     if (doc.html) plan.push({ fid: doc.html.fid, to: `${stem}.html` });
     if (doc.meta) plan.push({ fid: doc.meta.fid, to: `${stem}${META_SUFFIX}` });
+    if (doc.view) plan.push({ fid: doc.view.fid, to: `${stem}${VIEW_SUFFIX}` });
     label = { from: doc.stem, to: stem };
   } else {
     // The folder as it is spelled, which is not always how it was named.
@@ -250,9 +263,9 @@ async function route(there: Index, picked: Picked, to: string, into: boolean): P
   }
 
   for (const step of plan) {
-    // A sidecar travels with its document; it is checked as the stem it belongs to.
-    const sidecar = step.to.toLowerCase().endsWith(META_SUFFIX);
-    const problem = pathProblem(sidecar ? step.to.slice(0, -META_SUFFIX.length) : step.to);
+    // A sidecar and a view travel with their document; each is checked as the stem it belongs to.
+    const part = partSuffixOf(step.to);
+    const problem = pathProblem(part ? step.to.slice(0, -part.length) : step.to);
     if (problem) return new Refusal(400, problem);
   }
   // What is in the way, asked of every path at once: what is already at
@@ -328,7 +341,8 @@ function firstPart(moving: readonly Entry[]): Entry[] {
   const documents = new Map<string, Entry[]>();
   for (const e of [...moving].sort((a, b) => (a.file.path < b.file.path ? -1 : 1))) {
     const path = e.file.path.toLowerCase();
-    const stem = path.endsWith(META_SUFFIX) ? path.slice(0, -META_SUFFIX.length) : nameOf(path).stem;
+    const part = partSuffixOf(path);
+    const stem = part ? path.slice(0, -part.length) : nameOf(path).stem;
     documents.set(stem, [...(documents.get(stem) ?? []), e]);
   }
   const part: Entry[] = [];

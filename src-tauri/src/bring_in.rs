@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::{edits, is_app_sidecar, is_hidden_or_ignored, is_html, is_markdown, meta_file_of, ClipboardItem};
+use crate::{edits, is_document_part, is_hidden_or_ignored, is_html, is_markdown, meta_file_of, ClipboardItem};
 
 /// What bringing a folder in did: the documents that came, counted as the
 /// tree lists them (a markdown file and its html rendition are one), and the
@@ -122,7 +122,7 @@ fn bring_dir(from: &Path, to: &Path, out: &mut BroughtIn) -> Result<(), String> 
     let entries = std::fs::read_dir(from)
         .map_err(|e| format!("Could not read \"{}\": {}.", name_of(from), e))?;
     let mut docs: Vec<OsString> = Vec::new();
-    let mut sidecars: Vec<OsString> = Vec::new();
+    let mut parts: Vec<OsString> = Vec::new();
     let mut subdirs: Vec<OsString> = Vec::new();
     let mut left_out: Vec<String> = Vec::new();
     for entry in entries.flatten() {
@@ -138,14 +138,14 @@ fn bring_dir(from: &Path, to: &Path, out: &mut BroughtIn) -> Result<(), String> 
             // A symlink is not followed: it could lead back up the folder.
         } else if is_markdown(&path) || is_html(&path) {
             docs.push(name);
-        } else if is_app_sidecar(&path) {
-            sidecars.push(name);
+        } else if is_document_part(&path) {
+            parts.push(name);
         } else {
             left_out.push(name.to_string_lossy().into_owned());
         }
     }
     docs.sort();
-    sidecars.sort();
+    parts.sort();
     subdirs.sort();
     left_out.sort();
     out.left_out.extend(left_out);
@@ -174,10 +174,13 @@ fn bring_dir(from: &Path, to: &Path, out: &mut BroughtIn) -> Result<(), String> 
             out.documents += 1;
         }
     }
-    // A document's comments come with it; a sidecar whose document isn't
-    // here is nobody's.
-    let metas: HashSet<String> = docs.iter().map(|n| meta_file_of(&n.to_string_lossy())).collect();
-    for name in sidecars.iter().filter(|n| metas.contains(&*n.to_string_lossy())) {
+    // A document's comments and its view come with it; one whose document
+    // isn't here is nobody's.
+    let ours: HashSet<String> = docs
+        .iter()
+        .flat_map(|n| [meta_file_of(&n.to_string_lossy()), doklin_engine::view::view_of(&n.to_string_lossy())])
+        .collect();
+    for name in parts.iter().filter(|n| ours.contains(&*n.to_string_lossy())) {
         copy(name)?;
     }
     for sub in &subdirs {
@@ -222,7 +225,7 @@ mod tests {
         out
     }
 
-    /// Only documents and their comments come; folders are made only where
+    /// Only documents, their comments and their views come; folders are made only where
     /// a document lands; hidden and build folders are not walked, and what
     /// was left out is named.
     #[test]
@@ -232,8 +235,10 @@ mod tests {
         write(&from, "plan.md");
         write(&from, "plan.html");
         write(&from, "plan.meta.jsonl");
+        write(&from, "plan.view");
         write(&from, "page.html");
         write(&from, "stray.meta.jsonl");
+        write(&from, "stray.view");
         write(&from, "logo.png");
         write(&from, "notes/deep/idea.markdown");
         write(&from, "notes/deep/data.csv");
@@ -258,6 +263,7 @@ mod tests {
                 "plan.html",
                 "plan.md",
                 "plan.meta.jsonl",
+                "plan.view",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

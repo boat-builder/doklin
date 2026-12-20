@@ -124,33 +124,34 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(DiffLine.read("--- original\n+++ modified\n"), [])
     }
 
-    func testADeletedNoteComesBackWithItsPageAndComments() {
+    func testADeletedNoteComesBackWithItsPageCommentsAndView() {
         let files = [
             DeletedFile(path: "Comments.md", lastSeenMs: 100, hash: "c", size: 1),
             DeletedFile(path: "pic.png", lastSeenMs: 50, hash: "p", size: 1),
             DeletedFile(path: "Comments.meta.jsonl", lastSeenMs: 100, hash: "cm", size: 1),
+            DeletedFile(path: "Comments.view", lastSeenMs: 100, hash: "cv", size: 1),
             DeletedFile(path: "Projects/plan.html", lastSeenMs: 200, hash: "ph", size: 1),
             DeletedFile(path: "Notes/a.meta.jsonl", lastSeenMs: 10, hash: "a", size: 1),
         ]
         let rows = DeletedDocument.group(files, store: "/ws")
         XCTAssertEqual(rows.map(\.name), ["plan", "Comments", "pic.png", "a.meta.jsonl"])
         XCTAssertEqual(rows[1].primary.path, "Comments.md")
-        XCTAssertEqual(rows[1].companions.map(\.path), ["Comments.meta.jsonl"])
+        XCTAssertEqual(rows[1].companions.map(\.path), ["Comments.meta.jsonl", "Comments.view"])
 
         // Where it was, when that is free.
         let comments = rows[1]
         let inStore = { (path: String) in "/ws/\(path)" }
-        XCTAssertEqual(comments.targets(at: inStore) { _ in false }.map(\.path), ["/ws/Comments.md", "/ws/Comments.meta.jsonl"])
+        XCTAssertEqual(comments.targets(at: inStore) { _ in false }.map(\.path), ["/ws/Comments.md", "/ws/Comments.meta.jsonl", "/ws/Comments.view"])
         // Beside it, one name for all its files, when something lives there now.
         var taken: Set<String> = ["/ws/Comments.md"]
         XCTAssertEqual(
             comments.targets(at: inStore) { taken.contains($0) }.map(\.path),
-            ["/ws/Comments (restored).md", "/ws/Comments (restored).meta.jsonl"]
+            ["/ws/Comments (restored).md", "/ws/Comments (restored).meta.jsonl", "/ws/Comments (restored).view"]
         )
         taken.insert("/ws/Comments (restored).meta.jsonl")
         XCTAssertEqual(
             comments.targets(at: inStore) { taken.contains($0) }.map(\.path),
-            ["/ws/Comments (restored 2).md", "/ws/Comments (restored 2).meta.jsonl"]
+            ["/ws/Comments (restored 2).md", "/ws/Comments (restored 2).meta.jsonl", "/ws/Comments (restored 2).view"]
         )
         XCTAssertEqual(rows[2].targets(at: inStore) { $0 == "/ws/pic.png" }.map(\.path), ["/ws/pic (restored).png"])
     }

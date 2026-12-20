@@ -58,7 +58,7 @@ import { AGENT_ID_RE, MEMBER_ID_RE, MY_FILES_FOLDER, spacePrefix } from "./layou
 import { ERASE_QUERIES } from "./limits";
 import { Budget, UNCOUNTED, idsOf, leaving, metered, withDb, type Queries } from "./schema";
 import type { AnySpace, Space, SpaceKind, Unowned } from "./wire";
-import { META_SUFFIX } from "../../src/metaFile";
+import { isDocumentPart, partSuffixOf } from "../../src/metaFile";
 
 /* ---------- A space's part of the bucket ---------- */
 
@@ -742,10 +742,11 @@ export async function removeFromSpace(
 /** What a shared document is called: its file's name without the extension.
  *  Null for a list that holds no document. */
 export function documentNameOf(paths: readonly string[]): string | null {
-  const named = paths.find((p) => !p.toLowerCase().endsWith(META_SUFFIX)) ?? paths[0];
+  const named = paths.find((p) => !isDocumentPart(p)) ?? paths[0];
   if (named === undefined) return null;
   const base = named.slice(named.lastIndexOf("/") + 1);
-  if (base.toLowerCase().endsWith(META_SUFFIX)) return base.slice(0, -META_SUFFIX.length);
+  const part = partSuffixOf(base);
+  if (part) return base.slice(0, -part.length);
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(0, dot) : base;
 }

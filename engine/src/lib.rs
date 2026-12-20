@@ -15,6 +15,7 @@
 //! sidecar.rs    a document's `.meta.jsonl`, merged by its records
 //! links.rs      links between notes, read off a device's files: who links to what
 //! boards.rs     a folder's `boards.json`, merged by its records
+//! view.rs       a note's custom view, `<stem>.view`, carried with it
 //! command.rs    every command by name, JSON in and JSON out
 //! ```
 
@@ -27,6 +28,7 @@ pub mod links;
 pub mod paths;
 pub mod sidecar;
 pub mod versions;
+pub mod view;
 
 pub use host::{Core, Host, Secrets, Setup};
 
@@ -42,19 +44,20 @@ pub fn is_hidden_or_ignored(name: &str) -> bool {
 }
 
 /// The files Doklin syncs, versions and exports: markdown and html
-/// documents, a document's comments (`<stem>.meta.jsonl`), and a folder's
-/// `boards.json` (how the apps show it as a board). Everything else — a
+/// documents, a document's comments (`<stem>.meta.jsonl`), a note's custom
+/// view (`<stem>.view`), and a folder's `boards.json` (how the apps show it
+/// as a board). Everything else — a
 /// picture, a PDF, a script an agent wrote, a cloned repository's sources —
 /// stays on its device and costs no request. Mirrored by the worker
 /// (`syncs`, cloud-worker/src/layout.ts), which refuses anything else:
 /// change both.
 pub fn syncs(rel: &str) -> bool {
-    is_document(rel) || sidecar::is_sidecar(rel) || boards::is_boards(rel)
+    is_document(rel) || sidecar::is_sidecar(rel) || view::is_view(rel) || boards::is_boards(rel)
 }
 
 /// Whether `rel` is a document: a markdown or html file. Of the files that
 /// sync, only a document is shared, published or linked to by itself; a
-/// sidecar is its document's, and `boards.json` its folder's. Mirrored by the
+/// sidecar and a view are its document's, and `boards.json` its folder's. Mirrored by the
 /// worker (`isDocument`, cloud-worker/src/layout.ts): change both.
 pub fn is_document(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
