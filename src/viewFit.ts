@@ -116,7 +116,10 @@ function block(token: Token, parent: ViewNode): ViewNode | null {
     case "blockquote": {
       const quote = token as Tokens.Blockquote;
       const nl = quote.text.indexOf("\n");
-      const callout = parseCalloutMarker(nl === -1 ? quote.text : quote.text.slice(0, nl));
+      // Only a quote of the note's own is a callout, as on GitHub: not one
+      // in a list or another quote.
+      const top = parent.tag === "header" || parent.classes.includes("body");
+      const callout = top ? parseCalloutMarker(nl === -1 ? quote.text : quote.text.slice(0, nl)) : null;
       if (callout) {
         const n = node("div", ["callout", `callout-${callout.kind}`], parent);
         const body = node("div", ["callout-body"], n);
