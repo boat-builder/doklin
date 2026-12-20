@@ -126,6 +126,8 @@ const headOf = () =>
   });
 const drawn = () => page.evaluate(() => /^dk-view-/.test(document.querySelector(".ProseMirror")?.id ?? ""));
 const editable = () => page.evaluate(() => document.querySelector(".ProseMirror")?.getAttribute("contenteditable"));
+/** What the note is to VoiceOver: a text box while edited, a document while read. */
+const role = () => page.evaluate(() => document.querySelector(".ProseMirror")?.getAttribute("role"));
 
 /* ---------- A plain note: the head inside it ---------- */
 
@@ -136,6 +138,7 @@ check("and its tags the second, as chips", head.second.includes("dk-note-tags") 
 check("nothing of them is left outside the note", head.oldSlots === 0);
 check("a plain note is not drawn", !(await drawn()));
 check("and is editable once the app says so", (await page.evaluate(() => (window.doklin.editable(true), document.querySelector(".ProseMirror").getAttribute("contenteditable")))) === "true");
+check("an edited note is a text box to VoiceOver", (await role()) === "textbox");
 check(
   "the markdown is the note's, with its comment, link and bold",
   plain.includes("{==keep the tour short==}{>>#tour1<<}") && plain.includes("[the home note](Home.md)") && plain.includes("* **42%** finish"),
@@ -159,6 +162,7 @@ const read = await load({ markdown: WITH_TAGS, view: VIEW, reading: true });
 check("read in its view: drawn", await drawn());
 check("its markdown is the plain note's", read === plain, JSON.stringify(read.slice(-120)));
 check("it takes no keys", (await editable()) === "false");
+check("to VoiceOver it is a document, read block by block, not a text box", (await role()) === "document");
 check("the title can't be changed while it is read", await page.evaluate(() => document.querySelector(".dk-note-title textarea").readOnly));
 check("nothing in it has the focus (no keyboard)", await page.evaluate(() => !document.querySelector(".ProseMirror").contains(document.activeElement)));
 head = await headOf();
@@ -244,7 +248,7 @@ check("a double tap asks for Edit", (await saidOf("edit")).length === 1, JSON.st
 const scrollBefore = await page.evaluate(() => window.scrollY);
 await forget();
 await page.evaluate(() => window.doklin.edit(true));
-check("Edit makes the same page editable", (await editable()) === "true");
+check("Edit makes the same page editable", (await editable()) === "true" && (await role()) === "textbox");
 check("and the title too", await page.evaluate(() => !document.querySelector(".dk-note-title textarea").readOnly));
 check("still drawn", await drawn());
 check("the note did not move", Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore) < 40);
@@ -256,7 +260,7 @@ const changed = (await saidOf("changed")).at(-1);
 check("and the app hears the change", changed?.markdown === typed);
 check("nothing else of the note changed", typed === plain.replace("under two minutes", "under two minutes now"));
 await page.evaluate(() => window.doklin.read());
-check("Done: read again, in place", (await editable()) === "false" && (await drawn()));
+check("Done: read again, in place", (await editable()) === "false" && (await drawn()) && (await role()) === "document");
 check("no keyboard", await page.evaluate(() => !document.querySelector(".ProseMirror").contains(document.activeElement)));
 
 // Edit from the bar, with no double tap: the caret at the block at the top
