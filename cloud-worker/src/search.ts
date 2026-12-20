@@ -78,7 +78,7 @@ import { ensureSchema, withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
 import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
-import { linkKey, linksInWords } from "../../src/docLinks";
+import { documentName, linkKey, linksInWords } from "../../src/docLinks";
 import { foldName } from "../../src/docPeople";
 import { META_SUFFIX, VIEW_SUFFIX, parseEntityMeta, partSuffixOf } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
@@ -130,8 +130,9 @@ const NOTHING_KNOWN: Known = new Map();
 
 /** One document as search sees it: keyed by its markdown file, or by its
  *  html when it has no markdown. A note's view is read only to say whether
- *  it fits, and is in the signature only where there is one: a note with
- *  none is read from what it was before views were. */
+ *  it fits, and is in the signature only where there is one, with the
+ *  note's name (the title the view sees: a rename can change whether it
+ *  fits). A note with none is read from what it was before views were. */
 type Searchable = { text: Entry; meta: Entry | null; view: Entry | null; signature: string };
 
 const isDocumentPath = (path: string): boolean => isMarkdownPath(path) || isHtmlPath(path);
@@ -157,7 +158,7 @@ async function documentsAmong(index: Index, fids: Iterable<string>): Promise<Map
     let view: Entry | null = null;
     if (isMarkdownPath(e.file.path)) view = near[at++];
     else for (const _ of MD_EXTENSIONS) rendition = near[at++] !== null || rendition;
-    const signature = `${READ_FOR}.${e.file.hash}.${meta?.file.hash ?? ""}${view ? `.${view.file.hash}` : ""}`;
+    const signature = `${READ_FOR}.${e.file.hash}.${meta?.file.hash ?? ""}${view ? `.${view.file.hash}.${documentName(e.file.path)}` : ""}`;
     if (!rendition) out.set(e.fid, { text: e, meta, view, signature });
   }
   return out;
@@ -512,7 +513,7 @@ async function mirrorRound(
       text: folded(path, text, metaText),
       named: md ? namedBy(space, top, path, text, metaText, context.workspace) : null,
       pairs: md ? pairsOf(text, metaText) : [],
-      misfit: md && viewText !== null ? (fitOf(viewText, text).length > 0 ? 1 : 0) : null,
+      misfit: md && viewText !== null ? (fitOf(viewText, text, documentName(path)).length > 0 ? 1 : 0) : null,
     };
   });
   const got = texts.filter((t): t is NonNullable<typeof t> => t !== null);

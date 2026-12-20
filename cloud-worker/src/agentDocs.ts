@@ -125,7 +125,7 @@ import type { DirectoryEntry } from "./wire";
 import { filtersOf, listedFilters, peopleKept, readTagList, readyFilters, tagsKept, todayOf } from "./tagList";
 import { isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
-import { linksForSidecar } from "../../src/docLinks";
+import { documentName, linksForSidecar } from "../../src/docLinks";
 import { proseOf, samePeople } from "../../src/docPeople";
 import { CRITIC_BLOCK_RE, parseSpans, stripComments } from "../../src/criticMarkup";
 import {
@@ -742,7 +742,7 @@ async function tagsOfNote(env: Env, doc: Doc, noteText: () => Promise<string | n
 async function fitOfNote(env: Env, doc: Doc, noteText: () => Promise<string | null>): Promise<{ fits: boolean; problems: string[] } | Record<string, never>> {
   if (!doc.md || !doc.view) return {};
   const [text, viewText] = await Promise.all([noteText(), blobText(env, doc.view)]);
-  return text === null || viewText === null ? {} : fitAnswer(fitOf(viewText, text));
+  return text === null || viewText === null ? {} : fitAnswer(fitOf(viewText, text, documentName(doc.md.file.path)));
 }
 
 /* ---------- Writing ---------- */
@@ -925,7 +925,7 @@ async function writeVersion(
     ...done,
     ...people.answer,
     ...(notes.length > 0 ? { notes } : {}),
-    ...(viewText !== null ? { view: fitAnswer(fitOf(viewText, written.text)) } : {}),
+    ...(viewText !== null ? { view: fitAnswer(fitOf(viewText, written.text, documentName(target))) } : {}),
   };
   const file = (await tx.index.at(target))?.fid;
   if (file !== undefined && (people.told.length > 0 || people.tagged.length > 0)) {
@@ -975,7 +975,7 @@ async function writeView(tx: Tx, at: Named, typed: string, bytes: Uint8Array, pr
     size: file.size,
     created: !current,
     ...(current?.file.hash === file.hash ? { unchanged: true } : {}),
-    ...fitAnswer(viewFit(read.view, noteText)),
+    ...fitAnswer(viewFit(read.view, noteText, documentName(note.file.path))),
   };
 }
 

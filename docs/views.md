@@ -10,8 +10,9 @@ is read in one place, shared by every app and the worker:
 | `src/viewFile.ts` | `readView`: the strict reader. `viewCss`: the stylesheet as a page puts it on |
 | `src/viewSelector.ts` | The selector grammar of rules and stylesheet, its checks, its scoped rewriting, matching against an outline |
 | `src/viewFit.ts` | `noteOutline`: the structure a view sees, read from the Markdown. `viewFit`/`fitOf`: whether a view fits its note |
+| `src/viewValues.ts` | `viewValue`/`valueSpan`: what a `values` rule reads from a cell or an item |
 
-All three are pure (no DOM), so the worker runs them as the apps do.
+All four are pure (no DOM), so the worker runs them as the apps do.
 `verify-harness/views-fixture.json` holds the shared cases
 (`verify-harness/views.test.mjs` runs them in CI): every sentence the reader
 and the fit check say, the scoped stylesheet, and the outline of whole
@@ -43,12 +44,15 @@ three**) and is one of its document's files everywhere a document is:
 ## The structure a view sees
 
 Every app draws a note in a view with one structure, so one stylesheet holds
-everywhere. `noteOutline` builds it from the Markdown (frontmatter and
-comment markup left out); the fixture writes it as `tag.class(children)`.
+everywhere. `noteOutline(file, title)` builds it from the Markdown
+(frontmatter and comment markup left out) and the document's name; the
+fixture writes it as `tag.class(children)`.
 
-| In the Markdown | In the structure |
+| In the note | In the structure |
 |---|---|
 | The note | `div.note` (a stylesheet writes `.note`) |
+| Its title, the document's name | `div.title`, first in the note, in every note |
+| Its tags | `div.tags`, after the title, holding a `div.tag` for each tag the app shows (its name, a space, its value) |
 | Blocks before the first heading | `header`, holding them |
 | A heading and what follows, up to a heading of its level or higher | `section.level-N` holding `hN` and `div.body`; deeper headings nest in the body |
 | Paragraph | `p` |
@@ -62,11 +66,15 @@ comment markup left out); the fixture writes it as `tag.class(children)`.
 | Rule | `hr` |
 | Inside a block | `strong`, `em`, `del`, `code`, `a`, `img`, `br` |
 
-The title and tags are not in the structure: they stand outside the note's
-text. Structure classes are `note`, `body`, `table`, `task`, `callout`,
-`callout-<kind>`, `callout-body` and `level-1` to `level-6`; the attributes
-are `data-checked` (from the Markdown) and `data-active`, `data-open`,
-`data-value` (set as a view is drawn).
+The title and the tags are in every note, viewed or plain: a plain note is
+drawn with Doklin's own look, and a view restyles what is there. Which tags
+a note shows is each app's (the workspace's tags, the device's settings),
+so `noteOutline` leaves `div.tags` empty, as public pages draw it.
+Structure classes are `note`, `title`, `tags`, `tag`, `body`, `table`,
+`task`, `callout`, `callout-<kind>`, `callout-body` and `level-1` to
+`level-6`; the attributes are `data-checked` (from the Markdown) and
+`data-active`, `data-open`, `data-value` (set as a view is drawn, see
+*Drawing a view*).
 
 ## Parts
 
@@ -117,15 +125,18 @@ classes, the attributes above, `:not() :is() :where()`, the structural and
 
 - Ids, `:has()` (slows typing in a long note), `:root`, `:host`, `:scope`,
   `html`, `body`, any tag the structure does not have, escapes, non-ASCII.
-- Inside lists and tables the apps draw wrappers of their own: a step that
-  touches `li`, `tr`, `th`, `td` or `table` is a space, never `>`, `+`, `~`;
-  `li`, `tr` and `table` never ask where they stand (`:first-child`,
-  `:nth-child()`…). `td` and `th` may: their position is the column.
+- Inside lists, tables and the tags the apps draw wrappers of their own: a
+  step that touches `li`, `tr`, `th`, `td`, `table` or `.tag` is a space,
+  never `>`, `+`, `~`; `li`, `tr`, `table` and `.tag` never ask where they
+  stand (`:first-child`, `:nth-child()`…). `td` and `th` may: their
+  position is the column.
+- `:first-of-type` and the other `-of-type` pseudo-classes need a tag
+  before them (`p:first-of-type`): a block's kind is its tag.
 - `.note` only starts a selector, takes nothing but pointer pseudo-classes
   and a pseudo-element, and steps only inward (` ` or `>`).
 - In a rule's `for`: no pointer pseudo-classes, no pseudo-elements, no
-  inline tags, no attribute but `data-checked`. A rule picks blocks of the
-  note as written.
+  inline tags, no attribute but `data-checked`, not the tags. A rule picks
+  blocks of the note as written (and the title, for `expect`).
 
 ## The stylesheet
 
@@ -144,22 +155,45 @@ Plain CSS, checked once when the view is read. Refused:
 defines (and its uses) takes the `scope.animations` prefix. The page
 around it still clips the note's box.
 
+## Drawing a view
+
+What every drawer (the editor, the worker's pages) sets on the structure,
+so that a view's stylesheet finds the same everywhere. A view tests only
+`data-active`, `data-open` and `data-value`; `data-tabs` and `data-toggle`
+are Doklin's own, for the look it gives tabs and toggles.
+
+- `tabs`: the section gets `data-tabs`. The sections in its body are the
+  tabs, their headings the labels in a row; the one shown gets
+  `data-active` (the first, until another is picked). The others' bodies
+  are hidden.
+- `toggle`: the section gets `data-toggle`, and `data-open` while it is
+  open; it starts as `start` says. A closed section's body is hidden.
+- `values` (`src/viewValues.ts`): every `td` of a table, or every `li`
+  directly in a list, is read by `viewValue` from its words as shown. A
+  number sets `--n`, and with it its column's (or list's) `--max`,
+  `--min` and `--sum` (`valueSpan`, over the numbers only). Words of up to
+  32 characters (`VALUE_MAX_CHARS`) set `data-value`. A number is written
+  as people write one: a sign, a currency sign (`$ € £ ¥ ₹`), digits grouped
+  by commas in threes or not, a decimal part, `%`.
+- What hides a tab or a closed section stays hidden over the view's
+  stylesheet; a caret, a find hit or a comment that lands in one opens it.
+
 ## The fit check
 
-`fitOf(viewText, note)` answers every Markdown write of a note with a view
-and is the app's "no longer fits" dot, so they always agree. An agent hears
-it from the write that caused it, a view's own write, and `doklin info`; a
-listing says it as the search index last read the two (`search_text.misfit`,
-[cloud-people-agents.md](cloud-people-agents.md) *Document API*). It never
-draws: one pass over the outline. It reports, one sentence each, never
-twice:
+`fitOf(viewText, note, title)` answers every Markdown write of a note with
+a view and is the app's "no longer fits" dot, so they always agree. An
+agent hears it from the write that caused it, a view's own write, and
+`doklin info`; a listing says it as the search index last read the two
+(`search_text.misfit`, [cloud-people-agents.md](cloud-people-agents.md)
+*Document API*). It never draws: one pass over the outline. It reports,
+one sentence each, never twice:
 
 - The reader's refusal, when the view cannot be read.
 - A part's comment that is wrong (see Parts).
 - A part the view names that no block has.
 - A rule that matches nothing, or the wrong kind of block (tabs and toggles
   take sections; values a table or list; an island a block or section,
-  never a body, header, item, row or cell).
+  never the title, a body, header, item, row or cell).
 - An `expect` passed: more items than `max-items`, or the first block over
   `max-words` with its words (and how many more are over).
 
