@@ -31,6 +31,8 @@
     "@tauri-apps/plugin-updater": "^2.10.1",
     "dagre-d3-es": "7.0.14",
     "hash-wasm": "4.13.0",
+    "mdast-util-gfm-table": "2.0.0",
+    "mdast-util-to-markdown": "2.1.2",
     "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
