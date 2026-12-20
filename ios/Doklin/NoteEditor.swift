@@ -1072,9 +1072,12 @@ final class NoteEditing {
         guard model.isAffected(by: model.workspace.lastChanged) else { return false }
         if !model.exists {
             // Moved or removed on another device, or its folder left this
-            // iPhone: there is nothing here to save into.
+            // iPhone: there is nothing here to save into. The editing is
+            // over, so it lets go of the page: the next note opens in it.
             pending?.cancel()
+            EditorPage.shared.closeTablePanel()
             await model.editing(false)
+            EditorPage.shared.release(owner)
             return true
         }
         guard let disk = try? model.workspace.files.text(model.path), disk != saved, disk != written?.markdown else { return false }

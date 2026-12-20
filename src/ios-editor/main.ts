@@ -587,6 +587,7 @@ async function load(input: Load): Promise<void> {
       v.dom.addEventListener(CALLOUT_PICK_EVENT, (e) => openPicker(v, (e as CustomEvent<CalloutPickDetail>).detail));
       readingTaps(v);
       panel = new TablePanelSession(editor.editor.ctx, v, (now) => post({ kind: "tablePanel", panel: now }));
+      readsAs(v, reading);
       if (reading) {
         // Read: where the reader was, with no keyboard.
         editor.setReadonly(true);
@@ -640,6 +641,14 @@ function place(v: EditorView, block: number | null, prefix: string | null) {
 }
 
 /* ---------- A note read here ---------- */
+
+/** What the note is to VoiceOver: a text box while it is edited (Milkdown
+ *  makes the editor one), and while it is read a document, whose headings,
+ *  paragraphs and a view's tabs are read and moved through one by one. A
+ *  text box that takes no keys would be read as one field. */
+function readsAs(v: EditorView, read: boolean) {
+  v.dom.setAttribute("role", read ? "document" : "textbox");
+}
 
 /** What two taps make a double tap within: as long apart, and as far. */
 const DOUBLE_TAP_MS = 350;
@@ -715,6 +724,7 @@ function edit(editable: boolean) {
   const v = view();
   if (!crepe || !v) return;
   reading = false;
+  readsAs(v, false);
   crepe.setReadonly(!editable);
   title.editable(editable);
   const tapped = editAt;
@@ -741,6 +751,8 @@ function read() {
   (document.activeElement as HTMLElement | null)?.blur();
   crepe?.setReadonly(true);
   title.editable(false);
+  const v = view();
+  if (v) readsAs(v, true);
 }
 
 /** Tell the bar which marks and which kind of block the caret is in, and
