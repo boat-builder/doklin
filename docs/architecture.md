@@ -302,6 +302,11 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   would be one), indented text under a fresh gap, a fence or raw html the
   file's end closed with a block after it now, a list that cannot
   interrupt a paragraph right under one.
+- **Kept text is read off the file at the tree's places, so they must be
+  the file's.** A remark wrapper that parses changed text (the comments'
+  shield) maps every place back (`placedInNote`). A tree whose root does not
+  end where the text does, or whose blocks overlap or run past the end,
+  keeps nothing: the note is written whole rather than with wrong words.
 - Nothing here runs as somebody types; a save formats less, not more. Trap:
   Milkdown's `ParserState.create` and `SerializerState.create` make the base
   class, so the editor's parser and serializer are replaced once both are

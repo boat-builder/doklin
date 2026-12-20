@@ -183,12 +183,35 @@ function placeMadeAnew(root: Md, read: Md[]): void {
   }
 }
 
+/** Whether a tree's places are `text`'s: its root ends where the text
+ *  does. A tree read from other words (a wrapper that changed the text
+ *  before parsing and did not take the places back) does not, and nothing
+ *  may then be read off the text at its places. */
+const placedIn = (tree: Md, text: string): boolean => tree.position?.end?.offset === text.length;
+
 /** The text from the start of the line `offset` is on. */
 const lineFrom = (text: string, offset: number): number => text.lastIndexOf("\n", offset - 1) + 1;
 
+/** Whether a read's blocks stand where a file's can: each inside the text,
+ *  after the one before it, and not empty. With `placedIn`, what keeps a
+ *  save from writing wrong words when a reader moved the places under the
+ *  tree (as the comments' shield once did): the note is then written whole. */
+function placesHold(read: Read): boolean {
+  let end = 0;
+  for (const block of read.blocks) {
+    if (block.from < end || block.to <= block.from || block.to > read.text.length) return false;
+    end = block.to;
+  }
+  return true;
+}
+
+type Span = { from: number; to: number };
+const within = (span: Span | null, block: Span): span is Span =>
+  !!span && span.from >= block.from && span.to <= block.to && span.to > span.from;
+
 /** The items of a top-level list and the rows of a top-level table, each
  *  with what it was read from, when the tree's and the editor's agree. */
-function readParts(made: ProseNode, node: Md, text: string): void {
+function readParts(made: ProseNode, node: Md, text: string, block: Span): void {
   const kids = node.children ?? [];
   if (made.childCount !== kids.length) return;
   if (node.type === "list") {
@@ -196,7 +219,8 @@ function readParts(made: ProseNode, node: Md, text: string): void {
     if (node.position?.start?.column !== 1) return;
     kids.forEach((item, i) => {
       const span = spanOf(item);
-      if (span && keepable(item)) sources.set(made.child(i), { kind: "item", text: text.slice(span.from, span.to), list: made, index: i });
+      if (within(span, block) && keepable(item))
+        sources.set(made.child(i), { kind: "item", text: text.slice(span.from, span.to), list: made, index: i });
     });
     return;
   }
@@ -211,7 +235,7 @@ function readParts(made: ProseNode, node: Md, text: string): void {
   const table: TableRead = { delimiter, align, node: made };
   kids.forEach((row, i) => {
     const span = spanOf(row);
-    if (!span || !keepable(row)) return;
+    if (!within(span, block) || !keepable(row)) return;
     sources.set(made.child(i), { kind: "row", line: text.slice(lineFrom(text, span.from), span.to), table, index: i });
   });
 }
@@ -221,11 +245,13 @@ class ReadingState extends ParserState {
   constructor(schema: Schema) {
     super(schema);
     let text = "";
+    let placed = false;
     // Milkdown's run, with the references found before its readers make
     // links of them.
     this.run = (remark, markdown) => {
       text = markdown;
       const tree = remark.parse(markdown);
+      placed = placedIn(tree as Md, markdown);
       markReferences(tree as Md);
       const read = [...((tree as Md).children ?? [])];
       const made = remark.runSync(tree, markdown) as Md;
@@ -237,16 +263,21 @@ class ReadingState extends ParserState {
       this.openNode(type, attrs);
       const doc = this.top() as unknown as { content: ProseNode[] };
       const read: Read = { text, blocks: [] };
+      const children: Md[] = [];
       for (const child of (root as Md).children ?? []) {
         const before = doc.content.length;
         this.next(child as MarkdownNode);
         const span = spanOf(child);
         if (doc.content.length !== before + 1 || !span) continue;
-        const node = doc.content[before];
-        sources.set(node, { kind: "block", read, index: read.blocks.length });
-        read.blocks.push({ node, ...span, keep: keepable(child) });
-        readParts(node, child, text);
+        read.blocks.push({ node: doc.content[before], ...span, keep: keepable(child) });
+        children.push(child);
       }
+      // Nothing is kept from a read whose places are not the file's.
+      if (!placed || !placesHold(read)) return this;
+      read.blocks.forEach((block, index) => {
+        sources.set(block.node, { kind: "block", read, index });
+        readParts(block.node, children[index], text, block);
+      });
       return this;
     };
   }
@@ -548,6 +579,7 @@ function writeListNode(state: SerializerState, node: ProseNode, ordered: boolean
  *  own remarkMarker does the same for emphasis). */
 const listMarkers = $remark("dkListMarkers", () => () => (tree: unknown, file: { value?: unknown }) => {
   const text = String(file.value ?? "");
+  if (!placedIn(tree as Md, text)) return;
   const walk = (node: Md) => {
     if (node.type === "list") {
       const at = node.position?.start?.offset;
