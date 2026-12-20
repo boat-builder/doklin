@@ -958,8 +958,7 @@ body,
 /* Hide the hidden markdown editor and ITS rail (a direct child of the wrap);
    the html view's own rail lives inside .html-view and stays. */
 .editor-wrap.is-html-view .milkdown,
-.editor-wrap.is-html-view > .comments-rail,
-.editor-wrap.is-html-view > .doc-title {
+.editor-wrap.is-html-view > .comments-rail {
   display: none;
 }
 
@@ -5450,26 +5449,67 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-1);
 }
 
-/* ---------- The title above a note ----------
-   The document's name (DocTitle.tsx), in the H1's face and size, on the
-   note's column: the measure, page width and side padding of
-   .editor-wrap .milkdown .ProseMirror. The field is as tall as its text:
-   the grid's hidden copy of the text sizes the row, and the textarea fills
-   it, so a long title wraps instead of scrolling. */
-.doc-title {
-  position: relative;
-  /* All of the pane's width up to the column's, said outright: in the
-     pane's column of boxes (.editor-wrap) one centred by its margins is
-     otherwise only as wide as what it holds. */
-  width: 100%;
-  max-width: calc(var(--doc-measure) * var(--doc-zoom, 1) + 2 * var(--doc-side));
-  margin: 0 auto;
-  padding: 64px var(--doc-side) 0;
-  box-sizing: border-box;
+/* ---------- A note's title and tags ----------
+   The first two children of every note's editor (src/noteHead.ts), so a
+   custom view's stylesheet reaches them as .title and .tags: the editor
+   is the note's column, and starts higher with them in it. Their look is
+   on their own elements, and what the host draws in them (DocTitle.tsx,
+   TagsRow.tsx) takes it up, so a view that restyles them restyles all of
+   it. The iPhone's editor has its own (src/ios-editor/editor.css). */
+.editor-wrap .milkdown .ProseMirror.dk-headed {
+  padding-top: 64px;
 }
 
-:root[data-full-width] .doc-title {
-  max-width: none;
+/* The document's name, in the H1's face and size. */
+.editor-wrap .milkdown .ProseMirror > .dk-note-title {
+  font-family: var(--font-heading);
+  font-weight: var(--doc-heading-weight);
+  font-size: calc(var(--doc-h1) * var(--doc-zoom, 1));
+  line-height: 1.15;
+  letter-spacing: var(--doc-h1-track);
+  color: var(--text-1);
+}
+
+/* The tags under it, and under them the gap before the note's first block:
+   all of it when the note has no tags row. */
+.editor-wrap .milkdown .ProseMirror > .dk-note-tags {
+  padding: 14px 0 32px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  line-height: normal;
+  letter-spacing: normal;
+  color: var(--text-1);
+}
+
+.editor-wrap .milkdown .ProseMirror > .dk-note-tags:empty {
+  padding-top: 0;
+}
+
+/* The head is the app's own, not the note's text: ProseMirror's text
+   settings (kept spaces, words broken anywhere, no ligatures, a hidden
+   caret while a block is selected) stop at it, and Crepe's reset
+   (`.milkdown :focus-visible`: no ring) does too. Rules for what the head
+   draws must outweigh the rest of that reset: `.milkdown button` (0,1,1)
+   and `.milkdown .ProseMirror pre` (0,2,1). Selected text in it has the
+   note's colour. */
+.editor-wrap .milkdown .ProseMirror > :is(.dk-note-title, .dk-note-tags) {
+  white-space: normal;
+  overflow-wrap: normal;
+  line-break: auto;
+  font-variant-ligatures: normal;
+  font-feature-settings: normal;
+  caret-color: auto;
+}
+
+.editor-wrap .milkdown .ProseMirror > .dk-note-tags :focus-visible {
+  outline: revert;
+}
+
+/* The title's field is as tall as its text: the grid's hidden copy of the
+   text sizes the row, and the textarea fills it, so a long title wraps
+   instead of scrolling. */
+.doc-title {
+  position: relative;
 }
 
 .doc-title-field {
@@ -5492,11 +5532,13 @@ body.tree-dragging.tree-drag-invalid * {
   margin: -0.2em 0;
   padding: 0.2em 0;
   border: 0;
-  font-family: var(--font-heading);
-  font-weight: var(--doc-heading-weight);
-  font-size: calc(var(--doc-h1) * var(--doc-zoom, 1));
-  line-height: 1.15;
-  letter-spacing: var(--doc-h1-track);
+  font: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  text-transform: inherit;
+  text-align: inherit;
+  text-indent: inherit;
+  text-shadow: inherit;
   overflow-wrap: anywhere;
 }
 
@@ -5505,9 +5547,9 @@ body.tree-dragging.tree-drag-invalid * {
   resize: none;
   overflow: hidden;
   background: transparent;
-  color: var(--text-1);
+  color: inherit;
   outline: none;
-  caret-color: var(--text-1);
+  caret-color: currentColor;
 }
 
 .doc-title-field > textarea::placeholder {
@@ -5515,38 +5557,43 @@ body.tree-dragging.tree-drag-invalid * {
   opacity: 1;
 }
 
-/* Why the title can't be the name yet: under it, in the gap above the note,
-   so the note never moves while it shows. */
+/* Why the title can't be the name yet: under it, over the tags and the gap
+   above the note, so the note never moves while it shows. */
 .doc-title-problem {
   position: absolute;
+  z-index: 1;
   top: 100%;
-  left: var(--doc-side);
-  right: var(--doc-side);
+  left: 0;
+  right: 0;
   margin-top: 6px;
+  background: var(--canvas);
+  font-family: var(--font-ui);
   font-size: var(--fs-sm);
+  font-weight: normal;
+  line-height: normal;
+  letter-spacing: normal;
   color: var(--error-ink);
-}
-
-/* Under a title the note starts closer. */
-.editor-wrap:has(> .doc-title) .milkdown .ProseMirror {
-  padding-top: 32px;
 }
 
 /* A note that opens with a heading keeps part of the heading's gap, so the
    title and its first section don't read as one block. */
-.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6),
-.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > :where(.dk-part) > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6),
-.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > :where(.dk-first-block) > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6) {
+.editor-wrap .milkdown .ProseMirror.dk-headed > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6),
+.editor-wrap .milkdown .ProseMirror.dk-headed > :where(.dk-part) > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6),
+.editor-wrap .milkdown .ProseMirror.dk-headed > :where(.dk-first-block) > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6) {
   margin-top: 0.6em;
 }
 
 @media (max-width: 720px) {
-  .doc-title {
+  .editor-wrap .milkdown .ProseMirror.dk-headed {
     padding-top: 40px;
   }
 
-  .editor-wrap:has(> .doc-title) .milkdown .ProseMirror {
-    padding-top: 24px;
+  .editor-wrap .milkdown .ProseMirror > .dk-note-tags {
+    padding: 12px 0 24px;
+  }
+
+  .editor-wrap .milkdown .ProseMirror > .dk-note-tags:empty {
+    padding-top: 0;
   }
 }
 
@@ -5578,7 +5625,9 @@ body.tree-dragging.tree-drag-invalid * {
   min-height: 24px;
 }
 
-.tag-chip {
+/* In a note's editor, the second outweighs Crepe's `.milkdown button`. */
+.tag-chip,
+.dk-note-tags .tag-chip {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
@@ -5657,7 +5706,7 @@ body.tree-dragging.tree-drag-invalid * {
   transition: opacity var(--dur-fast) var(--ease);
 }
 
-.doc-title:hover + .doc-tags .doc-tags-row.is-empty .tag-add,
+.dk-note-title:hover + .dk-note-tags .doc-tags-row.is-empty .tag-add,
 .doc-tags:hover .doc-tags-row.is-empty .tag-add,
 .doc-tags-row.is-empty .tag-add:focus-visible,
 .doc-tags-row.is-empty .tag-add[aria-expanded="true"] {
@@ -5675,7 +5724,9 @@ body.tree-dragging.tree-drag-invalid * {
   user-select: none;
 }
 
-.doc-frontmatter-more pre {
+/* In a note's editor, the second outweighs Crepe's `.milkdown .ProseMirror pre`. */
+.doc-frontmatter-more pre,
+.editor-wrap .milkdown .ProseMirror > .dk-note-tags .doc-frontmatter-more pre {
   margin: 6px 0 0;
   padding: 8px 12px;
   border-radius: 6px;
@@ -5688,15 +5739,13 @@ body.tree-dragging.tree-drag-invalid * {
   overflow-wrap: anywhere;
 }
 
-/* A title's problem shows over the chips while it's typed, so the note
-   never moves. */
-.editor-wrap:has(> .doc-tags) .doc-title-problem {
-  z-index: 1;
-  background: var(--canvas);
-}
-
-.editor-wrap.is-html-view > .doc-tags {
-  display: none;
+/* In a note's editor the row is laid out by its element there. */
+.dk-note-tags > .doc-tags {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  font: inherit;
 }
 
 /* A version's own tags, above it in the preview. */

@@ -451,6 +451,8 @@ if (part("draw")) {
     "section.phases", ".phases section", ".phases > .body > section", ".phases > .body > section:first-child",
     ".phases > .body > section:nth-child(2)", ".phases > .body > section:last-of-type", ".faq section + section",
     ".faq section ~ section", "section + section", "header + section", "h2:first-child", "p:first-of-type", "*",
+    ".title", ".tags", ".note > *", ".note > :first-child", ".note > :nth-child(2)", ".title + .tags", ".tags + *", ".tags ~ section",
+    ".note > :not(.title, .tags)", ":not(.title)",
   ]);
 
   await load("?draw=launch", KITCHEN);

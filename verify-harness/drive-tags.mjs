@@ -93,24 +93,17 @@ await poll(async () => (await chips().count()) === 2);
 /* 1 — the note's tags, right below its title, in the list's order and
        spelling; the rest of its block in a closed disclosure. */
 {
-  const order = await pane().locator(".editor-wrap").evaluate((wrap) =>
-    [...wrap.children]
-      .map((el) =>
-        el.classList.contains("doc-title")
-          ? "title"
-          : el.classList.contains("doc-tags")
-            ? "tags"
-            : el.hasAttribute("data-milkdown-root")
-              ? "editor"
-              : null,
-      )
-      .filter(Boolean),
+  // The title and the tags are the first two things in the note's editor.
+  const order = await pane().locator(".editor-wrap .ProseMirror").evaluate((note) =>
+    [...note.children].slice(0, 3).map((el) =>
+      el.querySelector(":scope > .doc-title") ? "title" : el.querySelector(":scope > .doc-tags") ? "tags" : "note",
+    ),
   );
   const disclosure = pane().locator(".doc-frontmatter-more");
   step(
     "a note's tags show right below its title, in the list's order and spelling, the rest of the block in a closed disclosure",
     JSON.stringify(await chipTexts()) === JSON.stringify(["Status Doing", "Priority p1"]) &&
-      JSON.stringify(order) === JSON.stringify(["title", "tags", "editor"]) &&
+      JSON.stringify(order) === JSON.stringify(["title", "tags", "note"]) &&
       (await disclosure.count()) === 1 &&
       !(await disclosure.evaluate((el) => el.open)) &&
       (await disclosure.locator("pre").textContent()).includes("owner: ada") &&

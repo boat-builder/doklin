@@ -23,8 +23,10 @@
 //     naming a tag is only what the structure has.
 //   - A paragraph holding one picture is Crepe's image block; a code block
 //     and a figure are Crepe's code block, a figure marked by the drawing.
-//   - Widgets (`.ProseMirror-widget`: the block handle's anchor, a tab's +)
-//     and a callout's head stand among blocks and are not counted.
+//   - Widgets (`.ProseMirror-widget`: the block handle's anchor, a tab's +;
+//     and Crepe's caret, which takes that class off, at the note's start)
+//     and a callout's head stand among blocks and are not counted: `+`
+//     steps over up to two widgets.
 //   - The title, the tags and a tag are the editor's own elements.
 //
 // Specificity: what is added to a selector is wrapped in `:where()`, and
@@ -43,6 +45,9 @@ export const TAGS_CLASS = "dk-note-tags";
 export const TAG_CLASS = "tag-chip";
 
 const WIDGET = ".ProseMirror-widget";
+/** Crepe's caret: a widget at the note's start whose class is its own. */
+const CARET = ".prosemirror-virtual-cursor";
+const WIDGETS = `:where(${WIDGET}, ${CARET})`;
 const PART_BOX = ".dk-part";
 const ITEM = ".milkdown-list-item-block";
 /** What a selector that names no tag may pick: the structure's elements
@@ -53,7 +58,7 @@ const STRUCTURE =
   `.milkdown-image-block, .drive-embed, .${TABLE_BLOCK}, table, tr, th, td, hr, strong, em, del, code, a, img, br, .${TITLE_CLASS}, ` +
   `.${TAGS_CLASS}, .${TAG_CLASS}):where(:not(td > p, th > p, .${TABLE_CELL_COPY} > p, .ProseMirror-trailingBreak))`;
 /** What a position counts among: the blocks, not the editor's own. */
-const COUNTED = `:where(:not(${WIDGET}, .callout-head))`;
+const COUNTED = `:where(:not(${WIDGET}, ${CARET}, .callout-head))`;
 
 /** The structure's classes, as the editor's DOM spells them. */
 const CLASS: Record<string, string> = { table: TABLE_BLOCK, title: TITLE_CLASS, tags: TAGS_CLASS, tag: TAG_CLASS };
@@ -247,7 +252,14 @@ function written(c: Complex, scope: string | null): string {
   }
   for (; k < n; k++) {
     const by = c.combinators[k - 1];
-    const left = by === " " ? `${forms.element} ` : by === ">" ? `${forms.element} > ` : `${forms.box} ${by} `;
+    const left =
+      by === " "
+        ? `${forms.element} `
+        : by === ">"
+          ? `${forms.element} > `
+          : by === "+"
+            ? `:is(${forms.box}, ${forms.box} + ${WIDGETS}, ${forms.box} + ${WIDGETS} + ${WIDGETS}) + `
+            : `${forms.box} ~ `;
     forms = step(left, c.compounds[k], by !== " ", wantsBox(k));
   }
   const last = c.compounds[n - 1];

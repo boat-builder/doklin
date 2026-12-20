@@ -20,6 +20,7 @@
 // src/tags.ts's.
 
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { agoOrDay } from "./cloud";
 import { DayPicker } from "./DayPicker";
 import { CANT_OPEN_FILE_HINT } from "./driveWords";
@@ -174,7 +175,10 @@ export function TagMenu({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useDismiss(onClose, holder);
+  // Drawn over the page, apart from its row: a note's row stands in its
+  // editor (src/noteHead.ts), where the note's look, and a view's layout,
+  // would reach a menu. A press in the row is the row's own.
+  useDismiss(onClose, ref, true, holder);
   // Opened (each level of *+ Tag*'s is a menu of its own): kept on screen,
   // and its first item focused.
   useLayoutEffect(() => {
@@ -185,7 +189,7 @@ export function TagMenu({
     // A date tag's calendar: its field for words first.
     (el.querySelector<HTMLElement>("input") ?? el.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
   }, []);
-  return (
+  return createPortal(
     <div
       ref={ref}
       className="tree-context-menu tag-menu"
@@ -195,7 +199,8 @@ export function TagMenu({
       onKeyDown={menuKeys}
     >
       {children}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

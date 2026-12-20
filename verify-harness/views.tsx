@@ -14,6 +14,7 @@ import { StrictMode, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import Editor, { type EditorHandle } from "../src/Editor";
+import { noteHeadSlots } from "../src/noteHead";
 import { outlineOf } from "../src/viewDraw";
 import { editorSelector } from "../src/viewEditorCss";
 import { noteOutline } from "../src/viewFit";
@@ -64,6 +65,13 @@ window.__ready = false;
 function Page() {
   const [shown, setShown] = useState(params.get("view") !== "0");
   const ref = useRef<EditorHandle>(null);
+  // The note's title, as the app draws it there; no tags, as the outline
+  // read off the Markdown has none.
+  const [head] = useState(() => {
+    const slots = noteHeadSlots();
+    slots.title.textContent = "Launch plan";
+    return slots;
+  });
   window.__setView = setShown;
   window.__doc = () => ref.current?.document();
   window.__handle = ref;
@@ -81,6 +89,7 @@ function Page() {
               window.__ready = true;
             }}
             view={{ text: VIEW, shown }}
+            head={head}
           />
         </div>
       </section>
@@ -109,6 +118,7 @@ const named = (tag: string, classes: string[], pos: number | undefined) => {
 function nameOf(e: Element): string {
   const root = editorRoot();
   if (e === root) return named("div", ["note"], undefined);
+  for (const kind of ["title", "tags"]) if (e.classList.contains(`dk-note-${kind}`)) return named("div", [kind], undefined);
   let a: Element | null = e;
   while (a && a !== root) {
     const desc = descOf(a);

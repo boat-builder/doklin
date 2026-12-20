@@ -74,6 +74,7 @@ import { firstBlockPlugin, markHeadings } from "./blockClasses";
 import { configureSections, viewSections } from "./viewSections";
 import { readView, type View } from "./viewFile";
 import { showView, viewDrawPlugin, viewValuesPlugin } from "./viewDraw";
+import { noteHeadPlugin, showHead, type NoteHead } from "./noteHead";
 import "./styles/views.css";
 import { leaveTopPlugin } from "./leaveTop";
 import type { LinkRecord, PersonRecord } from "./metaFile";
@@ -320,6 +321,10 @@ type Props = {
   // containers (viewSections.ts) and the view is drawn over them
   // (viewDraw.ts).
   view?: { text: string; shown: boolean } | null;
+  // Where the host draws the note's title and its tags (noteHead.ts): put
+  // first in the note, as every note has them. Omit where the note is shown
+  // with neither.
+  head?: NoteHead | null;
 };
 
 
@@ -479,6 +484,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onNotice,
     paste,
     view: customView,
+    head,
   },
   ref,
 ) {
@@ -578,6 +584,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   }, [viewText, viewOn]);
   const drawnRef = useRef(drawn);
   drawnRef.current = drawn;
+  const headRef = useRef(head ?? null);
+  headRef.current = head ?? null;
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
   // A comment's links go where the note's own do.
@@ -900,7 +908,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // Markdown, so a part names a block as the note finally has it (a
     // callout, an embed) and the records line is taken off first.
     crepe.editor.use(viewSections).config(configureSections);
-    crepe.editor.use(viewDrawPlugin).use(viewValuesPlugin);
+    crepe.editor.use(viewDrawPlugin).use(viewValuesPlugin).use(noteHeadPlugin);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
@@ -960,6 +968,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         // The note's view as the host has it now: folded into sections
         // and drawn when it is shown. The Markdown is the same either way.
         showView(view, drawnRef.current);
+        // The title and tags, unless another editor replaced this one
+        // while it was being made: they are that one's now.
+        if (crepeRef.current === crepe) showHead(view, headRef.current);
         // Links moved while the editor was being made: shown where they
         // are now before the baseline below, so opening writes nothing.
         if (ctx.get(linkContextCtx.key) !== linksRef.current) {
@@ -1109,6 +1120,23 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     const view = viewRef.current;
     if (view) showView(view, drawn);
   }, [drawn]);
+
+  // The host's title and tags came or went (a sheet shown in the note's
+  // place has neither).
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view) showHead(view, head ?? null);
+  }, [head]);
+
+  // An editor that goes takes the title and tags out as it goes: its view
+  // lives on out of the page until Milkdown has destroyed it.
+  useLayoutEffect(
+    () => () => {
+      const gone = viewRef.current;
+      if (gone) showHead(gone, null);
+    },
+    [],
+  );
 
   // The host opened, closed or showed a sheet, or changed Wrap: the editor
   // takes that up before the change is painted, so the pane is never one

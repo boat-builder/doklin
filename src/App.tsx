@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   NOTIFIED_EACH,
   addsQuestion,
@@ -77,6 +78,7 @@ import { dragWindowFromGap } from "./windowDrag";
 import { keys, type AppShortcut } from "./keys";
 import Editor, { type EditorHandle } from "./Editor";
 import DocTitle, { type DocTitleHandle } from "./DocTitle";
+import { noteHeadSlots } from "./noteHead";
 import { titleProblem } from "./titleText";
 import type { SearchInfo } from "./searchPlugin";
 import Sidebar, {
@@ -903,6 +905,10 @@ export default function App() {
   const [titleFocus, setTitleFocus] = useState<string | null>(null);
   // The title above the focused pane's note.
   const docTitleRef = useRef<DocTitleHandle>(null);
+  // Where each pane's note shows its title and tags: inside its editor,
+  // first in the note (src/noteHead.ts). Kept for as long as the pane is,
+  // so a title being typed keeps its words when the editor is made again.
+  const [headSlots] = useState(() => ({ left: noteHeadSlots(), right: noteHeadSlots() }));
   const unsavedAnswerRef = useRef<((choice: UnsavedChoice) => void) | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => readStoredSidebarOpen());
   // The comment layer: visible by default, hideable app-wide (persisted) so a
@@ -7930,9 +7936,10 @@ export default function App() {
           {sheetHere && !sheetHere.found && paneTab && noteKey && (
             <SheetGone note={tabLabel(paneTab)} onNote={() => leaveSheet(noteKey, false)} />
           )}
-          {showEditorHere && paneTab && !sheetHere && (
+          {showEditorHere && paneTab && !sheetHere && createPortal(
             // The note's title: its file's name, which typing here renames.
             // Only the focused pane's is written; the other pane's shows it.
+            // Drawn in the note's editor, first in the note.
             <DocTitle
               // Its own key: the html view beside it is keyed by the tab.
               key={`title:${paneTab.id}`}
@@ -7946,9 +7953,10 @@ export default function App() {
               onRename={focused && paneTab.kind === "file" ? renameActiveTo : undefined}
               onEnterBody={focused ? () => editorRef.current?.focusStart() : undefined}
               onPutBack={(sentence) => pushToast("info", sentence)}
-            />
+            />,
+            headSlots[side].title,
           )}
-          {showEditorHere && paneTab?.kind === "file" && !sheetHere && (
+          {showEditorHere && paneTab?.kind === "file" && !sheetHere && createPortal(
             // The note's tags, right below its title, from its frontmatter
             // block (src/tags.ts). Only the focused pane's can be changed,
             // not while another device holds the note, and only in a
@@ -7964,7 +7972,8 @@ export default function App() {
               addToken={addTagToken}
               people={focused || isMirror ? activeTagPeople : companionTagPeople}
               auto={rowFacts(paneTab.path)}
-            />
+            />,
+            headSlots[side].tags,
           )}
           {editorHere && (
             // Three wirings, one slot: the live machinery editor (focused),
@@ -8037,6 +8046,7 @@ export default function App() {
                     : onCompanionRelinked
               }
               onLeaveTop={focused && !leasedHere ? () => docTitleRef.current?.focus() : undefined}
+              head={sheetHere ? null : headSlots[side]}
             />
           )}
           {previewHere && versionPreview && versionStore && (
