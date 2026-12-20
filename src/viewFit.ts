@@ -14,10 +14,7 @@ import { isDrawingLanguage } from "./drawingSvg";
 import { isFlowchart, isMermaidLanguage } from "./flowchart/kind";
 import { splitFrontmatter } from "./frontmatter";
 import { readView, type View, type ViewRule } from "./viewFile";
-import { PART_NAME, STRUCTURE_CLASS, selectAll, type ViewNode } from "./viewSelector";
-
-/** `<!-- part: name -->`, alone on its line above a block. */
-const PART_COMMENT = /^<!--\s*part:\s*(.*?)\s*-->\s*$/;
+import { PART_COMMENT, PART_NAME, STRUCTURE_CLASS, selectAll, type ViewNode } from "./viewSelector";
 
 /** The note's outline, and what its part comments get wrong. */
 export function noteOutline(file: string): { root: ViewNode; problems: string[] } {
@@ -27,15 +24,24 @@ export function noteOutline(file: string): { root: ViewNode; problems: string[] 
   const root = node("div", ["note"], null);
   let header: ViewNode | null = null;
   const open: ViewNode[] = [];
+  // The part comment waiting for its block: the name as written, and the
+  // part it gives (null for a name that is not a part's).
+  let marked: string | null = null;
   let part: string | null = null;
 
   for (const token of tokens) {
     if (token.type === "space" || token.type === "def") continue;
     if (token.type === "html") {
       const m = PART_COMMENT.exec(token.raw.trim());
-      if (!m) continue;
-      if (part !== null) problems.push(`Two part comments stand one above the other ("${part}" and "${m[1]}"): a block has one name.`);
-      part = partName(m[1], problems);
+      if (m) {
+        if (marked !== null) problems.push(`Two part comments stand one above the other ("${marked}" and "${m[1]}"): a block has one name.`);
+        marked = m[1];
+        part = partName(m[1], problems);
+      } else {
+        // Other markup is a block of its own, drawn as nothing: a part
+        // above it names it, as the editor does.
+        marked = part = null;
+      }
       continue;
     }
     if (token.type === "heading") {
@@ -46,7 +52,7 @@ export function noteOutline(file: string): { root: ViewNode; problems: string[] 
       leaf(`h${level}`, section, (token as Tokens.Heading).text);
       node("div", ["body"], section);
       open.push(section);
-      part = null;
+      marked = part = null;
       continue;
     }
     let holder: ViewNode;
@@ -54,9 +60,9 @@ export function noteOutline(file: string): { root: ViewNode; problems: string[] 
     else holder = header ??= node("header", [], root);
     const made = block(token, holder);
     if (made && part) made.classes.push(part);
-    if (made) part = null;
+    marked = part = null;
   }
-  if (part !== null) problems.push(`"<!-- part: ${part} -->" names the block under it, and there is none.`);
+  if (marked !== null) problems.push(`"<!-- part: ${marked} -->" names the block under it, and there is none.`);
   return { root, problems };
 }
 

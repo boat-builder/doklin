@@ -52,6 +52,16 @@ const INNER_TAGS = new Set(["li", "tr", "th", "td", "table"]);
 export const STRUCTURE_CLASS = /^(note|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;
 /** A part's name, as `<!-- part: name -->` gives it. */
 export const PART_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+/** `<!-- part: name -->` alone on its line, whatever the name. */
+export const PART_COMMENT = /^<!--\s*part:\s*(.*?)\s*-->$/;
+
+/** The name a part comment gives its block, or null: a comment that is not
+ *  one, or one whose name is not a part's (the fit check says why). The
+ *  outline and the editor both name blocks by this, so they always agree. */
+export function partOfComment(html: string): string | null {
+  const name = PART_COMMENT.exec(html.trim())?.[1];
+  return name !== undefined && PART_NAME.test(name) && !STRUCTURE_CLASS.test(name) ? name : null;
+}
 /** Attributes Doklin sets on the structure, all a view can test. */
 const VIEW_ATTRS = new Set(["data-active", "data-open", "data-value", "data-checked"]);
 const STRUCTURAL = new Set(["first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type", "empty"]);

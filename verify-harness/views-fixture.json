@@ -318,6 +318,20 @@
       "tree": "div.note(section.level-1(h1,div.body(section.level-3(h3,div.body(blockquote(p))),section.level-2(h2,div.body(hr)))))"
     },
     {
+      "name": "a part above other markup names that markup, not the block after it",
+      "note": "<!-- part: a -->\n<!-- note to self -->\n\nText\n",
+      "tree": "div.note(header(p))"
+    },
+    {
+      "name": "two part comments: the second names the block",
+      "note": "<!-- part: Bad -->\n<!-- part: good -->\nText\n",
+      "tree": "div.note(header(p.good))",
+      "problems": [
+        "\"Bad\" is not a part's name: a part is named in lower-case letters, digits and hyphens, as in <!-- part: launch-stats -->.",
+        "Two part comments stand one above the other (\"Bad\" and \"good\"): a block has one name."
+      ]
+    },
+    {
       "name": "callouts, drawings, nested and ordered lists, tasks",
       "note": "<!-- part: hint -->\n> [!WARNING]\n> Careful.\n>\n> - one\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n\n1. first\n   - inner\n2. second\n\n- [ ] todo\n- [x] done\n\n## H\n\n<!-- part: lead -->\nText\n",
       "tree": "div.note(header(div.callout.callout-warning.hint(div.callout-body(p,ul(li(p)))),figure,pre,ol(li(p,ul(li(p))),li(p)),ul(li.task(p),li.task(p))),section.level-2(h2,div.body(p.lead)))"
