@@ -217,6 +217,9 @@ function island(attrs: Map<string, string>, body: string): ViewRule {
   if (/<\/?(script|style|island)\b/i.test(body)) refuse("An <island>'s <script> and <style> take no attributes: write <script>…</script> with the code inside, and no island within an island.");
   if (styles.length > 1) refuse("An <island> has at most one <style>.");
   if (scripts.length !== 1) refuse("An <island> holds one <script>: what draws it.");
+  // The island's page takes these out of its markup too (public/island.html).
+  const loads = /<(iframe|frame|frameset|object|embed|portal|fencedframe|link|meta|base)\b/i.exec(body);
+  if (loads) refuse(`An <island>'s markup holds no <${loads[1].toLowerCase()}>: an island is a frame that loads nothing, and draws with its script.`);
   return { kind: "island", place: place as "above" | "below" | "instead", style: styles[0] ?? "", markup: body.trim(), script: scripts[0], ...picks("island", attrs) };
 }
 

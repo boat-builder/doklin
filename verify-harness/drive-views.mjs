@@ -6,9 +6,11 @@
 // A view drawn (src/viewDraw.ts, src/viewEditorCss.ts): its selectors pick
 // in the editor what the view's matcher picks in the structure, and tabs,
 // toggles and values are drawn and follow the caret, a find and typing.
+// Islands are told their block's data and the theme, follow typing, put the
+// caret where a click in them says, and cost typing nothing.
 //
 //   ENGINE=chromium|webkit PORT=1420 node verify-harness/drive-views.mjs
-//   PART=edits | PART=draw | PART=time | PART=app   (one part alone)
+//   PART=edits | PART=draw | PART=time | PART=islands | PART=app   (one part alone)
 //
 // Needs the harness's vite server (CLAUDE.md). WebKit's run is the one that
 // matters for the Mac and the iPhone; Chromium's for the browser.
@@ -676,58 +678,59 @@ if (part("draw")) {
 
 /* ---------- A long note ---------- */
 
-if (part("time")) {
-  // The caret put after `where` by a click, as a person would: a caret
-  // set by script at a cell's end types into the next row in WebKit.
-  async function clickAfter(where) {
-    await caretAfterFound(where);
-    await page.evaluate(() => getSelection().anchorNode.parentElement.scrollIntoView({ block: "center" }));
-    await page.waitForTimeout(300);
-    await caret(where);
-    const at = await page.evaluate(() => {
-      const { anchorNode, anchorOffset } = getSelection();
-      const last = document.createRange();
-      last.setStart(anchorNode, anchorOffset - 1);
-      last.setEnd(anchorNode, anchorOffset);
-      const box = last.getBoundingClientRect();
-      return { x: box.right - 1, y: box.top + box.height / 2 };
-    });
-    await page.mouse.click(at.x, at.y);
-  }
-  async function timeTyping(query, where) {
-    await load(query);
-    await clickAfter(where);
-    await page.waitForTimeout(400);
-    // From the key going down to the frame after it is drawn (as measure-table.mjs).
-    const took = [];
-    for (let i = 0; i < 20; i++) {
-      await page.evaluate(() => {
-        window.__letter = new Promise((resolve) => {
-          addEventListener(
-            "keydown",
-            () => {
-              const t = performance.now();
-              requestAnimationFrame(() => {
-                const c = new MessageChannel();
-                c.port1.onmessage = () => resolve(performance.now() - t);
-                c.port2.postMessage(0);
-              });
-            },
-            { once: true, capture: true },
-          );
-          setTimeout(() => resolve(-1), 3000);
-        });
+// The caret put after `where` by a click, as a person would: a caret
+// set by script at a cell's end types into the next row in WebKit.
+async function clickAfter(where) {
+  await caretAfterFound(where);
+  await page.evaluate(() => getSelection().anchorNode.parentElement.scrollIntoView({ block: "center" }));
+  await page.waitForTimeout(300);
+  await caret(where);
+  const at = await page.evaluate(() => {
+    const { anchorNode, anchorOffset } = getSelection();
+    const last = document.createRange();
+    last.setStart(anchorNode, anchorOffset - 1);
+    last.setEnd(anchorNode, anchorOffset);
+    const box = last.getBoundingClientRect();
+    return { x: box.right - 1, y: box.top + box.height / 2 };
+  });
+  await page.mouse.click(at.x, at.y);
+}
+async function timeTyping(query, where) {
+  await load(query);
+  await clickAfter(where);
+  await page.waitForTimeout(400);
+  // From the key going down to the frame after it is drawn (as measure-table.mjs).
+  const took = [];
+  for (let i = 0; i < 20; i++) {
+    await page.evaluate(() => {
+      window.__letter = new Promise((resolve) => {
+        addEventListener(
+          "keydown",
+          () => {
+            const t = performance.now();
+            requestAnimationFrame(() => {
+              const c = new MessageChannel();
+              c.port1.onmessage = () => resolve(performance.now() - t);
+              c.port2.postMessage(0);
+            });
+          },
+          { once: true, capture: true },
+        );
+        setTimeout(() => resolve(-1), 3000);
       });
-      await page.keyboard.type("x");
-      took.push(await page.evaluate(() => window.__letter));
-      await page.waitForTimeout(30);
-    }
-    await flush();
-    if (!(await md()).includes(`${where}${"x".repeat(20)}`)) throw new Error(`the letters typed at "${where}" (${query}) did not land there`);
-    if (took.includes(-1)) throw new Error(`a letter typed at "${where}" (${query}) never reached the editor`);
-    took.sort((a, b) => a - b);
-    return { median: took[10], worst: took[19] };
+    });
+    await page.keyboard.type("x");
+    took.push(await page.evaluate(() => window.__letter));
+    await page.waitForTimeout(30);
   }
+  await flush();
+  if (!(await md()).includes(`${where}${"x".repeat(20)}`)) throw new Error(`the letters typed at "${where}" (${query}) did not land there`);
+  if (took.includes(-1)) throw new Error(`a letter typed at "${where}" (${query}) never reached the editor`);
+  took.sort((a, b) => a - b);
+  return { median: took[10], worst: took[19] };
+}
+
+if (part("time")) {
   const rows = process.env.ROWS ?? "1000";
   // Plain, folded, folded, plain, and the better of each two: a Linux
   // Chromium build's own noise is as large as the difference looked for.
@@ -764,6 +767,155 @@ if (part("time")) {
       }),
   );
   times.push(`showing the view of the ${rows}-row note: ${foldTime.toFixed(0)} ms to the next frame`);
+}
+
+/* ---------- Islands (src/viewIslands.ts) ---------- */
+if (part("islands")) {
+  const ISLANDS = "?draw=launch&islands=1";
+  /** The frame of the island whose markup holds `id`. */
+  const islandFrame = async (id) => {
+    for (const f of page.frames()) {
+      if (f === page.mainFrame()) continue;
+      if (await f.evaluate((x) => !!document.getElementById(x), id).catch(() => false)) return f;
+    }
+    return null;
+  };
+  /** What the island told its page, and how often it was told. */
+  const told = async (id) => {
+    const f = await islandFrame(id);
+    return f ? f.evaluate(() => ({ said: JSON.parse(document.body.dataset.said || "null"), calls: Number(document.body.dataset.calls || 0) })) : null;
+  };
+  const until = async (fn, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn()) return true;
+      await page.waitForTimeout(50);
+    }
+    return false;
+  };
+  /** The words of the block the caret is in. */
+  const caretIn = () => page.evaluate(() => getSelection().anchorNode?.parentElement?.closest("td, th, li, p, h1, h2, h3")?.textContent ?? null);
+  const shown = (selector) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== "none"; }, selector);
+
+  await load("?draw=launch");
+  await flush();
+  const without = await md();
+  await load(ISLANDS);
+  await until(async () => (await told("bars"))?.said && (await told("items"))?.said && (await told("words"))?.said);
+  const bars = await told("bars");
+  const items = await told("items");
+  const words = await told("words");
+  check(
+    "an island above a table is told its columns and rows, a number where a cell holds one",
+    JSON.stringify(bars?.said?.data) === JSON.stringify({ kind: "table", columns: ["Week", "Sign-ups"], rows: [["Week 1", 120], ["Week 2", 180], ["Week 3", 150], ["Week 4", 240]] }),
+    JSON.stringify(bars),
+  );
+  check(
+    "an island instead of a list is told its items",
+    JSON.stringify(items?.said?.data) === JSON.stringify({ kind: "list", ordered: false, items: ["42% finish onboarding today", "60% is the target", "9 weeks to launch"], checked: [null, null, null] }),
+    JSON.stringify(items),
+  );
+  check(
+    "an island below a section is told its heading and its words",
+    words?.said?.data?.kind === "section" && words.said.data.heading === "Questions" && words.said.data.text.includes("shorter tour") && words.said.data.text.includes("Who decides"),
+    JSON.stringify(words),
+  );
+  const boxes = await page.evaluate(() =>
+    [...document.querySelectorAll(".ProseMirror .dk-island")].map((b) => {
+      const next = b.nextElementSibling;
+      const before = b.previousElementSibling;
+      return { height: b.querySelector("iframe").getBoundingClientRect().height, next: next?.dataset.part ?? next?.tagName ?? null, before: before?.tagName ?? null, failed: b.dataset.failed ?? null };
+    }),
+  );
+  check(
+    "each stands where its rule says: before the list's and the table's part, after the section; each as tall as it draws",
+    boxes.length === 3 && boxes[0].next === "stats" && boxes[1].next === "weekly" && boxes[2].before === "SECTION" && boxes.every((b) => b.height > 20 && b.height < 400 && !b.failed),
+    JSON.stringify(boxes),
+  );
+  check("the list an island stands in for is hidden", (await shown(".ProseMirror ul.stats")) === false);
+  await flush();
+  check("islands leave the Markdown as it was", (await md()) === without);
+
+  // A select from the island's script alone (no click or key in it) is
+  // refused: later than a driver's evaluate counts as a person's gesture.
+  await caret("What has to be true", 4);
+  const was = await caretIn();
+  await (await islandFrame("bars")).evaluate(() => setTimeout(() => window.doklin.select({ row: 0, column: 1 }), 5500));
+  await page.waitForTimeout(6000);
+  check("a script cannot move the caret by itself", (await caretIn()) === was, `${await caretIn()}`);
+
+  // Typing in a cell tells the island; typing elsewhere does not.
+  const callsBefore = (await told("bars")).calls;
+  await caret("No new support load");
+  await type(" at all");
+  await page.waitForTimeout(400);
+  check("typing outside an island's block tells it nothing", (await told("bars")).calls === callsBefore, `${(await told("bars")).calls} vs ${callsBefore}`);
+  await clickAfter("240");
+  await type("0");
+  const fed = await until(async () => (await told("bars")).said.data.rows[3][1] === 2400);
+  check("typing in a cell tells the island the new number", fed, JSON.stringify((await told("bars")).said.data.rows));
+  const barText = await (await islandFrame("bars")).evaluate(() => document.querySelectorAll(".bar")[3].textContent);
+  check("and it draws it", barText === "Week 4: 2400", barText);
+
+  // A click in the drawing puts the caret in the cell it reads.
+  await (await islandFrame("bars")).locator(".bar").nth(1).click();
+  await page.waitForTimeout(300);
+  const inCell = await page.evaluate(() => ({ cell: getSelection().anchorNode?.parentElement?.closest("td")?.textContent, focused: document.activeElement?.classList.contains("ProseMirror") }));
+  check("a click on a bar puts the caret in its cell, in the editor", inCell.cell === "180" && inCell.focused, JSON.stringify(inCell));
+
+  // Instead: the list shows while the caret is in it, and hides after.
+  await page.waitForTimeout(1200);
+  await (await islandFrame("items")).locator("#items").click();
+  await page.waitForTimeout(300);
+  const inList = await caretIn();
+  check("a click on the island shows the list it stands for, the caret in its item", (await shown(".ProseMirror ul.stats")) && inList === "60% is the target", `${inList}`);
+  await caret("What has to be true", 4);
+  await page.waitForTimeout(200);
+  check("the caret leaving the list hides it again", (await shown(".ProseMirror ul.stats")) === false);
+  await page.evaluate(() => window.__handle.current.setSearch("is the target", false));
+  await page.waitForTimeout(200);
+  check("a find's hit in it shows it", await shown(".ProseMirror ul.stats"));
+  await page.evaluate(() => window.__handle.current.clearSearch());
+  await caret("What has to be true", 4);
+  await page.waitForTimeout(200);
+
+  // The theme: told again in the new one.
+  const light = (await told("bars")).said.text1;
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  const darkened = await until(async () => (await told("bars")).said.text1 !== light);
+  check("a new theme is told to every island", darkened && (await told("words")).calls >= 2, `${light} -> ${(await told("bars")).said.text1}`);
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+
+  // The plain note has no islands; the view draws them again.
+  await setView(false);
+  const plain = await page.evaluate(() => ({ boxes: document.querySelectorAll(".dk-island").length, hidden: document.querySelectorAll("[data-dk-island-source]").length }));
+  await setView(true);
+  const again = await until(async () => (await told("bars"))?.said?.data?.rows?.[3]?.[1] === 2400);
+  check("the plain note has no islands, and the view draws them again", plain.boxes === 0 && plain.hidden === 0 && again, JSON.stringify(plain));
+
+  // An island with no page, or a page that never answers, says so.
+  await load(`${ISLANDS}&island=none`);
+  const none = await page.evaluate(() => [...document.querySelectorAll(".dk-island")].map((b) => b.dataset.failed));
+  check("with no island page, each island says it can't be shown", none.length === 3 && none.every((t) => t === "This drawing can't be shown here."), JSON.stringify(none));
+  await load(`${ISLANDS}&island=/verify-harness/no-such-island.txt`);
+  await page.waitForTimeout(4500);
+  const stuck = await page.evaluate(() => [...document.querySelectorAll(".dk-island")].map((b) => b.dataset.failed));
+  check("a page that never says it is ready is given up", stuck.length === 3 && stuck.every((t) => t === "This drawing could not start."), JSON.stringify(stuck));
+
+  // Typing beside an island over a long table costs what it costs without.
+  const rows = process.env.ROWS ?? "1000";
+  const best = async (query) => {
+    const a = await timeTyping(query, "Item 500");
+    const b = await timeTyping(query, "Item 500");
+    return a.median < b.median ? a : b;
+  };
+  const drawnOnly = await best(`?doc=big&rows=${rows}&draw=launch`);
+  const withIsland = await best(`?doc=big&rows=${rows}&draw=launch&islands=1`);
+  const fedBig = await told("count");
+  const ms = (t) => `${t.median.toFixed(1)} ms (worst ${t.worst.toFixed(1)})`;
+  times.push(`a letter in a cell of a ${rows}-row table an island reads: ${ms(withIsland)}, the view without islands ${ms(drawnOnly)}`);
+  check("typing in a table an island reads costs what it costs without", withIsland.median <= drawnOnly.median * 1.25 + 4, `${ms(withIsland)} vs ${ms(drawnOnly)}`);
+  check("and the island over it was told as it was typed in, not on every letter", fedBig && fedBig.calls >= 2 && fedBig.calls < 20, JSON.stringify(fedBig));
 }
 
 /* ---------- The app: a note's view and its switch (tags.html) ---------- */

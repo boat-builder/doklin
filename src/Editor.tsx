@@ -321,6 +321,9 @@ type Props = {
   // containers (viewSections.ts) and the view is drawn over them
   // (viewDraw.ts).
   view?: { text: string; shown: boolean } | null;
+  // The sealed page a view's islands are drawn in (`Backend.islandPage`).
+  // Omit where there is none: an island then says it can't be shown.
+  islandPage?: string;
   // Where the host draws the note's title and its tags (noteHead.ts): put
   // first in the note, as every note has them. Omit where the note is shown
   // with neither.
@@ -495,6 +498,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onNotice,
     paste,
     view: customView,
+    islandPage,
     head,
   },
   ref,
@@ -595,6 +599,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   }, [viewText, viewOn]);
   const drawnRef = useRef(drawn);
   drawnRef.current = drawn;
+  const islandPageRef = useRef(islandPage);
+  islandPageRef.current = islandPage;
   const headRef = useRef(head ?? null);
   headRef.current = head ?? null;
   const onOpenLinkRef = useRef(onOpenLink);
@@ -918,7 +924,10 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // Markdown, so a part names a block as the note finally has it (a
     // callout, an embed) and the records line is taken off first.
     crepe.editor.use(viewSections).config(configureSections);
-    crepe.editor.use(viewDrawPlugin(() => recompute())).use(viewValuesPlugin).use(noteHeadPlugin);
+    crepe.editor
+      .use(viewDrawPlugin(() => recompute(), () => islandPageRef.current))
+      .use(viewValuesPlugin)
+      .use(noteHeadPlugin);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);

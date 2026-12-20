@@ -1064,6 +1064,11 @@ export interface Backend {
    *  (`{ doklin: "frame-html", html }`). Absent: the frame is given the
    *  markup itself. */
   readonly htmlFrame?: string;
+  /** The sealed page a custom view's island is drawn in
+   *  (public/island.html; docs/views.md, *Islands*): an address of the
+   *  app's own, framed with its block's data posted in. Absent: islands
+   *  are not drawn, and each says so. */
+  readonly islandPage?: string;
 
   readonly setup?: CloudSetup;
   readonly sync?: CloudSync;

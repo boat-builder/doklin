@@ -11,8 +11,9 @@ is read in one place, shared by every app and the worker:
 | `src/viewSelector.ts` | The selector grammar of rules and stylesheet, its checks, its scoped rewriting, matching against an outline |
 | `src/viewFit.ts` | `noteOutline`: the structure a view sees, read from the Markdown. `viewFit`/`fitOf`: whether a view fits its note |
 | `src/viewValues.ts` | `viewValue`/`valueSpan`: what a `values` rule reads from a cell or an item |
+| `src/viewTokens.ts` | `VIEW_TOKENS`: the names a view colours and types itself with |
 
-All four are pure (no DOM), so the worker runs them as the apps do.
+All five are pure (no DOM), so the worker runs them as the apps do.
 `verify-harness/views-fixture.json` holds the shared cases
 (`verify-harness/views.test.mjs` runs them in CI): every sentence the reader
 and the fit check say, the scoped stylesheet, and the outline of whole
@@ -65,14 +66,15 @@ fixture writes it as `tag.class(children)`.
 | Table | `div.table`, then `table`, `tr`, `th` (the first row), `td` |
 | Rule | `hr` |
 | Inside a block | `strong`, `em`, `del`, `code`, `a`, `img`, `br` |
+| An island (the view's, not the note's) | `div.island`, beside its block (see *Islands*) |
 
 The title and the tags are in every note, viewed or plain: a plain note is
 drawn with Doklin's own look, and a view restyles what is there. Which tags
 a note shows is each app's (the workspace's tags, the device's settings),
 so `noteOutline` leaves `div.tags` empty, as public pages draw it.
 Structure classes are `note`, `title`, `tags`, `tag`, `body`, `table`,
-`task`, `callout`, `callout-<kind>`, `callout-body` and `level-1` to
-`level-6`; the attributes are `data-checked` (from the Markdown) and
+`task`, `callout`, `callout-<kind>`, `callout-body`, `island` and `level-1`
+to `level-6`; the attributes are `data-checked` (from the Markdown) and
 `data-active`, `data-open`, `data-value` (set as a view is drawn, see
 *Drawing a view*).
 
@@ -151,11 +153,12 @@ Plain CSS, checked once when the view is read. Refused:
   `cross-fade()`, `element()`, `image()`, `src()`, `expression()`;
   `behavior`, `-moz-binding`. A view loads nothing.
 
-Colour, type and corners come from the names `doklin help views` lists
-(`VIEWS`, `cli/src/help.rs`), so a view follows the reader's theme: its
-test checks each is defined for every theme in `src/styles/tokens.css`,
-and they are never renamed or removed. A literal colour is not refused;
-the help tells agents not to write one.
+Colour, type and corners come from the names `VIEW_TOKENS` lists, so a
+view follows the reader's theme. `doklin help views` lists the same
+(`VIEWS`, `cli/src/help.rs`, **change both**): its test checks the two
+lists agree and each name is defined for every theme in
+`src/styles/tokens.css`. They are never renamed or removed. A literal
+colour is not refused; the help tells agents not to write one.
 
 `viewCss(view, scope)` writes it as a page puts it on: `.note` becomes
 `scope.selector`, every other selector is looked for inside it,
@@ -185,6 +188,63 @@ are Doklin's own, for the look it gives tabs and toggles.
   by commas in threes or not, a decimal part, `%`.
 - What hides a tab or a closed section stays hidden over the view's
   stylesheet; a caret, a find hit or a comment that lands in one opens it.
+
+## Islands
+
+An `<island>` is the one place a view's script runs: a frame beside the
+block or section its `for` picks (`islandStands`, `src/viewFit.ts`: never
+the title, the header, a body, an item, a row or a cell), above it, below
+it, or instead of it. Islands are drawn in the editor
+(`src/viewIslands.ts`), not on public pages.
+
+- **The page.** `public/island.html`, the same on every app: the Mac's
+  window has it at `/island.html`, the browser at `/app/island`
+  (`Backend.islandPage`, `scripts/bundle-worker.mjs`). Never `srcdoc`: a
+  `srcdoc` frame is held to the page's own policy, which lets no script
+  written into it run in the browser. Framed with `sandbox="allow-scripts"`
+  alone, so it runs under an origin that is nobody's, with no storage and
+  no sign-in. Its own meta policy loads and sends nothing, and requires Trusted Types with one policy, `doklin-island`, that its loader
+  keeps to itself: no WebRTC (no policy covers it, so the loader takes its
+  constructors away first), and no code or HTML made from text, so an
+  island cannot write a frame of its own where WebRTC would be whole
+  again. Trusted Types need Safari 26, iOS 26, Chrome 83, Firefox 148;
+  where they are missing the island says so and does not start. The
+  browser's `/app/island` adds `sandbox allow-scripts; frame-ancestors
+  'self'` in its headers (`cloud-worker/web/_headers`).
+- **Navigation.** Where a frame may go is the policy of the page around
+  it, `frame-src`: `'self'` on `/app`, `'self' drive-page:` in the Mac's
+  `index.html` (the window's only policy). So an island cannot navigate
+  itself to another site with its data.
+- **What it is told** (`postMessage`, `{ doklin: "island", type }`):
+  `start` once, with the island's `style`, `markup` and `script` (markup
+  through an inert template, frames, objects, scripts, links, metas and
+  bases taken out; the reader refuses them already); then `data` with the
+  block's data, the values of `VIEW_TOKENS` and the editor's
+  `color-scheme`, whenever the block or the theme changes. A block is read
+  again only when its node changed (ProseMirror keeps an untouched node),
+  at most every 100 ms.
+- **The data** (`islandData`): a table `{ kind: "table", columns, rows }`,
+  a list `{ kind: "list", ordered, items, checked }`, a section `{ kind:
+  "section", heading, text }`, a code block `{ kind: "code", language,
+  text }`, anything else `{ kind: "text", text }`. A cell or an item is a
+  number where `viewValue` reads one, else its words.
+- **The script's API**, `window.doklin` (frozen): `ready(fn)` calls `fn({
+  data, width })` with the data now and on every change of it or of the
+  frame's width; `select({ row, column } | { item } | nothing)` asks for
+  the caret in the block.
+- **What it says back:** `ready`, `unsupported`, `height` (the frame is
+  that tall, at most 2,000 px) and `select`, taken only while the frame
+  has the focus and the page's user activation is fresh: a click or key in
+  the frame activates the page around it, and no script can. (A driver's
+  `evaluate` counts as a gesture in Chromium for 5 seconds.)
+- **In the editor:** the island's box is a widget (`div.dk-island`,
+  `.island` to a view's stylesheet, counted among no blocks), outside its
+  block's part box, made again only when the island's own text changes or
+  ProseMirror moves it to another parent; it starts at the height it last
+  had. A block an island stands in for is hidden until the caret, a find
+  hit or a comment made active lands in it, and hidden again when the caret
+  leaves it. An island that is not ready in 4 seconds says it could not
+  start.
 
 ## The fit check
 

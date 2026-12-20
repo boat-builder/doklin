@@ -49,7 +49,7 @@ const INLINE_TAGS = new Set(["code", "strong", "em", "del", "a", "img", "br"]);
 /** Inside a list or a table: reached with a space only. */
 const INNER_TAGS = new Set(["li", "tr", "th", "td", "table"]);
 /** Classes that are the note's own structure, never a part's name. */
-export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;
+export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|island|level-[1-6])$/;
 /** A part's name, as `<!-- part: name -->` gives it. */
 export const PART_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 /** `<!-- part: name -->` alone on its line, whatever the name. */
@@ -292,6 +292,10 @@ function checkCompound(c: Compound, use: SelectorUse, first: boolean, text: stri
     throw new Refused(`A rule's for="…" picks blocks of the note, so it cannot name <${c.tag}>, which stands inside a block.`);
   if (use === "rule" && (c.classes.includes("tags") || c.classes.includes("tag")))
     throw new Refused(`A rule's for="…" picks blocks of the note, and the tags are not one: each app shows them as its settings say.`);
+  if (use === "rule" && c.classes.includes("island"))
+    throw new Refused(`A rule's for="…" picks blocks of the note, and an island is not one: the view draws it beside its block.`);
+  if (c.classes.includes("island") && c.pseudos.some((p) => STRUCTURAL.has(p.name) || NTH.has(p.name)))
+    throw new Refused(`A view cannot ask where an island stands: it is drawn beside its block and counts among no blocks.`);
   for (const name of c.classes) {
     if (name === "note") {
       if (!first || c.tag) throw new Refused(`.note is the note itself, so it can only start a selector, as in ".note > header".`);

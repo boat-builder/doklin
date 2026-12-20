@@ -817,6 +817,7 @@ A view sees the note as Doklin draws it, from its markdown:
   drawing or diagram                figure
   table                             .table, then table, tr, th (first row), td
   inside a block                    strong, em, del, code, a, img, br
+  an island the view draws          .island, beside its block (see ISLANDS)
 
 Every note has its title and tags there, viewed or plain: a view restyles them as
 it does the rest. A public page shows no tags. The only thing a view adds to
@@ -864,6 +865,61 @@ The stylesheet is checked once, when the view is read: no !important, no
 nesting, no < anywhere, no at-rule but @media, @container, @supports and
 @keyframes, and nothing that loads: url() holds only data: or a #fragment. Doklin
 scopes every selector to the note, and the note's box clips what is drawn.
+
+ISLANDS
+
+An island draws what CSS cannot, such as a chart, from the data of the block or
+section it stands beside. Its script runs in a sealed frame that reaches nothing:
+not the note, the reader, storage or the network. Doklin hands it the data, and
+hands it again whenever the block changes; it asks for nothing.
+
+  <island for=".weekly" place="above">
+  <style> svg { display: block; width: 100%; } </style>
+  <svg id="chart" height="120"></svg>
+  <script>
+  doklin.ready(({ data, width }) => {
+    const svg = document.getElementById("chart");
+    svg.replaceChildren();
+    const most = Math.max(...data.rows.map((row) => Number(row[1]) || 0), 1);
+    data.rows.forEach((row, i) => {
+      const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      const w = width / data.rows.length;
+      bar.setAttribute("x", i * w + 2);
+      bar.setAttribute("width", w - 4);
+      bar.setAttribute("height", ((Number(row[1]) || 0) / most) * 110);
+      bar.setAttribute("y", 120 - ((Number(row[1]) || 0) / most) * 110);
+      bar.style.fill = "var(--dg-cat-1)";
+      bar.addEventListener("click", () => doklin.select({ row: i, column: 1 }));
+      svg.append(bar);
+    });
+  });
+  </script>
+  </island>
+
+  doklin.ready(fn)       calls fn({ data, width }) now, and again when the data
+                         or the frame's width changes
+  doklin.select(place)   after a click or key in the drawing, puts the reader's
+                         caret in the block: { row, column } in a table (rows
+                         counted from 0 under the header), { item } in a list,
+                         nothing for the block's start
+
+The data, by what the island stands beside (a cell or an item is a number where
+it holds only one, as values reads it):
+
+  a table        { kind: "table", columns: ["Week", …], rows: [["W1", 120], …] }
+  a list         { kind: "list", ordered, items: ["Ship", 3, …],
+                   checked: [true, false, null, …] }  (null: not a task)
+  a section      { kind: "section", heading, text }
+  a code block   { kind: "code", language, text }
+  anything else  { kind: "text", text }
+
+Draw with DOM calls (createElement, createElementNS, textContent, setAttribute):
+setting innerHTML, eval and any code made from text are refused there, and the
+markup may hold no frame, object or script but the one. Colour with the names
+below, as the stylesheet does: the island is handed their values. The frame is
+.island in the view's stylesheet, so a layout can place it; place="instead"
+hides the block until the caret, a find or a comment is in it. An island is at
+most 2,000 px tall, and is not drawn on public pages.
 
 COLOUR AND TYPE
 
@@ -1157,12 +1213,13 @@ mod tests {
             assert!(VIEWS.contains(&format!(".{}", class)), "the views topic names .{}", class);
         }
         let selector = include_str!("../../src/viewSelector.ts");
-        assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
+        assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|island|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
     }
 
-    /// Every name the views topic offers for colour and type is defined
-    /// for every theme (src/styles/tokens.css): in its theme-independent
-    /// `:root`, or in each of the light, paper and dark blocks.
+    /// The views topic offers for colour and type exactly the names an
+    /// island is handed (src/viewTokens.ts), and each is defined for every
+    /// theme (src/styles/tokens.css): in its theme-independent `:root`, or
+    /// in each of the light, paper and dark blocks.
     #[test]
     fn the_views_topic_offers_only_tokens_every_theme_defines() {
         let css = include_str!("../../src/styles/tokens.css");
@@ -1182,6 +1239,16 @@ mod tests {
             .collect();
         assert!(section.contains("--dg-cat-1 to --dg-cat-8"));
         names.extend((2..8).map(|i| format!("--dg-cat-{}", i)));
+        // The list an island is handed (src/viewTokens.ts): the same names.
+        let listed = include_str!("../../src/viewTokens.ts");
+        let mut tokens: Vec<String> = listed
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("\"--"))
+            .map(|l| format!("--{}", l.trim_end_matches("\",")))
+            .collect();
+        names.sort();
+        tokens.sort();
+        assert_eq!(names, tokens, "the views topic lists the names src/viewTokens.ts does");
         assert!(names.len() >= 30, "{:?}", names);
         for name in names {
             let defined = |body: &str| body.contains(&format!("  {}: ", name));

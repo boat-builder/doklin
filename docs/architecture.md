@@ -1345,7 +1345,7 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   the bridge can. So only a shortcut that is harmless when faked goes in
   `APP_SHORTCUTS`, and the app takes one only while the frame holds focus.
 
-## Custom views in the editor (`src/viewSections.ts`, `src/viewDraw.ts`, `src/noteHead.ts`)
+## Custom views in the editor (`src/viewSections.ts`, `src/viewDraw.ts`, `src/viewIslands.ts`, `src/noteHead.ts`)
 
 The format and the structure a view sees are in `views.md`.
 
@@ -1417,6 +1417,15 @@ The format and the structure a view sees are in `views.md`.
   then, so no resize says so. A comment whose words are hidden has its card
   by the nearest thing holding them that shows (the tab's label, the
   section's heading).
+- **Islands** (`src/viewIslands.ts`, rules in `views.md`, *Islands*) are
+  widgets the drawing makes, keyed by the island's own text, so redrawing
+  keeps their frames; a frame moved in the DOM loads again. One registry
+  per editor holds the frames, listens for their messages (by
+  `event.source`), and feeds each when its block's node or the theme
+  changed, at most every 100 ms; it goes with the drawing plugin's view.
+  `Editor`'s `islandPage` is `Backend.islandPage`. A widget at the
+  editor's root is taken out of the view's layout (`position: absolute`)
+  unless it is an island's box.
 - **The view switch** (`src/NoteViewSwitch.tsx`, at the right of the tab
   bar and in a split pane's header) is for a note with a view only. Shown
   or plain is per note on each device, never synced (`src/viewChoice.ts`,

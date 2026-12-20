@@ -211,6 +211,15 @@ const what = (n: ViewNode): string => {
   return `a <${n.tag}>`;
 };
 
+/** Whether an island may stand beside `n`: a block or a section, never
+ *  the note, the title, the header, a body, or an item, a row or a cell or
+ *  what is in one. What the fit check says and what the editor draws. */
+export function islandStands(n: ViewNode): boolean {
+  const p = n.parent;
+  if (!p || n.classes.includes("title") || n.tag === "header" || n.classes.includes("body")) return false;
+  return p.tag !== "li" && p.tag !== "tr" && !["li", "tr", "td", "th"].includes(n.tag);
+}
+
 function ruleProblems(rule: ViewRule, root: ViewNode): string[] {
   const named = `<${rule.kind} for="${rule.for}">`;
   const picked = selectAll(root, rule.selectors);
@@ -231,7 +240,7 @@ function ruleProblems(rule: ViewRule, root: ViewNode): string[] {
       return wrong ? [`${named} matches ${what(wrong)}: it reads the numbers of a table or a list.`] : [];
     }
     case "island": {
-      const wrong = picked.find((n) => !n.parent || n.classes.includes("title") || n.tag === "header" || n.classes.includes("body") || n.parent.tag === "li" || n.parent.tag === "tr" || n.tag === "tr" || n.tag === "td" || n.tag === "th" || n.tag === "li");
+      const wrong = picked.find((n) => !islandStands(n));
       return wrong ? [`${named} matches ${what(wrong)}: an island stands beside a block or a section.`] : [];
     }
     case "expect": {
