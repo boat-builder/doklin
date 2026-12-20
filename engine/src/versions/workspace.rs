@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use crate::cloud::scan::{read_file_checked, scan_local};
 
+use super::moves;
 use super::status::SnapshotDelta;
 use super::store::{hash_full, FileEntry, Index, Store};
 
@@ -59,7 +60,9 @@ pub struct SnapshotDiff {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedFile {
-    /// Workspace-relative, as the snapshot held it.
+    /// Workspace-relative: where it was last, which is where a restore
+    /// brings it back — the snapshot's path, unless it moved since
+    /// (moves.rs).
     pub path: String,
     /// The newest snapshot that still had it.
     pub last_seen_ms: u64,
@@ -165,7 +168,7 @@ pub fn delta(before: &BTreeMap<String, FileEntry>, after: &BTreeMap<String, File
 /* ---------- Recently deleted ---------- */
 
 /// Every file a retained snapshot held that the folder does not hold now,
-/// most recently seen first.
+/// most recently seen first, under the name it had last.
 ///
 /// The walk runs newest → oldest and stops at `DELETED_WINDOW_MS` behind the
 /// newest snapshot, so its cost is bounded by the ladder's dense end rather
@@ -181,13 +184,18 @@ pub fn deleted(store: &Store, index: &Index, on_disk: &BTreeSet<String>) -> Vec<
         }
         let Some(snap) = store.read_snapshot(row.ts) else { continue };
         for (path, entry) in &snap.files {
-            // What is another section's now — shared since, from inside this
-            // one — was not deleted: it is that section's to list.
-            if on_disk.contains(path) || !store.reach.holds(path) || !seen.insert(path.clone()) {
+            // Where it went, when it moved since. Renamed or moved, it was
+            // not deleted; deleted after it moved, it is listed — and comes
+            // back — under the name and in the folder it had last. What is
+            // another section's now — moved there, or shared since from
+            // inside this one — was not deleted from here either: it is that
+            // section's to list.
+            let Some(now) = moves::now_of(&index.moves, row.ts, path) else { continue };
+            if on_disk.contains(&now) || !store.reach.holds(&now) || !seen.insert(now.clone()) {
                 continue;
             }
             out.push(DeletedFile {
-                path: path.clone(),
+                path: now,
                 last_seen_ms: row.ts,
                 hash: entry.h.clone(),
                 size: entry.s,
