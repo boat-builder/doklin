@@ -1,10 +1,11 @@
 # Custom views — the build plan (not built)
 
-Not built past the format, the view in sync, agents' `--view` and the
-editor's sections. Read only to build what is left; each pull request
-removes its part from this file, and the last one deletes it. The format
-is in `views.md`, the editor's sections in `architecture.md` (*Custom views
-in the editor*). The approved design (with Sherin's decisions, the safety
+Not built past the format, the view in sync, agents' `--view`, the
+editor's sections and drawing on the Mac and in a browser. Read only to
+build what is left; each pull request removes its part from this file, and
+the last one deletes it. The format is in `views.md`, the editor's
+sections, drawing and switch in `architecture.md` (*Custom views in the
+editor*). The approved design (with Sherin's decisions, the safety
 table and the migration list) is the plan document Sherin reviews; this
 file holds what building takes.
 
@@ -15,13 +16,12 @@ mandatory release ships every app and the worker together.
 
 ## The spike to port from
 
-Branch `claude/project-thread-h0wa6c` (never merged) proves the drawing in
-Milkdown, on the Mac's WebKit and in Chromium: `src/viewDraw.ts`,
-`src/viewIslands.ts`, `src/styles/views.css`, `view` on load in
-`src/ios-editor/main.ts`, and drivers `verify-harness/spike-views*.mjs`,
-`spike-island.mjs`. Its parser and its fold are superseded by
-`src/viewFile.ts` and `src/viewSections.ts`. What it found, and each later
-pull request must keep:
+Branch `claude/project-thread-h0wa6c` (never merged) proves islands and the
+iPhone's page: `src/viewIslands.ts`, `view` on load in
+`src/ios-editor/main.ts`, and drivers `verify-harness/spike-views-phone.mjs`,
+`spike-island.mjs`. Its parser, fold and drawing are superseded by
+`src/viewFile.ts`, `src/viewSections.ts` and `src/viewDraw.ts`. What it
+found, and each later pull request must keep:
 
 - **Specificity.** The app's CSS (0,3,1) beats a view's: scope a view by an
   id. Behaviours go under `.milkdown .ProseMirror.dk-viewed`, with
@@ -34,26 +34,6 @@ pull request must keep:
   by document position. Install a page listener in an awaited `evaluate`
   before `keyboard.type`. On a Mac, End does not move the caret
   (Meta+ArrowRight).
-
-## Pull request 5: the Mac and the browser draw views
-
-The scoped stylesheet (`viewCss` with the editor's id), tabs, toggles and
-values; the box clips what is drawn. The editor already folds a note whose
-view is shown (`Editor.tsx`'s `view` prop, `src/viewSections.ts`); this
-draws it. A part's name goes on its block as a class by a node decoration
-(the section's own on the `section`). The block sits in a `div.dk-part`, so
-the editor's stylesheet must let `>`, `+` and `~` step through that box
-(`X > Y` written for the editor as `:is(X > Y, X > .dk-part > Y)`, and the
-like for siblings) and the drawn note must still match `noteOutline`. The
-token list (colour and type that follow light, paper and dark) goes into
-`views.md` and `doklin help views` (`VIEWS`, `cli/src/help.rs`), with the
-rule it makes: tokens, never literal colours, beside the others under *How
-a view reads well*.
-The toggle at the right of the tab bar (view and plain note, one tap), its
-caret menu (copy a prompt to change the view, remove the view, which asks
-first), the dot when the view no longer fits (`fitOf`), copy a prompt for a
-note with none. The choice is per note on each device, not synced. A tab or
-closed section opens when the caret, a find hit or a comment lands in it.
 
 ## Pull request 6: islands
 

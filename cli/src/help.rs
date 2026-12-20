@@ -865,6 +865,23 @@ nesting, no < anywhere, no at-rule but @media, @container, @supports and
 @keyframes, and nothing that loads: url() holds only data: or a #fragment. Doklin
 scopes every selector to the note, and the note's box clips what is drawn.
 
+COLOUR AND TYPE
+
+Take colour, type and corners from Doklin's own names, as var(--name), so the view
+follows the reader's theme (light, paper or dark) and the apps' fonts:
+
+  text          --text-1 (body), --text-2 (secondary), --text-3 (faint, decoration)
+  surfaces      --canvas (the page), --raised (a card), --sunken (a well),
+                --hover
+  lines         --border, --border-strong
+  accent        --accent (a fill), --link (accent as text), --on-fill (text on
+                any fill), --accent-wash (a light accent ground)
+  states        --live, --warn, --error (fills), --live-ink, --warn-ink,
+                --error-ink (as text)
+  series        --dg-cat-1 to --dg-cat-8, one colour each, for bars and charts
+  type          --font-text, --font-heading, --font-ui, --font-mono
+  corners       --r-sm, --r-md, --r-lg
+
 HOW A VIEW READS WELL
 
   · Write the note first, as a good plain note. The view only dresses it.
@@ -873,6 +890,7 @@ HOW A VIEW READS WELL
   · Style the structure first; name a part only for what it can't pick.
   · Keep the reading order the note's order.
   · Never hide the note's words. Use tabs or a toggle.
+  · Colour and type with Doklin's names, never colours of your own.
   · A script only for what CSS cannot draw, and only in an island.
   · Say what the layout can hold with expect.
   · Make it work at 390 px wide."##;
@@ -1140,6 +1158,35 @@ mod tests {
         }
         let selector = include_str!("../../src/viewSelector.ts");
         assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
+    }
+
+    /// Every name the views topic offers for colour and type is defined
+    /// for every theme (src/styles/tokens.css): in its theme-independent
+    /// `:root`, or in each of the light, paper and dark blocks.
+    #[test]
+    fn the_views_topic_offers_only_tokens_every_theme_defines() {
+        let css = include_str!("../../src/styles/tokens.css");
+        let block = |selector: &str| {
+            let start = css.find(&format!("\n{} {{", selector)).unwrap_or_else(|| panic!("tokens.css has {}", selector));
+            &css[start..start + css[start..].find("\n}").unwrap()]
+        };
+        let root = block(":root");
+        let themes = [block("[data-theme=\"light\"]"), block("[data-theme=\"paper\"]"), block("[data-theme=\"dark\"]")];
+        let start = VIEWS.find("COLOUR AND TYPE").expect("the views topic says which names to colour with");
+        let start = start + VIEWS[start..].find("\n  text ").unwrap();
+        let section = &VIEWS[start..start + VIEWS[start..].find("\nHOW A VIEW").unwrap()];
+        let mut names: Vec<String> = section
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter(|w| w.starts_with("--"))
+            .map(String::from)
+            .collect();
+        assert!(section.contains("--dg-cat-1 to --dg-cat-8"));
+        names.extend((2..8).map(|i| format!("--dg-cat-{}", i)));
+        assert!(names.len() >= 30, "{:?}", names);
+        for name in names {
+            let defined = |body: &str| body.contains(&format!("  {}: ", name));
+            assert!(defined(root) || themes.iter().all(|t| defined(t)), "{} is defined for every theme", name);
+        }
     }
 
     #[test]
