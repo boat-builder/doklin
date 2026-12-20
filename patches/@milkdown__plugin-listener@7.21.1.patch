@@ -1,0 +1,12 @@
+diff --git a/lib/index.js b/lib/index.js
+index bbf8bd37ed1eec5b4b72fddf587153996d8d6295..8573b1b504ad46781f15d55ebaf6cb481e584072 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -93,6 +93,7 @@ var listener = (ctx) => {
+ 			key,
+ 			view: () => {
+ 				return { destroy: () => {
++					debouncedHandler.cancel();
+ 					listeners.destroy.forEach((fn) => fn(ctx));
+ 				} };
+ 			},
