@@ -3168,9 +3168,7 @@ async fn rename_is_metadata_only_and_propagates() {
         assert_eq!(*fid, fid_before, "same identity across the rename");
         assert_eq!(f.path, "new-name.md");
         assert_eq!(f.rev, before.rev + 1, "a move is the next revision");
-        // …of the same content: `mtime` says when that last changed, and the
-        // document API reads it to tell an html version that has fallen
-        // behind (cloud-worker/src/documents.ts, `htmlBehind`).
+        // …of the same content: `mtime` says when that last changed.
         assert_eq!((f.hash.as_str(), f.mtime), (before.hash.as_str(), before.mtime), "a move is not an edit");
     }
 
@@ -3566,28 +3564,22 @@ async fn a_deleted_document_takes_its_page_with_it() {
     assert_eq!(public_of(&be).len(), 1, "a new document at its path has no page");
 }
 
-/// A document of two versions keeps its page while one is left: removing
-/// the version the page shows moves the page to the other, as the worker's
-/// `removeVersion` does; removing the last takes it.
+/// A page goes with its document: the write that removes the file removes
+/// the page, as the worker's removals do.
 #[tokio::test]
-async fn a_page_moves_to_the_version_left_and_goes_with_the_last() {
+async fn a_page_goes_with_its_document() {
     let be = fake_worker();
     let mut a = device("Alice", &be);
     a.write("deck.md", "# Deck\n");
-    a.write("deck.html", "<h1>Deck</h1>\n");
     a.engine.probe_worker().await;
     a.publish("deck.md", Some("deck")).unwrap();
     a.cycle().await;
-    let html = fid_at(&be, "deck.html");
+    assert_eq!(public_of(&be)["deck"].file, fid_at(&be, "deck.md"));
 
     a.delete("deck.md");
     a.cycle().await;
-    assert_eq!(public_of(&be)["deck"].file, html);
-    assert_eq!(a.page("deck").unwrap().path, "Library/deck.html");
-
-    a.delete("deck.html");
-    a.cycle().await;
     assert!(public_of(&be).is_empty());
+    assert!(a.page("deck").is_none());
 }
 
 /// A page queued for a document that is deleted before its file ever
@@ -3617,7 +3609,7 @@ async fn a_folder_has_no_page() {
     a.write("Projects/Roadmap/a.md", "# a\n");
     a.cycle().await;
     let refused = a.publish("Projects/Roadmap", Some("roadmap")).unwrap_err();
-    assert_eq!(refused, "Only markdown and html documents can be published.");
+    assert_eq!(refused, "Only a document can be published.");
     assert!(a.page("roadmap").is_none());
 }
 
@@ -6670,15 +6662,6 @@ impl WorkerTx {
         );
         self.dirty = true;
     }
-
-    /// `repointPages`: a document's page belongs to its markdown when it has
-    /// one, and to its html when it has not.
-    fn repoint_pages(&mut self, from: &str, to: &str) {
-        for e in self.m.public.values_mut().filter(|e| e.file == from) {
-            e.file = to.to_string();
-            self.dirty = true;
-        }
-    }
 }
 
 /// `commit()` up to the manifest PUT: the change is applied to the manifest
@@ -7039,14 +7022,14 @@ async fn a_removal_the_worker_made_takes_a_clean_copy_and_spares_an_edited_one()
     assert_eq!(a.read("gone.md").as_deref(), Some("doomed — but bob kept working on this\n"));
 }
 
-/// A document is up to three files — markdown, html, and the sidecar that
-/// holds its comments — and the worker changes them in one write or not at
-/// all. A Mac sees each such write whole: the three arrive together, move
-/// together without a byte fetched, and leave together.
+/// A document is up to three files — its markdown, the sidecar that holds
+/// its comments, and its view — and the worker changes them in one write or
+/// not at all. A Mac sees each such write whole: the three arrive together,
+/// move together without a byte fetched, and leave together.
 #[tokio::test]
-async fn a_document_with_its_html_and_sidecar_arrives_moves_and_leaves_whole() {
+async fn a_document_with_its_sidecar_and_view_arrives_moves_and_leaves_whole() {
     const MD: &str = "# Plan\n\nThe boat {==ships in June==}{>>#c7k2x9<<}.\n";
-    const HTML: &str = "<!doctype html><h1>Plan</h1><p>The boat ships in June.</p>\n";
+    const VIEW: &str = "<view v=\"1\">\n<style>.note { max-width: 40em; }</style>\n</view>\n";
     let be = fake_worker();
     let mut a = device("Alice", &be);
     let mut b = device("Bob", &be);
@@ -7059,15 +7042,15 @@ async fn a_document_with_its_html_and_sidecar_arrives_moves_and_leaves_whole() {
     let parts = worker_writes(&be, |tx| {
         [
             (tx.create("Projects/plan.md", MD), ".md"),
-            (tx.create("Projects/plan.html", HTML), ".html"),
             (tx.create("Projects/plan.meta.jsonl", THREAD), ".meta.jsonl"),
+            (tx.create("Projects/plan.view", VIEW), ".view"),
         ]
     });
     assert_eq!(be.lock().unwrap().seq, seq + 1, "three files, one write");
     applies_quietly(&mut a, &be).await;
     assert_eq!(
         a.files(),
-        vec!["Projects/plan.html", "Projects/plan.md", "Projects/plan.meta.jsonl", "readme.md"]
+        vec!["Projects/plan.md", "Projects/plan.meta.jsonl", "Projects/plan.view", "readme.md"]
     );
     let applied = a.events.of(EV_APPLIED);
     assert_eq!(applied.last().unwrap()["paths"].as_array().unwrap().len(), 3, "and one event for the document");
@@ -7082,10 +7065,10 @@ async fn a_document_with_its_html_and_sidecar_arrives_moves_and_leaves_whole() {
     let gets = be.lock().unwrap().blob_gets;
     applies_quietly(&mut a, &be).await;
     assert_eq!(be.lock().unwrap().blob_gets, gets, "renamed in place, all three");
-    let moved = vec!["Archive/plan-2026.html", "Archive/plan-2026.md", "Archive/plan-2026.meta.jsonl", "readme.md"];
+    let moved = vec!["Archive/plan-2026.md", "Archive/plan-2026.meta.jsonl", "Archive/plan-2026.view", "readme.md"];
     assert_eq!(a.files(), moved);
     assert_eq!(a.read("Archive/plan-2026.md").as_deref(), Some(MD));
-    assert_eq!(a.read("Archive/plan-2026.html").as_deref(), Some(HTML));
+    assert_eq!(a.read("Archive/plan-2026.view").as_deref(), Some(VIEW));
     assert_eq!(a.read("Archive/plan-2026.meta.jsonl").as_deref(), Some(THREAD));
 
     // Bob slept through both: he gets the document where it is now and never
@@ -7319,30 +7302,6 @@ async fn a_page_the_agent_published_is_named_after_it_and_goes_with_its_document
     applies_quietly(&mut a, &be).await;
     assert_eq!(a.read("doc.md").as_deref(), Some("# reborn\n"));
     assert!(a.page("launch").is_none());
-}
-
-/// An html-only document that gains its markdown: the page becomes the
-/// markdown's in the write that creates it, and a Mac takes that as read.
-#[tokio::test]
-async fn a_page_moves_to_the_markdown_an_html_only_document_gains() {
-    let be = fake_worker();
-    let mut a = device("Alice", &be);
-    a.write("deck.html", "<h1>Deck</h1>\n");
-    a.engine.probe_worker().await;
-    a.publish("deck.html", Some("deck")).unwrap();
-    a.cycle().await;
-    let html = fid_at(&be, "deck.html");
-    assert_eq!(public_of(&be)["deck"].file, html);
-
-    let md = worker_writes(&be, |tx| {
-        let md = tx.create("deck.md", "# Deck\n");
-        tx.repoint_pages(&html, &md);
-        md
-    });
-    applies_quietly(&mut a, &be).await;
-    assert_eq!(a.files(), vec!["deck.html", "deck.md"]);
-    assert_eq!(a.page("deck").unwrap().path, "Library/deck.md");
-    assert_eq!(public_of(&be)["deck"].file, md);
 }
 
 /* ----- the race for the list ----- */
@@ -7598,7 +7557,7 @@ async fn a_shared_folder_stays_where_it_is_and_reaches_the_people_it_is_shared_w
 }
 
 /// A document is shared on its own: it is a section that holds that one
-/// document — its markdown, its html, its comments — where it sits.
+/// document — its markdown, its comments, its view — where it sits.
 #[tokio::test]
 async fn a_document_is_shared_on_its_own() {
     let be = fake_worker();
@@ -7633,14 +7592,14 @@ async fn a_document_is_shared_on_its_own() {
     assert_eq!(bob.read("Shared with me/Plan.md").as_deref(), Some("the plan\n"));
     assert!(bob.abs("Shared with me/Plan.meta.jsonl").is_file(), "its comments came with it");
     assert_eq!(space_of(&bob, &plan).path, "Shared with me/Plan");
-    // Edited by him, where he has it; an html version made later is part of it.
+    // Edited by him, where he has it; a view made later is part of it.
     bob.write("Shared with me/Plan.md", "the plan, by Bob\n");
-    bob.write("Shared with me/Plan.html", "<p>the plan</p>\n");
+    bob.write("Shared with me/Plan.view", "<view v=\"1\"></view>\n");
     bob.cycle().await;
-    assert_eq!(paths(&manifest_in(&be, &plan)), ["Plan.html", "Plan.md", "Plan.meta.jsonl"]);
+    assert_eq!(paths(&manifest_in(&be, &plan)), ["Plan.md", "Plan.meta.jsonl", "Plan.view"]);
     air.sync().await;
     assert_eq!(air.read("My files/Work/Plan.md").as_deref(), Some("the plan, by Bob\n"));
-    assert_eq!(air.read("My files/Work/Plan.html").as_deref(), Some("<p>the plan</p>\n"));
+    assert_eq!(air.read("My files/Work/Plan.view").as_deref(), Some("<view v=\"1\"></view>\n"));
     // A link to it leads each to where they have it, and says who can open it.
     let link = alice.engine.linked("My files/Work/Plan.md").unwrap();
     assert_eq!(link.space.as_deref(), Some(plan.as_str()));
@@ -7670,7 +7629,7 @@ async fn a_shared_document_renamed_is_the_same_share_under_its_new_name() {
     let mut bob = person(&be, "Bob").await;
     alice.sync().await;
     alice.write("My files/Plan.md", "the plan\n");
-    alice.write("My files/Plan.html", "<p>plan</p>\n");
+    alice.write("My files/Plan.view", "<view v=\"1\"></view>\n");
     alice.sync().await;
     let plan = share(&mut alice, "My files/Plan.md", &[&bob]).await.id;
     alice.cycle().await;
@@ -7679,11 +7638,11 @@ async fn a_shared_document_renamed_is_the_same_share_under_its_new_name() {
 
     // Bob renames it in the app, and edits it before the pass.
     bob.move_in_app("Shared with me/Plan.md", "Shared with me/Budget.md");
-    bob.move_in_app("Shared with me/Plan.html", "Shared with me/Budget.html");
+    bob.move_in_app("Shared with me/Plan.view", "Shared with me/Budget.view");
     bob.write("Shared with me/Budget.md", "the budget\n");
     bob.cycle().await;
     let m = manifest_in(&be, &plan);
-    assert_eq!(paths(&m), ["Budget.html", "Budget.md"]);
+    assert_eq!(paths(&m), ["Budget.md", "Budget.view"]);
     assert_eq!(m.files[&fid].path, "Budget.md", "the same file: its id, its history, its links");
     assert!(m.tombstones.is_empty(), "nothing was deleted and made again");
     assert_eq!(space_of(&bob, &plan).path, "Shared with me/Budget");
@@ -7693,15 +7652,15 @@ async fn a_shared_document_renamed_is_the_same_share_under_its_new_name() {
     assert_eq!(alice.read("My files/Plan.md"), None);
     let told: Vec<serde_json::Value> = alice.events.of(EV_SPACE_MOVED).iter().flat_map(|e| e["moves"].as_array().cloned().unwrap_or_default()).collect();
     assert!(told.contains(&serde_json::json!({ "from": "My files/Plan.md", "to": "My files/Budget.md", "dir": false })), "{told:?}");
-    assert!(alice.abs("My files/Budget.html").is_file());
+    assert!(alice.abs("My files/Budget.view").is_file());
     assert_eq!(space_of(&alice, &plan).path, "My files/Budget");
     assert_eq!(paths(&manifest_in(&be, &private_of(&alice))), Vec::<String>::new(), "My files gained nothing by it");
 
     // In Finder, by its content.
     alice.rename("My files/Budget.md", "My files/Costs.md");
     alice.cycle().await;
-    assert_eq!(paths(&manifest_in(&be, &plan)), ["Costs.html", "Costs.md"], "its html went with it");
-    assert!(alice.abs("My files/Costs.html").is_file());
+    assert_eq!(paths(&manifest_in(&be, &plan)), ["Costs.md", "Costs.view"], "its view went with it");
+    assert!(alice.abs("My files/Costs.view").is_file());
     bob.sync().await;
     assert_eq!(bob.read("Shared with me/Costs.md").as_deref(), Some("the budget\n"));
 
@@ -7711,7 +7670,7 @@ async fn a_shared_document_renamed_is_the_same_share_under_its_new_name() {
     alice.cycle().await;
     alice.cycle().await;
     assert_eq!(alice.read("My files/Costs.md").as_deref(), Some("the budget\n"), "the shared document came back");
-    assert_eq!(paths(&manifest_in(&be, &plan)), ["Costs.html", "Costs.md"], "nothing of it was deleted, and nobody unshared");
+    assert_eq!(paths(&manifest_in(&be, &plan)), ["Costs.md", "Costs.view"], "nothing of it was deleted, and nobody unshared");
     assert_eq!(paths(&manifest_in(&be, &private_of(&alice))), ["Mine now.md"], "the renamed file is a note of her own");
 }
 
@@ -8081,7 +8040,7 @@ async fn a_folders_board_goes_where_its_folder_goes() {
 }
 
 /// A document called `boards` is shared with its own files — its markdown,
-/// its html, its comments — and never with the board of the folder it is
+/// its comments, its view — and never with the board of the folder it is
 /// in. The board is shared with its folder, or not at all.
 #[tokio::test]
 async fn a_document_called_boards_is_shared_without_its_folders_board() {
@@ -8114,9 +8073,9 @@ async fn a_document_called_boards_is_shared_without_its_folders_board() {
 
     // By itself a board is no document: it is not shared, published or linked to.
     let refused = alice.engine.share(&alice.abs("My files/Work/boards.json"), &[]).await.unwrap_err();
-    assert_eq!(refused, "Only a folder, or a markdown or html document, can be shared.");
+    assert_eq!(refused, "Only a folder or a document can be shared.");
     let refused = alice.publish("My files/Work/boards.json", None).unwrap_err();
-    assert_eq!(refused, "Only markdown and html documents can be published.");
+    assert_eq!(refused, "Only a document can be published.");
 }
 
 /// On the Mac of somebody who can open the folder a file moves to, their
@@ -8241,7 +8200,7 @@ async fn a_copy_of_a_shared_folder_made_by_hand_is_an_ordinary_folder() {
 /// What the app does to something shared, it says. A shared folder it moved
 /// inside My files sits where it was put, and so does one inside a folder it
 /// moved. One file of a shared document it deleted is deleted for everyone;
-/// the same file deleted by hand comes back.
+/// its markdown deleted by hand comes back.
 #[tokio::test]
 async fn what_the_app_does_to_a_share_it_says() {
     let be = fake_worker();
@@ -8250,7 +8209,7 @@ async fn what_the_app_does_to_a_share_it_says() {
     alice.sync().await;
     alice.write("My files/Finance/q1.md", "quarter 1\n");
     alice.write("My files/Plan.md", "the plan\n");
-    alice.write("My files/Plan.html", "<p>plan</p>\n");
+    alice.write("My files/Plan.view", "<view v=\"1\"></view>\n");
     alice.sync().await;
     let finance = share(&mut alice, "My files/Finance", &[&bob]).await.id;
     let plan = share(&mut alice, "My files/Plan.md", &[&bob]).await.id;
@@ -8273,24 +8232,21 @@ async fn what_the_app_does_to_a_share_it_says() {
     assert!(paths(&manifest_in(&be, &hers)).is_empty(), "My files gained nothing by it");
 
     // One of the document's files, deleted in the app.
-    alice.delete("My files/Plan.html");
-    alice.touch("My files/Plan.html");
+    alice.delete("My files/Plan.view");
+    alice.touch("My files/Plan.view");
     alice.cycle().await;
     assert_eq!(paths(&manifest_in(&be, &plan)), ["Plan.md"], "deleted for everyone");
     bob.sync().await;
-    assert_eq!(bob.read("Shared with me/Plan.html"), None);
+    assert_eq!(bob.read("Shared with me/Plan.view"), None);
     assert_eq!(bob.read("Shared with me/Plan.md").as_deref(), Some("the plan\n"));
 
-    // The same, by hand: it comes back, and nobody else sees a thing.
-    bob.write("Shared with me/Plan.html", "<p>again</p>\n");
-    bob.cycle().await;
-    alice.sync().await;
-    assert_eq!(alice.read("My files/Plan.html").as_deref(), Some("<p>again</p>\n"));
-    alice.delete("My files/Plan.html");
+    // Its markdown, by hand: it comes back, and nobody else sees a thing.
+    alice.delete("My files/Plan.md");
     alice.cycle().await;
     alice.cycle().await;
-    assert_eq!(alice.read("My files/Plan.html").as_deref(), Some("<p>again</p>\n"), "it came back");
-    assert_eq!(paths(&manifest_in(&be, &plan)), ["Plan.html", "Plan.md"]);
+    assert_eq!(alice.read("My files/Plan.md").as_deref(), Some("the plan\n"), "it came back");
+    assert_eq!(paths(&manifest_in(&be, &plan)), ["Plan.md"]);
+    assert!(manifest_in(&be, &plan).tombstones.values().all(|t| t.path == "Plan.view"), "only the view was deleted");
     assert!(alice.events.of(EV_CONFLICT).is_empty(), "and what was still there is not a conflict");
 }
 
@@ -9297,7 +9253,7 @@ fn a_space_is_a_folder_that_says_so_and_is_only_deleted_while_it_does() {
     let free = |name: &str, document: bool| space::free_name(name, "Dave", |cand| space::name_taken(&shared, cand, document));
     assert_eq!((free("Budget", false), free("Budget", true)), ("Budget (Dave)".to_string(), "Budget".to_string()));
     assert_eq!((free("Plan", true), free("Plan", false)), ("Plan (Dave)".to_string(), "Plan".to_string()));
-    // Only markdown and html take a document's name: a folder's board, or a
+    // Only a document takes a document's name: a folder's board, or a
     // sidecar left alone, does not.
     std::fs::write(shared.join("boards.json"), "{}").unwrap();
     std::fs::write(shared.join("Notes.meta.jsonl"), "{}").unwrap();
@@ -9327,7 +9283,7 @@ fn a_space_is_a_folder_that_says_so_and_is_only_deleted_while_it_does() {
     let named_boards = Reach::document("boards", "boards");
     assert!(named_boards.holds("boards.md") && named_boards.holds("boards.meta.jsonl") && !named_boards.holds("boards.json"));
     assert_eq!(named_boards.local("boards.json"), "boards.json", "a board is never a document's file, renamed or not");
-    assert_eq!((doc.local("Plan.html"), doc.stored("Plan (Dave).meta.jsonl")), ("Plan (Dave).html".to_string(), "Plan.meta.jsonl".to_string()));
+    assert_eq!((doc.local("Plan.view"), doc.stored("Plan (Dave).meta.jsonl")), ("Plan (Dave).view".to_string(), "Plan.meta.jsonl".to_string()));
 
     // Deleted only inside the workspace, never one of its three folders, and only while it still says it is that space.
     let stray = space::Held { dir: root.path().join("../outside"), rel: "outside".into(), marker: marker("s-00000002", "Finance") };
@@ -10472,7 +10428,7 @@ async fn a_person_put_in_a_person_tag_is_told() {
 /// device last synced it tells them: one request after the pass. A mention
 /// moved, or typed around, tells nobody; nor is the writer told of their own
 /// name. A comment counts as the text does, and its mention is its
-/// document's, an html page's too.
+/// document's.
 #[tokio::test]
 async fn a_new_mention_tells_its_person_and_a_moved_one_tells_nobody() {
     let be = fake_worker();
@@ -10480,7 +10436,6 @@ async fn a_new_mention_tells_its_person_and_a_moved_one_tells_nobody() {
     let mut alice = person(&be, "Alice").await;
     let alice_id = member_of(&alice);
     ada.write("Plan.md", "The plan\n");
-    ada.write("Page.html", "<p>A page</p>\n");
     ada.sync().await;
     alice.sync().await;
     assert!(mention_requests(&be).is_empty(), "a note that mentions nobody says nothing");
@@ -10522,16 +10477,10 @@ async fn a_new_mention_tells_its_person_and_a_moved_one_tells_nobody() {
     assert_eq!(mention_requests(&be)[2][0].file, plan, "a comment's mention is its document's");
     assert_eq!(mentions_told(&be, &alice_id), 1, "told again while unread is one row, moved to now");
 
-    // A page has no text to mention in: its comments do, under its own file.
-    ada.write("Page.meta.jsonl", &sidecar(&[("alice", &alice_id)], &["cc @Alice"]));
-    ada.cycle().await;
-    assert_eq!(mention_requests(&be)[3], vec![Mentioned { space: String::new(), file: fid_at(&be, "Page.html"), people: vec![alice_id.clone()], tagged: vec![] }]);
-    assert_eq!(mentions_told(&be, &alice_id), 2);
-
     // A pass that pushes nothing new says nothing, and neither does a poll.
     ada.write("Other.md", "nobody here\n");
     ada.sync().await;
-    assert_eq!(mention_requests(&be).len(), 4);
+    assert_eq!(mention_requests(&be).len(), 3);
 }
 
 /// What a pass could not say is owed: written down with the push, said by
@@ -10706,17 +10655,17 @@ fn restart(a: Device, be: &SharedWorker) -> Device {
 
 #[test]
 fn only_documents_their_comments_and_a_folders_board_sync() {
-    for yes in ["a.md", "A/B.MD", "x.markdown", "x.mdown", "x.mkd", "page.html", "notes.meta.jsonl", "boards.json", "Work/BOARDS.json"] {
+    for yes in ["a.md", "A/B.MD", "x.markdown", "x.mdown", "x.mkd", "notes.meta.jsonl", "notes.view", "boards.json", "Work/BOARDS.json"] {
         assert!(crate::syncs(yes), "{yes} syncs");
     }
-    for no in ["a.py", "pic.png", "doc.pdf", "data.csv", ".md", "x.htm", "notes.jsonl", "md", "readme", "board.json", "x.json", "boards.json.bak"] {
+    for no in ["a.py", "pic.png", "doc.pdf", "data.csv", ".md", "page.html", "x.htm", "notes.jsonl", "md", "readme", "board.json", "x.json", "boards.json.bak"] {
         assert!(!crate::syncs(no), "{no} stays on its device");
     }
-    // Of those, only markdown and html are documents.
-    for yes in ["a.md", "A/B.MD", "x.markdown", "x.mdown", "x.mkd", "page.html", "boards.md"] {
+    // Of those, only markdown is a document.
+    for yes in ["a.md", "A/B.MD", "x.markdown", "x.mdown", "x.mkd", "boards.md"] {
         assert!(crate::is_document(yes), "{yes} is a document");
     }
-    for no in ["notes.meta.jsonl", "boards.json", "Work/Boards.json", "pic.png"] {
+    for no in ["notes.meta.jsonl", "notes.view", "boards.json", "Work/Boards.json", "pic.png", "page.html"] {
         assert!(!crate::is_document(no), "{no} is no document");
     }
 }
@@ -10734,8 +10683,8 @@ async fn a_script_a_picture_and_a_pdf_never_reach_the_worker() {
     a.cycle().await;
     let mut paths: Vec<String> = manifest_of(&be).files.values().map(|f| f.path.clone()).collect();
     paths.sort();
-    assert_eq!(paths, vec!["notes.md", "notes.meta.jsonl", "page.html"]);
-    assert_eq!(be.lock().unwrap().blob_puts, 3);
+    assert_eq!(paths, vec!["notes.md", "notes.meta.jsonl"]);
+    assert_eq!(be.lock().unwrap().blob_puts, 2);
 
     // An agent writing more scripts costs nothing at all.
     let before = be.lock().unwrap().requests;
@@ -11161,10 +11110,12 @@ async fn a_picture_cannot_be_published() {
     let mut a = device("Alice", &be);
     a.write("pic.png", "png\n");
     a.write("page.html", "<p>page</p>\n");
+    a.write("note.md", "# note\n");
     a.cycle().await;
-    let refused = a.publish("pic.png", None).unwrap_err();
-    assert_eq!(refused, "Only markdown and html documents can be published.");
-    assert!(a.publish("page.html", None).is_ok());
+    for file in ["pic.png", "page.html"] {
+        assert_eq!(a.publish(file, None).unwrap_err(), "Only a document can be published.");
+    }
+    assert!(a.publish("note.md", None).is_ok());
 }
 
 /// What changed lately: every section's documents by when their content
@@ -11224,22 +11175,17 @@ async fn what_changed_lately_is_every_document_newest_first_with_who_changed_it(
     assert_eq!((moved.mtime, moved.by.as_str()), (before.mtime, AGENT), "a move is not an edit: when and who stay");
     assert_eq!((moved.made, moved.made_by), (before.made, before.made_by), "nor a making");
 
-    // A document's automatic tags: its markdown's and its html's, under each.
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    a.write("Plans/plan.html", "<h1>Plan</h1>");
-    a.cycle().await;
+    // A document's automatic tags, under its path.
     let facts = a.engine.facts();
     let note = &facts["Library/Plans/plan.md"];
-    assert_eq!(facts["Library/Plans/plan.html"], *note, "one document");
-    assert_eq!((note.created, note.created_by.as_deref()), (moved.made, Some(ADA)), "made when its first file was");
-    let html = a.engine.recent(50).files.into_iter().find(|f| f.path == "Library/Plans/plan.html").unwrap();
-    assert_eq!((note.edited, note.edited_by.as_deref()), (Some(html.mtime), Some(ADA)), "changed when its last was");
+    assert_eq!((note.created, note.created_by.as_deref()), (moved.made, Some(ADA)), "made when its file was");
+    assert_eq!((note.edited, note.edited_by.as_deref()), (Some(moved.mtime), Some(AGENT)), "changed when its file last was");
     assert!(!facts.contains_key("Library/old.meta.jsonl"), "comments are no document");
 }
 
 /// `cloud_documents`: every document on this device, in every section, by
-/// path: a note's rendition and sidecar are the note's, a file that is not
-/// a document is not listed, and one no manifest carries yet has no id.
+/// path: a note's sidecar is the note's, a file that is not a document is
+/// not listed, and one no manifest carries yet has no id.
 #[tokio::test]
 async fn the_documents_a_link_can_lead_to_are_every_sections_with_their_ids() {
     let be = fake_worker();
@@ -11247,7 +11193,6 @@ async fn the_documents_a_link_can_lead_to_are_every_sections_with_their_ids() {
     alice.sync().await;
     let finance = shared_folder(&mut alice, "Finance").await;
     alice.write("GTM/launch-plan.md", "# Launch\n");
-    alice.write("GTM/launch-plan.html", "<h1>Launch</h1>");
     alice.write("GTM/launch-plan.meta.jsonl", "{\"doklin\":\"meta\",\"v\":1}\n");
     alice.write("GTM/page.html", "<p>a page</p>");
     alice.write("GTM/chart.png", "png");
@@ -11263,7 +11208,6 @@ async fn the_documents_a_link_can_lead_to_are_every_sections_with_their_ids() {
         [
             ("Library/GTM/launch-plan.md", true, None),
             ("Library/GTM/new.md", false, None),
-            ("Library/GTM/page.html", true, None),
             ("My files/Finance/budget.md", true, Some(finance.as_str())),
         ]
     );
@@ -11282,26 +11226,25 @@ async fn the_notes_that_link_to_a_document_are_read_off_every_section() {
     alice.sync().await;
     shared_folder(&mut alice, "Finance").await;
     alice.write("GTM/launch-plan.md", "# Launch\n");
-    alice.write("GTM/launch-plan.html", "<h1>Launch</h1>");
     alice.write("My files/mine.md", "mine\n");
     alice.sync().await;
     let docs = alice.engine.documents();
     let launch = docs.iter().find(|d| d.path == "Library/GTM/launch-plan.md").and_then(|d| d.file_id.clone()).unwrap();
 
     // By its path, beside it in Library; by its record, under a path it no
-    // longer has; and from something shared, by the path of its html.
+    // longer has; and from something shared, by its path.
     alice.write("Roadmap/q1.md", "See [the plan](../GTM/launch-plan.md#friday).\n");
     alice.write("My files/old.md", "[launch](../Library/Old/launch.md)\n");
     alice.write(
         "My files/old.meta.jsonl",
         &format!("{{\"doklin\":\"meta\",\"v\":1}}\n{{\"t\":\"link\",\"id\":\"../Library/Old/launch.md\",\"file\":\"{launch}\"}}\n"),
     );
-    alice.write("My files/Finance/budget.md", "[the page](../../Library/GTM/launch-plan.html) and [mine](../mine.md)\n");
+    alice.write("My files/Finance/budget.md", "[the plan](../../Library/GTM/launch-plan.md) and [mine](../mine.md)\n");
 
     let cache = crate::links::Cache::default();
     let root = alice.root.path().to_string_lossy().to_string();
     let asked = alice.engine.linkers_ask("Library/GTM/launch-plan.md").expect("a document of Library");
-    assert!(asked.files.len() == 2 && asked.files.contains(&launch), "its markdown's id and its html's: {:?}", asked.files);
+    assert_eq!(asked.files, [launch.clone()], "its file's id");
     assert_eq!(
         crate::links::linkers(&cache, &root, &asked),
         ["Library/Roadmap/q1.md", "My files/Finance/budget.md", "My files/old.md"]
@@ -12065,7 +12008,7 @@ fn each_section_of_a_moved_workspace_keeps_its_own_history() {
     assert_eq!(doc.display(), root.join("My files/Work/Plan (Dave)").to_string_lossy());
     assert_eq!(doc.rel_of(&root.join("My files/Work/Plan (Dave).md")).as_deref(), Some("Plan.md"));
     assert_eq!(doc.rel_of(&root.join("My files/Work/Other.md")), None);
-    assert_eq!(doc.abs("Plan.html"), root.join("My files/Work/Plan (Dave).html"));
+    assert_eq!(doc.abs("Plan.view"), root.join("My files/Work/Plan (Dave).view"));
 }
 
 /// At launch a device asks for one poll, which says every section's number,

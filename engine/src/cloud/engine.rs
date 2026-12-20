@@ -2883,7 +2883,7 @@ impl<R: Remote> Engine<R> {
         let Some(was) = unit.reach.only.clone() else { return };
         let old_root = unit.root.clone();
         let item_was = Self::item_at(unit);
-        // Its html, its comments and its view, still where they were.
+        // Its comments and its view, still where they were.
         for other in space::document_files(&old_root, &was.local) {
             let ext = other.file_name().map(|n| split_name(&n.to_string_lossy()).1.to_string()).unwrap_or_default();
             let to = dir.join(format!("{}{}", local, ext));
@@ -3218,7 +3218,7 @@ impl<R: Remote> Engine<R> {
         let folder = space::is_real_dir(path);
         let Some(ws_rel) = rel_path(&root, path) else { return Err(not_shareable()) };
         if !folder && !crate::is_document(&ws_rel) {
-            return Err("Only a folder, or a markdown or html document, can be shared.".to_string());
+            return Err("Only a folder or a document can be shared.".to_string());
         }
         self.set_reaches();
         let Some((at, rel)) = self.place(&ws_rel) else { return Err(not_shareable()) };
@@ -4264,7 +4264,7 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::LinkTo { rel, reply }) => {
                         let linked = if !crate::is_document(&rel) {
-                            Err("only a markdown or html document has a link".to_string())
+                            Err("only a document has a link".to_string())
                         } else if self.place(&rel).is_none() {
                             Err("that file is in no section, so it syncs nowhere and has no link".to_string())
                         } else {

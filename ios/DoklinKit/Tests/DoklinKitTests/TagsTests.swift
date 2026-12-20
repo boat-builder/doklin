@@ -89,14 +89,13 @@ final class TagsTests: XCTestCase {
         }
     }
 
-    // A document's four automatic tags from its files' rows, and what a
+    // A document's four automatic tags from its file's row, and what a
     // filter of one finds.
     func testADocumentsFactsAndTheirFilters() {
         for c in cases("facts") {
-            let files = (c["files"] as! [[String: Any]]).map {
-                FileFacts(made: int($0["made"]), madeBy: $0["madeBy"] as? String, mtime: int($0["mtime"]), by: $0["by"] as? String)
-            }
-            XCTAssertEqual(Tags.factsOf(files), facts(c["facts"]), "facts of \(c["files"] ?? "")")
+            let row = c["file"] as! [String: Any]
+            let file = FileFacts(made: int(row["made"]), madeBy: row["madeBy"] as? String, mtime: int(row["mtime"]), by: row["by"] as? String)
+            XCTAssertEqual(Tags.factsOf(file), facts(c["facts"]), "facts of \(row)")
         }
         for c in cases("auto") {
             XCTAssertEqual(

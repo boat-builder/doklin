@@ -593,23 +593,17 @@ export function matchesTags(text: string, filters: TagFilter[], records: readonl
  *  its making. */
 export type DocFacts = { created: number | null; createdBy: string | null; edited: number | null; editedBy: string | null };
 
-/** One file of a document, as the file list's row says. */
+/** A document's file, as the file list's row says. */
 export type FileFacts = { made?: number | null; madeBy?: string | null; mtime?: number | null; by?: string | null };
 
-/** A document's facts from its files: made by whoever made the first of
- *  them, changed by whoever changed the last; of two at once, the first. */
-export function factsOf(files: readonly FileFacts[]): DocFacts {
-  let made: FileFacts | null = null;
-  let changed: FileFacts | null = null;
-  for (const f of files) {
-    if (f.made != null && (made === null || f.made < made.made!)) made = f;
-    if (f.mtime != null && (changed === null || f.mtime > changed.mtime!)) changed = f;
-  }
+/** A document's facts from its file's row: who made it goes with when,
+ *  and who changed it last with when. */
+export function factsOf(file: FileFacts): DocFacts {
   return {
-    created: made?.made ?? null,
-    createdBy: made?.madeBy ?? null,
-    edited: changed?.mtime ?? null,
-    editedBy: changed?.by ?? null,
+    created: file.made ?? null,
+    createdBy: file.made != null ? (file.madeBy ?? null) : null,
+    edited: file.mtime ?? null,
+    editedBy: file.mtime != null ? (file.by ?? null) : null,
   };
 }
 

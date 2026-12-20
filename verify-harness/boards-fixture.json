@@ -274,10 +274,6 @@
           "value": null
         },
         {
-          "name": "Page.html",
-          "value": null
-        },
-        {
           "name": "e.md",
           "value": "Blocked"
         },
@@ -330,8 +326,7 @@
           "known": true,
           "cards": [
             "d.md",
-            "h.md",
-            "Page.html"
+            "h.md"
           ]
         },
         {
@@ -444,10 +439,6 @@
           "value": ""
         },
         {
-          "name": "Page.html",
-          "value": null
-        },
-        {
           "name": "old.markdown",
           "value": null
         },
@@ -480,10 +471,6 @@
         {
           "name": "a.md",
           "value": "done"
-        },
-        {
-          "name": "Page.html",
-          "value": null
         }
       ],
       "out": []

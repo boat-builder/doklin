@@ -67,7 +67,7 @@ for (const c of fx.who) {
   n += 1;
 }
 for (const c of fx.facts) {
-  assert.deepStrictEqual(tags.factsOf(c.files), c.facts, `facts of ${show(c.files)}`);
+  assert.deepStrictEqual(tags.factsOf(c.file), c.facts, `facts of ${show(c.file)}`);
   n += 1;
 }
 for (const c of fx.auto) {

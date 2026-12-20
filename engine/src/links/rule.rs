@@ -87,16 +87,11 @@ fn normalize_path(p: &str) -> String {
 
 const MARKDOWN_SUFFIXES: [&str; 4] = [".md", ".markdown", ".mdown", ".mkd"];
 
-/// Whether a path names a markdown note.
+/// Whether a path names a markdown note: a document, as a link's key is
+/// read (`isDocumentPath`), by its ending alone.
 pub(crate) fn is_markdown(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     MARKDOWN_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
-}
-
-/// Whether a path names a document, as a link's key is read
-/// (`isDocumentPath`): by its ending alone.
-fn is_document_path(path: &str) -> bool {
-    is_markdown(path) || path.to_ascii_lowercase().ends_with(".html")
 }
 
 /* ---------- A Drive file's link ---------- */
@@ -204,7 +199,7 @@ pub fn link_key(href: &str) -> Option<String> {
     }
     // A malformed escape sequence: the path as written.
     let key = normalize_path(&decode_uri_component(path).unwrap_or_else(|| path.to_string()));
-    (!key.is_empty() && is_document_path(&key)).then_some(key)
+    (!key.is_empty() && is_markdown(&key)).then_some(key)
 }
 
 /// Where a key leads from the note at `from`; None when it climbs out of
@@ -300,7 +295,6 @@ pub fn document_name(path: &str) -> &str {
     let lower = name.to_ascii_lowercase();
     MARKDOWN_SUFFIXES
         .iter()
-        .chain(&[".html"])
         .find(|suffix| lower.ends_with(*suffix))
         .map_or(name, |suffix| &name[..name.len() - suffix.len()])
 }
@@ -520,7 +514,7 @@ mod tests {
         assert_eq!(markdown_destination(&href_of("Brief #5.md")), "<Brief %235.md>");
         assert_eq!(label_of("a_b [c] *d* `e` <f> ~g~ \\"), "a\\_b \\[c\\] \\*d\\* \\`e\\` \\<f> \\~g\\~ \\\\");
         assert_eq!(document_name("Library/GTM/launch-plan.md"), "launch-plan");
-        assert_eq!(document_name("page.HTML"), "page");
+        assert_eq!(document_name("page.HTML"), "page.HTML");
         assert_eq!(document_name("notes.markdown"), "notes");
         assert_eq!(document_name("Library/GTM/"), "Library/GTM/");
         assert_eq!(document_name("chart.png"), "chart.png");

@@ -196,7 +196,7 @@ impl Reach {
 }
 
 /// A file's name as the name its document goes by, and the rest: `plan.md`,
-/// `plan.html`, `plan.meta.jsonl` and `plan.view` are one document, `plan`
+/// `plan.meta.jsonl` and `plan.view` are one document, `plan`
 /// (`splitName`, cloud-worker/src/mount.ts — change both).
 pub fn split_name(name: &str) -> (&str, &str) {
     const META: &str = ".meta.jsonl";
@@ -210,7 +210,7 @@ pub fn split_name(name: &str) -> (&str, &str) {
 }
 
 /// Whether the file called `name` is one of a document's: the document
-/// itself, markdown or html, its sidecar or its view. A folder's
+/// itself, its sidecar or its view. A folder's
 /// `boards.json` is the folder's, whatever a document beside it is called.
 fn of_a_document(name: &str) -> bool {
     crate::is_document(name) || crate::sidecar::is_sidecar(name) || crate::view::is_view(name)
@@ -467,9 +467,8 @@ pub fn names_item(actual: &str, name: &str, owner: &str) -> bool {
 }
 
 /// Whether the folder `dir` has something called `name`: a folder of that
-/// name for a shared folder, a document of that name — its markdown or its
-/// html — for a shared document (`takenIn`, cloud-worker/src/agentPlace.ts:
-/// change both).
+/// name for a shared folder, a document of that name for a shared document
+/// (`takenIn`, cloud-worker/src/agentPlace.ts: change both).
 pub fn name_taken(dir: &Path, name: &str, document: bool) -> bool {
     if !document {
         return std::fs::symlink_metadata(dir.join(name)).is_ok();
@@ -483,7 +482,7 @@ pub fn name_taken(dir: &Path, name: &str, document: bool) -> bool {
 }
 
 /// The files of the document called `stem` in `dir`: its markdown, its
-/// html, its sidecar and its view.
+/// sidecar and its view.
 pub fn document_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<PathBuf> = entries

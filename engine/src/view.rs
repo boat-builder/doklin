@@ -18,9 +18,8 @@ pub fn is_view(rel: &str) -> bool {
     name.len() > VIEW_SUFFIX.len() && name.ends_with(VIEW_SUFFIX)
 }
 
-/// The view of the note at `rel`: its path without a markdown extension,
-/// then without `.html`, and `.view`, as its sidecar is named
-/// (`viewFileOf`, src/metaFile.ts).
+/// The view of the note at `rel`: its path without its markdown extension,
+/// and `.view`, as its sidecar is named (`viewFileOf`, src/metaFile.ts).
 pub fn view_of(rel: &str) -> String {
     let sidecar = crate::sidecar::sidecar_of(rel);
     format!("{}{VIEW_SUFFIX}", &sidecar[..sidecar.len() - ".meta.jsonl".len()])
@@ -43,14 +42,13 @@ mod tests {
         assert_eq!(view_of("Notes/plan.md"), "Notes/plan.view");
         assert_eq!(view_of("Notes/Plan.MARKDOWN"), "Notes/Plan.view");
         assert_eq!(view_of("v1.2 plan.mkd"), "v1.2 plan.view");
-        assert_eq!(view_of("Notes/plan.html"), "Notes/plan.view");
         assert!(is_view("Notes/plan.view") && is_view("PLAN.VIEW"));
         assert!(!is_view(".view") && !is_view("plan.md") && !is_view("plan.viewer") && !is_view("Notes/.view"));
     }
 
     #[test]
     fn a_view_finds_its_note_in_any_case() {
-        let files = ["a/plan.html", "a/Plan.md", "a/plan.meta.jsonl", "b/plan.md"];
+        let files = ["a/plan.txt", "a/Plan.md", "a/plan.meta.jsonl", "b/plan.md"];
         assert_eq!(note_of("a/plan.view", files), Some("a/Plan.md"));
         assert_eq!(note_of("c/plan.view", files), None);
     }

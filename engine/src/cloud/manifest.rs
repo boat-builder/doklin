@@ -144,8 +144,8 @@ pub struct Tombstone {
     pub to: Option<String>,
 }
 
-/// One public page: the page of one document, by the id of the file it
-/// shows — its markdown, else its html — so a rename or a move carries it.
+/// One public page: the page of one document, by the id of its file, so a
+/// rename or a move carries it.
 /// A page lives as long as its file: whoever removes a file removes its pages
 /// in the same write (`fold_public`), and the worker refuses pages that name
 /// a file it does not hold (`PublicEntry`, cloud-worker/src/manifest.ts —

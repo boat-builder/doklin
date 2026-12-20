@@ -31,9 +31,8 @@ pub fn is_sidecar(rel: &str) -> bool {
     name.len() > ".meta.jsonl".len() && name.ends_with(".meta.jsonl")
 }
 
-/// The sidecar of the document at `rel`: its path without a markdown
-/// extension, then without `.html`, and `.meta.jsonl` (`metaFileOf`,
-/// src/metaFile.ts).
+/// The sidecar of the document at `rel`: its path without its markdown
+/// extension, and `.meta.jsonl` (`metaFileOf`, src/metaFile.ts).
 pub fn sidecar_of(rel: &str) -> String {
     let lower = rel.to_ascii_lowercase();
     let mut stem = rel;
@@ -42,9 +41,6 @@ pub fn sidecar_of(rel: &str) -> String {
             stem = &rel[..rel.len() - ext.len()];
             break;
         }
-    }
-    if stem.to_ascii_lowercase().ends_with(".html") {
-        stem = &stem[..stem.len() - ".html".len()];
     }
     format!("{stem}.meta.jsonl")
 }
@@ -60,25 +56,10 @@ struct Entry {
     body: String,
 }
 
-/// Where an html thread is (`HtmlAnchor`, src/htmlComments.ts): its part,
-/// the ids around it nearest first, and for a thread on words, the words and
-/// the text either side. `quote` empty is a thread on the part.
-#[derive(Clone, Debug, PartialEq)]
-struct Anchor {
-    path: String,
-    tag: String,
-    text: String,
-    ids: Vec<String>,
-    quote: String,
-    prefix: String,
-    suffix: String,
-}
-
-/// A thread: an html one has an anchor, a markdown one's is in its text.
+/// A thread: its entries. Where it is, is a marker in the note's text.
 #[derive(Clone, Debug, PartialEq)]
 struct Thread {
     id: String,
-    anchor: Option<Anchor>,
     comments: Vec<Entry>,
 }
 
@@ -114,7 +95,6 @@ struct Foreign {
 
 #[derive(Default, Debug)]
 struct Meta {
-    hthreads: Vec<Thread>,
     mthreads: Vec<Thread>,
     tcols: Vec<Cols>,
     links: Vec<Link>,
@@ -123,9 +103,9 @@ struct Meta {
 }
 
 impl Meta {
-    /// The words of every comment: a markdown thread's, then an html one's.
+    /// The words of every comment.
     fn said(&self) -> Vec<String> {
-        self.mthreads.iter().chain(&self.hthreads).flat_map(|t| t.comments.iter().map(|e| e.body.clone())).collect()
+        self.mthreads.iter().flat_map(|t| t.comments.iter().map(|e| e.body.clone())).collect()
     }
 }
 
@@ -173,45 +153,6 @@ fn entries(value: Option<&Value>) -> Option<Vec<Entry>> {
             })
         })
         .collect()
-}
-
-/// An anchor as the app reads one (`storedAnchor`, src/htmlComments.ts):
-/// `ids` only when it is a list of strings with some in it, the words only
-/// when there are some, and then the text either side or nothing.
-fn anchor(value: Option<&Value>) -> Option<Anchor> {
-    let a = value?;
-    let string = |key: &str| a.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    let ids = a
-        .get("ids")
-        .and_then(Value::as_array)
-        .and_then(|list| list.iter().map(|id| id.as_str().map(str::to_string)).collect::<Option<Vec<String>>>())
-        .unwrap_or_default();
-    let quote = string("quote");
-    let (prefix, suffix) = if quote.is_empty() { (String::new(), String::new()) } else { (string("prefix"), string("suffix")) };
-    Some(Anchor {
-        path: a.get("path")?.as_str()?.to_string(),
-        tag: a.get("tag")?.as_str()?.to_string(),
-        text: a.get("text")?.as_str()?.to_string(),
-        ids,
-        quote,
-        prefix,
-        suffix,
-    })
-}
-
-/// The app's bytes for an anchor: its keys in its order, `ids` and the words
-/// only when there are some.
-fn anchor_json(a: &Anchor) -> String {
-    let mut out = format!(r#"{{"path":{},"tag":{},"text":{}"#, js_string(&a.path), js_string(&a.tag), js_string(&a.text));
-    if !a.ids.is_empty() {
-        let ids: Vec<String> = a.ids.iter().map(|id| js_string(id)).collect();
-        out.push_str(&format!(r#","ids":[{}]"#, ids.join(",")));
-    }
-    if !a.quote.is_empty() {
-        out.push_str(&format!(r#","quote":{},"prefix":{},"suffix":{}"#, js_string(&a.quote), js_string(&a.prefix), js_string(&a.suffix)));
-    }
-    out.push('}');
-    out
 }
 
 /// Column widths: finite, not negative, at least one; rounded as the app
@@ -264,14 +205,7 @@ fn parse(raw: &str) -> Meta {
         match t {
             "mthread" => {
                 let Some(comments) = entries(r.get("comments")).filter(|_| !id.is_empty()) else { continue };
-                meta.mthreads.push(Thread { id, anchor: None, comments });
-            }
-            "hthread" => {
-                let (Some(at), Some(comments)) = (anchor(r.get("anchor")), entries(r.get("comments"))) else { continue };
-                if id.is_empty() {
-                    continue;
-                }
-                meta.hthreads.push(Thread { id, anchor: Some(at), comments });
+                meta.mthreads.push(Thread { id, comments });
             }
             "tcols" => {
                 let Some(cols) = cols(r.get("cols")).filter(|_| !id.is_empty()) else { continue };
@@ -351,11 +285,6 @@ fn comments_json(comments: &[Entry]) -> String {
 /// escapes, its numbers.
 fn serialize(meta: &Meta) -> String {
     let mut rows: Vec<(String, String)> = Vec::new();
-    for t in &meta.hthreads {
-        let Some(anchor) = t.anchor.as_ref().map(anchor_json) else { continue };
-        let line = format!(r#"{{"t":"hthread","id":{},"anchor":{anchor},"comments":{}}}"#, js_string(&t.id), comments_json(&t.comments));
-        rows.push((format!("hthread {}", t.id), line));
-    }
     for t in &meta.mthreads {
         let line = format!(r#"{{"t":"mthread","id":{},"comments":{}}}"#, js_string(&t.id), comments_json(&t.comments));
         rows.push((format!("mthread {}", t.id), line));
@@ -391,7 +320,7 @@ fn same_entry(a: &Entry, b: &Entry) -> bool {
     a.author == b.author && a.at == b.at
 }
 
-/// One thread's entries, three ways (`mergeEntries`, src/htmlComments.ts):
+/// One thread's entries, three ways (`mergeEntries`, src/web/merge.ts):
 /// an entry is known by who wrote it and when; its body follows whichever
 /// side changed it, this one when both did; a deletion sticks.
 fn merge_entries(base: &[Entry], mine: &[Entry], theirs: &[Entry]) -> Vec<Entry> {
@@ -415,7 +344,7 @@ fn merge_entries(base: &[Entry], mine: &[Entry], theirs: &[Entry]) -> Vec<Entry>
     out
 }
 
-/// Threads, three ways (`mergeHtmlThreads`): one on both sides merges its
+/// Threads, three ways (`mergeThreads`): one on both sides merges its
 /// entries, and goes when none are left; one new on a side is kept; one
 /// deleted on a side stays deleted.
 fn merge_threads(base: &[Thread], mine: &[Thread], theirs: &[Thread]) -> Vec<Thread> {
@@ -429,8 +358,7 @@ fn merge_threads(base: &[Thread], mine: &[Thread], theirs: &[Thread]) -> Vec<Thr
             Some(other) => {
                 let comments = merge_entries(b.map(|b| b.comments.as_slice()).unwrap_or(&[]), &t.comments, &other.comments);
                 if !comments.is_empty() {
-                    let anchor = if b.is_some_and(|b| b.anchor == t.anchor) { other.anchor.clone() } else { t.anchor.clone() };
-                    out.push(Thread { id: t.id.clone(), anchor, comments });
+                    out.push(Thread { id: t.id.clone(), comments });
                 }
             }
             None if b.is_none() => out.push(t.clone()),
@@ -525,7 +453,6 @@ pub fn merge(base: Option<&str>, ours: &str, theirs: &str, exists: &dyn Fn(&str)
     let o = parse(ours);
     let t = parse(theirs);
     serialize(&Meta {
-        hthreads: merge_threads(&b.hthreads, &o.hthreads, &t.hthreads),
         mthreads: merge_threads(&b.mthreads, &o.mthreads, &t.mthreads),
         tcols: merge_keyed(&b.tcols, &o.tcols, &t.tcols, |c| c.id.as_str()),
         links: merge_links(&b.links, &o.links, &t.links, exists),
@@ -545,7 +472,6 @@ pub fn with_records_of(current: Option<&str>, other: &str) -> String {
         let have: HashSet<String> = mine.iter().map(&key).collect();
         mine.extend(theirs.iter().filter(|t| !have.contains(&key(t))).cloned());
     }
-    add(&mut now.hthreads, &then.hthreads, |t| t.id.clone());
     add(&mut now.mthreads, &then.mthreads, |t| t.id.clone());
     add(&mut now.tcols, &then.tcols, |c| c.id.clone());
     add(&mut now.links, &then.links, |l| l.id.clone());
