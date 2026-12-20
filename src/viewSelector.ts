@@ -49,7 +49,7 @@ const INLINE_TAGS = new Set(["code", "strong", "em", "del", "a", "img", "br"]);
 /** Inside a list or a table: reached with a space only. */
 const INNER_TAGS = new Set(["li", "tr", "th", "td", "table"]);
 /** Classes that are the note's own structure, never a part's name. */
-export const STRUCTURE_CLASS = /^(note|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;
+export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;
 /** A part's name, as `<!-- part: name -->` gives it. */
 export const PART_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 /** `<!-- part: name -->` alone on its line, whatever the name. */
@@ -273,13 +273,15 @@ function checkComplex(c: Complex, text: string, use: SelectorUse): void {
       const before = c.compounds[k - 1];
       if (step !== " " && (inner(before) || inner(compound)))
         throw new Refused(
-          `Inside a list or a table, step with a space: "${text.trim()}" uses "${step}", but Doklin's apps draw lists and tables with wrappers of their own, so it would not hold everywhere.`,
+          `Inside a list, a table or the tags, step with a space: "${text.trim()}" uses "${step}", but Doklin's apps draw lists, tables and tags with wrappers of their own, so it would not hold everywhere.`,
         );
     }
   });
 }
 
-const inner = (c: Compound): boolean => c.tag !== null && INNER_TAGS.has(c.tag);
+/** Inside a list, a table or the tags, where the apps draw wrappers of
+ *  their own: reached with a space only, never asked where it stands. */
+const inner = (c: Compound): boolean => (c.tag !== null && INNER_TAGS.has(c.tag)) || c.classes.includes("tag");
 
 function checkCompound(c: Compound, use: SelectorUse, first: boolean, text: string): void {
   if (c.tag && c.tag !== "*" && !VIEW_TAGS.has(c.tag)) {
@@ -288,6 +290,8 @@ function checkCompound(c: Compound, use: SelectorUse, first: boolean, text: stri
   }
   if (use === "rule" && c.tag && INLINE_TAGS.has(c.tag))
     throw new Refused(`A rule's for="…" picks blocks of the note, so it cannot name <${c.tag}>, which stands inside a block.`);
+  if (use === "rule" && (c.classes.includes("tags") || c.classes.includes("tag")))
+    throw new Refused(`A rule's for="…" picks blocks of the note, and the tags are not one: each app shows them as its settings say.`);
   for (const name of c.classes) {
     if (name === "note") {
       if (!first || c.tag) throw new Refused(`.note is the note itself, so it can only start a selector, as in ".note > header".`);
@@ -295,10 +299,16 @@ function checkCompound(c: Compound, use: SelectorUse, first: boolean, text: stri
       throw new Refused(`".${name}" is not a part's name: a part is named in lower-case letters, digits and hyphens, as in .launch-stats.`);
   }
   for (const p of c.pseudos) {
-    if (inner(c) && (STRUCTURAL.has(p.name) || NTH.has(p.name)) && c.tag !== "td" && c.tag !== "th")
+    if (inner(c) && (STRUCTURAL.has(p.name) || NTH.has(p.name)) && c.tag !== "td" && c.tag !== "th") {
+      if (c.classes.includes("tag"))
+        throw new Refused(`A view cannot ask where a tag stands (:${p.name}): Doklin's apps draw the tags with wrappers of their own.`);
       throw new Refused(
         `A view cannot ask where ${c.tag === "li" ? "an item" : c.tag === "tr" ? "a row" : "a table"} stands (:${p.name}): Doklin's apps draw lists and tables with wrappers of their own. Name the block with a part instead.`,
       );
+    }
+    // A block's kind is its tag: what has none cannot be counted among its kind.
+    if (p.name.endsWith("-of-type") && (!c.tag || c.tag === "*"))
+      throw new Refused(`:${p.name} counts blocks of one kind, so it needs the tag before it, as in "p:${p.name}${NTH.has(p.name) ? "(2)" : ""}".`);
     for (const inside of p.list ?? []) {
       for (const k of inside.compounds) if (k.classes.includes("note")) throw new Refused(`.note cannot stand inside :${p.name}().`);
       checkComplex(inside, text, use);
