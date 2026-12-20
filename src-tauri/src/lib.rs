@@ -509,11 +509,6 @@ enum TreeNode {
     File {
         name: String,
         path: String,
-        // True when this markdown row also has an html rendition folded into it
-        // (a same-stem .html sibling). Lets the sidebar mark md-only, html-only,
-        // and bundled md+html rows with distinct icons. Always false for a
-        // standalone html file (it renders as its own html row).
-        paired: bool,
         // False for a row the app can't open — only ever produced in
         // "show every file" mode, where the tree lists non-document files so
         // their existence is visible. The sidebar greys those rows out.
@@ -552,7 +547,7 @@ pub(crate) fn is_markdown(path: &Path) -> bool {
 /// ".meta.jsonl". Extensions are ASCII, so byte slicing is UTF-8 safe.
 pub(crate) fn meta_file_of(doc_path: &str) -> String {
     let lower = doc_path.to_ascii_lowercase();
-    for ext in [".markdown", ".mdown", ".mkd", ".md", ".html"] {
+    for ext in [".markdown", ".mdown", ".mkd", ".md"] {
         if lower.ends_with(ext) {
             return format!("{}.meta.jsonl", &doc_path[..doc_path.len() - ext.len()]);
         }
@@ -578,22 +573,12 @@ pub(crate) fn is_document_part(path: &Path) -> bool {
     is_app_sidecar(path) || path.file_name().and_then(|n| n.to_str()).is_some_and(doklin_engine::view::is_view)
 }
 
-pub(crate) fn is_html(path: &Path) -> bool {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => ext.eq_ignore_ascii_case("html"),
-        None => false,
-    }
-}
-
 /// The names no tree walk or search looks at: the sync scan's own rule, so
 /// the sidebar and the engine never disagree about what a folder holds.
 pub(crate) use doklin_engine::is_hidden_or_ignored;
 
 /// Recursively walks `dir`, returning a tree of every non-hidden directory and
-/// the markdown/html documents inside. An html file whose stem matches a
-/// markdown file in the same directory is a *rendition* of that document, not a
-/// separate one — it folds into the markdown row (the app discovers it by
-/// probing for the sibling path). Directories are kept even when they
+/// the markdown documents inside. Directories are kept even when they
 /// (currently) contain no documents — the sidebar creates files and folders in
 /// place, so an empty folder must stay visible as a creation target. Returns
 /// None only when the directory is unreadable or a traversal cap is hit.
@@ -613,7 +598,6 @@ fn walk(dir: &Path, depth: usize, budget: &mut usize, all: bool) -> Option<TreeN
     let entries = std::fs::read_dir(dir).ok()?;
     let mut subdirs: Vec<PathBuf> = Vec::new();
     let mut files: Vec<PathBuf> = Vec::new();
-    let mut html_files: Vec<PathBuf> = Vec::new();
     // Non-document files, gathered only in `all` mode.
     let mut others: Vec<PathBuf> = Vec::new();
 
@@ -640,23 +624,8 @@ fn walk(dir: &Path, depth: usize, budget: &mut usize, all: bool) -> Option<TreeN
             subdirs.push(path);
         } else if ft.is_file() && is_markdown(&path) {
             files.push(path);
-        } else if ft.is_file() && is_html(&path) {
-            html_files.push(path);
         } else if ft.is_file() && all && !is_document_part(&path) {
             others.push(path);
-        }
-    }
-
-    let md_stems: std::collections::HashSet<std::ffi::OsString> =
-        files.iter().filter_map(|p| p.file_stem().map(|s| s.to_os_string())).collect();
-    // Stems of every html file in this directory, so a markdown row can report
-    // whether a same-stem rendition folded into it (`paired`).
-    let html_stems: std::collections::HashSet<std::ffi::OsString> =
-        html_files.iter().filter_map(|p| p.file_stem().map(|s| s.to_os_string())).collect();
-    for h in html_files {
-        let paired = h.file_stem().is_some_and(|s| md_stems.contains(s));
-        if !paired {
-            files.push(h);
         }
     }
 
@@ -675,13 +644,9 @@ fn walk(dir: &Path, depth: usize, budget: &mut usize, all: bool) -> Option<TreeN
         }
     }
     for (f, supported) in rows {
-        // A markdown file whose stem matches an html file is a bundled pair; a
-        // standalone html file (or a markdown file with no rendition) is not.
-        let paired = is_markdown(&f) && f.file_stem().is_some_and(|s| html_stems.contains(s));
         children.push(TreeNode::File {
             name: f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
             path: f.to_string_lossy().to_string(),
-            paired,
             supported,
         });
     }
@@ -697,7 +662,7 @@ fn walk(dir: &Path, depth: usize, budget: &mut usize, all: bool) -> Option<TreeN
 struct WatcherState {
     // Every watched file with the snapshot last seen for it, None while it is
     // not there: the files of the documents on screen, the ones a document
-    // can come to have among them (its sidecar, the other half of a pair).
+    // can come to have among them (its sidecar, its view).
     files: Vec<(PathBuf, Option<FileSnapshot>)>,
     _debouncer: Debouncer<RecommendedWatcher, FileIdMap>,
 }
@@ -1202,8 +1167,7 @@ struct FileMatches {
 }
 
 /// Collects the documents under `dir` (depth-first) as the file tree lists
-/// them: every markdown file, and each html file with no markdown of its stem
-/// beside it (`walk`'s rule), skipping the same hidden/ignored names.
+/// them: every markdown file, skipping the same hidden/ignored names.
 fn collect_documents(dir: &Path, depth: usize, budget: &mut usize, out: &mut Vec<PathBuf>) {
     if depth > MAX_TREE_DEPTH || *budget == 0 {
         return;
@@ -1214,7 +1178,6 @@ fn collect_documents(dir: &Path, depth: usize, budget: &mut usize, out: &mut Vec
     };
     let mut subdirs: Vec<PathBuf> = Vec::new();
     let mut markdown: Vec<PathBuf> = Vec::new();
-    let mut html: Vec<PathBuf> = Vec::new();
     for entry in entries.flatten() {
         if *budget == 0 {
             break;
@@ -1234,14 +1197,9 @@ fn collect_documents(dir: &Path, depth: usize, budget: &mut usize, out: &mut Vec
             subdirs.push(path);
         } else if ft.is_file() && is_markdown(&path) {
             markdown.push(path);
-        } else if ft.is_file() && is_html(&path) {
-            html.push(path);
         }
     }
-    let md_stems: std::collections::HashSet<std::ffi::OsString> =
-        markdown.iter().filter_map(|p| p.file_stem().map(|s| s.to_os_string())).collect();
     out.extend(markdown);
-    out.extend(html.into_iter().filter(|h| h.file_stem().is_none_or(|s| !md_stems.contains(s))));
     subdirs.sort();
     for sub in subdirs {
         collect_documents(&sub, depth + 1, budget, out);
@@ -1338,14 +1296,13 @@ fn lines_matching(
 
 /// Finds the documents under `root` whose name holds `query` or whose text
 /// does: per-file matches with 1-based line numbers and a preview of each
-/// matching line. Markdown is read for its text; an html page is found by
-/// its name. Documents named for the query come first. Case-insensitive
+/// matching line. Documents named for the query come first. Case-insensitive
 /// unless `case_sensitive`. Results are bounded by the MAX_* caps so a broad
 /// query stays responsive.
 ///
 /// `tags` narrows it to the notes that have every one (`matches_tags`,
 /// engine/src/cloud/tags.rs), and an automatic tag's to the documents whose
-/// facts hold it — an html page's too, which has no other tags. With tags
+/// facts hold it. With tags
 /// and no query, those notes are the results, with no lines. Each result
 /// says its document's facts, which the engine holds for a folder that
 /// syncs (`cloud_facts`).
@@ -1406,21 +1363,12 @@ fn search_documents(
     let facts_of = |f: &Path| {
         f.strip_prefix(&root_path).ok().and_then(|rel| facts.get(&rel.to_string_lossy().replace('\\', "/")))
     };
-    // Only a markdown note has a frontmatter block, and so tags: an html
-    // page has the automatic ones alone. A filter of a person reads whom a
-    // line names from the note's sidecar.
+    // A filter of a person reads whom a line names from the note's sidecar.
     if !tags.is_empty() {
         let people = tags.iter().any(|f| f.person.is_some());
         files.retain(|f| {
-            let text = if is_markdown(f) {
-                match std::fs::read_to_string(f) {
-                    Ok(text) => text,
-                    Err(_) => return false,
-                }
-            } else {
-                String::new()
-            };
-            let records = if people && is_markdown(f) {
+            let Ok(text) = std::fs::read_to_string(f) else { return false };
+            let records = if people {
                 std::fs::read_to_string(meta_file_of(&f.to_string_lossy()))
                     .map(|raw| doklin_engine::sidecar::people_of(&raw))
                     .unwrap_or_default()
@@ -1449,7 +1397,7 @@ fn search_documents(
         if total >= MAX_TOTAL_MATCHES && !named {
             break;
         }
-        let matches = if !needle.is_empty() && is_markdown(&file) && total < MAX_TOTAL_MATCHES {
+        let matches = if !needle.is_empty() && total < MAX_TOTAL_MATCHES {
             lines_matching(&file, &needle, case_sensitive, &mut total)
         } else {
             Vec::new()
@@ -1760,8 +1708,8 @@ pub(crate) fn trash_path_impl(path: &str) -> Result<String, String> {
 fn trash_file(app: AppHandle, path: String, store: State<'_, WatcherStore>) -> Result<String, String> {
     let path_buf = PathBuf::from(&path);
     // Stop watching first so the impending removal doesn't surface as an
-    // external-change conflict for the file we're deleting. Matching either
-    // half of a watched pair drops the whole watcher — by the time a watched
+    // external-change conflict for the file we're deleting. Matching any
+    // file it watches drops the whole watcher — by the time a watched
     // document is trashed its tabs are already closed, so nothing re-arms it.
     if let Ok(mut guard) = store.0.lock() {
         if guard
@@ -2367,28 +2315,28 @@ mod watcher_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let note = dir.join("a.md");
-        let page = dir.join("a.html");
+        let view = dir.join("a.view");
         std::fs::write(&note, "note").unwrap();
         let mut files = vec![
             (note.clone(), stat_snapshot(&note).ok()),
-            (page.clone(), stat_snapshot(&page).ok()),
+            (view.clone(), stat_snapshot(&view).ok()),
         ];
         assert_eq!(changed_files(&mut files), vec![], "nothing moved yet");
 
         let named = |path: &Path| path.to_string_lossy().to_string();
-        std::fs::write(&page, "<p>page</p>").unwrap();
+        std::fs::write(&view, "<view v=\"1\"></view>").unwrap();
         let came = changed_files(&mut files);
         assert_eq!(came.len(), 1);
-        assert_eq!(came[0].path, named(&page));
-        assert!(came[0].snapshot.is_some(), "the page came");
+        assert_eq!(came[0].path, named(&view));
+        assert!(came[0].snapshot.is_some(), "the view came");
 
-        std::fs::write(&page, "<p>a longer page</p>").unwrap();
+        std::fs::write(&view, "<view v=\"1\"><style>.note {}</style></view>").unwrap();
         let written = changed_files(&mut files);
-        assert_eq!(written.iter().map(|c| c.path.clone()).collect::<Vec<_>>(), vec![named(&page)]);
+        assert_eq!(written.iter().map(|c| c.path.clone()).collect::<Vec<_>>(), vec![named(&view)]);
 
-        std::fs::remove_file(&page).unwrap();
+        std::fs::remove_file(&view).unwrap();
         let went = changed_files(&mut files);
-        assert_eq!(went, vec![ExternalChangePayload { path: named(&page), snapshot: None }], "the page went");
+        assert_eq!(went, vec![ExternalChangePayload { path: named(&view), snapshot: None }], "the view went");
         assert_eq!(changed_files(&mut files), vec![], "gone is said once");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2399,14 +2347,12 @@ mod watcher_tests {
 mod tree_tests {
     use super::*;
 
-    fn rows(node: &TreeNode) -> Vec<(&str, bool, bool)> {
+    fn rows(node: &TreeNode) -> Vec<(&str, bool)> {
         match node {
             TreeNode::Dir { children, .. } => children
                 .iter()
                 .filter_map(|c| match c {
-                    TreeNode::File { name, paired, supported, .. } => {
-                        Some((name.as_str(), *paired, *supported))
-                    }
+                    TreeNode::File { name, supported, .. } => Some((name.as_str(), *supported)),
                     TreeNode::Dir { .. } => None,
                 })
                 .collect(),
@@ -2415,8 +2361,8 @@ mod tree_tests {
     }
 
     /// Documents-only listing skips other files; "show all" adds them as
-    /// unsupported rows, in one alphabetical run with the documents, and the
-    /// md+html fold is unchanged either way. The app's own entity meta and a
+    /// unsupported rows, in one alphabetical run with the documents. The app's
+    /// own entity meta and a
     /// note's view stay out of both — they reach the user as threads in the
     /// editor and as the note's look, not as files.
     #[test]
@@ -2438,18 +2384,13 @@ mod tree_tests {
 
         let mut budget = MAX_TREE_ENTRIES;
         let docs = walk(&dir, 0, &mut budget, false).unwrap();
-        assert_eq!(rows(&docs), vec![("a.md", true, true), ("b.html", false, true)]);
+        assert_eq!(rows(&docs), vec![("a.md", true)]);
 
         let mut budget = MAX_TREE_ENTRIES;
         let all = walk(&dir, 0, &mut budget, true).unwrap();
         assert_eq!(
             rows(&all),
-            vec![
-                ("a.md", true, true),
-                ("b.html", false, true),
-                ("c.png", false, false),
-                ("d.txt", false, false),
-            ]
+            vec![("a.html", false), ("a.md", true), ("b.html", false), ("c.png", false), ("d.txt", false)]
         );
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2488,8 +2429,8 @@ mod search_tests {
     }
 
     /// A document is found by its own name (not its folder's, not its
-    /// extension) as well as its text, named ones first; an html page by its
-    /// name alone, and the html beside a markdown is that one document.
+    /// extension) as well as its text, named ones first; a file that is not a
+    /// document is never found.
     #[test]
     fn names_are_searched_with_the_text_and_come_first() {
         let dir = std::env::temp_dir().join(format!("doklin-search-{}", std::process::id()));
@@ -2499,7 +2440,8 @@ mod search_tests {
             ("aaa.md", "# First\n\nAn otter swam by.\n"),
             ("otter.md", "# River\n\nNotes from the bank.\n"),
             ("sea-otter-facts.md", "# Facts\n\nThe otter holds hands.\n"),
-            ("Otter Poster.html", "<p>Come and see.</p>\n"),
+            ("Otter Poster.md", "Come and see.\n"),
+            ("otter.html", "<p>An otter.</p>\n"),
             ("twin.md", "# Left\n"),
             ("twin.html", "<p>Right.</p>\n"),
             ("Otter/zoo.md", "# Animals\n"),
@@ -2513,14 +2455,14 @@ mod search_tests {
         assert_eq!(
             found(&dir, "otter", false),
             own(&[
-                ("Otter Poster.html", true, &[]),
+                ("Otter Poster.md", true, &[]),
                 ("otter.md", true, &[]),
                 ("sea-otter-facts.md", true, &[3]),
                 ("aaa.md", false, &[3]),
             ])
         );
         assert_eq!(found(&dir, "OTTER", false), found(&dir, "otter", false));
-        assert_eq!(found(&dir, "Otter", true), own(&[("Otter Poster.html", true, &[])]));
+        assert_eq!(found(&dir, "Otter", true), own(&[("Otter Poster.md", true, &[])]));
         assert_eq!(found(&dir, "twin", false), own(&[("twin.md", true, &[])]));
         assert!(found(&dir, ".md", false).is_empty());
         assert!(found(&dir, ".html", false).is_empty());
@@ -2528,14 +2470,14 @@ mod search_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The automatic tags narrow a search by each document's facts, an html
-    /// page's too; every result says its document's.
+    /// The automatic tags narrow a search by each document's facts; every
+    /// result says its document's.
     #[test]
     fn the_automatic_tags_narrow_a_search_by_each_documents_facts() {
         let dir = std::env::temp_dir().join(format!("doklin-search-facts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        for (name, text) in [("old.md", "---\nstatus: Done\n---\nOld.\n"), ("new.md", "New.\n"), ("page.html", "<p>Page</p>\n")] {
+        for (name, text) in [("old.md", "---\nstatus: Done\n---\nOld.\n"), ("new.md", "New.\n"), ("scout.md", "By an agent.\n")] {
             std::fs::write(dir.join(name), text).unwrap();
         }
         let facts = |created: u64, by: &str| tags::DocFacts {
@@ -2547,7 +2489,7 @@ mod search_tests {
         let known: std::collections::BTreeMap<String, tags::DocFacts> = [
             ("old.md".to_string(), facts(1000, "m-1")),
             ("new.md".to_string(), facts(5000, "m-2")),
-            ("page.html".to_string(), facts(5000, "a-3")),
+            ("scout.md".to_string(), facts(5000, "a-3")),
         ]
         .into();
         let search = |filters: Vec<tags::TagFilter>| -> Vec<(String, Option<tags::DocFacts>)> {
@@ -2565,10 +2507,10 @@ mod search_tests {
             ..Default::default()
         };
         let paths = |found: Vec<(String, Option<tags::DocFacts>)>| found.into_iter().map(|(p, _)| p).collect::<Vec<_>>();
-        assert_eq!(paths(search(vec![created(None)])), ["new.md", "page.html"], "made that day, a page too");
+        assert_eq!(paths(search(vec![created(None)])), ["new.md", "scout.md"], "made that day");
         assert_eq!(paths(search(vec![created(Some(tags::TagCompare::Before))])), ["old.md"]);
         let by = tags::TagFilter { name: "edited by".into(), value: Some("Scout".into()), person: Some("a-3".into()), ..Default::default() };
-        assert_eq!(search(vec![by]), [("page.html".to_string(), Some(facts(5000, "a-3")))], "with its facts");
+        assert_eq!(search(vec![by]), [("scout.md".to_string(), Some(facts(5000, "a-3")))], "with its facts");
         let done = tags::TagFilter { name: "status".into(), value: Some("Done".into()), ..Default::default() };
         assert_eq!(paths(search(vec![done, created(Some(tags::TagCompare::Other))])), ["old.md"], "lines and facts at once");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2586,7 +2528,7 @@ mod search_tests {
             ("b.md", "---\nStatus: doing\n---\nLaunch notes.\n"),
             ("c.md", "---\nstatus: Done\n---\nThe launch is done.\n"),
             ("d.md", "No block. status: Doing\n"),
-            ("doing.html", "<p>status: Doing</p>\n"),
+            ("doing.txt", "status: Doing\n"),
         ] {
             std::fs::write(dir.join(name), text).unwrap();
         }

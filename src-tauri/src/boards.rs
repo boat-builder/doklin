@@ -153,7 +153,7 @@ mod tests {
         std::fs::write(dir.join("Launch/Boards.JSON"), BOARD).unwrap();
         std::fs::write(dir.join("Launch/a.md"), "---\nStatus: Doing\nowner:\n---\nBody\n").unwrap();
         std::fs::write(dir.join("Launch/b.md"), "No block.\n").unwrap();
-        std::fs::write(dir.join("Launch/Page.html"), "<p>html</p>").unwrap();
+        std::fs::write(dir.join("Launch/logo.png"), "png").unwrap();
         std::fs::write(dir.join("Launch/Archive/c.md"), "---\nStatus: Done\n---\n").unwrap();
         std::fs::write(dir.join("boards.json"), BOARD).unwrap();
         std::fs::create_dir_all(dir.join(".hidden")).unwrap();
