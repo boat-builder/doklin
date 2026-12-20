@@ -14,7 +14,7 @@
 // html-only document has no title; and a long title wraps, its letters whole.
 //
 // `PORT` picks the vite server (default 1420).
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 
 const SHOTS = new URL("./shots/", import.meta.url).pathname;
@@ -45,11 +45,15 @@ const settle = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 // The rename waits this long after the last key (RENAME_PAUSE_MS).
 const AFTER_PAUSE = 1100;
 
-const browser = await chromium.launch(
-  existsSync("/opt/pw-browsers/chromium")
-    ? { executablePath: "/opt/pw-browsers/chromium", args: ["--no-sandbox"] }
-    : {},
-);
+// ENGINE=webkit runs it in WebKit (Safari's engine, as the Mac app).
+const browser =
+  process.env.ENGINE === "webkit"
+    ? await webkit.launch()
+    : await chromium.launch(
+        existsSync("/opt/pw-browsers/chromium")
+          ? { executablePath: "/opt/pw-browsers/chromium", args: ["--no-sandbox"] }
+          : {},
+      );
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 const errors = [];
 page.on("pageerror", (e) => {

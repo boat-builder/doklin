@@ -8,7 +8,7 @@
 // toggles and values are drawn and follow the caret, a find and typing.
 //
 //   ENGINE=chromium|webkit PORT=1420 node verify-harness/drive-views.mjs
-//   PART=edits | PART=draw | PART=time   (one part alone)
+//   PART=edits | PART=draw | PART=time | PART=app   (one part alone)
 //
 // Needs the harness's vite server (CLAUDE.md). WebKit's run is the one that
 // matters for the Mac and the iPhone; Chromium's for the browser.
@@ -660,6 +660,115 @@ if (part("time")) {
       }),
   );
   times.push(`showing the view of the ${rows}-row note: ${foldTime.toFixed(0)} ms to the next frame`);
+}
+
+/* ---------- The app: a note's view and its switch (tags.html) ---------- */
+if (part("app")) {
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    permissions: ENGINE === "chromium" ? ["clipboard-read", "clipboard-write"] : [],
+  });
+  const app = await ctx.newPage();
+  app.on("pageerror", (e) => errors.push(e.message));
+  const LIB = "/Team notes/Library";
+  const GARDEN = `${LIB}/Garden.md`;
+  const pane = () => app.locator(".editor-pane.is-focused");
+  const note = () => pane().locator(".ProseMirror");
+  const sw = () => app.locator('.tab-bar [data-testid="note-view-switch"]');
+  const toggle = () => sw().locator(".note-view-toggle");
+  const label = () => app.locator(".tab.is-active .tab-label").innerText();
+  const wait = async (fn, what) => {
+    for (let i = 0; i < 60; i++) {
+      if (await fn().catch(() => false)) return true;
+      await app.waitForTimeout(100);
+    }
+    console.log(`      (waited for ${what})`);
+    return false;
+  };
+  const drawn = () => note().evaluate((el) => el.id.startsWith("dk-view-") && el.querySelectorAll("section[data-toggle]").length);
+  const clipboard = () => app.evaluate(() => navigator.clipboard.readText());
+  const menuItem = (text) => app.locator(".tree-context-menu [role=menuitem]", { hasText: text });
+
+  await app.goto(`${ORIGIN}/verify-harness/tags.html`);
+  await wait(async () => (await label()) === "Launch plan" && (await note().count()) === 1, "the launch plan");
+  await app.waitForTimeout(300);
+  check("a note with no view has no switch", (await sw().count()) === 0);
+  await app.locator(".tab.is-active").click({ button: "right" });
+  await menuItem("Copy a prompt for a view").click();
+  if (ENGINE === "chromium") {
+    const made = await clipboard();
+    check(
+      "a note with none offers, on its tab, a prompt for an agent to make one, naming the note as doklin does",
+      made.includes("make a custom view for the note “Launch plan” (Library/Launch plan)") && made.includes('doklin write "Library/Launch plan" --view') && made.includes("doklin help views"),
+      made,
+    );
+  }
+
+  await app.locator(`[data-tree-path="${GARDEN}"]`).click();
+  await wait(async () => (await label()) === "Garden" && (await drawn()) === 2, "the garden drawn");
+  check(
+    "a note with a view opens drawn, its switch on, no dot",
+    (await drawn()) === 2 && (await toggle().getAttribute("aria-pressed")) === "true" && (await sw().locator(".note-view-dot").count()) === 0,
+  );
+  const before = await app.evaluate((p) => window.__tags.doc(p).text, GARDEN);
+  await toggle().click();
+  await wait(async () => (await drawn()) === false, "the plain note");
+  const plainStored = await app.evaluate(() => localStorage.getItem("doklin:notes-shown-plain"));
+  check(
+    "one tap shows the plain note, kept on this device, and writes nothing",
+    (await drawn()) === false &&
+      (await toggle().getAttribute("aria-pressed")) === "false" &&
+      JSON.parse(plainStored ?? "[]").includes(GARDEN) &&
+      (await app.evaluate((p) => window.__tags.doc(p).text, GARDEN)) === before,
+    plainStored,
+  );
+  await toggle().click();
+  await wait(async () => (await drawn()) === 2, "the view again");
+  check("and one more brings the view back", (await drawn()) === 2);
+
+  await sw().locator(".note-view-more").click();
+  await menuItem("Copy a prompt to change the view").click();
+  if (ENGINE === "chromium") {
+    const change = await clipboard();
+    check(
+      "its menu copies a prompt to change the view",
+      change.includes("change the custom view of the note “Garden” (Library/Garden)") && change.includes('doklin read "Library/Garden" --view'),
+      change,
+    );
+  }
+
+  // An agent writes a view that no longer fits: drawn as written, with the dot.
+  await app.evaluate((p) => window.__tags.writeView(p, `<view v="1">\n<toggle for=".nothing"/>\n</view>\n`), GARDEN);
+  await wait(async () => (await sw().locator(".note-view-dot").count()) === 1, "the dot");
+  check("a view written elsewhere is drawn at once, and the dot says it no longer fits", (await sw().locator(".note-view-dot").count()) === 1 && (await drawn()) === 0);
+  await sw().locator(".note-view-more").click();
+  await menuItem("Copy a prompt to fix the view").click();
+  if (ENGINE === "chromium") {
+    const fix = await clipboard();
+    check("then the menu copies a prompt to fix it, with what no longer fits", fix.includes("no longer fits the note:\n- ") && fix.includes(".nothing"), fix);
+  }
+  await app.evaluate((p) => window.__tags.writeView(p, `<view v="1">\n<toggle for="section.level-2"/>\n</view>\n`), GARDEN);
+  await wait(async () => (await sw().locator(".note-view-dot").count()) === 0 && (await drawn()) === 2, "the dot gone");
+  check("a view that fits again has no dot", (await sw().locator(".note-view-dot").count()) === 0 && (await drawn()) === 2);
+
+  // Removing it asks first.
+  await sw().locator(".note-view-more").click();
+  await menuItem("Remove the view").click();
+  await wait(async () => (await app.locator('[data-testid="question-prompt"]').count()) === 1, "the question");
+  await app.locator('[data-testid="question-no"]').click();
+  await app.waitForTimeout(200);
+  const kept = (await app.evaluate((p) => window.__tags.view(p), GARDEN)) !== null && (await sw().count()) === 1;
+  await sw().locator(".note-view-more").click();
+  await menuItem("Remove the view").click();
+  await wait(async () => (await app.locator('[data-testid="question-prompt"]').count()) === 1, "the question");
+  await app.locator('[data-testid="question-yes"]').click();
+  await wait(async () => (await sw().count()) === 0, "the switch gone");
+  check(
+    "removing the view asks first; Cancel keeps it, and Remove takes it away and shows the note plain",
+    kept && (await sw().count()) === 0 && (await drawn()) === false && (await app.evaluate((p) => window.__tags.view(p), GARDEN)) === null &&
+      (await app.evaluate((p) => window.__tags.doc(p).text, GARDEN)) === before,
+  );
+  await ctx.close();
 }
 
 console.log(`\ndrive-views (${ENGINE}): ${failed} failed`);

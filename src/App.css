@@ -951,6 +951,68 @@ body,
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
+/* A note's custom view (NoteViewSwitch.tsx): one quiet button between the
+   view and the plain note, tinted while the view shows, a dot on it while
+   the view no longer fits, and a caret for its menu. */
+.note-view-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.note-view-toggle,
+.note-view-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.note-view-toggle {
+  position: relative;
+  width: 30px;
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+}
+
+.note-view-more {
+  width: 18px;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  color: var(--text-3);
+}
+
+.note-view-toggle:not(.is-off) {
+  color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.note-view-toggle:hover,
+.note-view-more:hover,
+.note-view-more[aria-expanded="true"] {
+  color: var(--text-1);
+  background: var(--hover);
+}
+
+.note-view-toggle:not(.is-off):hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.note-view-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 1.5px var(--canvas);
+}
+
 .editor-wrap.is-html-view {
   overflow: hidden; /* the iframe scrolls internally */
 }
