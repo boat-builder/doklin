@@ -11405,6 +11405,7 @@ await test("views: a published note with a custom view is drawn in the structure
   assert.ok(t.includes('<td data-value="n/a">n/a</td>') && t.includes('<td data-value="One">One</td>'), "words, no number");
   assert.ok(t.includes("<th>Sign-ups</th>"), "the header row is read for no value");
   assert.ok(t.includes('<ul class="stats">\n<li style="--n:42;--max:60;--min:42;--sum:102" data-value="42%"><p>42%</p>'), t.match(/<ul class="stats">[\s\S]*?<\/ul>/)?.[0]);
+  assert.ok(t.includes('<li style="--n:60;--max:60;--min:42;--sum:102" data-value="60%"><p>60%</p>\n<ul>\n<li><p>the target</p>'), "an item's words are its first block's");
   assert.ok(t.includes("<li><p>nine weeks to launch, counted from the first of December</p>"), "words past 32 characters are no value");
   // No island on a page: the block it would draw from is drawn as it is.
   assert.ok(!t.includes("an island ran") && !t.includes("<iframe"));

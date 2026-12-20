@@ -158,14 +158,14 @@ async function drive(name, from) {
   const values = await p.evaluate(() => {
     const vars = (el) => ["--n", "--max", "--min", "--sum"].map((v) => getComputedStyle(el).getPropertyValue(v).trim()).join(" ");
     const cells = [...document.querySelectorAll("#dk-note .weekly td")];
-    const items = [...document.querySelectorAll("#dk-note .stats li")];
+    const items = [...document.querySelectorAll("#dk-note .stats > li")];
     return {
       cells: cells.map((c) => `${c.dataset.value ?? ""}|${vars(c)}`),
       items: items.map((c) => `${c.dataset.value ?? ""}|${vars(c)}`),
     };
   });
   say(
-    "values: each cell of the table's body and each item of the list carries its number and its column's or list's span, or its short words",
+    "values: each cell of the table's body and each item directly in the list (its first block's words) carries its number and its column's or list's span, or its short words",
     JSON.stringify(values.cells) ===
       JSON.stringify(["One|   ", "120|120 1240 120 1360", "Two|   ", "1,240|1240 1240 120 1360", "Three|   ", "n/a|   "]) &&
       JSON.stringify(values.items) === JSON.stringify(["42%|42 60 42 102", "60%|60 60 42 102", "|   "]),

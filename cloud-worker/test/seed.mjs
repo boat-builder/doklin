@@ -202,6 +202,7 @@ export const VIEW_NOTE = `Ship the new onboarding to every workspace by March.
 <!-- part: stats -->
 - 42%
 - 60%
+  - the target
 - nine weeks to launch, counted from the first of December
 
 <!-- part: plan -->

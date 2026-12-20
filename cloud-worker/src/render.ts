@@ -496,16 +496,11 @@ function structureItem(base: Renderer, item: ValuedItem): string {
   return `<li${task}${item.value ?? ""}>${inner}</li>\n`;
 }
 
-/** An item's words as shown: each of its blocks' words. */
+/** An item's words as shown, as a view's `values` read them: its first
+ *  block's (the editor reads them so too). */
 function itemWords(tokens: Token[], words: (tokens: Token[]) => string): string {
-  return tokens
-    .map((t): string => {
-      if (t.type === "list") return (t as Tokens.List).items.map((i) => itemWords(i.tokens, words)).join(" ");
-      if (t.type === "blockquote") return itemWords((t as Tokens.Blockquote).tokens, words);
-      if (t.type === "code") return (t as Tokens.Code).text;
-      return "tokens" in t && t.tokens ? words(t.tokens) : "";
-    })
-    .join(" ");
+  const first = tokens.find((t) => t.type !== "space");
+  return first && "tokens" in first && first.tokens ? words(first.tokens) : "";
 }
 
 /* ---------- A view's values ----------
