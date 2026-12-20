@@ -305,11 +305,12 @@ class UITestCase: XCTestCase {
     /// Answer the alert called `title` with one of its buttons, once its
     /// field is typed into. On iOS 27 a tap made just after typing can be
     /// lost: the alert stays up as it was, its action never run. Tap again
-    /// while it is.
+    /// while it is. An alert can list one button twice (a destructive one
+    /// with an identifier was, on GitHub's simulator): the first is tapped.
     func answerAlert(_ title: String, with button: String, file: StaticString = #filePath, line: UInt = #line) {
         let alert = expect(app.alerts[title], "the \(title) alert", file: file, line: line)
         for _ in 0..<3 where alert.exists {
-            alert.buttons[button].tap()
+            alert.buttons[button].firstMatch.tap()
             _ = alert.waitForNonExistence(timeout: 3)
         }
         if alert.exists {
