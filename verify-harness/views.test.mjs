@@ -1,0 +1,123 @@
+// The custom view format (src/viewFile.ts, src/viewSelector.ts,
+// src/viewFit.ts) against the shared cases in verify-harness/views-fixture.json:
+// what the reader takes or refuses and in which sentence (read), the
+// stylesheet as a page puts it on (css), the outline every app and the
+// worker draw a note with (outline), and what a write answers about fit
+// (fit). The apps and the worker run these same modules, so these cases are
+// the contract between them. Run:
+//
+//   node verify-harness/views.test.mjs
+//
+// Also here: what holds for every view the reader takes, whatever it holds:
+// every rule of its stylesheet stays inside the scope a page gives it.
+import { build } from "vite";
+import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+const harness = path.dirname(fileURLToPath(import.meta.url));
+const out = await build({
+  configFile: false,
+  logLevel: "warn",
+  build: {
+    write: false,
+    target: "es2022",
+    lib: { entry: path.join(harness, "views-entry.ts"), formats: ["es"], fileName: "views" },
+  },
+});
+const chunk = (Array.isArray(out) ? out[0] : out).output.find((o) => o.type === "chunk");
+const views = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
+const fx = JSON.parse(readFileSync(path.join(harness, "views-fixture.json"), "utf8"));
+
+/** A node of the outline as the fixture writes it: tag.class.class(children). */
+const tree = (n) =>
+  [n.tag, ...n.classes].join(".") + (n.children.length ? `(${n.children.map(tree).join(",")})` : "");
+
+let n = 0;
+const failures = [];
+const check = (name, fn) => {
+  try {
+    fn();
+    n += 1;
+  } catch (e) {
+    failures.push(`${name}: ${e.message}`);
+  }
+};
+
+for (const c of fx.read) {
+  check(`read: ${c.name}`, () => {
+    const r = views.readView(c.view);
+    if (c.problem !== undefined) {
+      assert.equal(r.ok ? "(read)" : r.problem, c.problem);
+    } else {
+      assert.equal(r.ok, true, r.ok ? "" : r.problem);
+      assert.deepEqual(r.view.parts, c.parts);
+    }
+  });
+}
+
+for (const c of fx.css) {
+  check(`css: ${c.name}`, () => {
+    const r = views.readView(c.view);
+    assert.equal(r.ok, true, r.ok ? "" : r.problem);
+    assert.equal(views.viewCss(r.view, c.scope), c.css);
+  });
+}
+
+for (const c of fx.outline) {
+  check(`outline: ${c.name}`, () => {
+    const o = views.noteOutline(c.note);
+    assert.equal(tree(o.root), c.tree);
+    assert.deepEqual(o.problems, c.problems ?? []);
+  });
+}
+
+for (const c of fx.fit) {
+  check(`fit: ${c.name}`, () => {
+    assert.deepEqual(views.fitOf(c.view, c.note), c.problems);
+  });
+}
+
+// A view one byte over the limit is refused before it is read.
+check("read: a view over the size limit", () => {
+  const filler = `<view v="1">\n<style>\n/* ${"x".repeat(views.VIEW_MAX_BYTES)} */\n</style>\n</view>\n`;
+  const r = views.readView(filler);
+  assert.equal(r.ok, false);
+  assert.match(r.problem, /KB/);
+});
+
+// Every view the reader takes keeps its stylesheet inside the page's scope.
+const SCOPE = { selector: "#v9", animations: "v9-" };
+const taken = [...fx.read, ...fx.css].filter((c) => views.readView(c.view).ok);
+for (const c of taken) {
+  check(`scoped: ${c.name}`, () => {
+    const css = views.viewCss(views.readView(c.view).view, SCOPE);
+    for (const head of ruleHeads(css)) {
+      if (head.startsWith("@") || /^(from|to|\d)/.test(head)) continue;
+      for (const sel of head.split(",").map((s) => s.trim())) {
+        assert.ok(sel === SCOPE.selector || sel.startsWith(`${SCOPE.selector} `) || sel.startsWith(`${SCOPE.selector}:`) || sel.startsWith(`${SCOPE.selector}.`) || sel.startsWith(`${SCOPE.selector}[`), `${sel} is outside the scope`);
+      }
+    }
+  });
+}
+
+/** The selector or at-rule before each `{` of a stylesheet viewCss wrote. */
+function ruleHeads(css) {
+  const heads = [];
+  let at = 0;
+  for (;;) {
+    const open = css.indexOf("{", at);
+    if (open < 0) return heads;
+    const start = Math.max(css.lastIndexOf("}", open), css.lastIndexOf("\n", open)) + 1;
+    heads.push(css.slice(start, open).trim());
+    at = open + 1;
+  }
+}
+
+if (failures.length) {
+  console.error(failures.join("\n\n"));
+  console.error(`\n${failures.length} failed, ${n} passed.`);
+  process.exit(1);
+}
+console.log(`views: ${n} cases pass.`);

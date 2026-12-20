@@ -109,11 +109,6 @@ export function relayFlowcharts(frame: number): void {
   }
 }
 
-export function isMermaidLanguage(language: string): boolean {
-  const l = language.trim().toLowerCase();
-  return l === "mermaid" || l === "mmd";
-}
-
 /* ---------- Language picker entry ---------- */
 
 // The words of the flowchart syntax — enough for comments, strings, arrows

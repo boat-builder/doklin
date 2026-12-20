@@ -22,7 +22,8 @@ import { Selection, TextSelection } from "@milkdown/kit/prose/state";
 import { CellSelection } from "@milkdown/kit/prose/tables";
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { EditorView } from "@milkdown/kit/prose/view";
-import { FLOWCHART_PREVIEW_WAITING, flowchartPreview, isMermaidLanguage, mermaidLanguage } from "./flowchartBlock";
+import { FLOWCHART_PREVIEW_WAITING, flowchartPreview, mermaidLanguage } from "./flowchartBlock";
+import { isMermaidLanguage } from "./flowchart/kind";
 import { FRAME } from "./flowchart/index";
 import { drawingLanguage, drawingPreview, isDrawingLanguage } from "./drawing";
 import {

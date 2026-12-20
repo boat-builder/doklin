@@ -3,6 +3,12 @@
 // ask (the worker, deciding whether a page needs the flowchart module) does
 // not pull the renderer in with it.
 
+/** The fence info string that makes a code block Mermaid's. */
+export function isMermaidLanguage(language: string): boolean {
+  const l = language.trim().toLowerCase();
+  return l === "mermaid" || l === "mmd";
+}
+
 /** The first word of a Mermaid source, past its front matter, comments and blank lines. */
 function firstWord(source: string): string {
   const lines = source.replace(/\r/g, "").split("\n");

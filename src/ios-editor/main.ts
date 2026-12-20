@@ -123,10 +123,10 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import {
   FLOWCHART_PREVIEW_WAITING,
   flowchartPreview,
-  isMermaidLanguage,
   mermaidLanguage,
   relayFlowcharts,
 } from "../flowchartBlock";
+import { isMermaidLanguage } from "../flowchart/kind";
 import { drawingLanguage, drawingPreview, isDrawingLanguage } from "../drawing";
 import { criticCommentSchema, criticRemark } from "../criticMark";
 import { inlineCodeNewlines } from "../inlineCodeNewlines";
