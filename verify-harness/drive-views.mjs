@@ -431,11 +431,22 @@ if (part("draw")) {
         .map((e) => `${e.tagName}:${Math.round(e.getBoundingClientRect().top)}`)
         .join(" "),
     );
+  // Read once nothing moves: a diagram is drawn a beat after the note.
+  const steadyTops = async () => {
+    let was = await tops();
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(150);
+      const now = await tops();
+      if (now === was) return now;
+      was = now;
+    }
+    return was;
+  };
   for (const [name, note] of [["the Launch plan", ""], ["a note with every kind of block", KITCHEN]]) {
     await load("?view=0", note);
-    const plainTops = await tops();
+    const plainTops = await steadyTops();
     await load("", note);
-    const foldedTops = await tops();
+    const foldedTops = await steadyTops();
     check(`${name} folded, with no stylesheet, has every block where it is plain`, plainTops === foldedTops, `${plainTops}\n      ${foldedTops}`);
   }
 
@@ -654,9 +665,26 @@ if (part("draw")) {
 /* ---------- A long note ---------- */
 
 if (part("time")) {
+  // The caret put after `where` by a click, as a person would: a caret
+  // set by script at a cell's end types into the next row in WebKit.
+  async function clickAfter(where) {
+    await caretAfterFound(where);
+    await page.evaluate(() => getSelection().anchorNode.parentElement.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(300);
+    await caret(where);
+    const at = await page.evaluate(() => {
+      const { anchorNode, anchorOffset } = getSelection();
+      const last = document.createRange();
+      last.setStart(anchorNode, anchorOffset - 1);
+      last.setEnd(anchorNode, anchorOffset);
+      const box = last.getBoundingClientRect();
+      return { x: box.right - 1, y: box.top + box.height / 2 };
+    });
+    await page.mouse.click(at.x, at.y);
+  }
   async function timeTyping(query, where) {
     await load(query);
-    await caretAfterFound(where);
+    await clickAfter(where);
     await page.waitForTimeout(400);
     // From the key going down to the frame after it is drawn (as measure-table.mjs).
     const took = [];

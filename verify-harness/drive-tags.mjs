@@ -48,6 +48,8 @@ async function poll(fn, timeout = 6000, every = 50) {
   throw new Error("poll timeout: " + last);
 }
 const settle = (ms = 350) => new Promise((r) => setTimeout(r, ms));
+// End does not move the caret in a Mac's WebKit; Cmd+Right does.
+const LINE_END = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
 
 // ENGINE=webkit runs it in WebKit (Safari's engine, as the Mac app).
 const browser =
@@ -142,7 +144,7 @@ await poll(async () => (await chips().count()) === 2);
 /* 3 — a tag set while typing lands with what was typed, and no conflict. */
 {
   await editor().locator("p").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(LINE_END);
   await page.keyboard.type(" Then twenty.");
   await chip("Priority").click();
   await menuItem("p2").click();
@@ -175,7 +177,19 @@ await poll(async () => (await chips().count()) === 2);
   await settle(250);
   const shown = await add.evaluate((el) => getComputedStyle(el).opacity);
   await add.click();
-  const level1 = await menu().locator("button").evaluateAll((els) => els.map((el) => el.innerText.replace(/\s+/g, " ").trim()));
+  // Each item's words, then its arrow: read apart, as engines lay a
+  // flex item's text out differently in innerText.
+  const level1 = await menu()
+    .locator("button")
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const words = el.cloneNode(true);
+        const more = words.querySelector(".tag-menu-more");
+        more?.remove();
+        const said = words.textContent.replace(/\s+/g, " ").trim();
+        return more ? `${said} ${more.textContent}` : said;
+      }),
+    );
   await menu().locator("button", { hasText: "Status" }).click();
   await poll(async () => (await menu().locator("button").first().innerText()).includes("Status"));
   await menuItem("Todo").click();
