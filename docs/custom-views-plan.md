@@ -1,6 +1,6 @@
 # Custom views — the build plan (not built)
 
-Not built past the format and the view in sync. Read only to build what is
+Not built past the format, the view in sync and agents' `--view`. Read only to build what is
 left; each pull request removes its part from this file, and the last one
 deletes it. The
 format is in `views.md`. The approved design (with Sherin's decisions, the
@@ -47,23 +47,6 @@ found, and each later pull request must keep:
   awaited `evaluate` before `keyboard.type`. On a Mac, End does not move the
   caret (Meta+ArrowRight).
 
-## Pull request 3: agents
-
-- `--view` on `doklin read`, `write` (refused with the reader's sentence),
-  `rm`; the document API the same. `read` says on stderr that a note has a
-  view.
-- Every Markdown write of a note with a view answers `fitOf` in the worker
-  (about 3 ms on a 1,000-row note in node, most of it marked's block lexer:
-  mind Workers Free's 10 ms with whatever else the write lexes). `ls` and
-  `info` say "custom view" or "custom view, no longer fits".
-- `doklin help views`: the format (`views.md`), the tokens, and the rules an
-  agent follows (write the note first; style kinds, not instances;
-  structure before parts; tokens, never literal colours; reading order is
-  the note's; never hide words; scripts only in islands; say what the
-  layout holds with `expect`; works at 390 px).
-- A document's name is taken literally; no `--md`, no `--html` (PR 9 takes
-  them out).
-
 ## Pull request 4: sections in the editor
 
 The fold from the spike, on the Mac and in the browser, with no view drawn
@@ -75,7 +58,9 @@ a letter in a cell 70 against 69 ms on the Mac's WebKit).
 
 The scoped stylesheet (`viewCss` with the editor's id), tabs, toggles and
 values; the box clips what is drawn. The token list (colour and type that
-follow light, paper and dark) goes into `views.md` and `doklin help views`.
+follow light, paper and dark) goes into `views.md` and `doklin help views`
+(`VIEWS`, `cli/src/help.rs`), with the rule it makes: tokens, never literal
+colours, beside the others under *How a view reads well*.
 The toggle at the right of the tab bar (view and plain note, one tap), its
 caret menu (copy a prompt to change the view, remove the view, which asks
 first), the dot when the view no longer fits (`fitOf`), copy a prompt for a
@@ -115,6 +100,8 @@ behind", the Mac and browser's HTML view, its comment bridge and the
 MD/HTML switch, page comments in the sidecar, the document API's HTML
 version, text from HTML for search, framed public pages and their raw
 address, `--html` and `--md`, the iPhone's page view and Note/Page picker.
+A document's name is then taken literally: a name that ends like a file's
+(`node.js`) is a document, and one a Drive file also has is named as both.
 The docs are rewritten as if Markdown was always the only format. The
 Drive's viewer for `.html` files stays (it is a Drive file, not a
 document).

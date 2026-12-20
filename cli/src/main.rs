@@ -122,15 +122,15 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "info",
         usage: "doklin info <doc>",
-        about: "A document's versions — revision, size, who changed it and when — its comment threads, its link and its public addresses.",
+        about: "A document's versions — revision, size, who changed it and when — its custom view and whether it still fits, its comment threads, its link and its public addresses.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::info,
     },
     Command {
         name: "read",
-        usage: "doklin read <doc> [--md|--html] [--clean] [-o <file>]",
-        about: "Print a document's text. Its revision goes to stderr, for `write --if-rev`. --clean leaves out comment markers.",
-        accepts: Accepts { values: &["output"], switches: &["md", "html", "clean"] },
+        usage: "doklin read <doc> [--md|--html|--view] [--clean] [-o <file>]",
+        about: "Print a document's text. Its revision goes to stderr, for `write --if-rev`, and whether the note has a custom view. --clean leaves out comment markers. --view prints the note's custom view instead (doklin help views).",
+        accepts: Accepts { values: &["output"], switches: &["md", "html", "view", "clean"] },
         run: commands::read,
     },
     Command {
@@ -177,16 +177,16 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "write",
-        usage: "doklin write <doc> [--md|--html] [--if-rev <n> | --force] [--from <file>]",
-        about: "Create a document, or replace one version of it, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force.",
-        accepts: Accepts { values: &["if-rev", "from"], switches: &["md", "html", "force"] },
+        usage: "doklin write <doc> [--md|--html|--view] [--if-rev <n> | --force] [--from <file>]",
+        about: "Create a document, or replace one version of it, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
+        accepts: Accepts { values: &["if-rev", "from"], switches: &["md", "html", "view", "force"] },
         run: commands::write,
     },
     Command {
         name: "edit",
-        usage: "doklin edit <doc> --find \"<old>\" --replace \"<new>\" [--all] [--md|--html]",
-        about: "Change part of a document. --find must occur exactly once, unless --all. Refused if the document changed while this ran.",
-        accepts: Accepts { values: &["find", "replace"], switches: &["md", "html", "all"] },
+        usage: "doklin edit <doc> --find \"<old>\" --replace \"<new>\" [--all] [--md|--html|--view]",
+        about: "Change part of a document, or of a note's custom view with --view. --find must occur exactly once, unless --all. Refused if the document changed while this ran.",
+        accepts: Accepts { values: &["find", "replace"], switches: &["md", "html", "view", "all"] },
         run: commands::edit,
     },
     Command {
@@ -205,9 +205,9 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "rm",
-        usage: "doklin rm <doc> [--md|--html]",
-        about: "Remove a document, with its comments and its public pages — or one version of it with --md or --html, never the last. doklin cannot bring back what it removed, and there is no undo here: only a person can restore it, in the Doklin app. Its Recently deleted lists the document for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash. So ask the person you work for before removing what you did not make, and look first with --dry-run. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin.",
-        accepts: Accepts { values: &[], switches: VERSION_FLAGS },
+        usage: "doklin rm <doc> [--md|--html|--view]",
+        about: "Remove a document, with its comments and its public pages — or one version of it with --md or --html, never the last. doklin cannot bring back what it removed, and there is no undo here: only a person can restore it, in the Doklin app. Its Recently deleted lists the document for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash. So ask the person you work for before removing what you did not make, and look first with --dry-run. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin. --view removes only the note's custom view; the note stays as it is.",
+        accepts: Accepts { values: &[], switches: &["md", "html", "view"] },
         run: commands::rm,
     },
     Command {
