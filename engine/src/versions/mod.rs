@@ -12,6 +12,7 @@
 //! capture.rs    the cadence state machine and the scan that takes a snapshot
 //! history.rs    one file's versions, read out of the snapshots; the diff
 //! workspace.rs  the whole folder: a snapshot's diff, deleted files, restore
+//! moves.rs      which file or folder went where: the log Recently deleted reads through
 //! stores.rs     every store on this Mac: sizes, forgetting one, the export
 //! retain.rs     the ladder (pure) and the sweep
 //! status.rs     the status/event contract
@@ -24,10 +25,13 @@
 //! ids, and works exactly the same for a folder that is not connected to
 //! anything. What it borrows from `cloud::scan` is the local walk, the
 //! hashing and the atomic write — so the two can never disagree about what
-//! a workspace contains.
+//! a workspace contains. What it is told is when something changed, and
+//! which file went where (`VersionBus::moved`): by name alone, a rename
+//! reads as a deletion.
 
 mod capture;
 pub mod history;
+pub mod moves;
 // The cloud mirror reads the ladder and the store on disk; nothing outside
 // this module ever writes into one.
 pub(crate) mod retain;
@@ -300,6 +304,26 @@ impl Versioner {
         let then = self.snapshot_at(ts)?;
         let now = workspace::disk_now(&self.store, &self.last)?;
         Ok(workspace::diff(&then.files, &now))
+    }
+
+    /// A file or folder of this store moved from `from` to `to`
+    /// (store-relative), or left it for another section's (`to` None) —
+    /// told by the app or by sync, after the fact. Written down beside the
+    /// snapshots, as made after the newest one: it holds what moved under
+    /// its old name, and the next one will under its new.
+    fn moved(&mut self, from: String, to: Option<String>) {
+        if !self.enabled || to.as_deref() == Some(from.as_str()) {
+            return;
+        }
+        // No snapshot yet: none holds it under any name.
+        let Some(after) = self.index.newest().map(|n| n.ts) else { return };
+        self.index.moves.push(moves::Move { after, from, to });
+        moves::keep_recent(&mut self.index.moves, after);
+        let index = std::mem::take(&mut self.index);
+        if let Err(e) = self.store.write_index(&index) {
+            eprintln!("versions: {} couldn't write down a move: {}", self.store.key, e);
+        }
+        self.index = index;
     }
 
     /// Every file some retained snapshot held that the folder does not hold
@@ -593,6 +617,12 @@ enum VersionerCmd {
     /// The edit bus: a workspace-relative path the app just wrote. The
     /// versioner scans everything, so the path is a hint about *when*.
     Touched(String),
+    /// A file or folder went from one store-relative path to another, or out
+    /// of this store (`to` None): `VersionBus::moved`.
+    Moved {
+        from: String,
+        to: Option<String>,
+    },
     CaptureNow {
         reason: Reason,
         label: Option<String>,
@@ -700,6 +730,10 @@ async fn run(state: Shared, mut cmds: mpsc::UnboundedReceiver<VersionerCmd>, mut
                     return;
                 }
                 Some(VersionerCmd::Touched(_rel)) => cadence.touched(Instant::now()),
+                Some(VersionerCmd::Moved { from, to }) => {
+                    blocking(&state, move |v| v.moved(from, to)).await;
+                    cadence.touched(Instant::now());
+                }
                 Some(VersionerCmd::SetEnabled(enabled)) => {
                     blocking(&state, move |v| v.set_enabled(enabled)).await;
                 }
@@ -813,8 +847,16 @@ struct Route {
 /// Of the stores that version `path`, the one it is: a shared document's
 /// before the folder it sits in, a deeper folder before the one around it.
 fn store_of<'a, T>(stores: impl Iterator<Item = (&'a Store, T)>, path: &Path) -> Option<(String, T)> {
-    stores
-        .filter_map(|(store, with)| store.rel_of(path).map(|rel| (store, rel, with)))
+    pick(stores.filter_map(|(store, with)| store.rel_of(path).map(|rel| (store, rel, with))))
+}
+
+/// The same for a place — a file or a folder — that moved (`Store::place_of`).
+fn store_of_place<'a, T>(stores: impl Iterator<Item = (&'a Store, T)>, path: &Path) -> Option<(String, T)> {
+    pick(stores.filter_map(|(store, with)| store.place_of(path).map(|rel| (store, rel, with))))
+}
+
+fn pick<'a, T>(found: impl Iterator<Item = (&'a Store, String, T)>) -> Option<(String, T)> {
+    found
         .max_by_key(|(store, _, _)| (store.reach.only.is_some(), store.root.as_os_str().len()))
         .map(|(_, rel, with)| (rel, with))
 }
@@ -847,6 +889,20 @@ impl VersionBus {
         let Ok(routes) = self.routes.read() else { return false };
         let Some((rel, tx)) = store_of(routes.iter().map(|r| (&r.store, &r.tx)), path) else { return false };
         tx.send(VersionerCmd::Touched(rel)).is_ok()
+    }
+
+    /// A file or folder moved from `from` to `to` (absolute), told to the
+    /// versioner of the store it left: a rename inside that store, or — when
+    /// `to` is another store's, in no store's, or None (sync took it to
+    /// another section) — a move out of it. Either way it was not deleted
+    /// there, and *Recently deleted* says so (moves.rs). Returns whether a
+    /// versioner heard it.
+    pub fn moved(&self, from: &Path, to: Option<&Path>) -> bool {
+        let Ok(routes) = self.routes.read() else { return false };
+        let of = |path: &Path| store_of_place(routes.iter().map(|r| (&r.store, r)), path);
+        let Some((rel, left)) = of(from) else { return false };
+        let to = to.and_then(of).filter(|(_, there)| there.store.key == left.store.key).map(|(rel, _)| rel);
+        left.tx.send(VersionerCmd::Moved { from: rel, to }).is_ok()
     }
 }
 
