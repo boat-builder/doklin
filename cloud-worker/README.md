@@ -506,29 +506,29 @@ GET    me     {agent: {id, name, kind}, person: {id, name}|null, scopes, section
        workspace listing's order), workspace, version, limits}; kind `personal` | `workspace`, and
        a workspace agent's `person` is null
 read:
-GET tree?dir=&deep=1[&where=][&today=][&zone=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
+GET tree?dir=&deep=1[&where=][&today=][&zone=][&after=]  {dir, folders, documents: [{path, file, rev, size,
     view?, tags?: [{name, value, known}], created, createdBy, createdByName?, edited, editedBy,
-    editedByName?} | {path, shared: true}], tagsBehind?, fitBehind?, next?}; a version is {file, rev, size,
-    changed, by, made?, madeBy?}; view, a note's custom view, is one too, with fits as the search
-    index last read it (search_text.misfit; none when not read, fitBehind when the index is
-    behind); created the earlier making of its versions, edited the later
-    change (null each when none says); a listing that is not deep names a shared document, and no
+    editedByName?} | {path, shared: true}], tagsBehind?, fitBehind?, next?}; file is the note's
+    markdown file's own name; view, a note's custom view, is {file, rev, size, changed, by, fits?},
+    fits as the search index last read it (search_text.misfit; none when not read, fitBehind when
+    the index is behind); created and edited its markdown's making and last change (null each
+    when none says); a listing that is not deep names a shared document, and no
     more; 404 empty. where=name:value | name:<op>value | name (repeatable, ≤ 8, listed names; op !=
     for any tag, < <= > >= for a date tag's day or a Created or Edited time; a person tag's, Created
     by's or Edited by's value me, or a person's or an agent's name, goes by whom it names) → only
     those notes, no folders, `where` said back ([{name, value, op?}], a day's words as the day read
     on today=YYYY-MM-DD, else UTC's; a day against Created or Edited is that whole day in zone=, an
     IANA name, else UTC); 202 {indexing, pending} while the index catches up
-GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -path, -file, -rev,
-    -version, -html-behind: 1, -view: 1 (a note with a custom view); values percent-encoded.
+GET doc?path=[&clean=1][&info=1]  bytes + x-doklin-kind: document, -path, -file, -rev,
+    -view: 1 (a note with a custom view); values percent-encoded.
     clean=1 strips markers; info=1 → JSON row + {kind, comments, tags?, public?, linkTo:
     {workspace, space, file}}, byName, the facts as tree's, named; view: {…version, fits,
     problems}, both read now. Markdown with link
     records: each such link where its document is now, as this agent's person can open it
 GET view?path=  a note's custom view, by the note's name: bytes + x-doklin-kind: view, -path (the
-    note's), -file, -rev; 404 no_view; 400 for a document with no markdown (no_md). A route of its
+    note's), -file, -rev; 404 no_view. A route of its
     own, so a worker from before views is a 404 (too old), never a write over the note
-GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
+GET comments?path=  {path, threads: [{id, on, line?, orphaned?, comments: [{author, at, body,
     links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
     `links`'s from: [{words, path} | {words, closed: true}]
 GET find?workspace=&space=&file=[&v=]  {path}: where a link to a page leads (space "" = Library), the
@@ -550,8 +550,8 @@ GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName
 GET tags  {tags: [{name, values, desc?, kind?}]}: Library's list's; kind date | person | created |
     createdBy | edited | editedBy, none for a tag of values
 edit:
-PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path, version,
-       file, rev, size, created, unchanged?, htmlBehind?, mentions?, newMentions?, notMentions?,
+PUT    doc?path=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → {kind, path,
+       file, rev, size, created, unchanged?, mentions?, newMentions?, notMentions?,
        notes?}; 409 {rev}; 413 > 25 MB. Markdown: the sidecar's link and person records in the same
        commit (cloud-people-agents.md, *Links between documents*). mentions: the people its text
        mentions, by name; newMentions: those of them who are told; notMentions: [{name, why}],
@@ -563,10 +563,10 @@ PUT    view?path=[&force=1][&dry=1]  a note's custom view, beside it → {kind: 
        rev, size, created, unchanged?, fits, problems}; 400 {code: view} with the reader's
        sentence when Doklin cannot read it; one that does not fit is stored. Revisions as doc's
 DELETE view?path=[&dry=1]  the view alone → {kind: view, path}; 404 when there is none
-DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, unpublished?, threadsRemoved?};
-       unpublished: the addresses of its pages, which went with it (a version's page moves to the other)
+DELETE doc?path=[&dry=1]  the document, its comments and view with it → {kind, path, unpublished?};
+       unpublished: the addresses of its pages, which went with it
        409 {code: "shared"} a shared document whole: it is its owner's to delete
-POST   tag {path, set: {<tag>: value | null}, today?, dryRun?} → {path, version, rev, tags,
+POST   tag {path, set: {<tag>: value | null}, today?, dryRun?} → {path, rev, tags,
        unchanged?}; a note's markdown. A date tag's value is a day's words, read on today, written
        as 2026-12-20; a person tag's, a name one person here has, or me (a personal agent's
        person), written as their name, their record filed in the same commit
@@ -605,12 +605,9 @@ DELETE pages?path= | ?slug= → {stopped: [...]}; a path in no section that is a
 | `code` | Status | Means |
 | --- | --- | --- |
 | `needs_rev` | 409 | overwrite without `if-rev`/`force`; carries `rev` |
-| `html_only` | 400 | write with no `v` on an html-only document |
-| `no_html` · `no_md` | 404 | version missing (writing it creates it) |
-| `last_version` | 409 | removing the only version |
 | `anchor` | 404 · 409 | words absent / ambiguous or unplaceable; `occurrences` or `candidates` |
 | `slug_taken` | 409 | slug in use |
-| `comments` | 400 | a write would drop, change or add a comment marker, or lose an html thread's element; `threads`, `added` |
+| `comments` | 400 | a write would drop, change or add a comment marker; `threads`, `added` |
 | `tag_value` | 400 | a write or `tag` gives a listed tag a value the list lacks, or more than one, a date tag no day, or a person tag a name that is no one person's here; `tag`, `values`, or `kind: date`, or `kind: person` and `people` |
 | `no_tag` | 400 | `tag` or `where` names a tag the list lacks; `tags` |
 | `where` | 400 | a `where` without a value, `<` `<=` `>` `>=` on a tag that is not a date's, or no day in a date tag's words |
@@ -618,13 +615,12 @@ DELETE pages?path= | ?slug= → {stopped: [...]}; a path in no section that is a
 
 There are no plain files: only documents sync (`syncs`, `src/layout.ts`),
 and a folder's `boards.json`, which no route here names (*Boards*). A
-path is a document's stem (`plan`) or a version's full name (`plan.md`,
-`plan.html`); a name that ends as a file of another kind does (a dot, then
-letters and digits with a letter among them: `chart.png`) and names no
-document and no folder → `400 {error: "Doklin syncs markdown and html
-documents only — …"}`, on every route (a version flag makes it a stem:
-`node.js` + `v=md` is `node.js.md`). Any other dot is the name's own:
-`Push test 17.06`, `v1.2`.
+path is a document's name (`plan`) or its markdown file's (`plan.md`), and a
+name is taken as it is: `node.js` is the document whose file is
+`node.js.md`, `Push test 17.06` and `v1.2` are names (`locate`,
+`documents.ts`). Two markdown files of one name → `409` with `candidates`:
+the one meant is named in full. A new document whose name is a Drive file's
+path is written, and its answer's `notes` say which is which.
 Also `400`: hidden, ignored, temp-suffix, sidecar or view (`.view`) paths. `409`:
 case-insensitive collision.
 
@@ -681,11 +677,10 @@ PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [
        {md?, meta?, seq}; each saved file is {fid, …its row, made?, madeBy?}. ONE change to the list.
        ifRev = the revision read, null = the file must not exist yet. Either part
        moved on → 409 {part: "md"|"meta", rev: now|null}, nothing written. `meta` is the sidecar's
-       whole text. No marker or anchor check: a thread is a person's to move or remove. An html
-       page is never written here (400). The same bytes are no revision, and no new number. mentions:
+       whole text. No marker check: a thread is a person's to move or remove. The same bytes are no revision, and no new number. mentions:
        whom the save newly mentions, told of the document's file once it has landed
        (*Notifications*); not a list of strings → 400
-DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409); as the
+DELETE doc?space=&path=  the document, its comments and view with it; as the
        document API's, unpublished? the addresses of the pages that went with it
 DELETE view?space=&path=  a note's custom view (`<stem>.view`, docs/views.md): its file goes, the note
        stays → {kind: "view", path}; 404 when it has none (asked again: as answered)
@@ -734,7 +729,7 @@ DELETE tags?name=  → {tags, seq}; 404 none of that name
 ```
 
 Shared with the document API, never copied: `commit.ts`; `changes.ts`
-(removing a document or a version, moving in and across sections, copying);
+(removing a document, moving in and across sections, copying);
 `publishing.ts`; `search.ts` (`searchIn`).
 
 ## The links around a move (`src/linkRewrite.ts`, `src/movedLinks.ts`)
@@ -820,8 +815,7 @@ in a shared folder, whose top is a folder where it sits.
 
 ```
 /                       root page if mapped and its file exists, else landing page
-/<slug>                 note: <stem>.html framed when present, else markdown; ?v=md markdown
-/<slug>/raw             html rendition verbatim, CSP sandbox
+/<slug>                 the note, drawn in its custom view when Doklin can read one
 /<slug>/f/<id>/<n>/<name> a Drive file the page's note names, version n as the page shows it;
                         ?download; ranges; public, immutable (src/pageFiles.ts; /f/… for the root page)
 /<slug>/p/<id>/<n>      its larger thumbnail
@@ -833,8 +827,7 @@ anything else            404 page
 
 Every page above goes out under the page policy — `default-src 'none'`, scripts only
 from `<origin>/__web/<tag>/flowchart.js`, `tables.js` and `views.js`, no forms, no `<base>`
-([docs/cloud-publishing.md](../docs/cloud-publishing.md)) — except an html document,
-which keeps `sandbox allow-scripts allow-popups`. Every response of the worker's, the
+([docs/cloud-publishing.md](../docs/cloud-publishing.md)). Every response of the worker's, the
 API's included, carries `X-Content-Type-Options: nosniff`.
 
 Static assets, served by Cloudflare from `doklin-cloud-web/` without running
@@ -852,8 +845,8 @@ the worker (free, uncounted; headers from its `_headers`, `cloud-worker/web/_hea
                          `script-src 'self'`, `connect-src 'self'`, `frame-ancestors 'none'`
 /app/assets/<name>-<hash>  its scripts, styles and fonts; immutable
 /app/gate.js             what the page runs first, as written (`src/web/gate.js`)
-/app/frame               the page an html document is shown in (`app/frame.html`); `no-cache`;
-                         `sandbox allow-scripts allow-popups; frame-ancestors 'self'`
+/app/island              the page a custom view's island is drawn in (`public/island.html`);
+                         `no-cache`; `sandbox allow-scripts; frame-ancestors 'self'`
 ```
 
 **No path may match two rules that set the same header**: Cloudflare joins
@@ -950,7 +943,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   inside another, and the caps are the batch's. Merge semantics are the
   engine's.
 - **A page lives as long as its file.** A page is one document's, by the id
-  of its markdown file, else its html (`file`): a rename or a move carries it,
+  of its markdown file (`file`): a rename or a move carries it,
   and nothing else names a path. Its file is a live row and a document
   (`isDocument`, `src/layout.ts` ⇄ `is_document`, `engine/src/lib.rs`,
   **change both**), or the change is refused (`400`, a sentence); a change
@@ -960,7 +953,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
 - Only documents, and boards: every row names a path `syncs` takes
   (`src/layout.ts` ⇄ `engine/src/lib.rs`, **change both**): the last
   segment, ASCII-lowercased, longer than and ending in `.md` `.markdown`
-  `.mdown` `.mkd` `.html`, `.meta.jsonl` or `.view`, or exactly `boards.json`.
+  `.mdown` `.mkd`, `.meta.jsonl` or `.view`, or exactly `boards.json`.
   Anything else → `400` with a sentence.
 - `tags` is the workspace's tag list, in order, Library's alone (another
   section's with any → `400`), held to the app's rules (`listProblem`,
@@ -1002,7 +995,7 @@ leases       ((space_id, path) PK, path lowercased, device_id, member_id, device
 agents       (id a-…, name, scopes, created_at, last_used_at, member_id)
 agent_codes  (hash PK, id c-…, agent_id → agents CASCADE, created_at, expires_at)
 agent_tokens (hash PK, id t-…, agent_id → agents CASCADE, host, created_at)
-search_text  ((space_id, fid) PK, signature, folded, misfit)  space_id '' = shared; md file id, else html;
+search_text  ((space_id, fid) PK, signature, folded, misfit)  space_id '' = shared; a note's md file id;
              signature = what the row (and its links and tags) was read from, a note's view's hash
              last where it has one; folded NULL past 1 MB; misfit 1 when the note's view no longer
              fits it, 0 when it does, NULL with no view (or past 1 MB)

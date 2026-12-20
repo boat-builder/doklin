@@ -1,11 +1,8 @@
 # Custom views — the build plan (not built)
 
-Not built past the format, the view in sync, agents' `--view`, the
-editor's sections, drawing and islands on every app (the iPhone's in
-`ios.md`) and public pages. Read only to build what is left; each pull
-request removes its part from this file, and the last one deletes it. The
-format is in `views.md`, the editor's sections, drawing and switch in
-`architecture.md` (*Custom views in the editor*). The approved design
+Every pull request of the build is made; what is left is the release around
+them. The format is in `views.md`, the editor's sections, drawing and switch
+in `architecture.md` (*Custom views in the editor*). The approved design
 (with Sherin's decisions, the safety table and the migration list) is the
 plan document Sherin reviews; this file holds what building takes.
 
@@ -13,36 +10,6 @@ The build is one stack of pull requests, each on the one before, none
 merged until all are ready. Then the HTML files are moved out (see *Before
 the release*), the stack is merged from the bottom in one go, and one
 mandatory release ships every app and the worker together.
-
-## What the spike found
-
-Each later pull request must keep:
-
-- **Specificity.** The app's CSS (0,3,1) beats a view's: scope a view by an
-  id. Behaviours go under `.milkdown .ProseMirror.dk-viewed`, with
-  `!important` only where a hidden tab or closed section must stay hidden.
-- **Crepe's DOM is not the structure.** List items and tables carry
-  wrappers; the drawn note must still match `noteOutline` (lists and tables
-  reached with a space, as `views.md` says).
-- **Drivers.** Big tables' rows are drawn only near the screen: scroll
-  until the row is there (`drive-views.mjs`'s `caretAfterFound`), or select
-  by document position. Install a page listener in an awaited `evaluate`
-  before `keyboard.type`. On a Mac, End does not move the caret
-  (Meta+ArrowRight).
-
-## Pull request 9: HTML removal
-
-The HTML version of a document goes from every layer: `.html` as a
-document file in the engine and worker, the pair model and "html is
-behind", the Mac and browser's HTML view, its comment bridge and the
-MD/HTML switch, page comments in the sidecar, the document API's HTML
-version, text from HTML for search, framed public pages and their raw
-address, `--html` and `--md`, the iPhone's page view and Note/Page picker.
-A document's name is then taken literally: a name that ends like a file's
-(`node.js`) is a document, and one a Drive file also has is named as both.
-The docs are rewritten as if Markdown was always the only format. The
-Drive's viewer for `.html` files stays (it is a Drive file, not a
-document).
 
 ## Before the release
 

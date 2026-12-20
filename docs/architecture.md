@@ -33,8 +33,7 @@
 - A Rust command or event is named in one place, `src/mac/backend.ts`. A new
   one is a method on the interface first, then its line there.
 - A document is one thing: `open`, `save`, `move`, `copy` and `remove` take the
-  document's path and carry its sidecar, its view and its html rendition with
-  it. The UI never names a `.meta.jsonl` or a `.view`, and never does to a
+  document's path and carry its sidecar and its view with it. The UI never names a `.meta.jsonl` or a `.view`, and never does to a
   document's parts in turn what it did to the document. A note's view
   ([views.md](views.md)) comes with `open` as its file's text, unread, and
   alone from `view`; `removeView` takes it away; the app writes no view
@@ -81,8 +80,7 @@
   `Documents.move` asks the worker in a browser (`Saving.moveShare`).
 - Where platforms differ in kind and not in ability, the backend says so as
   data: `home` (the one workspace it is for, which the app opens at start in
-  place of the last one), `htmlFrame` (a page that arbitrary html is shown
-  in, in place of a frame handed the markup), `device` (what a sentence
+  place of the last one), `device` (what a sentence
   calls this device: "this Mac", "this browser"), `documents.removeUndoes`
   (false: the app asks before a delete) and `documents.searchByCase`.
 - A shortcut's hint is written with `keys()` (`src/keys.ts`): `⌘` on an Apple
@@ -96,18 +94,10 @@
   renders.
 - `watch` is given the documents on screen, by path, each time the set
   changes. A backend hears of every file each one is or can come to have,
-  there or not (`filesOfDocument`, `src/docFiles.ts`): its sidecar, its view
-  and the other half of its pair. The Mac watches the folders they are in, so a file
+  there or not (`filesOfDocument`, `src/docFiles.ts`): its sidecar and its
+  view. The Mac watches the folders they are in, so a file
   that comes or goes is heard of; both backends say what a file is to a
   document through `changeOf`.
-- **A document on screen follows its pair as it changes**: a page that comes
-  beside the note turns on the toggle's HTML side, one that goes takes every
-  pane on it back to the note, and a note that comes beside a page makes the
-  page's tab the note's, still on the page (`takeNote`; where the note has a
-  tab already, that tab is the document's and the page's closes). A tab whose
-  page got its note while the tab was not on screen does the same when it is
-  next loaded (`OpenedDocument.note`). A note whose file goes from beside its
-  page is left as an open note always is: its text stays in the editor.
 - `verify-harness/seam.tsx` is a backend of the harness's own (in memory, no
   optional group) that `drive-seam.mjs` runs the real `App` on. Nothing
   typechecks the harness: a required member added to `Backend` is added there
@@ -125,9 +115,8 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
 - **The page's policy is `script-src 'self'`** (`cloud-worker/web/_headers`),
   so: `app.html` carries no script of its own; nothing in the bundle may
   make script from text; and **a frame given markup (`srcdoc`, `blob:`)
-  is held to the page's policy**, which is why an html document is shown in
-  `/app/frame` (`Backend.htmlFrame`, `src/web/frame.html`), a page served
-  with its own sandbox policy that asks the app for the markup.
+  is held to the page's policy**, which is why a view's island is a page
+  served on its own (`Backend.islandPage`, [views.md](views.md)).
 - `src/web/gate.js` runs first, as written: plain ES5, never bundled. It
   stops a phone, a tablet and a browser too old for the editor, and
   `main.ts` then imports nothing. What it calls a phone or a tablet is said
@@ -255,7 +244,7 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   markdown inside.
 - `move_path` refuses to clobber an existing destination, except a case-only
   rename. `create_file`/`create_dir` fail if the name is taken.
-- A file tab that isn't markdown or html (a greyed "Show all files" row,
+- A file tab that isn't markdown (a greyed "Show all files" row,
   clicked) holds no document: nothing reads, watches or autosaves it
   (`isUnsupportedTab`), and it can't be split. A rename that changes which it
   is reloads the tab.
@@ -287,14 +276,12 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   each key.
 - Never renamed to: what a file name can't hold (`titleProblem`,
   `src/titleText.ts`, which the iPhone's editor shares), or a name
-  another document in the folder has, its markdown or its html. Left that
-  way, the title puts the name back.
+  another document in the folder has. Left that way, the title puts the name back.
 - `Untitled` and `Untitled N` show an empty title with the name as its
   placeholder. *New Document* makes the first free one and focuses its
   title: a document is never named in the tree.
-- **The title and the html view are siblings in one list**: they never share
-  a React key, or a note opened after an html view shows two titles. The tags
-  row under the title has a key of its own too (`tags:<tab id>`).
+- The title and the tags row under it are keyed by their tab
+  (`title:<tab id>`, `tags:<tab id>`), never by place.
 - A note's tags sit right below its title (*Tags*, below). Keys moving between
   the title and the body skip them.
 - ↑ and Backspace from the body's first line go to the title through a plugin
@@ -341,8 +328,7 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - **⌘[ and ⌘] are taken in the capture phase on the window** (`goStep`):
   Milkdown binds them to list indent and table cells, CodeMirror to a code
   block's indent, and only stopping them first keeps a Back from also
-  indenting. Tab and ⇧Tab still indent. In an html view the bridge passes
-  them out, as it does the app's other shortcuts (below).
+  indenting. Tab and ⇧Tab still indent.
 - In a browser each follow pushes a numbered entry onto its history
   (`src/web/steps.ts`), and the browser moving between two is a step for the
   tab in front. The app's own Back and Forward go through `history.go` while
@@ -408,14 +394,10 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   `followTo` with `followLink`). One whose note is gone opens nothing, and
   the list is read again.
 - **Under a note the list is in the scroller**, after the editor: a short
-  note shows it without a scroll. **An html page scrolls inside its own
-  frame**, so there the list is a bar along the pane's foot, closed until
-  pressed (`bar`), and `.html-view` ends where the bar begins. Both by the
-  pane's column (below), which the list comes last in.
+  note shows it without a scroll. It comes last in the pane's column (below).
 - **The pane's scroller is a column** (`.editor-wrap`, a flex column): the
   list keeps its own height, and the note (`[data-milkdown-root]`, its
-  title and tags inside) or the page (`.html-view`) takes what is left,
-  so a note shorter than its pane fills it. No height is measured and
+  title and tags inside) takes what is left, so a note shorter than its pane fills it. No height is measured and
   written back to the pane (see *No custom property set from script*,
   under the editor's rules). A box in the column that is centred by its
   margins says its width outright: such a box is not stretched.
@@ -574,7 +556,7 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   typed (`whereOf`): the worker finds whom a name means and what a day is.
   A folder's filter bar (`DriveFilterBar.tsx`) is the same `Drive.search`,
   held to the folder (`within`); nothing of it is saved.
-- **No tags** on untitled notes, html-only documents, or in the html view.
+- **No tags** on untitled notes.
   Read-only where the note is: a leased note, the other pane, a version.
 - **Promoting the other pane changes nothing under the pointer.** It is
   promoted on a press, so a read-only row with no tags keeps its room, and
@@ -636,8 +618,7 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   files, Shared with me);
   a shared folder's top is a folder row, and can be.
 - **Renaming a tag rewrites every board grouped by it**, after the notes and
-  before the old name leaves the list. An html-only document has no tags, so
-  its card sits with the notes that have no value and never changes column.
+  before the old name leaves the list.
 
 ## Mentions (`src/docPeople.ts`, `src/personNode.ts`, `src/mentionMenu.ts`, `src/atList.ts`)
 
@@ -864,10 +845,7 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   hrefs resolve through `src/docLinks.ts`; other schemes are dropped; a
   `javascript:` href must never run. A ⌘-press on a link is taken from
   ProseMirror, which would select the block; ⌥- and ⇧-clicks, a drag and a
-  double click stay the text's. The html rendition posts its clicks out
-  through `htmlBridge.ts` (`follow`), with the href as written: the frame
-  resolves a path against its own page (`/app/frame` in a browser), where
-  it would pass for a web address. A link the editor marks closed (its file
+  double click stay the text's. A link the editor marks closed (its file
   can't be opened here) is never followed by its path, which may be
   somebody else's file: the host says the engine's sentence.
 - Links to documents (`src/linkMark.ts`): Crepe's link mark carries one more
@@ -1334,16 +1312,8 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   on that wait instead, and writing a paragraph asks for the view, which
   throws once the editor is gone.
 - Sidebar and tab drags are pointer-based: Tauri intercepts HTML5 drag.
-- Zoom (`⌘+`/`⌘-`/`⌘0`) scales the markdown editor through `--doc-zoom` and
-  the html rendition through its frame's bridge; app chrome never scales.
-- **Keys pressed in the html rendition stop at its frame**: the window's
-  key handlers never see them. The bridge matches the app's shortcuts as
-  they do (`appShortcut`, `htmlBridge.ts`: change both) and passes them out
-  by name (`APP_SHORTCUTS`, `src/keys.ts`); both paths run `runShortcut`.
-  The page keeps `⌘F`, `⌘S`, `⌘⌫`, `⌘C`/`⌘X`/`⌘V` and `⌘Z`.
-- **A page can fake any shortcut it passes**: its own scripts post whatever
-  the bridge can. So only a shortcut that is harmless when faked goes in
-  `APP_SHORTCUTS`, and the app takes one only while the frame holds focus.
+- Zoom (`⌘+`/`⌘-`/`⌘0`) scales the markdown editor through `--doc-zoom`;
+  app chrome never scales.
 
 ## Custom views in the editor (`src/viewSections.ts`, `src/viewDraw.ts`, `src/viewIslands.ts`, `src/noteHead.ts`)
 
@@ -1379,6 +1349,11 @@ The format and the structure a view sees are in `views.md`.
   `extendSchema`: that registers paragraph again after heading, and Enter
   then makes headings. The trailing paragraph asks the note's last block,
   not the document's last child.
+- **A view's stylesheet is scoped by an id** (`viewCss` with `#<id>`,
+  `src/viewDraw.ts`): the app's own rules weigh up to (0,3,1) and outweigh
+  a view scoped by a class. What Doklin's drawing must keep (a hidden tab's
+  or closed section's body) is under `.milkdown .ProseMirror.dk-viewed`
+  (`src/styles/views.css`), with `!important` only there.
 - `viewSections` is used after every other Markdown reader: remark's
   transforms run in the order they are used, and a part wraps blocks the
   others made (callouts, drive embeds).
@@ -1442,14 +1417,13 @@ The format and the structure a view sees are in `views.md`.
   window, a small one) gives them a lane at its edge instead
   (`--comments-lane`): a marker per thread, the text in the column it has
   with no comments, and the open thread's card over the text under its
-  marker (`CommentsRail`'s `over`). A note and an html page go by the one
-  rule; a sheet's cards stand beside its cell whatever the width.
+  marker (`CommentsRail`'s `over`). A sheet's cards stand beside its cell whatever the width.
 - The answer is the pane's measured width (its scrollbar included, so a
   scrollbar the change brings or takes cannot turn it back) and the zoom,
   asked again as either changes, never as anything is typed. Not a
   container query: that has WebKit style the whole note again on every
   resize (`tablePane.ts`). The pane's classes are set in the same frame
-  (`placeCards`, `placeHtmlCards`), so the text is never a frame squeezed;
+  (`placeCards`), so the text is never a frame squeezed;
   the cards follow when React next renders, and till then cards drawn for
   the other place are hidden (App.css).
 - **Nothing in a ResizeObserver's callback has React render (`flushSync`)**:
@@ -1467,48 +1441,6 @@ The format and the structure a view sees are in `views.md`.
   document is its own (`own`, the trigger): its words open and close
   cards themselves. With the caret in the note ProseMirror takes every
   Esc, so the editor answers it (`criticEscapePlugin`).
-
-## Comments on an html page (`HtmlView.tsx`, `htmlBridge.ts`)
-
-- **The script leaves the page as it found it.** It sets no attribute and
-  adds no element: words are tinted through `CSS.highlights`, its rules are
-  an adopted sheet, and its own `<script>` is gone before the page's run.
-  Everything a person presses (cards, a part's marker, the Comment button,
-  the picking bar) is drawn by the app outside the frame. Document zoom on
-  `<body>` is the one thing it writes.
-- **Comments sit beside the page**, in the same cards and stacking a note
-  uses (`CommentsRail`). The frame's box gives the column `--comments-gutter`
-  (or, in a pane with no room for it, the markers' lane: above) only while
-  comments are shown and the page has a thread, so the first thread
-  reflows the page: a draft card takes its place from the script's next
-  `layout`, never from the click. Beside the lane a part has no marker at
-  its corner: its lane marker outlines it.
-- The script says where a thread is **on the page**, not on screen, and the
-  page's scroll apart (`scroll`); the app moves its layers by a transform as
-  each scroll arrives. Every box goes through the script's one `box`, which
-  carries the zoom correction; a range's rects too.
-- **The page is all that scrolls**, and the cards follow it. The wheel over
-  the column scrolls the page; when the browser scrolls the column itself
-  to show something in a card (the caret, a control the Tab key lands on),
-  the view hands that move to the page (`scroll-by`) and puts the column
-  back, or every card would sit that far from its place. Nothing scrolls
-  past the page's end, so the rail keeps a card above it (`floor`, from the
-  script's `pageHeight`).
-- Outside picking, the page's clicks are its own. Picking (`C`) pauses the
-  page's presses, links and selection, and a click anywhere in a part picks
-  it. A part is a box of its own with words, an id, or a picture's name; one
-  with none of them is not offered, because nothing could find it again.
-- Keys pressed inside the frame never reach the app, so the script passes
-  out `C`, `⇧C`, `⌘⌥M` and Esc (`key`) beside the app's shortcuts (above),
-  and the app takes one only while the frame holds focus. Nothing else
-  crosses.
-- What arrives from the frame is positions and quoted words, checked and cut
-  to an anchor's limits (`anchorFromFrame`) before it is saved: the sidecar
-  is synced to every device.
-- Without `CSS.highlights` (Safari before 17.2) no words are tinted; the app
-  outlines them while their card is open (`painted`).
-- How a thread finds its place, and what the worker and the iPhone answer
-  from the file: [cloud-people-agents.md](cloud-people-agents.md), *Comments*.
 
 ## Popups
 
