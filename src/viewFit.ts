@@ -16,12 +16,16 @@ import { splitFrontmatter } from "./frontmatter";
 import { readView, type View, type ViewRule } from "./viewFile";
 import { PART_COMMENT, PART_NAME, STRUCTURE_CLASS, selectAll, type ViewNode } from "./viewSelector";
 
-/** The note's outline, and what its part comments get wrong. */
-export function noteOutline(file: string): { root: ViewNode; problems: string[] } {
+/** The note's outline, and what its part comments get wrong. `title` is
+ *  the document's name. The tags are there with none in them: each app
+ *  shows a note's tags as its settings say, so nothing reads them here. */
+export function noteOutline(file: string, title: string): { root: ViewNode; problems: string[] } {
   const md = stripComments(splitFrontmatter(file).body).replace(/\r\n?/g, "\n");
   const tokens = blocksOf(md);
   const problems: string[] = [];
   const root = node("div", ["note"], null);
+  leaf("div", root, title).classes.push("title");
+  node("div", ["tags"], root);
   let header: ViewNode | null = null;
   const open: ViewNode[] = [];
   // The part comment waiting for its block: the name as written, and the
@@ -173,8 +177,8 @@ const wordsIn = (text: string): number => text.split(/\s+/).filter(Boolean).leng
 /* ---------- The check ---------- */
 
 /** What no longer fits, one sentence each; none when the view fits. */
-export function viewFit(view: View, file: string): string[] {
-  const { root, problems } = noteOutline(file);
+export function viewFit(view: View, file: string, title: string): string[] {
+  const { root, problems } = noteOutline(file, title);
   const named = new Set<string>();
   const walk = (n: ViewNode) => {
     for (const c of n.classes) named.add(c);
@@ -187,15 +191,16 @@ export function viewFit(view: View, file: string): string[] {
   return [...new Set(problems)];
 }
 
-/** Whether a view file fits a note: the sentence the reader refuses it
- *  with, or what `viewFit` finds. */
-export function fitOf(viewText: string, file: string): string[] {
+/** Whether a view file fits a note (`title`: the document's name): the
+ *  sentence the reader refuses it with, or what `viewFit` finds. */
+export function fitOf(viewText: string, file: string, title: string): string[] {
   const read = readView(viewText);
-  return read.ok ? viewFit(read.view, file) : [read.problem];
+  return read.ok ? viewFit(read.view, file, title) : [read.problem];
 }
 
 const isSection = (n: ViewNode) => n.tag === "section";
 const what = (n: ViewNode): string => {
+  if (n.classes.includes("title")) return "the title";
   if (n.classes.includes("table")) return "a table";
   if (n.classes.includes("callout")) return "a callout";
   if (n.classes.includes("body")) return "a section's body";
@@ -223,7 +228,7 @@ function ruleProblems(rule: ViewRule, root: ViewNode): string[] {
       return wrong ? [`${named} matches ${what(wrong)}: it reads the numbers of a table or a list.`] : [];
     }
     case "island": {
-      const wrong = picked.find((n) => !n.parent || n.tag === "header" || n.classes.includes("body") || n.parent.tag === "li" || n.parent.tag === "tr" || n.tag === "tr" || n.tag === "td" || n.tag === "th" || n.tag === "li");
+      const wrong = picked.find((n) => !n.parent || n.classes.includes("title") || n.tag === "header" || n.classes.includes("body") || n.parent.tag === "li" || n.parent.tag === "tr" || n.tag === "tr" || n.tag === "td" || n.tag === "th" || n.tag === "li");
       return wrong ? [`${named} matches ${what(wrong)}: an island stands beside a block or a section.`] : [];
     }
     case "expect": {
