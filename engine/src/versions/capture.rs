@@ -12,6 +12,7 @@ use tokio::time::{Duration, Instant};
 
 use crate::cloud::scan::{read_file_checked, scan_local};
 
+use super::moves;
 use super::store::{digest_of, hash_full, FileEntry, Index, Reason, Snapshot, SnapshotRow, Store, STORE_VERSION};
 
 /// At most one snapshot per this much editing.
@@ -161,6 +162,14 @@ pub fn capture(
         return Ok(out);
     }
 
+    // What moved since the last capture with nobody saying so — in the
+    // Finder, in a shell — goes into the log before this snapshot, which is
+    // after it.
+    if let Some(after) = index.newest().map(|n| n.ts) {
+        let found = moves::by_content(&index.moves, after, last, &files);
+        index.moves.extend(found);
+    }
+
     let ts = match index.newest() {
         Some(n) if now_ms <= n.ts => n.ts + 1,
         _ => now_ms,
@@ -190,6 +199,7 @@ pub fn capture(
     }
     index.last_capture_ms = ts;
     index.snapshots.push(row.clone());
+    moves::keep_recent(&mut index.moves, ts);
     store.write_index(index).map_err(CaptureError::Io)?;
 
     *last = files;

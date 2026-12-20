@@ -955,6 +955,14 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   character again; the tree pass reads them back, and puts back any shield
   no comment took (in code, where a comment is only text). Anything new
   that parses the editor's markdown must go through the same parser.
+  A shield is longer than its words, so every place in the parsed tree
+  (offset, line and column) is taken back to the note's own before
+  anything reads it (`placedInNote`): Milkdown reads each bold's and
+  italic's marker from the note at its node's place, and from a place a
+  shield moved it read a letter or nothing, which the next save wrote in
+  place of the stars. A new parse wrapper that changes the text keeps
+  the tree's places the note's own too.
+  `verify-harness/comments-fixture.json` (`editorRead`) holds it.
 - **A comment's marker holds words and nothing else** (`criticRemark`'s
   writer, `src/criticMark.ts`), since a comment is found only where
   `{==anchor==}` is one run of plain text. Milkdown hands the writer a
@@ -1010,6 +1018,15 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - A table cell is not a positioned box, but while something lies over it
   (`styles/table.css`): WebKit gives each positioned box a layer and tests
   every one against the blinking caret's on each change.
+- No `overflow: auto` on a box in the note that is as tall as what it holds,
+  such as a code block's scroller. Inside a flex or grid box (CodeMirror's
+  editor, the note's pane) WebKit settles an auto scrollbar after the
+  layout and then lays out that box alone, so the boxes around it keep the
+  size they had with the bar or without it: an empty strip under short
+  code, a long line cut off under its bar. A code block's style says
+  whether it scrolls, `scroll` or `hidden`, from CodeMirror's measuring
+  (`src/codeScroll.ts`, every editor's code blocks);
+  `verify-harness/drive-code-scroll.mjs` checks it, with `ENGINE=webkit`.
 - The focused pane has no editor until its tab's document is installed
   (`editorHere`, `App.tsx`): one made while the document is read would be
   made of the last note's text and thrown away.

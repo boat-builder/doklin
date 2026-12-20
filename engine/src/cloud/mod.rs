@@ -104,7 +104,7 @@ use config::{
     domain_of, ensure_device, normalize_endpoint, read_cloud_file, read_marker, remove_marker, sanitize_folder_name,
     state_dir, write_cloud_file, write_marker, DeviceIdentity, Marker, WorkspaceEntry,
 };
-use engine::{Engine, EngineCmd, EngineConfig, Exit, PublishRequest, SpacesChanged, Trash};
+use engine::{Engine, EngineCmd, EngineConfig, Exit, PublishRequest, SpacesChanged, TellMoved, Trash};
 use manifest::clean_name;
 use push::{Push, PushDevice, SharedPush};
 use remote::{HttpRemote, Remote as _, UnownedLibrary};
@@ -357,6 +357,12 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
             trash: Some({
                 let host = core.host.clone();
                 Arc::new(move |path: &Path| host.trash(path).is_ok()) as Trash
+            }),
+            moved: Some({
+                let core = core.clone();
+                Arc::new(move |from: &Path, to: Option<&Path>| {
+                    core.version_bus.moved(from, to);
+                }) as TellMoved
             }),
             on_spaces: Some({
                 let (core, ws_id) = (core.clone(), ws.ws_id.clone());
