@@ -2262,6 +2262,9 @@ struct Device {
     quiet: Arc<AtomicBool>,
     /// What the app said of being told while it is closed (`cloud_set_push`).
     push: SharedPush,
+    /// Each move sync told the version stores of (`EngineConfig::moved`),
+    /// relative to the workspace's folder.
+    told_moved: Arc<Mutex<Vec<(String, Option<String>)>>>,
 }
 
 fn device(name: &str, be: &SharedWorker) -> Device {
@@ -2311,6 +2314,12 @@ fn device_in(
     let events = Arc::new(Collected::default());
     let quiet = Arc::new(AtomicBool::new(false));
     let push = SharedPush::default();
+    let told_moved: Arc<Mutex<Vec<(String, Option<String>)>>> = Default::default();
+    let tell = {
+        let (told, at) = (told_moved.clone(), root.path().to_path_buf());
+        let rel = move |path: &Path| path.strip_prefix(&at).unwrap().to_string_lossy().to_string();
+        Arc::new(move |from: &Path, to: Option<&Path>| told.lock().unwrap().push((rel(from), to.map(&rel)))) as super::engine::TellMoved
+    };
     let engine = Engine::new(
         EngineConfig {
             ws_id: "w-test".into(),
@@ -2324,6 +2333,7 @@ fn device_in(
             device_name: name.to_string(),
             device_kind: "Mac".into(),
             trash: None,
+            moved: Some(tell),
             on_spaces: None,
             sections: Default::default(),
             quiet: quiet.clone(),
@@ -2336,7 +2346,7 @@ fn device_in(
         events.clone(),
         statuses.clone(),
     );
-    Device { engine, root, data, _state: state, statuses, events, quiet, push }
+    Device { engine, root, data, _state: state, statuses, events, quiet, push, told_moved }
 }
 
 impl Device {
@@ -6894,6 +6904,11 @@ async fn a_move_the_worker_made_renames_in_place_and_downloads_nothing() {
         assert!(d.read("notes/old-name.md").is_none());
         assert_eq!(d.read("archive/2026/new-name.md").as_deref(), Some("stable content that does not change\n"));
         assert_eq!(d.files(), vec!["archive/2026/new-name.md"], "a move must not fork the file");
+        assert_eq!(
+            *d.told_moved.lock().unwrap(),
+            [("Library/notes/old-name.md".to_string(), Some("Library/archive/2026/new-name.md".to_string()))],
+            "and the version store heard which file went where: it was not deleted"
+        );
         // Nor does the renamed file read as edited on the next look.
         applies_quietly(d, &be).await;
     }
@@ -8121,6 +8136,11 @@ async fn a_document_an_agent_moves_to_another_section_moves_on_a_mac_in_both_and
     alice.engine.poll_for_test().await;
     assert_eq!(alice.read("My files/Finance/budget.md").as_deref(), Some("the numbers\n"));
     assert!(!alice.abs("Docs").exists(), "her copy moved, and left no empty folder behind");
+    assert_eq!(
+        *alice.told_moved.lock().unwrap(),
+        [("Library/Docs/budget.md".to_string(), None)],
+        "Library's history heard it went to another section: it was not deleted from Library"
+    );
     assert_eq!(be.lock().unwrap().blob_gets, fetched, "nothing was downloaded to do it");
     let there = manifest_in(&be, &finance);
     let budget = &there.files[&was];
@@ -8133,6 +8153,11 @@ async fn a_document_an_agent_moves_to_another_section_moves_on_a_mac_in_both_and
     assert!(bob.abs("Docs/budget.md").exists(), "kept until a poll says the section is not his");
     bob.engine.poll_for_test().await;
     assert!(!bob.abs("Docs/budget.md").exists(), "gone from his Mac");
+    assert_eq!(
+        *bob.told_moved.lock().unwrap(),
+        [("Library/Docs/budget.md".to_string(), None)],
+        "taken out of his reach, so his history does not offer it back either"
+    );
     assert!(!bob.abs("Shared with me").exists());
     assert!(paths(&manifest_of(&be)).is_empty(), "and neither Mac put it back");
 }

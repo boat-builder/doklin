@@ -35,6 +35,8 @@ use sha2::{Digest, Sha256};
 use crate::cloud::scan::write_atomic;
 use crate::cloud::space::Reach;
 
+use super::moves::Move;
+
 /// The format of `index.json` and of a snapshot file.
 pub const STORE_VERSION: u32 = 1;
 
@@ -120,6 +122,11 @@ pub struct Index {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "chosen_horizon")]
     pub horizon_days: Option<Option<u32>>,
     pub snapshots: Vec<SnapshotRow>,
+    /// Which file or folder went where since the oldest snapshot *Recently
+    /// deleted* reads, in the order they moved (moves.rs). The index's and
+    /// not the snapshots', so thinning snapshots loses none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Move>,
 }
 
 /// A present `horizonDays` is a choice, `null` included.
@@ -255,7 +262,14 @@ impl Store {
 
     /// A file on disk as this store names it, when it is one it versions.
     pub fn rel_of(&self, abs: &Path) -> Option<String> {
-        let rel = crate::cloud::scan::rel_for_touch(&self.root, abs)?;
+        self.place_of(abs).filter(|rel| crate::syncs(rel))
+    }
+
+    /// `abs` as this store names it, a file's or a folder's: where its scan
+    /// looks and its reach holds. What a move is told with — a folder that
+    /// moved takes everything in it along (moves.rs).
+    pub fn place_of(&self, abs: &Path) -> Option<String> {
+        let rel = crate::cloud::scan::rel_in_scan(&self.root, abs)?;
         if let Some(name) = &self.reach.only {
             let mine = !rel.contains('/') && crate::cloud::space::of_document(&rel, &name.local);
             return mine.then(|| self.reach.stored(&rel));
