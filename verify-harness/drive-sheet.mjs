@@ -754,7 +754,7 @@ await sleep(200);
 same("what is typed in a spare cell is typed in the table, grown to hold that cell", [await rowCount(), await openCell(), await text(7, 2), await spare()], [7, { at: [7, 2], typing: true }, "Hello", null]);
 step(
   "the note has the new rows, empty but for what was typed",
-  (await md()).includes("| Launch email         | Jonas | In review |\n|                      |       |           |\n|                      | Hello |           |\n"),
+  (await md()).includes("| Launch email | Jonas | In review |\n|  |  |  |\n|  | Hello |  |\n"),
   await md(),
 );
 same("the host hears the table grow", await facts(), "Tasks: 6 rows · 3 columns");
@@ -806,7 +806,7 @@ await page.keyboard.type("Todo");
 await page.keyboard.press("Tab");
 await sleep(200);
 same("a row typed under the table with Tab between its cells is one new row, and Tab from its last cell is on the next spare row", [await rowCount(), await spare()], [6, [7, 1]]);
-step("the note has that row", (await md()).includes("| Docs                 | Ana   | Todo      |\n"), await md());
+step("the note has that row", (await md()).includes("| Docs | Ana | Todo |\n"), await md());
 
 for (const [r, c] of [[9, 2], [3, 5]]) {
   const at = await spareAt(r, c);

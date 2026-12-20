@@ -36,6 +36,7 @@ import {
   type Person,
 } from "./docPeople";
 import type { PersonRecord } from "./metaFile";
+import { markRewritten } from "./asWritten";
 
 export const PERSON_NODE = "person";
 /** The node as the markdown tree has it, between a parse and the editor. */
@@ -47,6 +48,7 @@ type MdNode = {
   children?: MdNode[];
   member?: string;
   name?: string;
+  data?: Record<string, unknown>;
 };
 
 export const personSchema = $nodeSchema(PERSON_NODE, () => ({
@@ -130,7 +132,12 @@ export function readPeople(tree: MdNode, records: PersonRecord[], people: Person
       for (const mention of found) {
         if (mention.at > from) parts.push({ type: "text", value: text.slice(from, mention.at) });
         const member = meant.get(mention.name)!;
-        parts.push({ type: MD_PERSON, member, name: shownPerson(member, text.slice(mention.at + 1, mention.end), people).name });
+        const written = text.slice(mention.at + 1, mention.end);
+        const pill: MdNode = { type: MD_PERSON, member, name: shownPerson(member, written, people).name };
+        // A pill showing another name than the file's: its block is written
+        // as a save writes it (src/asWritten.ts).
+        if (pill.name !== written) markRewritten(pill);
+        parts.push(pill);
         from = mention.end;
       }
       if (from < text.length) parts.push({ type: "text", value: text.slice(from) });

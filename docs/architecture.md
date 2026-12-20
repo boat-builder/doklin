@@ -270,6 +270,43 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   the name `PhysicalPosition`: the page's own pixels, never divided by the
   scale. A test writes a private pasteboard, never the general one.
 
+## A note as it was written (`src/asWritten.ts`)
+
+- **An edit rewrites only what was edited.** The editor's parser remembers
+  the text each top-level block was read from, and each item of a top-level
+  list and row of a top-level table, by the node made of it. ProseMirror
+  never changes a node in place, so a node still in the document is a block
+  nobody edited: the save writes it as that text, with the blank lines the
+  file had between it and a neighbour read with it. A note opens as its
+  file, byte for byte, whoever wrote it. Every editor (Mac, web, the
+  iPhone's page) uses it.
+- **A block written fresh keeps the note's spelling**: a list its own marker
+  (`bullet`, `delimiter`) and tightness, a new list the marker of the note's
+  first list (`-` in a note with none), a rule `---`, a table compact
+  (`| a | b |`) unless every row was aligned when read (`aligned`,
+  `src/tableMarkdown.ts`), and no backslash the Markdown does not need
+  (`needless`).
+- **A reader that changes what a block says marks it** (`markRewritten`): a
+  link written where its document is now, a pasted link made to lead from
+  here, a person's name as it is now. A marked block is written fresh. A new
+  reader that changes a block's words must mark it, or the save keeps the
+  file's old words. A block holding a reference link or a definition is
+  marked before the readers run: Milkdown makes references links written
+  whole and drops definitions, so a save never writes a definition.
+- **An attr a plugin sets after the read and the Markdown never says is
+  listed in `SILENT`**: Milkdown gives each heading an id and numbers list
+  items again, which replaces their nodes. An attr not listed there makes
+  every block holding it be written fresh.
+- **Where a block as read would read otherwise beside one written fresh,
+  it is written fresh**: a list right after a list of its kind (the two
+  would be one), indented text under a fresh gap, a fence or raw html the
+  file's end closed with a block after it now, a list that cannot
+  interrupt a paragraph right under one.
+- Nothing here runs as somebody types; a save formats less, not more. Trap:
+  Milkdown's `ParserState.create` and `SerializerState.create` make the base
+  class, so the editor's parser and serializer are replaced once both are
+  ready (`AsWrittenReady`).
+
 ## The title
 
 - A document's title is its file name, without the extension (`docName`,
