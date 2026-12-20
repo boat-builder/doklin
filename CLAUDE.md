@@ -63,7 +63,7 @@ Read a doc only when the change is in its area.
 | People, spaces, leases, notifications, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
 | Worker routes, bucket, D1, the file list | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |
-| Custom views: the `.view` file, the structure a view sees, its selectors and stylesheet, the fit check (`src/viewFile.ts`, `viewSelector.ts`, `viewFit.ts`) | `docs/views.md` |
+| Custom views: the `.view` file and how it travels with its note, the structure a view sees, its selectors and stylesheet, the fit check (`src/viewFile.ts`, `viewSelector.ts`, `viewFit.ts`) | `docs/views.md` |
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
@@ -72,7 +72,7 @@ Read a doc only when the change is in its area.
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 | Building agents in mentions and person tags (not built): an agent's inbox, `doklin inbox` | `docs/agent-mentions-plan.md` |
-| Building custom views (not built past the format and the editor's sections): the view in sync, `--view`, drawing, islands, iPhone, public pages, removing HTML documents | `docs/custom-views-plan.md` |
+| Building custom views (not built past the format, sync, `--view` and the editor's sections): drawing, islands, iPhone, public pages, removing HTML documents | `docs/custom-views-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a
 change alters those; never add history, "as built" notes or test walkthroughs.

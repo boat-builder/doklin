@@ -167,6 +167,22 @@ public enum DocLinks {
         MetaFile.stem(of: path) + ".meta.jsonl"
     }
 
+    /// The file beside a note that holds its custom view (docs/views.md):
+    /// named by the same stem as its comments, with `.view` (`viewFileOf`,
+    /// src/metaFile.ts; `view_of`, engine/src/view.rs — change all three).
+    public static func viewFile(of path: String) -> String {
+        MetaFile.stem(of: path) + ".view"
+    }
+
+    /// What ends the name of a file a document keeps beside its text — its
+    /// comments or its view — or nil for any other file. Such a file goes
+    /// wherever its document goes and is never a row (`partSuffixOf`,
+    /// src/metaFile.ts — change both).
+    public static func partSuffix(of path: String) -> String? {
+        let name = Self.name(of: path).lowercased()
+        return [".meta.jsonl", ".view"].first { name.count > $0.count && name.hasSuffix($0) }
+    }
+
     /// Resolve `href`, written in the file at `file` (`Projects/plan.md`).
     public static func target(of href: String, from file: String) -> LinkTarget {
         var raw = href.trimmingCharacters(in: .whitespaces)

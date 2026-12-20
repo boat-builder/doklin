@@ -90,7 +90,7 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 24;
+const D1_SCHEMA = 25;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
@@ -11145,6 +11145,157 @@ await test("web: a document or a folder is moved to exactly where the browser sa
   );
   assert.equal((await remove("doc", "Roadmap.md", `&space=${space}`)).status, 200);
   assert.equal((await remove("doc", "Diary.md", `&space=${space}`)).status, 200);
+});
+
+await test("views: a note's view syncs as one of its files — never an agent's document or a row; moved and carried to another section with its note, removed with it; a browser takes it away alone", async () => {
+  const VIEW = '<view v="1">\n<style>.note { color: red }</style>\n</view>\n';
+  await macWrite((m, put) => {
+    put("views/Plan.md", "# Plan\n");
+    put("views/Plan.view", VIEW);
+    put("views/Lone.view", VIEW);
+  });
+  let m = await sharedManifest();
+  const [viewFid, view] = fileAt(m, "views/Plan.view");
+  assert.ok(viewFid, "a view is a file that syncs");
+  assert.equal(await blobText(viewFid, view.hash), VIEW);
+
+  // Never an agent's document, and never a row.
+  const api = as(await addAgent("Viewer", ["edit"]));
+  for (const [method, body] of [["GET"], ["PUT", "x"], ["DELETE"]]) {
+    const res = await api(docUrl("Library/views/Plan.view", "", method === "PUT" ? "&force=1" : ""), { method, ...(body ? { body } : {}) });
+    assert.equal(res.status, 400, `${method} the view's file`);
+    assert.match(res.json.error, /a note's custom view/);
+  }
+  const listed = (await api("/api/agent/tree?dir=Library/views")).json;
+  assert.deepEqual(listed.documents.map((d) => d.path), ["Library/views/Plan"], "the note alone; a view with no note is nobody's row");
+
+  // Moved with its note, by a browser or an agent; carried to another section.
+  const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
+  const renamed = await move({ from: { path: "views/Plan.md" }, to: { path: "views/Roadmap.md" }, kind: "document" });
+  assert.deepEqual([renamed.status, renamed.json.files], [200, 2]);
+  assert.equal((await sharedManifest()).files[viewFid].path, "views/Roadmap.view");
+  const byAgent = await api("/api/agent/move", { method: "POST", body: { from: "Library/views/Roadmap", to: "Library/views/Plan" } });
+  assert.deepEqual([byAgent.status, byAgent.json.files], [200, 2]);
+  assert.equal((await sharedManifest()).files[viewFid].path, "views/Plan.view");
+  const space = (await browser("/api/spaces/private", { method: "PUT", cookie: WEB })).json.space.id;
+  const across = await move({ from: { path: "views/Plan.md" }, to: { space, path: "Plan.md" }, kind: "document" });
+  assert.deepEqual([across.status, across.json.files], [200, 2]);
+  assert.equal(fileAt(await listNow(OWNER, space), "Plan.view")[0], viewFid, "under the id it had");
+  assert.equal((await move({ from: { space, path: "Plan.md" }, to: { path: "views/Plan.md" }, kind: "document" })).status, 200);
+
+  // A browser takes the view away, and leaves the note.
+  const unview = (path, headers = {}) => browser(`/api/web/view?path=${encodeURIComponent(path)}`, { method: "DELETE", cookie: WEB, headers });
+  const gone = await unview("views/Plan.md");
+  assert.deepEqual([gone.status, gone.json.kind, gone.json.path], [200, "view", "views/Plan"]);
+  m = await sharedManifest();
+  assert.ok(!m.files[viewFid] && m.tombstones[viewFid], "the view went, with the tombstone a Mac honours");
+  assert.ok(fileAt(m, "views/Plan.md")[0], "the note stays");
+  const settled = seqNow();
+  assert.deepEqual([(await unview("views/Plan.md", AGAIN)).status, seqNow()], [200, settled], "asked again, answered as it was");
+  const none = await unview("views/Plan.md");
+  assert.deepEqual([none.status, none.json.error], [404, "Plan has no custom view"]);
+  assert.equal((await unview("views/Nope.md")).status, 404);
+
+  // Removed with its note.
+  await macWrite((m, put) => put("views/Plan.view", VIEW));
+  const [again] = fileAt(await sharedManifest(), "views/Plan.view");
+  assert.equal((await browser("/api/web/doc?path=views/Plan.md", { method: "DELETE", cookie: WEB })).status, 200);
+  m = await sharedManifest();
+  assert.ok(!m.files[again] && m.tombstones[again], "a document's view goes with it");
+  assert.equal((await browser("/api/web/folder?path=views", { method: "DELETE", cookie: WEB })).status, 200);
+});
+
+await test("views: an agent reads, writes and removes a note's view by the note's name — refused only when Doklin can't read it; every write of the note, and info, say whether it fits, and a listing does from the index", async () => {
+  const NOTE = "# Plan\n\n## Weekly\n\n- one\n- two\n";
+  await freshWorkspace({ "Views/Plan.md": NOTE, "Views/Bare.md": "Bare.\n", "Views/Page.html": "<p>page</p>" });
+  const api = as(await addAgent("Designer", ["read", "edit"]));
+  const FITS = '<view v="1">\n<style>.note h2 { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
+  const DRIFTS = '<view v="1">\n<style>.faq { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
+  const view = (p, method = "GET", more = "", init = {}) => api(`/api/agent/view?path=${encodeURIComponent(p)}${more}`, { method, ...init });
+
+  const none = await view("Library/Views/Plan");
+  assert.deepEqual([none.status, none.json.code], [404, "no_view"]);
+  assert.match(none.json.error, /^Library\/Views\/Plan has no custom view/);
+
+  // Refused only when Doklin cannot read it, with the reader's own sentence.
+  const unread = await view("Library/Views/Plan", "PUT", "", { body: '<view v="2"></view>' });
+  assert.deepEqual([unread.status, unread.json.code], [400, "view"]);
+  assert.ok(unread.json.error.length > 0 && !fileAt(await sharedManifest(), "Views/Plan.view")[0], "nothing stored");
+
+  // Written beside its note, and answered with whether it fits.
+  const made = await view("Library/Views/Plan", "PUT", "", { body: FITS });
+  assert.equal(made.status, 201, made.text);
+  assert.deepEqual(
+    [made.json.kind, made.json.path, made.json.file, made.json.rev, made.json.created, made.json.fits, made.json.problems],
+    ["view", "Library/Views/Plan", "Plan.view", 1, true, true, []],
+  );
+  const [viewFid] = fileAt(await sharedManifest(), "Views/Plan.view");
+  assert.ok(viewFid);
+  const replace = await view("Library/Views/Plan", "PUT", "", { body: DRIFTS });
+  assert.deepEqual([replace.status, replace.json.code], [409, "needs_rev"], "replacing needs the revision read");
+  const same = await view("Library/Views/Plan", "PUT", "", { body: FITS, headers: { "if-rev": "1" } });
+  assert.deepEqual([same.status, same.json.unchanged, same.json.rev], [200, true, 1]);
+
+  // Read by the note's name; a read of the note says it has one.
+  const read = await view("Library/Views/Plan");
+  assert.deepEqual([read.status, read.text, readHead(read).kind, readHead(read).path, readHead(read).rev], [200, FITS, "view", "Library/Views/Plan", 1]);
+  assert.equal(read.headers.get("x-doklin-version"), null);
+  assert.equal((await api(docUrl("Library/Views/Plan"))).headers.get("x-doklin-view"), "1");
+  assert.equal((await api(docUrl("Library/Views/Bare"))).headers.get("x-doklin-view"), null);
+  assert.equal((await view("Library/Views/Plan.md")).status, 200, "the note named in full");
+  assert.equal((await view("Library/Views/Plan.html")).status, 400, "nor an html version's");
+  assert.deepEqual([(await view("Library/Views/Page", "PUT", "", { body: FITS })).json.code], ["no_md"], "a page alone has no note to dress");
+  assert.equal((await view("Library/Views/Nope", "PUT", "", { body: FITS })).status, 404, "a view comes after its note");
+
+  // Every write of the note says whether its view still fits; none is refused for it.
+  const kept = await api(docUrl("Library/Views/Plan"), { method: "PUT", body: NOTE + "- three\n", headers: { "if-rev": "1" } });
+  assert.deepEqual([kept.status, kept.json.view], [200, { fits: true, problems: [] }]);
+  const broke = await api(docUrl("Library/Views/Plan"), { method: "PUT", body: "# Plan\n\nNo sections now.\n", headers: { "if-rev": "2" } });
+  assert.deepEqual([broke.status, broke.json.rev, broke.json.view.fits], [200, 3, false], "stored as sent");
+  assert.deepEqual(broke.json.view.problems, ['<toggle for="section.level-2"> matches nothing in the note.']);
+  assert.equal((await api(docUrl("Library/Views/Bare"), { method: "PUT", body: "Bare again.\n", headers: { "if-rev": "1" } })).json.view, undefined, "a note with none says nothing of one");
+  const drift = await view("Library/Views/Plan", "PUT", "", { body: DRIFTS, headers: { "if-rev": "1" } });
+  assert.deepEqual([drift.status, drift.json.rev, drift.json.fits, drift.json.problems.length], [200, 2, false, 2], "a view that does not fit is stored, said");
+
+  // `info` reads both and says what does not fit.
+  const info = (await api(docUrl("Library/Views/Plan", "", "&info=1"))).json;
+  assert.deepEqual([info.view.file, info.view.rev, info.view.fits, info.view.problems.length, info.view.byName], ["Plan.view", 2, false, 2, "Designer"]);
+  assert.equal((await api(docUrl("Library/Views/Bare", "", "&info=1"))).json.view, undefined);
+
+  // A listing: the view from the file list, whether it fits from the index.
+  const fitOf = async () => (await api(treeUrl("Library/Views"))).json;
+  let listed = await fitOf();
+  const row = () => listed.documents.find((d) => d.path === "Library/Views/Plan");
+  assert.deepEqual([row().view.file, row().view.fits, listed.fitBehind], ["Plan.view", false, undefined], "an agent's own writes are read into the index straight away");
+  assert.equal(listed.documents.find((d) => d.path === "Library/Views/Bare").view, undefined);
+  assert.equal(db.value("SELECT misfit FROM search_text WHERE fid = ?", fileAt(await sharedManifest(), "Views/Plan.md")[0]), 1);
+  const fixed = await view("Library/Views/Plan", "PUT", "", { body: '<view v="1">\n<style>.note { color: red }</style>\n</view>\n', headers: { "if-rev": "2" } });
+  assert.deepEqual([fixed.status, fixed.json.fits], [200, true]);
+  listed = await fitOf();
+  assert.deepEqual([row().view.fits, listed.fitBehind], [true, undefined]);
+  // A Mac's change to the view is read by the next search.
+  await macWrite((m, put) => put("Views/Plan.view", DRIFTS));
+  listed = await fitOf();
+  assert.deepEqual([row().view.fits, listed.fitBehind], [true, true], "what the index holds, said to be behind");
+  await api(searchUrl("plan"));
+  listed = await fitOf();
+  assert.deepEqual([row().view.fits, listed.fitBehind], [false, undefined]);
+
+  // Removed alone: the note stays.
+  const dry = await view("Library/Views/Plan", "DELETE", "&dry=1");
+  assert.deepEqual([dry.status, dry.json.kind, dry.json.removed], [200, "view", false]);
+  assert.ok(fileAt(await sharedManifest(), "Views/Plan.view")[0], "a dry run removes nothing");
+  const gone = await view("Library/Views/Plan", "DELETE");
+  assert.deepEqual([gone.status, gone.json], [200, { kind: "view", path: "Library/Views/Plan" }]);
+  const m = await sharedManifest();
+  assert.ok(!m.files[viewFid] && m.tombstones[viewFid] && fileAt(m, "Views/Plan.md")[0]);
+  const settled = seqNow();
+  assert.deepEqual([(await view("Library/Views/Plan", "DELETE", "", { headers: AGAIN })).status, seqNow()], [200, settled], "sent again, answered as it was");
+  assert.deepEqual([(await view("Library/Views/Plan", "DELETE")).status, (await view("Library/Views/Plan")).status], [404, 404]);
+  assert.equal((await api(docUrl("Library/Views/Plan"))).headers.get("x-doklin-view"), null);
+  const write = await api(docUrl("Library/Views/Plan"), { method: "PUT", body: NOTE, headers: { "if-rev": "3" } });
+  assert.deepEqual([write.status, write.json.view], [200, undefined]);
+  assert.deepEqual([(await fitOf()).documents.find((d) => d.path === "Library/Views/Plan").view], [undefined]);
 });
 
 await test("web: a document or a folder is copied to exactly where the browser said, every file of it a new one, in its section or in another", async () => {

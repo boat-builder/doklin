@@ -181,7 +181,7 @@ public struct WorkspaceFiles: Sendable {
         var markdown: [String] = []
         var html: [String: String] = [:]
         var others: [String] = []
-        for name in names where !isHiddenOrIgnored(name) && !name.lowercased().hasSuffix(".meta.jsonl") {
+        for name in names where !isHiddenOrIgnored(name) && DocLinks.partSuffix(of: name) == nil {
             let path = join(dir, name)
             guard let kind = try? fm.attributesOfItem(atPath: absolute(path))[.type] as? FileAttributeType else { continue }
             if kind == .typeDirectory {
@@ -311,6 +311,8 @@ public struct WorkspaceFiles: Sendable {
             if let html = row.html { pairs.append((html, join(dir, "\(name).html"))) }
             let meta = DocLinks.metaFile(of: row.path)
             if exists(meta) { pairs.append((meta, DocLinks.metaFile(of: pairs[0].1))) }
+            let view = DocLinks.viewFile(of: row.path)
+            if exists(view) { pairs.append((view, DocLinks.viewFile(of: pairs[0].1))) }
             return pairs
         }
     }
@@ -343,7 +345,7 @@ public struct WorkspaceFiles: Sendable {
         return moved
     }
 
-    /// Rename in place. A document keeps its rendition and its comments; a
+    /// Rename in place. A document keeps its rendition, its comments and its view; a
     /// file keeps the extension typed. Answers the new path and what went where.
     public func rename(_ entry: FolderEntry, to name: String) throws -> (path: String, moved: Moved) {
         if let problem = Self.nameProblem(name) { throw DoklinError(problem) }
@@ -413,8 +415,7 @@ public struct WorkspaceFiles: Sendable {
         var gone = [entry.path]
         if case .document(let row) = entry {
             if let html = row.html { gone.append(html) }
-            let meta = DocLinks.metaFile(of: row.path)
-            if exists(meta) { gone.append(meta) }
+            for part in [DocLinks.metaFile(of: row.path), DocLinks.viewFile(of: row.path)] where exists(part) { gone.append(part) }
         }
         for path in gone {
             do {

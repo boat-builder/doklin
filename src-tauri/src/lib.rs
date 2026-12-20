@@ -571,6 +571,13 @@ pub(crate) fn is_app_sidecar(path: &Path) -> bool {
     }
 }
 
+/// True for a file a document keeps beside its text: its sidecar, or a
+/// note's custom view (`<stem>.view`, docs/views.md). Each goes wherever its
+/// document goes and is never a row of its own.
+pub(crate) fn is_document_part(path: &Path) -> bool {
+    is_app_sidecar(path) || path.file_name().and_then(|n| n.to_str()).is_some_and(doklin_engine::view::is_view)
+}
+
 pub(crate) fn is_html(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
         Some(ext) => ext.eq_ignore_ascii_case("html"),
@@ -596,7 +603,8 @@ pub(crate) use doklin_engine::is_hidden_or_ignored;
 /// the sidebar can show the real filesystem, greyed out. Hidden/ignored names
 /// stay excluded either way — this is "show every file", not "show hidden
 /// files", and letting node_modules in would eat the entry budget whole. The
-/// app's own per-document sidecars are excluded too (see `is_app_sidecar`).
+/// app's own per-document sidecars and views are excluded too (see
+/// `is_document_part`).
 fn walk(dir: &Path, depth: usize, budget: &mut usize, all: bool) -> Option<TreeNode> {
     if depth > MAX_TREE_DEPTH || *budget == 0 {
         return None;
@@ -634,7 +642,7 @@ fn walk(dir: &Path, depth: usize, budget: &mut usize, all: bool) -> Option<TreeN
             files.push(path);
         } else if ft.is_file() && is_html(&path) {
             html_files.push(path);
-        } else if ft.is_file() && all && !is_app_sidecar(&path) {
+        } else if ft.is_file() && all && !is_document_part(&path) {
             others.push(path);
         }
     }
@@ -2408,9 +2416,9 @@ mod tree_tests {
 
     /// Documents-only listing skips other files; "show all" adds them as
     /// unsupported rows, in one alphabetical run with the documents, and the
-    /// md+html fold is unchanged either way. The app's own entity meta stays
-    /// out of both — its content reaches the user as threads in the editor,
-    /// not as a file.
+    /// md+html fold is unchanged either way. The app's own entity meta and a
+    /// note's view stay out of both — they reach the user as threads in the
+    /// editor and as the note's look, not as files.
     #[test]
     fn all_mode_adds_unsupported_rows() {
         let dir = std::env::temp_dir().join(format!("doklin-tree-{}", std::process::id()));
@@ -2423,6 +2431,7 @@ mod tree_tests {
             "c.png",
             "d.txt",
             "a.meta.jsonl",
+            "a.view",
         ] {
             std::fs::write(dir.join(name), "x").unwrap();
         }

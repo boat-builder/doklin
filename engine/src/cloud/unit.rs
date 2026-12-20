@@ -636,7 +636,7 @@ impl<R: Remote> Unit<R> {
     /// has seen names its files; None while it holds none.
     pub(crate) fn document_name(&self) -> Option<String> {
         let files = &self.view().files;
-        let named = files.values().find(|f| !crate::sidecar::is_sidecar(&f.path)).or_else(|| files.values().next())?;
+        let named = files.values().find(|f| crate::is_document(&f.path)).or_else(|| files.values().next())?;
         Some(split_name(&named.path).0.to_string())
     }
 
@@ -1261,18 +1261,27 @@ impl<R: Remote> Unit<R> {
             }
         }
         *downloads = Some(left);
-        // A conflict copy's markers and links name records in its document's
-        // sidecar, so the copy gets one of its own: the document's, as this
-        // pass left it, which holds both sides' records.
-        for (doc, copy) in copies {
-            let from = self.abs(&sidecar_of(&doc));
-            let to = PathBuf::from(sidecar_of(&copy.to_string_lossy()));
-            if to.exists() {
-                continue;
+        // A conflict copy is a document of its own, so it gets the files it
+        // needs, each as this pass left the document's. A copy of a text: the
+        // sidecar, whose records its markers and links name (it holds both
+        // sides'). A copy of a view: the note it draws and that sidecar, so
+        // the copy is a note that opens in the other side's view.
+        for (file, copy) in copies {
+            let Some(stem) = copy.to_str().map(|path| path[..path.len() - split_name(path).1.len()].to_string()) else { continue };
+            let mut along = vec![sidecar_of(&file)];
+            if crate::view::is_view(&file) {
+                let note = crate::view::note_of(&file, self.state.files.values().map(|f| f.path.as_str()));
+                along = note.map(|note| vec![note.to_string(), sidecar_of(note)]).unwrap_or_default();
             }
-            if let Some(bytes) = read_file_checked(&from) {
-                if write_atomic(&to, &bytes).is_ok() {
-                    touched.extend(rel_path(Path::new(ctx.ws_root), &to));
+            for from in along {
+                let to = PathBuf::from(format!("{stem}{}", split_name(&from).1));
+                if to.exists() {
+                    continue;
+                }
+                if let Some(bytes) = read_file_checked(&self.abs(&from)) {
+                    if write_atomic(&to, &bytes).is_ok() {
+                        touched.extend(rel_path(Path::new(ctx.ws_root), &to));
+                    }
                 }
             }
         }

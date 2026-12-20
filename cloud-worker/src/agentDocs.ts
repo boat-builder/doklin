@@ -8,6 +8,9 @@
 //                                    documents, and Drive files (`drive`, `driveMore`, agentDrive.ts)
 //   PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //   DELETE /api/agent/doc?path=&v=[&dry=1]
+//   GET    /api/agent/view?path=                           a note's custom view
+//   PUT    /api/agent/view?path=[&force=1][&dry=1]         if-rev: <n> | *
+//   DELETE /api/agent/view?path=[&dry=1]
 //   POST   /api/agent/move                                 {from, to, dryRun?, wait?}
 //
 // Every path names a document (documents.ts, `locate`) — by its stem or by a
@@ -40,12 +43,32 @@
 // that have them, from the index the search catch-up keeps (search.ts). A
 // write of a note is held to the tag list where it changes a tag's line
 // (tagList.ts).
+//
+// A note's custom view (docs/views.md) is read, written and removed by the
+// note's name on a route of its own, never by its file's: a worker from
+// before views answers the route 404, which a client reads as "too old",
+// where a flag it did not know would have written the view over the note. A view Doklin cannot read
+// is refused with the reader's sentence; one that does not fit its note is
+// stored as sent, and the answer says what does not fit (`fitOf`), as the
+// answer to every write of a note with a view does: that is when an agent
+// can fix it.
 
 import { PAGE, change, cursorOf, inSection, notBound, openTree, refuse, type Call } from "./agentCall";
 import { itemPath, takenIn, type Section, type SectionRow, type Shared } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { PAGE_ROWS } from "./files";
-import { acrossCalls, moveAcross, moveWithin, removeDocument, removeVersion, removedAgain, repointPages, sentAgain, versionPath } from "./changes";
+import {
+  acrossCalls,
+  moveAcross,
+  moveWithin,
+  removeDocument,
+  removeVersion,
+  removeView,
+  removedAgain,
+  repointPages,
+  sentAgain,
+  versionPath,
+} from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
 import {
   Index,
@@ -70,6 +93,7 @@ import {
   type Listing,
   type Named,
   type Version,
+  type ViewInfo,
 } from "./documents";
 import type { Env } from "./env";
 import { PersonDocs, linksWritten, movedOf, relinker, sectionOfCall, shownNote } from "./agentLinks";
@@ -95,7 +119,7 @@ import type { PublicEntry } from "./manifest";
 import { listDirectory } from "./members";
 import { tellAfter, type Tagged } from "./notifications";
 import { shownPath, storedPath } from "./mount";
-import { askOf, catchUpOpen, limitOf, mirrorAfter, pairsIn, searchIn, type HeldPair, type OpenSection } from "./search";
+import { askOf, catchUpOpen, limitOf, mirrorAfter, misfitsIn, pairsIn, searchIn, type HeldPair, type OpenSection } from "./search";
 import { renameSpace, sharedEnv, spaceOf } from "./spaces";
 import type { DirectoryEntry } from "./wire";
 import { filtersOf, listedFilters, peopleKept, readTagList, readyFilters, tagsKept, todayOf } from "./tagList";
@@ -113,6 +137,7 @@ import {
   serializeEntityMeta,
   type EntityMeta,
   type LinkRecord,
+  viewFileOf,
 } from "../../src/metaFile";
 import {
   autoKindNamed,
@@ -127,6 +152,8 @@ import {
   type TagDef,
   type TagFilter,
 } from "../../src/tags";
+import { readView } from "../../src/viewFile";
+import { fitOf, viewFit } from "../../src/viewFit";
 
 /** A header value that survives the wire: paths are not always ASCII. */
 const headerText = (s: string): string => encodeURIComponent(s);
@@ -313,8 +340,10 @@ const said = ({ span: _span, ...f }: TagFilter): TagFilter => f;
  * `where`, only the documents that have them, once the index has caught up
  * (a `202` while it reads, as a search's) when one asks after a note's
  * lines. Without `where` the index is not waited for: `tagsBehind` says it
- * has not read the latest changes yet. Every document says who made it and
- * who last changed it, by name.
+ * has not read the latest changes yet. A note with a custom view says
+ * whether the view fits it, from the same index (`misfitsIn`), and
+ * `fitBehind` the same of that. Every document says who made it and who
+ * last changed it, by name.
  */
 async function withTags(
   c: Call,
@@ -338,17 +367,20 @@ async function withTags(
       ...more,
     });
   const lined = where.filter((f) => !autoKindNamed(f.name));
-  // No tag a note's lines hold is listed or asked after: the index is not read.
-  if (!list.some((d) => !isAutoTag(d))) return answer(listing.documents.filter((row) => holds(row, undefined, where)));
+  const viewed = listing.documents.some((row) => !("shared" in row) && row.view);
+  // No tag a note's lines hold is listed or asked after, and no note has a
+  // view: the index is not read.
+  if (!list.some((d) => !isAutoTag(d)) && !viewed) return answer(listing.documents.filter((row) => holds(row, undefined, where)));
   if (lined.length > 0) {
     const up = await catchUpOpen(c.env, opened);
     if (up instanceof Refusal) return refuse(up);
     if ("indexing" in up) return json({ indexing: true, pending: up.indexing }, 202);
   }
-  const held = await pairsIn(c.env, opened, list.map((d) => d.name.toLowerCase()));
+  const tagged = list.some((d) => !isAutoTag(d));
+  const held = await pairsIn(c.env, opened, tagged ? list.map((d) => d.name.toLowerCase()) : []);
   if (held === null) {
     if (lined.length > 0) return json({ error: "this needs the domain's database, which isn't answering — try again in a moment" }, 503);
-    return answer(listing.documents.filter((row) => holds(row, undefined, where)), { tagsBehind: true });
+    return answer(listing.documents.filter((row) => holds(row, undefined, where)), { tagsBehind: true, ...(viewed ? { fitBehind: true } : {}) });
   }
   // A row's note: its markdown file, in the first section that holds it
   // where the listing names it. Asked of each section once, for the rows
@@ -367,6 +399,12 @@ async function withTags(
       if (e && !keys.has(path.toLowerCase())) keys.set(path.toLowerCase(), `${section.space}/${e.fid}`);
     });
   }
+  // Whether each view fits its note, for the notes that have one.
+  const viewedKeys = listing.documents.flatMap((row, i) => {
+    const key = !("shared" in row) && row.view && notes[i] !== null ? keys.get(notes[i]!.toLowerCase()) : undefined;
+    return key === undefined ? [] : [key];
+  });
+  const fit = viewedKeys.length > 0 ? await misfitsIn(c.env, opened, viewedKeys) : { fits: new Map<string, boolean>(), behind: false };
   const documents: Row[] = [];
   for (const [i, row] of listing.documents.entries()) {
     const note = notes[i];
@@ -374,9 +412,15 @@ async function withTags(
     const pairs = key === undefined ? undefined : held.pairs.get(key);
     const tags = pairs ? tagsHeld(pairs, list) : [];
     if (!holds(row, pairs, where)) continue;
-    documents.push(tags.length > 0 ? { ...row, tags } : row);
+    const fits = key === undefined || !fit ? undefined : fit.fits.get(key);
+    const shown = !("shared" in row) && row.view && fits !== undefined ? { ...row, view: { ...row.view, fits } } : row;
+    documents.push(tags.length > 0 ? { ...shown, tags } : shown);
   }
-  return answer(documents, held.behind && lined.length === 0 ? { tagsBehind: true } : {});
+  const behind = lined.length === 0;
+  return answer(documents, {
+    ...(behind && held.behind ? { tagsBehind: true } : {}),
+    ...(viewedKeys.length > 0 && (!fit || (behind && fit.behind)) ? { fitBehind: true } : {}),
+  });
 }
 
 /**
@@ -535,6 +579,18 @@ function versionToRead(at: Named, typed: string): { version: Version; entry: Ent
     : new Refusal(404, `${doc.stem} has only an html version — writing one with --md adds a markdown version`, { code: "no_md" });
 }
 
+/** The note whose view a request names: a document's markdown. */
+function viewedNote(at: Named, typed: string): Entry | Refusal {
+  const { doc } = at;
+  if (!docExists(doc)) return new Refusal(404, `there is no document at "${typed}"`);
+  if (at.asked === "html") return new Refusal(400, `a custom view is its note's — name ${doc.stem}, not its html version`);
+  if (!doc.md) return new Refusal(400, `${doc.stem} has only an html version, and a custom view is a note's`, { code: "no_md" });
+  return doc.md;
+}
+
+/** Whether a view fits its note, as an answer says it. */
+const fitAnswer = (problems: string[]): { fits: boolean; problems: string[] } => ({ fits: problems.length === 0, problems });
+
 export async function getDoc(c: Call): Promise<Response> {
   const { env, url } = c;
   const path = url.searchParams.get("path") ?? "";
@@ -564,7 +620,13 @@ export async function getDoc(c: Call): Promise<Response> {
   return content(
     env,
     picked.entry,
-    { path: at.doc.stem, version: picked.version, htmlBehind: htmlBehind(at.doc) },
+    {
+      kind: "document",
+      path: at.doc.stem,
+      version: picked.version,
+      htmlBehind: htmlBehind(at.doc),
+      viewed: picked.version === "md" && at.doc.view !== null,
+    },
     picked.version === "md" && url.searchParams.get("clean") === "1",
     show,
   );
@@ -575,12 +637,29 @@ const blobText = async (env: Env, e: Entry): Promise<string | null> => {
   return obj ? obj.text() : null;
 };
 
-/** A version's bytes, with what the caller needs to know about them in
- *  headers — or its text, shown as `show` says. */
+/** A note's custom view, by the note's name. */
+export async function getView(c: Call): Promise<Response> {
+  const path = c.url.searchParams.get("path") ?? "";
+  const ws = await openTree(c);
+  if (!ws) return notBound();
+  const at = await locate(ws.index, path, null);
+  if (at instanceof Refusal) return refuse(at);
+  const note = viewedNote(at, path);
+  if (note instanceof Refusal) return refuse(note);
+  if (!at.doc.view) return refuse(new Refusal(404, `${at.doc.stem} has no custom view — writing one with --view makes it`, { code: "no_view" }));
+  return content(c.env, at.doc.view, { kind: "view", path: at.doc.stem }, false, null);
+}
+
+/** What a read answers besides the bytes: a version of a document — and
+ *  whether it is a note with a custom view — or a note's view. */
+type Read = { kind: "document"; path: string; version: Version; htmlBehind: boolean; viewed: boolean } | { kind: "view"; path: string };
+
+/** A version's bytes, or a view's, with what the caller needs to know about
+ *  them in headers — or its text, shown as `show` says. */
 async function content(
   env: Env,
   entry: Entry,
-  what: { path: string; version: Version; htmlBehind: boolean },
+  what: Read,
   clean: boolean,
   show: ((text: string) => Promise<string>) | null,
 ): Promise<Response> {
@@ -589,13 +668,16 @@ async function content(
   const headers: Record<string, string> = {
     "content-type": contentTypeOf(entry.file.path),
     "cache-control": "no-store",
-    "x-doklin-kind": "document",
+    "x-doklin-kind": what.kind,
     "x-doklin-path": headerText(what.path),
     "x-doklin-file": headerText(entry.file.path),
     "x-doklin-rev": String(entry.file.rev),
-    "x-doklin-version": what.version,
   };
-  if (what.htmlBehind) headers["x-doklin-html-behind"] = "1";
+  if (what.kind === "document") {
+    headers["x-doklin-version"] = what.version;
+    if (what.htmlBehind) headers["x-doklin-html-behind"] = "1";
+    if (what.viewed) headers["x-doklin-view"] = "1";
+  }
   if (!clean && !show) return new Response(obj.body, { headers: { ...headers, "content-length": String(obj.size) } });
   const text = show ? await show(await obj.text()) : await obj.text();
   return new Response(clean ? stripComments(text) : text, { headers });
@@ -613,13 +695,17 @@ export async function namesOf(env: Env): Promise<Map<string, string>> {
  * has one. The ids, never the link: its form is the CLI's to write.
  */
 async function docInfo(env: Env, pages: Readonly<Record<string, PublicEntry>>, origin: string, doc: Doc): Promise<Record<string, unknown>> {
-  const [names, metaText, workspace, tags] = await Promise.all([
+  // The note's text, read once for its tags and its view, and only for those.
+  let read: Promise<string | null> | undefined;
+  const noteText = (): Promise<string | null> => (read ??= doc.md ? blobText(env, doc.md) : Promise.resolve(null));
+  const [names, metaText, workspace, tags, fit] = await Promise.all([
     namesOf(env),
     doc.meta
       ? env.DATA.get(blobKey(doc.meta.fid, doc.meta.file.hash)).then((o) => (o ? o.text() : ""))
       : Promise.resolve(""),
     readWorkspace(sharedEnv(env)),
-    tagsOfNote(env, doc),
+    tagsOfNote(env, doc, noteText),
+    fitOfNote(env, doc, noteText),
   ]);
   const meta = parseEntityMeta(metaText);
   const row = docRow(doc);
@@ -633,6 +719,7 @@ async function docInfo(env: Env, pages: Readonly<Record<string, PublicEntry>>, o
     ...namedFacts(row, names),
     ...(row.md ? { md: named(row.md) } : {}),
     ...(row.html ? { html: named(row.html) } : {}),
+    ...(row.view ? { view: { ...named(row.view)!, ...fit } satisfies ViewInfo } : {}),
     comments: meta.mthreads.length + meta.hthreads.length,
     ...(tags.length > 0 ? { tags } : {}),
     ...(addresses.length > 0 ? { public: addresses } : {}),
@@ -642,12 +729,20 @@ async function docInfo(env: Env, pages: Readonly<Record<string, PublicEntry>>, o
 
 /** A note's tags, read from its text as it is now — none for a document
  *  with no markdown, or when the list or the text can't be read yet. */
-async function tagsOfNote(env: Env, doc: Doc): Promise<NoteTag[]> {
+async function tagsOfNote(env: Env, doc: Doc, noteText: () => Promise<string | null>): Promise<NoteTag[]> {
   if (!doc.md) return [];
   const list = await readTagList(env);
   if (list.length === 0) return [];
-  const text = await blobText(env, doc.md);
+  const text = await noteText();
   return text === null ? [] : noteTags(text, list);
+}
+
+/** Whether a note's custom view fits it now, and what does not — nothing
+ *  said for a document with no view, or one not finished syncing. */
+async function fitOfNote(env: Env, doc: Doc, noteText: () => Promise<string | null>): Promise<{ fits: boolean; problems: string[] } | Record<string, never>> {
+  if (!doc.md || !doc.view) return {};
+  const [text, viewText] = await Promise.all([noteText(), blobText(env, doc.view)]);
+  return text === null || viewText === null ? {} : fitAnswer(fitOf(viewText, text));
 }
 
 /* ---------- Writing ---------- */
@@ -718,6 +813,29 @@ export async function putDoc(c: Call): Promise<Response> {
   await mirrorAfter(c, done);
   const { created, told, ...answer } = done.value;
   if (done.wrote && told) await tellAfter(c, c.auth, [{ space: spaceOf(c.env), ...told }]);
+  return json({ ...answer, created, ...(done.wrote ? {} : { written: false }) }, created && done.wrote ? 201 : 200);
+}
+
+/** Create or replace a note's custom view (`writeView`). */
+export async function putView(c: Call): Promise<Response> {
+  const { request, url } = c;
+  const path = url.searchParams.get("path") ?? "";
+  const force = url.searchParams.get("force") === "1";
+  const pre = precondition(request, force);
+  if (pre instanceof Refusal) return refuse(pre);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength > MAX_FILE_BYTES) return json({ error: "that is too large — a file may be 25 MB" }, 413);
+  const done = await change(
+    c,
+    async (tx) => {
+      const at = await locate(tx.index, path, null);
+      return at instanceof Refusal ? at : writeView(tx, at, path, bytes, pre, force);
+    },
+    url.searchParams.get("dry") === "1",
+  );
+  if (done instanceof Refusal) return refuse(done);
+  await mirrorAfter(c, done);
+  const { created, ...answer } = done.value;
   return json({ ...answer, created, ...(done.wrote ? {} : { written: false }) }, created && done.wrote ? 201 : 200);
 }
 
@@ -801,7 +919,14 @@ async function writeVersion(
   const done = await finish(tx, doc, version, current, target, written.text === text ? bytes : new TextEncoder().encode(written.text));
   // What the text does in Doklin that its Markdown doesn't say (agentNotes.ts).
   const notes = notesOn(current ? now : null, written.text, String(done.path));
-  const value: Written = { ...done, ...people.answer, ...(notes.length > 0 ? { notes } : {}) };
+  // Whether its view still fits it: said by the write that may have changed that.
+  const viewText = doc.view ? await tx.readText(doc.view.fid) : null;
+  const value: Written = {
+    ...done,
+    ...people.answer,
+    ...(notes.length > 0 ? { notes } : {}),
+    ...(viewText !== null ? { view: fitAnswer(fitOf(viewText, written.text)) } : {}),
+  };
   const file = (await tx.index.at(target))?.fid;
   if (file !== undefined && (people.told.length > 0 || people.tagged.length > 0)) {
     value.told = { file, people: people.told, tagged: people.tagged };
@@ -815,6 +940,43 @@ async function writeVersion(
     await saveSidecar(tx, doc, target, { ...meta, links, people: people.records });
   }
   return value;
+}
+
+/**
+ * Create or replace a note's custom view: refused, with the reader's
+ * sentence, when Doklin cannot read it; stored as sent when it reads, with
+ * what does not fit the note said beside it. Replacing needs the view's own
+ * revision, as a version's write does.
+ */
+async function writeView(tx: Tx, at: Named, typed: string, bytes: Uint8Array, pre: Precondition, force: boolean): Promise<Written | Refusal> {
+  const note = viewedNote(at, typed);
+  if (note instanceof Refusal) return note;
+  const current = at.doc.view;
+  const stale = checkRevision(pre, force, current, `the custom view of ${at.doc.stem}`);
+  if (stale) {
+    // The same as a version's: what would change nothing is answered as unchanged.
+    const again = await writeView(tx, at, typed, bytes, null, true);
+    return again instanceof Refusal || tx.changed ? stale : again;
+  }
+  const text = utf8(bytes);
+  if (text === null) return new Refusal(400, "a custom view is text — that is not UTF-8");
+  const read = readView(text);
+  if (!read.ok) return new Refusal(400, read.problem, { code: "view" });
+  const noteText = await tx.readText(note.fid);
+  if (noteText === null) return new Refusal(503, "its note has not finished syncing — try again in a moment");
+  // Beside its note, named as the note's sidecar is.
+  const target = current?.file.path ?? viewFileOf(note.file.path);
+  const file = await tx.write(current?.fid ?? newFileId(), target, bytes, contentTypeOf(target));
+  return {
+    kind: "view",
+    path: at.doc.stem,
+    file: basename(file.path),
+    rev: file.rev,
+    size: file.size,
+    created: !current,
+    ...(current?.file.hash === file.hash ? { unchanged: true } : {}),
+    ...fitAnswer(viewFit(read.view, noteText)),
+  };
 }
 
 /** A note's sidecar as `next` says, in the write of its text: removed when
@@ -1026,6 +1188,26 @@ export async function deleteDoc(c: Call): Promise<Response> {
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
   // A removal sent again writes nothing either, and is answered as it was.
+  return json({ ...done.value, ...(dry ? { removed: false } : {}) });
+}
+
+/** Remove a note's custom view; the note stays as it is. */
+export async function deleteView(c: Call): Promise<Response> {
+  const { url } = c;
+  const path = url.searchParams.get("path") ?? "";
+  const dry = url.searchParams.get("dry") === "1";
+  const done = await change(
+    c,
+    async (tx) => {
+      const at = await locate(tx.index, path, null);
+      if (at instanceof Refusal) return at;
+      const note = viewedNote(at, path);
+      return note instanceof Refusal ? note : removeView(tx, at.doc, !dry && sentAgain(c.request));
+    },
+    dry,
+  );
+  if (done instanceof Refusal) return refuse(done);
+  await mirrorAfter(c, done);
   return json({ ...done.value, ...(dry ? { removed: false } : {}) });
 }
 

@@ -863,6 +863,18 @@ const STEPS: readonly Step[] = [
     tables: [],
     sql: ["DROP TABLE IF EXISTS cut_offs"],
   },
+  {
+    // Whether a note's custom view still fits it (docs/views.md), as the
+    // search mirror last read the two (search.ts, `misfitsIn`): 1 when it
+    // no longer does, 0 when it does, NULL for a note with no view or one
+    // too large to read. A listing says it without reading a note. No row
+    // is read again for it: a note with a view has its view's hash in its
+    // signature, which no row read before has.
+    to: 25,
+    tables: [],
+    columns: [{ table: "search_text", name: "misfit", type: "INTEGER" }],
+    sql: [],
+  },
 ];
 
 /** What a fully migrated database reports. */

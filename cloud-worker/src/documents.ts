@@ -1,10 +1,12 @@
 // A document, as the document API speaks of one.
 //
-// On disk, and in the file list, a document is up to three files that share a
-// stem: `plan.md`, its optional `plan.html` rendition, and `plan.meta.jsonl`
-// holding its comment threads (src/metaFile.ts). The app has always treated
-// them as one thing. Here that becomes the only view an agent gets: one name,
-// up to two *versions* — markdown and html — and never the sidecar. Doklin
+// On disk, and in the file list, a document is up to four files that share a
+// stem: `plan.md`, its optional `plan.html` rendition, `plan.meta.jsonl`
+// holding its comment threads (src/metaFile.ts), and `plan.view`, the note's
+// custom view (docs/views.md). The app has always treated them as one thing.
+// Here that becomes the only view an agent gets: one name, up to two
+// *versions* — markdown and html — and never the sidecar; a note's view is
+// asked for by the note's name and `view=1`, never by its file's. Doklin
 // syncs one file more (`syncs`, layout.ts): a folder's `boards.json`
 // (src/boards.ts), which only the apps read. To an agent a board folder is
 // notes with tags: no listing names the file, and it has no document's name,
@@ -21,7 +23,7 @@ import type { ManifestFile, PublicEntry } from "./manifest";
 import { shownPath, storedPath, type At } from "./mount";
 import { MD_EXT_RE, basename, dirOf, isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
-import { META_SUFFIX } from "../../src/metaFile";
+import { META_SUFFIX, VIEW_SUFFIX, isDocumentPart, partSuffixOf } from "../../src/metaFile";
 import { factsOf, type DocFacts } from "../../src/tags";
 
 export type Version = "md" | "html";
@@ -61,6 +63,7 @@ export function pathProblem(path: string): string | null {
   if (path.toLowerCase().endsWith(META_SUFFIX)) {
     return "that file is where Doklin keeps a document's comments — read and write them with the comments commands";
   }
+  if (path.toLowerCase().endsWith(VIEW_SUFFIX)) return "that file is a note's custom view — name the note, and ask for its view: --view";
   return null;
 }
 
@@ -109,9 +112,14 @@ export type Doc = {
   html: Entry | null;
   /** The sidecar holding its comment threads. Never shown to an agent. */
   meta: Entry | null;
+  /** The note's custom view (docs/views.md). */
+  view: Entry | null;
 };
 
 export const docExists = (doc: Doc): boolean => doc.md !== null || doc.html !== null;
+/** Every file a document is: its versions, its sidecar and its view, which
+ *  go wherever it goes. */
+export const filesOf = (doc: Doc): Entry[] => [doc.md, doc.html, doc.meta, doc.view].filter((e): e is Entry => e !== null);
 /** The file a document is known by: its markdown, or its html when it has none. */
 export const primaryOf = (doc: Doc): Entry | null => doc.md ?? doc.html;
 
@@ -179,10 +187,9 @@ export abstract class Index {
 
   /** The document with this stem — which may turn out to have no files. */
   async doc(stem: string): Promise<Doc> {
-    const found = await this.atAll([...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}.html`, `${stem}${META_SUFFIX}`]);
+    const found = await this.atAll([...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}.html`, `${stem}${META_SUFFIX}`, `${stem}${VIEW_SUFFIX}`]);
     const mds = found.slice(0, MD_EXTENSIONS.length).filter((e): e is Entry => e !== null);
-    const html = found[MD_EXTENSIONS.length];
-    const meta = found[MD_EXTENSIONS.length + 1];
+    const [html, meta, view] = found.slice(MD_EXTENSIONS.length);
     const known = mds[0] ?? html;
     return {
       stem: known ? nameOf(known.file.path).stem : stem,
@@ -190,6 +197,7 @@ export abstract class Index {
       mds,
       html,
       meta,
+      view,
     };
   }
 
@@ -575,12 +583,19 @@ export type VersionInfo = {
   madeBy: string | null;
 };
 
+/** A note's custom view, as a listing or `info` says it: its file, and
+ *  whether it fits the note where that is known (`fitOf`, src/viewFit.ts) —
+ *  `info` with what does not, a listing from the search index (search.ts). */
+export type ViewInfo = VersionInfo & { fits?: boolean; problems?: string[] };
+
 export type DocRow = {
   path: string;
   md?: VersionInfo;
   html?: VersionInfo;
   /** The html version is older than the markdown it was made from. */
   htmlBehind?: true;
+  /** The note's custom view: only a note with markdown has one. */
+  view?: ViewInfo;
 } & DocFacts;
 
 export type Listing = { dir: string; folders: string[]; documents: DocRow[] };
@@ -629,6 +644,7 @@ export function docRow(doc: Doc): DocRow {
     ...(doc.md ? { md: versionInfo(doc.md) } : {}),
     ...(doc.html ? { html: versionInfo(doc.html) } : {}),
     ...(htmlBehind(doc) ? { htmlBehind: true as const } : {}),
+    ...(doc.md && doc.view ? { view: versionInfo(doc.view) } : {}),
     ...factsOfDoc(doc),
   };
 }
@@ -684,6 +700,8 @@ async function listed(index: Index, dir: string, deep: boolean, entries: readonl
   // six lookups a row, most of what a listing cost.
   const docs = new Map<string, { stem: string; mds: Map<string, Entry>; html: Entry | null } | null>();
   const others = new Map<string, string>();
+  // Each note's view, by its stem lower-cased: a part, never a row.
+  const views = new Map<string, Entry>();
 
   for (const entry of entries) {
     const { file } = entry;
@@ -704,7 +722,10 @@ async function listed(index: Index, dir: string, deep: boolean, entries: readonl
       for (let i = missing.length - 1; i >= 0; i -= 1) folders.set(missing[i].toLowerCase(), missing[i]);
       if (!deep) continue;
     }
-    if (path.slice(-META_SUFFIX.length).toLowerCase() === META_SUFFIX) continue;
+    if (isDocumentPart(path)) {
+      if (partSuffixOf(path) === VIEW_SUFFIX) views.set(path.slice(0, -VIEW_SUFFIX.length).toLowerCase(), entry);
+      continue;
+    }
 
     const { stem, version } = nameOf(file.path);
     const key = stem.toLowerCase();
@@ -733,12 +754,14 @@ async function listed(index: Index, dir: string, deep: boolean, entries: readonl
     if (mds.length > 1) {
       // Two markdown files with one stem are two documents that have to be
       // named in full; the html beside them belongs to neither by name.
-      for (const md of mds) documents.push(docRow({ stem: md.file.path, md, mds: [md], html: null, meta: null }));
-      if (found.html) documents.push(docRow({ stem: found.html.file.path, md: null, mds: [], html: found.html, meta: null }));
+      for (const md of mds) documents.push(docRow({ stem: md.file.path, md, mds: [md], html: null, meta: null, view: null }));
+      if (found.html) documents.push(docRow({ stem: found.html.file.path, md: null, mds: [], html: found.html, meta: null, view: null }));
       continue;
     }
     const known = mds[0] ?? found.html;
-    documents.push(docRow({ stem: known ? nameOf(known.file.path).stem : found.stem, md: mds[0] ?? null, mds, html: found.html, meta: null }));
+    documents.push(
+      docRow({ stem: known ? nameOf(known.file.path).stem : found.stem, md: mds[0] ?? null, mds, html: found.html, meta: null, view: views.get(key) ?? null }),
+    );
   }
   return {
     dir,

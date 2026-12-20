@@ -200,8 +200,8 @@ public enum HistoryWords {
     /// A file name in two: before its extension, and the extension — which
     /// for a document's comments is the whole `.meta.jsonl`.
     static func split(_ path: String) -> (stem: String, ext: String) {
-        if path.lowercased().hasSuffix(".meta.jsonl"), DocLinks.name(of: path).count > ".meta.jsonl".count {
-            return (String(path.dropLast(".meta.jsonl".count)), String(path.suffix(".meta.jsonl".count)))
+        if let part = DocLinks.partSuffix(of: path) {
+            return (String(path.dropLast(part.count)), String(path.suffix(part.count)))
         }
         let name = DocLinks.name(of: path)
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return (path, "") }
@@ -350,12 +350,12 @@ public struct DeletedDocument: Identifiable, Hashable, Sendable {
             .sorted { $0.lastSeenMs > $1.lastSeenMs }
     }
 
-    /// The folder and stem a note, a page or comments are one document by.
+    /// The folder and stem a note, a page, comments or a view are one document by.
     private static func documentKey(_ path: String) -> String? {
         let name = DocLinks.name(of: path)
         let stem: String
-        if name.lowercased().hasSuffix(".meta.jsonl") {
-            stem = String(name.dropLast(".meta.jsonl".count))
+        if let part = DocLinks.partSuffix(of: name) {
+            stem = String(name.dropLast(part.count))
         } else if [.markdown, .html].contains(FileKind.of(name)) {
             stem = DocLinks.stem(of: name)
         } else {

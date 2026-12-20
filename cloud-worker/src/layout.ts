@@ -24,6 +24,7 @@
 // read and rewritten with no CAS is not.
 
 import { isBoardsFile } from "../../src/boards";
+import { META_SUFFIX, VIEW_SUFFIX } from "../../src/metaFile";
 
 export const WORKSPACE_KEY = "workspace.json";
 
@@ -182,9 +183,10 @@ export const MAX_VERSION_SNAPSHOTS = 2000;
  *  change both). */
 const DOCUMENT_SUFFIXES = [".md", ".markdown", ".mdown", ".mkd", ".html"] as const;
 
-/** What a file's name has to end in for Doklin to sync it: a document, or a
- *  document's comments (`<stem>.meta.jsonl`). */
-const SYNCED_SUFFIXES = [...DOCUMENT_SUFFIXES, ".meta.jsonl"] as const;
+/** What a file's name has to end in for Doklin to sync it: a document, a
+ *  document's comments (`<stem>.meta.jsonl`), or a note's custom view
+ *  (`<stem>.view`). */
+const SYNCED_SUFFIXES = [...DOCUMENT_SUFFIXES, META_SUFFIX, VIEW_SUFFIX] as const;
 
 const endsIn = (path: string, suffixes: readonly string[]): boolean => {
   const name = path.slice(path.lastIndexOf("/") + 1).replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -193,7 +195,7 @@ const endsIn = (path: string, suffixes: readonly string[]): boolean => {
 
 /**
  * Whether Doklin syncs the file at `path`: a document, a document's
- * comments, or a folder's `boards.json` (src/boards.ts), named exactly that
+ * comments, a note's view, or a folder's `boards.json` (src/boards.ts), named exactly that
  * in any case. Everything else — a picture, a PDF, a script an agent wrote,
  * a cloned repository's sources — stays on its device: no change of a file
  * list may name one (manifest.ts), and the document API and the public
@@ -206,8 +208,8 @@ export function syncs(path: string): boolean {
 }
 
 /** Whether the file at `path` is a document: a markdown or an html file. Of
- *  the files that sync, only a document has a page; a sidecar is its
- *  document's, and `boards.json` its folder's (`is_document`,
+ *  the files that sync, only a document has a page; a sidecar and a view are
+ *  its document's, and `boards.json` its folder's (`is_document`,
  *  engine/src/lib.rs — change both). */
 export const isDocument = (path: string): boolean => endsIn(path, DOCUMENT_SUFFIXES);
 
@@ -220,6 +222,7 @@ const CONTENT_TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
   json: "application/json",
   jsonl: "application/json",
+  view: "text/plain; charset=utf-8",
 };
 
 /** What a blob is stored as — the engine's own table (`content_type_for`, scan.rs). */

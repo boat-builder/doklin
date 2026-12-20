@@ -120,6 +120,22 @@ export const stemOf = (docPath: string) =>
 
 export const metaFileOf = (docPath: string) => stemOf(docPath) + META_SUFFIX;
 
+// A note's custom view (docs/views.md) is a file beside it too, named by the
+// same stem: `notes.view`. Mirrored by the engine (`VIEW_SUFFIX`,
+// engine/src/view.rs) and the iPhone (`DocLinks.viewFile`): change all three.
+export const VIEW_SUFFIX = ".view";
+export const viewFileOf = (docPath: string) => stemOf(docPath) + VIEW_SUFFIX;
+
+/** What ends the name of a file a document keeps beside its text — its
+ *  sidecar or its view — or null for any other file. Such a file is never a
+ *  row, a search hit or a link: it goes wherever its document goes. */
+export const partSuffixOf = (path: string): string | null => {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  for (const suffix of [META_SUFFIX, VIEW_SUFFIX]) if (name.length > suffix.length && name.endsWith(suffix)) return suffix;
+  return null;
+};
+export const isDocumentPart = (path: string): boolean => partSuffixOf(path) !== null;
+
 /* ---------- parse / serialize ---------- */
 
 const isEntry = (value: unknown): value is CommentEntry => {

@@ -24,7 +24,7 @@ import { useCallback, useMemo, useState } from "react";
 import { timeAgo, type CloudSpace, type CloudUnowned } from "./cloud";
 import { type DeletedFile } from "./versions";
 import { backend, type Versions } from "./backend";
-import { HTML_EXT_RE, MD_EXT_RE, META_SUFFIX, stemOf } from "./metaFile";
+import { HTML_EXT_RE, MD_EXT_RE, partSuffixOf, stemOf } from "./metaFile";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
@@ -35,19 +35,19 @@ const dirname = (p: string) => {
 const stripDocExt = (name: string) => name.replace(MD_EXT_RE, "").replace(HTML_EXT_RE, "");
 
 /** A deleted document, as one row: the file it opens as (its markdown, else
- *  its html) and every file of it, its sidecar too. It comes back whole: a
- *  note never returns without its comments and its links' records. Grouped
+ *  its html) and every file of it, its sidecar and its view too. It comes
+ *  back whole: a note never returns without its comments, its links' records
+ *  or its look. Grouped
  *  as the iPhone groups them (`DeletedDocument.group`,
  *  ios/DoklinKit/Sources/DoklinKit/Models/HistoryWords.swift): change both. */
 export type DeletedDocument = { primary: DeletedFile; files: DeletedFile[] };
 
-const isSidecar = (path: string) => path.toLowerCase().endsWith(META_SUFFIX) && basename(path).length > META_SUFFIX.length;
-
-/** The folder and stem a note, its page and its sidecar are one document
- *  by; null for a file that is no document's. */
+/** The folder and stem a note, its page, its sidecar and its view are one
+ *  document by; null for a file that is no document's. */
 function documentKey(path: string): string | null {
-  const stem = isSidecar(path)
-    ? path.slice(0, -META_SUFFIX.length)
+  const part = partSuffixOf(path);
+  const stem = part
+    ? path.slice(0, -part.length)
     : MD_EXT_RE.test(path) || HTML_EXT_RE.test(path)
       ? stemOf(path)
       : null;
@@ -75,7 +75,8 @@ export function deletedDocuments(files: DeletedFile[]): DeletedDocument[] {
 /** Where a restore lands when the old path is occupied:
  *  ` (restored)`, before the extension, numbered if that is taken too. */
 export function restoredName(path: string, n = 1): string {
-  const dot = isSidecar(path) ? path.length - META_SUFFIX.length : path.lastIndexOf(".");
+  const part = partSuffixOf(path);
+  const dot = part ? path.length - part.length : path.lastIndexOf(".");
   const slash = path.lastIndexOf("/");
   const hasExt = dot > slash + 1;
   const stem = hasExt ? path.slice(0, dot) : path;
@@ -202,15 +203,15 @@ export default function RecentlyDeleted({
     [busy, onTakeOver, onError],
   );
 
-  // The sidecar first, as a save writes it: a note on disk always finds the
-  // records it uses.
+  // The sidecar and the view first, as a save writes the sidecar: a note on
+  // disk always finds the records it uses.
   const restore = useCallback(
     async (doc: DeletedDocument, root: string) => {
       if (busy || !store) return;
       setBusy(`${root}/${doc.primary.path}`);
       try {
         const targets = await restoreTargets(root, doc);
-        const order = [...targets].sort(([a], [b]) => Number(!isSidecar(a.path)) - Number(!isSidecar(b.path)));
+        const order = [...targets].sort(([a], [b]) => Number(!partSuffixOf(a.path)) - Number(!partSuffixOf(b.path)));
         for (const [file, target] of order) {
           await store.restoreFile(root, target, { ts: file.lastSeenMs, hash: file.hash });
         }

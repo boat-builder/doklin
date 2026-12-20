@@ -36,6 +36,8 @@
 //                                      mentions, who are told once it has landed
 //                                      (notifications.ts, `tellMentioned`)
 //   DELETE /api/web/doc?space=&path=[&v=md|html]   the document, or one version of two
+//   DELETE /api/web/view?space=&path=              a note's custom view (docs/views.md): its
+//                                      file goes, the note stays. 404 when it has none
 //   DELETE /api/web/folder?space=&path=            everything under a folder
 //   POST   /api/web/move               {from: {space, path}, to: {space, path}, kind: "document" |
 //                                      "folder", wait?}: to exactly `to`, in the same section or
@@ -136,7 +138,7 @@ import { ID_RE, normalizeCode } from "./layout";
 import { redeemInvite } from "./members";
 import type { WebCall } from "./webCall";
 import { deleteBoard, getTags, putBoard } from "./webBoards";
-import { deleteDoc, deleteFolder, getLinks, getSearch, postCopy, postLinks, postMove, putDoc, putMount } from "./webDocs";
+import { deleteDoc, deleteFolder, deleteView, getLinks, getSearch, postCopy, postLinks, postMove, putDoc, putMount } from "./webDocs";
 import { deletePage, putHome, putPage } from "./webPages";
 import { deleteTags, putTags } from "./webTags";
 
@@ -248,6 +250,7 @@ type Handler = (c: WebCall) => Promise<Response>;
 
 const ROUTES: Record<string, Partial<Record<string, Handler>>> = {
   doc: { PUT: putDoc, DELETE: deleteDoc },
+  view: { DELETE: deleteView },
   folder: { DELETE: deleteFolder },
   move: { POST: postMove },
   copy: { POST: postCopy },

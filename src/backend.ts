@@ -127,6 +127,9 @@ export type DocumentText = { text: string; rev: Rev };
 export type OpenedDocument = DocumentText & {
   /** The sidecar's text; null when the document has none yet. */
   meta: string | null;
+  /** The note's custom view (`<stem>.view`, docs/views.md), as its file's
+   *  text, unread; null when it has none. */
+  view: string | null;
   /** The html rendition beside a markdown document, by its path; null when
    *  there is none. Read like any document's text. */
   rendition: string | null;
@@ -151,7 +154,7 @@ export type Saved = {
 };
 
 /** The parts of a document that travel with it. */
-export type DocumentPart = "rendition" | "meta";
+export type DocumentPart = "rendition" | "meta" | "view";
 
 /** A part that did not follow its document through a move, a copy or a
  *  delete, and why. The document itself went through. */
@@ -169,8 +172,9 @@ export type Removed = {
   undo: (() => Promise<Restored>) | null;
 };
 
-/** A watched document changed somewhere else: its text, its sidecar, or
- *  the other half of a pair, written, come or gone.
+/** A watched document changed somewhere else: its text, its sidecar, its
+ *  view (`view`: written, made or removed), or the other half of a pair,
+ *  written, come or gone.
  *  `rendition`: the html beside a markdown note; `rendition` is the one
  *  there now, null once it went. Never said of a document that is html
  *  alone: there the html is its text.
@@ -178,7 +182,7 @@ export type Removed = {
  *  html is that note's rendition from now on, and the document is the note,
  *  at `note`. */
 export type DocumentChange =
-  | { path: string; part: "text" | "meta" }
+  | { path: string; part: "text" | "meta" | "view" }
   | { path: string; part: "rendition"; rendition: string | null }
   | { path: string; part: "note"; note: string };
 
@@ -218,6 +222,14 @@ export interface Documents {
   read(path: string): Promise<DocumentText>;
   /** A document's sidecar alone; null when it has none. */
   meta(path: string): Promise<string | null>;
+  /** A note's view alone, as `open` gives it; null when it has none. Read
+   *  again when `onChange` says its `view` changed. */
+  view(path: string): Promise<string | null>;
+  /** Take a note's view away: the note is shown plain from then on, on
+   *  every device. The note itself is not touched. Resolves when there is
+   *  none to take. A Mac puts it in the Trash; in a browser, history keeps
+   *  it. */
+  removeView(path: string): Promise<void>;
   /** Write a document's text, its sidecar, or both as one save. The text
    *  lands only over `over` (null: over whatever is there) and rejects with
    *  `SaveConflict` otherwise. The sidecar is last writer wins. Both land, or
@@ -273,8 +285,9 @@ export interface Documents {
   readonly removeUndoes: boolean;
   /** The documents on screen, by path, all of them, each time the set
    *  changes. `onChange` speaks only of these, and of every file each one is
-   *  or can come to have: a sidecar or the other half of a pair that is not
-   *  there yet is heard of when it comes, and one that goes when it goes. */
+   *  or can come to have: a sidecar, a view or the other half of a pair that
+   *  is not there yet is heard of when it comes, and one that goes when it
+   *  goes. */
   watch(paths: string[]): Promise<void>;
   onChange(cb: (change: DocumentChange) => void): Unsubscribe;
   /** The documents whose name or text holds `query`, among the notes that
