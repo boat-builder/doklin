@@ -1,0 +1,20 @@
+/* What custom views take from the editor's own stylesheet (viewSections.ts).
+
+   A part (`<!-- part: name -->` above a block) is a box around its block
+   in every note. It has no margin, padding or border of its own, so its
+   block's margins pass through it as if it were not there; the rules that
+   go by the editor's own children (App.css, the iPhone's editor.css) say
+   where its block stands in for it. */
+.milkdown .ProseMirror .dk-part {
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+
+/* The containers of a folded note take no room of their own: the view's
+   stylesheet gives them their look. */
+.milkdown .ProseMirror.dk-viewed :is(section, .body, header) {
+  display: block;
+  margin: 0;
+  padding: 0;
+}

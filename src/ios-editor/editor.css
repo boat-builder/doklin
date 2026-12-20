@@ -230,7 +230,8 @@ html.is-sheet #editor {
    marks (src/blockClasses.ts), never the editor's first child: Crepe's virtual
    cursor is an element at the top of the document. Its class is written
    twice so that the rule outweighs each kind of block's own margin. */
-.milkdown .ProseMirror > .dk-first-block.dk-first-block {
+.milkdown .ProseMirror > .dk-first-block.dk-first-block,
+.milkdown .ProseMirror > :where(.dk-part) > .dk-first-block.dk-first-block {
   margin-top: 0;
   padding-top: 0;
 }

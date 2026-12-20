@@ -1340,6 +1340,44 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   the bridge can. So only a shortcut that is harmless when faked goes in
   `APP_SHORTCUTS`, and the app takes one only while the frame holds focus.
 
+## Custom views in the editor (`src/viewSections.ts`)
+
+The format and the structure a view sees are in `views.md`.
+
+- `<!-- part: name -->` above a block is read in every note, on the Mac, in
+  a browser and on the iPhone's page, into a `dk_part` node around the
+  block; `partOfComment` (`src/viewSelector.ts`) decides which comment
+  names a block, for the editor and the fit check alike. Of two in a row
+  the second names the block and the first stays an html block. The
+  comment is written back as it was read (its spacing, a blank line after
+  it or none). A `dk_part` is a real box, never `display: contents`:
+  Crepe's block handle takes a first child's parent for the block.
+- Only a note whose view is shown, and reads, is folded (`dk_lead`,
+  `dk_section` holding its heading and a `dk_body`); a part above a heading
+  becomes its section's. Folding and lifting are wrap and lift steps out of
+  the history; the fold's one `appendTransaction` refolds only after a step
+  that changes blocks, never after typing. Folded or flat, the Markdown is
+  the same, byte for byte.
+- Code that goes through a note's blocks uses `eachNoteBlock` (through
+  sections and parts), and a depth check uses `noteDepth`: the outline, the
+  sheet's heading lookup, the iPhone page's block index, callouts. Never
+  `doc.forEach` or `depth === 1` for "a block of the note".
+- Enter in a section's heading, Backspace at the start of a body, Delete at
+  the end of a block before a fold's edge, and either across a fold run
+  their base chain on the flat note, then apply one `ReplaceStep` over the
+  difference (`findDiffStart`/`findDiffEnd`): undo then takes the steps it
+  takes in a plain note. Never run Milkdown's keymap on a flat state: its
+  commands act on the live view (`commands.call`).
+- Milkdown writes an empty paragraph as `<br />` unless it is the
+  document's last child; `configureSections` writes it empty when it is the
+  note's last block. Override `paragraphSchema` with `ctx.update`, never
+  `extendSchema`: that registers paragraph again after heading, and Enter
+  then makes headings. The trailing paragraph asks the note's last block,
+  not the document's last child.
+- `viewSections` is used after every other Markdown reader: remark's
+  transforms run in the order they are used, and a part wraps blocks the
+  others made (callouts, drive embeds).
+
 ## Where comment cards stand (`src/commentsRoom.ts`)
 
 - **The cards stand beside a document only while its pane leaves the text a

@@ -57,6 +57,7 @@ import type { FrozenSet } from "./tableColour";
 import { cellPosition, frozenOf, selectedLines, setColumnWidths, typingCell } from "./tableCommands";
 import { SpareCell, gridSelection, nearestCell, spareGrid, spareOf } from "./tableSpare";
 import { tablesOf, type TableIdentity } from "./tableWidths";
+import { eachNoteBlock } from "./viewSections";
 
 /* ---------- What the host and the editor say to each other ---------- */
 
@@ -323,15 +324,15 @@ export function setMeasured(view: EditorView, measured: { near: Rows; under: num
 
 /* ---------- What the host hears ---------- */
 
-/** The heading a table is under: the last one before it in the note. */
+/** The heading a table is under: the last one before it in the note,
+ *  among the note's own blocks (through a part or a view's sections). */
 function headingAbove(doc: Node, pos: number): string {
-  const $pos = doc.resolve(pos);
-  // The table, or what holds it, among the note's own blocks.
-  for (let i = $pos.index(0) - 1; i >= 0; i--) {
-    const block = doc.child(i);
-    if (block.type.name === "heading") return block.textContent.trim();
-  }
-  return "";
+  let heading = "";
+  eachNoteBlock(doc, (block, at) => {
+    if (at + block.nodeSize > pos) return false;
+    if (block.type.name === "heading") heading = block.textContent.trim();
+  });
+  return heading;
 }
 
 /** What a cell says, as a number: "1,200", "12.5", "-3", "40%" and "$9"

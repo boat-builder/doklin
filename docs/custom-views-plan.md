@@ -1,10 +1,11 @@
 # Custom views — the build plan (not built)
 
-Not built past the format. Read only to build what is left; each pull
-request removes its part from this file, and the last one deletes it. The
-format is in `views.md`. The approved design (with Sherin's decisions, the
-safety table and the migration list) is the plan document Sherin reviews;
-this file holds what building takes.
+Not built past the format and the editor's sections. Read only to build
+what is left; each pull request removes its part from this file, and the
+last one deletes it. The format is in `views.md`, the editor's sections in
+`architecture.md` (*Custom views in the editor*). The approved design
+(with Sherin's decisions, the safety table and the migration list) is the
+plan document Sherin reviews; this file holds what building takes.
 
 The build is one stack of pull requests, each on the one before, none
 merged until all are ready. Then the HTML files are moved out (see *Before
@@ -13,38 +14,25 @@ mandatory release ships every app and the worker together.
 
 ## The spike to port from
 
-Branch `claude/project-thread-h0wa6c` (never merged) proves the editor side
-in Milkdown, on the Mac's WebKit and in Chromium: `src/viewSections.ts`
-(the fold), `src/viewDraw.ts`, `src/viewIslands.ts`, `src/styles/views.css`,
-the `customView` prop in `Editor.tsx`, `view` on load in
+Branch `claude/project-thread-h0wa6c` (never merged) proves the drawing in
+Milkdown, on the Mac's WebKit and in Chromium: `src/viewDraw.ts`,
+`src/viewIslands.ts`, `src/styles/views.css`, `view` on load in
 `src/ios-editor/main.ts`, and drivers `verify-harness/spike-views*.mjs`,
-`spike-island.mjs`. Its parser is superseded by `src/viewFile.ts`. What it
-found, and each later pull request must keep:
+`spike-island.mjs`. Its parser and its fold are superseded by
+`src/viewFile.ts` and `src/viewSections.ts`. What it found, and each later
+pull request must keep:
 
-- **Edge keys.** Enter, Backspace and Delete at a section's edge run the
-  command on the flat note, then apply one `ReplaceStep` over the
-  difference (`findDiffStart`/`findDiffEnd`). Whole unfold and refold steps
-  break undo grouping.
-- **Milkdown writes an empty paragraph as `<br />`** unless it is the last
-  child: override paragraph's `toMarkdown` with
-  `ctx.update(paragraphSchema.key, …)` in `.config`.
-  `paragraphSchema.extendSchema` re-registers paragraph after heading, and
-  Enter then makes headings.
-- **The trailing plugin** must ask the flat last block
-  (`trailingConfig.shouldAppend`).
 - **Specificity.** The app's CSS (0,3,1) beats a view's: scope a view by an
   id. Behaviours go under `.milkdown .ProseMirror.dk-viewed`, with
   `!important` only where a hidden tab or closed section must stay hidden.
 - **Crepe's DOM is not the structure.** List items and tables carry
   wrappers; the drawn note must still match `noteOutline` (lists and tables
   reached with a space, as `views.md` says).
-- **Code that assumes top-level blocks**: `DocOutline`, the table sheet's
-  heading lookup, the iPhone page's block-index restore, callout depth
-  checks. Each walks into sections, or runs on the flat note.
-- **Drivers.** Big tables' rows are not in the DOM off screen: select by
-  document position and `scrollIntoView`. Install a page listener in an
-  awaited `evaluate` before `keyboard.type`. On a Mac, End does not move the
-  caret (Meta+ArrowRight).
+- **Drivers.** Big tables' rows are drawn only near the screen: scroll
+  until the row is there (`drive-views.mjs`'s `caretAfterFound`), or select
+  by document position. Install a page listener in an awaited `evaluate`
+  before `keyboard.type`. On a Mac, End does not move the caret
+  (Meta+ArrowRight).
 
 ## Pull request 2: the view file in sync
 
@@ -72,17 +60,16 @@ commented on. iPhone: `DoklinKit` carries it the same way.
 - A document's name is taken literally; no `--md`, no `--html` (PR 9 takes
   them out).
 
-## Pull request 4: sections in the editor
-
-The fold from the spike, on the Mac and in the browser, with no view drawn
-yet. Part comments become classes on their block. Notes with no view never
-fold. The speed check on the 1,000-row note, folded against plain (spike:
-a letter in a cell 70 against 69 ms on the Mac's WebKit).
-
 ## Pull request 5: the Mac and the browser draw views
 
 The scoped stylesheet (`viewCss` with the editor's id), tabs, toggles and
-values; the box clips what is drawn. The token list (colour and type that
+values; the box clips what is drawn. The editor already folds a note whose
+view is shown (`Editor.tsx`'s `view` prop, `src/viewSections.ts`); this
+draws it. A part's name goes on its block as a class by a node decoration
+(the section's own on the `section`). The block sits in a `div.dk-part`, so
+the editor's stylesheet must let `>`, `+` and `~` step through that box
+(`X > Y` written for the editor as `:is(X > Y, X > .dk-part > Y)`, and the
+like for siblings) and the drawn note must still match `noteOutline`. The token list (colour and type that
 follow light, paper and dark) goes into `views.md` and `doklin help views`.
 The toggle at the right of the tab bar (view and plain note, one tap), its
 caret menu (copy a prompt to change the view, remove the view, which asks
