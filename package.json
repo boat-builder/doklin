@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@codemirror/language": "^6.12.4",
+    "@codemirror/view": "^6.43.0",
     "@milkdown/crepe": "^7.5.8",
     "@milkdown/kit": "^7.5.8",
     "@milkdown/react": "^7.5.8",
