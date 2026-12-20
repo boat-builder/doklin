@@ -1075,11 +1075,23 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - The focused pane has no editor until its tab's document is installed
   (`editorHere`, `App.tsx`): one made while the document is read would be
   made of the last note's text and thrown away.
-- `patches/` (pnpm's `patchedDependencies`, in `pnpm-workspace.yaml`):
-  Milkdown's transformer lists every node and mark type again for each node
-  it reads or writes. The patch keeps the list; drop it when a Milkdown
-  release does. pnpm 9 refuses that file ("packages field missing or
-  empty"): the repo needs pnpm 10 (`engines` in `package.json`).
+- `patches/` (pnpm's `patchedDependencies`, in `pnpm-workspace.yaml`),
+  each dropped when the Milkdown it is upgraded to has it:
+  - transformer: it lists every node and mark type again for each node it
+    reads or writes. The patch keeps the list (not in Milkdown by 7.26).
+  - components: a list item puts the selection back a frame after it is
+    drawn, which threw on an editor destroyed within that frame (a note
+    left right after it opened). The patch is Milkdown 7.26's: one restore
+    per frame for all items, none on a destroyed view.
+  - plugin-listener: its change report, 200ms after an edit, ran on an
+    editor destroyed in the meantime and threw. The patch is 7.26's: a
+    destroyed editor cancels it.
+
+  `verify-harness/drive-reopen.mjs` closes editors (the app's and the
+  iPhone's) in those moments and fails on any page error.
+
+  pnpm 9 refuses that file ("packages field missing or empty"): the repo
+  needs pnpm 10 (`engines` in `package.json`).
 - Tables (`src/tables.ts`, which sets up `src/tableCells.ts`,
   `src/tableClipboard.ts`, `src/tableMarkdown.ts` and
   `src/tableCommands.ts` in every editor, the iPhone's page too): nothing
