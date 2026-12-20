@@ -23,6 +23,8 @@ import { Plugin, PluginKey, TextSelection, type Transaction } from "@milkdown/ki
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, type Step } from "@milkdown/kit/prose/transform";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
+import { getThread } from "./criticMark";
+import { criticActiveKey } from "./criticPlugin";
 import { getSearchState, searchKey } from "./searchPlugin";
 import { FIGURE_CLASS, editorSelector } from "./viewEditorCss";
 import { viewCss, type View } from "./viewFile";
@@ -267,7 +269,10 @@ type Meta = { view?: View | null; tabs?: Record<string, number>; toggles?: Recor
 
 let editors = 0;
 
-export const viewDrawPlugin = $prose(() => {
+/** The drawing, with `onMoved` told whenever what shows changes with no
+ *  edit (a tab shown, a section opened or closed, the view on or off), so
+ *  what lines up with the note (the comments' cards) follows. */
+export const viewDrawPlugin = (onMoved: () => void) => $prose(() => {
   const id = `dk-view-${++editors}`;
   return new Plugin<DrawState>({
     key: drawKey,
@@ -294,12 +299,16 @@ export const viewDrawPlugin = $prose(() => {
             },
           };
         }
-        // The caret, and a find's hit when the find moves to it.
+        // The caret, a find's hit when the find moves to it, and the words
+        // of a comment made active (its card picked).
         const at: number[] = [];
         if (tr.selectionSet || tr.docChanged || redraw) at.push(state.selection.head);
         const search = tr.getMeta(searchKey) ? getSearchState(state) : undefined;
         const hit = search?.matches[search.current];
         if (hit) at.push(hit.from);
+        const active = tr.getMeta(criticActiveKey) as string | null | undefined;
+        const words = active ? getThread(state, active)?.ranges[0] : undefined;
+        if (words) at.push(words.from);
         if (at.length) {
           const followed = follow(next, state.doc, at);
           if (followed !== next) {
@@ -357,7 +366,12 @@ export const viewDrawPlugin = $prose(() => {
       };
       paint();
       return {
-        update: paint,
+        update: (_, prev) => {
+          paint();
+          const was = drawKey.getState(prev);
+          const now = drawKey.getState(editor.state);
+          if (now?.view !== was?.view || now?.tabs !== was?.tabs || now?.toggles !== was?.toggles) onMoved();
+        },
         destroy: () => {
           style.remove();
           editor.dom.parentElement?.classList.remove("dk-drawn");

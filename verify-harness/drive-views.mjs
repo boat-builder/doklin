@@ -541,6 +541,68 @@ if (part("draw")) {
   await page.waitForTimeout(150);
   check("undo going back into a closed section opens it", (await faq()).startsWith("to:true"), await faq());
 
+  /* Comments on words the view hides: the card waits by what shows, and
+     picking it shows the words. */
+  const comment = async (words, body) => {
+    await caret(words, 0);
+    await page.keyboard.down("Shift");
+    for (let i = 0; i < words.length; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.up("Shift");
+    await page.evaluate(() => window.__handle.current.commentSelection());
+    await page.waitForTimeout(300);
+    await page.keyboard.type(body);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.waitForTimeout(300);
+  };
+  await comment("three waves", "Why three?");
+  await comment("shorter tour", "How short?");
+  // The caret to the first tab: a click right after a card's box lost
+  // its focus by script would only bring the focus back.
+  await caret("Build", 0, ".ProseMirror section.phases");
+  await page.waitForTimeout(150);
+  // Close the open sections, each chevron found where it is now.
+  for (let i = 0; i < 2; i++) {
+    const at = await page.evaluate((i) => {
+      const section = document.querySelectorAll(".ProseMirror section.faq > .body > section")[i];
+      if (!section.hasAttribute("data-open")) return null;
+      const r = section.querySelector(":scope > h3").getBoundingClientRect();
+      return { x: r.left + 10, y: r.top + r.height / 2 };
+    }, i);
+    if (at) await page.mouse.click(at.x, at.y);
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(400);
+  const cards = () =>
+    page.evaluate(() => {
+      const top = (el) => Math.round(el.getBoundingClientRect().top);
+      const card = (words) => [...document.querySelectorAll(".comment-card")].find((c) => c.textContent.includes(words));
+      const label = document.querySelectorAll(".ProseMirror section.phases > .body > section > h3")[2];
+      const asked = document.querySelectorAll(".ProseMirror section.faq > .body > section")[1];
+      return {
+        waves: top(card("Why three?")) - top(label),
+        tour: top(card("How short?")) - top(asked),
+      };
+    });
+  t = await tabs();
+  const hidden = await cards();
+  check(
+    "a comment in a hidden tab or a closed section: its card lines up with the tab's label and the heading",
+    t.active === "*Build Test Launch" && (await faq()) === "t:false t:false" && Math.abs(hidden.waves) <= 2 && Math.abs(hidden.tour) <= 2,
+    JSON.stringify({ ...hidden, active: t.active, faq: await faq() }),
+  );
+  await page.locator(".comment-card", { hasText: "Why three?" }).click();
+  await page.waitForTimeout(300);
+  t = await tabs();
+  check("picking its card shows the tab", t.active === "Build Test *Launch", JSON.stringify(t));
+  await page.locator(".comment-card", { hasText: "How short?" }).click();
+  await page.waitForTimeout(300);
+  const shown = await page.evaluate(() => {
+    const words = [...document.querySelectorAll(".ProseMirror section.faq p")].find((p) => p.textContent.includes("shorter tour"));
+    const r = words.getBoundingClientRect();
+    return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight;
+  });
+  check("…and opens the closed section, its words in sight", (await faq()) === "t:false to:true" && shown, await faq());
+
   const values = () =>
     page.evaluate(() => {
       const table = document.querySelector(".ProseMirror .weekly");

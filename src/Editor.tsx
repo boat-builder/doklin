@@ -385,6 +385,17 @@ function infoOf(view: EditorView): SearchInfo {
   return { count: s?.matches.length ?? 0, current: s?.current ?? 0 };
 }
 
+// Where a comment's card lines up: the top of its words, or, where a view
+// hides them (a tab not shown, a closed section), of the nearest thing
+// holding them that shows, so the card sits by the tabs or the heading.
+function anchorTop(view: EditorView, pos: number): number {
+  const { node } = view.domAtPos(pos);
+  let el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  if (!el || el.getClientRects().length > 0) return view.coordsAtPos(pos).top;
+  while (el && el !== view.dom && el.getClientRects().length === 0) el = el.parentElement;
+  return (el ?? view.dom).getBoundingClientRect().top;
+}
+
 // Scroll a doc position into view WITHOUT touching the editor selection. Resolves
 // the DOM node at the position and scrolls it; falls back silently if the
 // position can't be mapped mid-edit.
@@ -714,8 +725,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       for (const t of inDoc) {
         let top: number;
         try {
-          const coords = view.coordsAtPos(t.ranges[0].from);
-          top = coords.top - wrapRect.top + wrap.scrollTop;
+          top = anchorTop(view, t.ranges[0].from) - wrapRect.top + wrap.scrollTop;
         } catch {
           // position momentarily unmappable mid-edit; keep doc order
           top = items.length > 0 ? items[items.length - 1].anchorTop + 1 : 0;
@@ -908,7 +918,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // Markdown, so a part names a block as the note finally has it (a
     // callout, an embed) and the records line is taken off first.
     crepe.editor.use(viewSections).config(configureSections);
-    crepe.editor.use(viewDrawPlugin).use(viewValuesPlugin).use(noteHeadPlugin);
+    crepe.editor.use(viewDrawPlugin(() => recompute())).use(viewValuesPlugin).use(noteHeadPlugin);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
