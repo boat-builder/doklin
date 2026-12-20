@@ -1,10 +1,11 @@
 // The custom view format (src/viewFile.ts, src/viewSelector.ts,
-// src/viewFit.ts) against the shared cases in verify-harness/views-fixture.json:
-// what the reader takes or refuses and in which sentence (read), the
-// stylesheet as a page puts it on (css), the outline every app and the
-// worker draw a note with (outline), and what a write answers about fit
-// (fit). The apps and the worker run these same modules, so these cases are
-// the contract between them. Run:
+// src/viewFit.ts, src/viewValues.ts) against the shared cases in
+// verify-harness/views-fixture.json: what the reader takes or refuses and in
+// which sentence (read), the stylesheet as a page puts it on (css), the
+// outline every app and the worker draw a note with (outline), what a write
+// answers about fit (fit), and what a values rule reads (values, spans). The
+// apps and the worker run these same modules, so these cases are the
+// contract between them. Run:
 //
 //   node verify-harness/views.test.mjs
 //
@@ -67,15 +68,27 @@ for (const c of fx.css) {
 
 for (const c of fx.outline) {
   check(`outline: ${c.name}`, () => {
-    const o = views.noteOutline(c.note);
+    const o = views.noteOutline(c.note, c.title);
     assert.equal(tree(o.root), c.tree);
     assert.deepEqual(o.problems, c.problems ?? []);
   });
 }
 
+for (const c of fx.values) {
+  check(`values: ${JSON.stringify(c.words)}`, () => {
+    assert.deepEqual(views.viewValue(c.words), { n: c.n, value: c.value });
+  });
+}
+
+for (const c of fx.spans) {
+  check(`spans: ${c.words.join(", ")}`, () => {
+    assert.deepEqual(views.valueSpan(c.words.map(views.viewValue)), c.span);
+  });
+}
+
 for (const c of fx.fit) {
   check(`fit: ${c.name}`, () => {
-    assert.deepEqual(views.fitOf(c.view, c.note), c.problems);
+    assert.deepEqual(views.fitOf(c.view, c.note, c.title), c.problems);
   });
 }
 

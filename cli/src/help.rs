@@ -805,6 +805,9 @@ THE NOTE'S STRUCTURE
 A view sees the note as Doklin draws it, from its markdown:
 
   the note                          .note
+  its title, the document's name    .title, first in every note
+  its tags                          .tags, holding a .tag for each tag shown
+                                      (its name, a space, its value)
   blocks before the first heading   header
   a heading and what follows it,    section.level-N, holding hN and .body;
     up to one of its level or higher  deeper headings nest in the body
@@ -815,8 +818,9 @@ A view sees the note as Doklin draws it, from its markdown:
   table                             .table, then table, tr, th (first row), td
   inside a block                    strong, em, del, code, a, img, br
 
-The title and tags are not in it. The only thing a view adds to markdown is a
-name for a block, on the line above it, alone:
+Every note has its title and tags there, viewed or plain: a view restyles them as
+it does the rest. A public page shows no tags. The only thing a view adds to
+markdown is a name for a block, on the line above it, alone:
 
   <!-- part: stats -->
   - 42% finish onboarding
@@ -849,10 +853,12 @@ At most 256 KB. Comments may go between elements; nothing else outside them.
 Selectors, in rules and in the stylesheet: the structure's tags and classes, part
 names, data-checked, data-active, data-open and data-value (set as a view is
 drawn), :not() :is() :where(), the structural pseudo-classes and combinators.
-Not: ids, :has(), html, body, :root, escapes. In a list or a table Doklin draws
-wrappers of its own, so reach li, tr, th, td and table with a space, never >, +
-or ~, and never ask where an li, tr or table stands; a td or th may (its
-position is its column). .note only starts a selector.
+Not: ids, :has(), html, body, :root, escapes. In a list, a table and the tags
+Doklin draws wrappers of its own, so reach li, tr, th, td, table and .tag with a
+space, never >, + or ~, and never ask where an li, tr, table or .tag stands; a td
+or th may (its position is its column). An -of-type pseudo-class needs a tag
+before it (p:first-of-type). .note only starts a selector. A rule never picks the
+tags; only expect may pick the title.
 
 The stylesheet is checked once, when the view is read: no !important, no
 nesting, no < anywhere, no at-rule but @media, @container, @supports and
@@ -1129,11 +1135,11 @@ mod tests {
         for element in elements {
             assert!(VIEWS.contains(&format!("<{} for=", element)), "the views topic shows <{}>", element);
         }
-        for class in ["note", "body", "table", "task", "callout", "callout-tip", "callout-body", "level-"] {
+        for class in ["note", "title", "tags", "tag", "body", "table", "task", "callout", "callout-tip", "callout-body", "level-"] {
             assert!(VIEWS.contains(&format!(".{}", class)), "the views topic names .{}", class);
         }
         let selector = include_str!("../../src/viewSelector.ts");
-        assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
+        assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
     }
 
     #[test]

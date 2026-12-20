@@ -1,5 +1,5 @@
 {
-  "about": "The custom view format's shared cases (docs/views.md): the reader (read), the stylesheet as a page puts it on (css), the note's outline (outline) and the fit check (fit). The apps and the worker answer them through the same modules (src/viewFile.ts, src/viewSelector.ts, src/viewFit.ts); verify-harness/views.test.mjs runs them.",
+  "about": "The custom view format's shared cases (docs/views.md): the reader (read), the stylesheet as a page puts it on (css), the note's outline (outline), the fit check (fit) and what a values rule reads (values, spans). The apps and the worker answer them through the same modules (src/viewFile.ts, src/viewSelector.ts, src/viewFit.ts, src/viewValues.ts); verify-harness/views.test.mjs runs them.",
   "read": [
     {
       "name": "the Launch plan view",
@@ -107,7 +107,7 @@
     {
       "name": "a step inside a list",
       "view": "<view v=\"1\">\n<expect for=\".stats > li\" max-words=\"5\"/>\n</view>\n",
-      "problem": "for=\".stats > li\" on <expect>: Inside a list or a table, step with a space: \".stats > li\" uses \">\", but Doklin's apps draw lists and tables with wrappers of their own, so it would not hold everywhere."
+      "problem": "for=\".stats > li\" on <expect>: Inside a list, a table or the tags, step with a space: \".stats > li\" uses \">\", but Doklin's apps draw lists, tables and tags with wrappers of their own, so it would not hold everywhere."
     },
     {
       "name": "where an item stands",
@@ -286,6 +286,49 @@
       ]
     },
     {
+      "name": "the title and the tags in a stylesheet",
+      "view": "<view v=\"1\">\n<style>\n.title { font-size: 40px; } .tags .tag:hover { opacity: 1; } .note > .title + .tags { margin: 0; }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "a step inside the tags",
+      "view": "<view v=\"1\">\n<style>\n.tags > .tag { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: Inside a list, a table or the tags, step with a space: \".tags > .tag\" uses \">\", but Doklin's apps draw lists, tables and tags with wrappers of their own, so it would not hold everywhere."
+    },
+    {
+      "name": "where a tag stands",
+      "view": "<view v=\"1\">\n<style>\n.tags .tag:first-child { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: A view cannot ask where a tag stands (:first-child): Doklin's apps draw the tags with wrappers of their own."
+    },
+    {
+      "name": "a rule on the tags",
+      "view": "<view v=\"1\">\n<expect for=\".tags .tag\" max-items=\"3\"/>\n</view>\n",
+      "problem": "for=\".tags .tag\" on <expect>: A rule's for=\"…\" picks blocks of the note, and the tags are not one: each app shows them as its settings say."
+    },
+    {
+      "name": "the title in a rule",
+      "view": "<view v=\"1\">\n<expect for=\".title\" max-words=\"6\"/>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "a kind with no tag",
+      "view": "<view v=\"1\">\n<style>\n.body > :first-of-type { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: :first-of-type counts blocks of one kind, so it needs the tag before it, as in \"p:first-of-type\"."
+    },
+    {
+      "name": "a counted kind with no tag",
+      "view": "<view v=\"1\">\n<style>\n.plan:nth-of-type(2) { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: :nth-of-type counts blocks of one kind, so it needs the tag before it, as in \"p:nth-of-type(2)\"."
+    },
+    {
+      "name": "a kind with its tag",
+      "view": "<view v=\"1\">\n<style>\n.body > p:first-of-type, section:nth-last-of-type(2) { margin: 0; }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
       "name": "parts in :not() and rules",
       "view": "<view v=\"1\">\n<style>section:not(.faq) { gap: 0; }</style><tabs for=\"section.plan\"/>\n</view>\n",
       "ok": true,
@@ -310,22 +353,26 @@
     {
       "name": "the Launch plan",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
-      "tree": "div.note(header(p,ul.stats(li(p),li(p),li(p))),section.level-2(h2,div.body(p,ul(li(p),li(p),li(p)))),section.level-2(h2,div.body(div.table.weekly(table(tr(th,th),tr(td,td),tr(td,td),tr(td,td),tr(td,td))))),section.level-2.phases(h2,div.body(section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)))),section.level-2.faq(h2,div.body(section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)))))"
+      "title": "Launch plan",
+      "tree": "div.note(div.title,div.tags,header(p,ul.stats(li(p),li(p),li(p))),section.level-2(h2,div.body(p,ul(li(p),li(p),li(p)))),section.level-2(h2,div.body(div.table.weekly(table(tr(th,th),tr(td,td),tr(td,td),tr(td,td),tr(td,td))))),section.level-2.phases(h2,div.body(section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)))),section.level-2.faq(h2,div.body(section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)))))"
     },
     {
       "name": "headings that skip a level, and a quote",
+      "title": "Note",
       "note": "# One\n\n### Three\n\n> quoted\n\n## Two\n\n---\n",
-      "tree": "div.note(section.level-1(h1,div.body(section.level-3(h3,div.body(blockquote(p))),section.level-2(h2,div.body(hr)))))"
+      "tree": "div.note(div.title,div.tags,section.level-1(h1,div.body(section.level-3(h3,div.body(blockquote(p))),section.level-2(h2,div.body(hr)))))"
     },
     {
       "name": "a part above other markup names that markup, not the block after it",
+      "title": "Note",
       "note": "<!-- part: a -->\n<!-- note to self -->\n\nText\n",
-      "tree": "div.note(header(p))"
+      "tree": "div.note(div.title,div.tags,header(p))"
     },
     {
       "name": "two part comments: the second names the block",
+      "title": "Note",
       "note": "<!-- part: Bad -->\n<!-- part: good -->\nText\n",
-      "tree": "div.note(header(p.good))",
+      "tree": "div.note(div.title,div.tags,header(p.good))",
       "problems": [
         "\"Bad\" is not a part's name: a part is named in lower-case letters, digits and hyphens, as in <!-- part: launch-stats -->.",
         "Two part comments stand one above the other (\"Bad\" and \"good\"): a block has one name."
@@ -333,19 +380,22 @@
     },
     {
       "name": "callouts, drawings, nested and ordered lists, tasks",
+      "title": "Note",
       "note": "<!-- part: hint -->\n> [!WARNING]\n> Careful.\n>\n> - one\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n\n1. first\n   - inner\n2. second\n\n- [ ] todo\n- [x] done\n\n## H\n\n<!-- part: lead -->\nText\n",
-      "tree": "div.note(header(div.callout.callout-warning.hint(div.callout-body(p,ul(li(p)))),figure,pre,ol(li(p,ul(li(p))),li(p)),ul(li.task(p),li.task(p))),section.level-2(h2,div.body(p.lead)))"
+      "tree": "div.note(div.title,div.tags,header(div.callout.callout-warning.hint(div.callout-body(p,ul(li(p)))),figure,pre,ol(li(p,ul(li(p))),li(p)),ul(li.task(p),li.task(p))),section.level-2(h2,div.body(p.lead)))"
     }
   ],
   "fit": [
     {
       "name": "the Launch plan fits its view",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
       "view": "<view v=\"1\">\n\n<style>\n/* Launch plan: a summary band, then cards. */\n.note {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n  container-type: inline-size;\n}\nheader { grid-column: 1 / -1; padding: 26px 28px 22px; border-radius: 16px; }\nheader > p { max-width: 58ch; margin: 0; color: var(--text-2); }\n.stats { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }\n.stats li { padding: 12px 14px; border-radius: 12px; background: var(--sheet); }\n.stats strong { font: 500 28px/1.15 var(--font-heading); color: var(--text-1); }\nsection.level-2 { padding: 18px 20px; border-radius: 14px; background: var(--raised); }\nsection.level-2 > h2 { font: 600 12px/1.3 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; }\n.body > :last-child { margin-bottom: 0; }\nsection.phases, section.faq { grid-column: 1 / -1; }\nsection.phases [data-active] > h3 { color: var(--link); border-bottom-color: var(--accent); }\nsection.phases section > .body { padding-top: 12px; animation: rise 0.22s ease-out; }\nsection.faq section + section { border-top: 1px solid var(--border); }\n.weekly td:last-child {\n  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat left / calc(var(--n) / var(--max) * 100%) 100%;\n}\n@keyframes rise { from { opacity: 0; transform: translateY(4px); } }\n@container (max-width: 560px) {\n  section.level-2 { grid-column: 1 / -1; }\n  .stats { grid-template-columns: 1fr; }\n}\n</style>\n\n<tabs for=\"section.phases\"/>\n<toggle for=\"section.faq > .body > section\" start=\"closed\"/>\n<values for=\".weekly\"/>\n<expect for=\".stats li\" max-words=\"5\"/>\n<expect for=\".stats li\" max-items=\"4\"/>\n\n<!-- A script runs only in an island. -->\n<island for=\".weekly\" place=\"above\">\n  <style>svg { display: block; width: 100%; height: 150px; }</style>\n  <svg id=\"chart\" role=\"img\" aria-label=\"Sign-ups by week\"></svg>\n  <script>\n    doklin.ready(({ data }) => { document.getElementById(\"chart\").dataset.rows = String(data.rows.length); });\n  </script>\n</island>\n\n</view>\n",
       "problems": []
     },
     {
       "name": "a part renamed in the note",
+      "title": "Launch plan",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: figures -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
       "view": "<view v=\"1\">\n\n<style>\n/* Launch plan: a summary band, then cards. */\n.note {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n  container-type: inline-size;\n}\nheader { grid-column: 1 / -1; padding: 26px 28px 22px; border-radius: 16px; }\nheader > p { max-width: 58ch; margin: 0; color: var(--text-2); }\n.stats { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }\n.stats li { padding: 12px 14px; border-radius: 12px; background: var(--sheet); }\n.stats strong { font: 500 28px/1.15 var(--font-heading); color: var(--text-1); }\nsection.level-2 { padding: 18px 20px; border-radius: 14px; background: var(--raised); }\nsection.level-2 > h2 { font: 600 12px/1.3 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; }\n.body > :last-child { margin-bottom: 0; }\nsection.phases, section.faq { grid-column: 1 / -1; }\nsection.phases [data-active] > h3 { color: var(--link); border-bottom-color: var(--accent); }\nsection.phases section > .body { padding-top: 12px; animation: rise 0.22s ease-out; }\nsection.faq section + section { border-top: 1px solid var(--border); }\n.weekly td:last-child {\n  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat left / calc(var(--n) / var(--max) * 100%) 100%;\n}\n@keyframes rise { from { opacity: 0; transform: translateY(4px); } }\n@container (max-width: 560px) {\n  section.level-2 { grid-column: 1 / -1; }\n  .stats { grid-template-columns: 1fr; }\n}\n</style>\n\n<tabs for=\"section.phases\"/>\n<toggle for=\"section.faq > .body > section\" start=\"closed\"/>\n<values for=\".weekly\"/>\n<expect for=\".stats li\" max-words=\"5\"/>\n<expect for=\".stats li\" max-items=\"4\"/>\n\n<!-- A script runs only in an island. -->\n<island for=\".weekly\" place=\"above\">\n  <style>svg { display: block; width: 100%; height: 150px; }</style>\n  <svg id=\"chart\" role=\"img\" aria-label=\"Sign-ups by week\"></svg>\n  <script>\n    doklin.ready(({ data }) => { document.getElementById(\"chart\").dataset.rows = String(data.rows.length); });\n  </script>\n</island>\n\n</view>\n",
       "problems": [
@@ -355,6 +405,7 @@
     },
     {
       "name": "a figure too long and one too many",
+      "title": "Launch plan",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n- **42%** of new workspaces finish onboarding today\n- **3** teams\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
       "view": "<view v=\"1\">\n\n<style>\n/* Launch plan: a summary band, then cards. */\n.note {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n  container-type: inline-size;\n}\nheader { grid-column: 1 / -1; padding: 26px 28px 22px; border-radius: 16px; }\nheader > p { max-width: 58ch; margin: 0; color: var(--text-2); }\n.stats { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }\n.stats li { padding: 12px 14px; border-radius: 12px; background: var(--sheet); }\n.stats strong { font: 500 28px/1.15 var(--font-heading); color: var(--text-1); }\nsection.level-2 { padding: 18px 20px; border-radius: 14px; background: var(--raised); }\nsection.level-2 > h2 { font: 600 12px/1.3 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; }\n.body > :last-child { margin-bottom: 0; }\nsection.phases, section.faq { grid-column: 1 / -1; }\nsection.phases [data-active] > h3 { color: var(--link); border-bottom-color: var(--accent); }\nsection.phases section > .body { padding-top: 12px; animation: rise 0.22s ease-out; }\nsection.faq section + section { border-top: 1px solid var(--border); }\n.weekly td:last-child {\n  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat left / calc(var(--n) / var(--max) * 100%) 100%;\n}\n@keyframes rise { from { opacity: 0; transform: translateY(4px); } }\n@container (max-width: 560px) {\n  section.level-2 { grid-column: 1 / -1; }\n  .stats { grid-template-columns: 1fr; }\n}\n</style>\n\n<tabs for=\"section.phases\"/>\n<toggle for=\"section.faq > .body > section\" start=\"closed\"/>\n<values for=\".weekly\"/>\n<expect for=\".stats li\" max-words=\"5\"/>\n<expect for=\".stats li\" max-items=\"4\"/>\n\n<!-- A script runs only in an island. -->\n<island for=\".weekly\" place=\"above\">\n  <style>svg { display: block; width: 100%; height: 150px; }</style>\n  <svg id=\"chart\" role=\"img\" aria-label=\"Sign-ups by week\"></svg>\n  <script>\n    doklin.ready(({ data }) => { document.getElementById(\"chart\").dataset.rows = String(data.rows.length); });\n  </script>\n</island>\n\n</view>\n",
       "problems": [
@@ -364,6 +415,7 @@
     },
     {
       "name": "tabs with nothing to make tabs of",
+      "title": "Note",
       "note": "<!-- part: phases -->\n## Plan\n\nOne paragraph.\n",
       "view": "<view v=\"1\">\n<tabs for=\"section.phases\"/>\n</view>\n",
       "problems": [
@@ -372,6 +424,7 @@
     },
     {
       "name": "rules on the wrong kind of block",
+      "title": "Note",
       "note": "<!-- part: lead -->\nA paragraph.\n\n## Plan\n\nWords.\n",
       "view": "<view v=\"1\">\n<tabs for=\".lead\"/><toggle for=\".body\"/><values for=\".lead\"/>\n</view>\n",
       "problems": [
@@ -382,6 +435,7 @@
     },
     {
       "name": "part comments that go wrong",
+      "title": "Note",
       "note": "<!-- part: Stats -->\nA.\n\n<!-- part: body -->\nB.\n\n<!-- part: one -->\n<!-- part: two -->\nC.\n\n<!-- part: last -->\n",
       "view": "<view v=\"1\">\n\n</view>\n",
       "problems": [
@@ -394,6 +448,7 @@
     {
       "name": "a view the reader refuses",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
       "view": "<view v=\"1\">\n<script></script>\n</view>\n",
       "problems": [
         "A script may only stand inside an <island>."
@@ -401,12 +456,14 @@
     },
     {
       "name": "frontmatter and comments are not words",
+      "title": "Note",
       "note": "---\ntags: [a]\n---\n<!-- part: lead -->\n{==Ship it==}{>>#a1b2c3<<} now.\n",
       "view": "<view v=\"1\">\n<expect for=\".lead\" max-words=\"3\"/>\n</view>\n",
       "problems": []
     },
     {
       "name": "callouts, figures, tasks and cells",
+      "title": "Note",
       "note": "## Notes\n\n<!-- part: hint -->\n> [!TIP]\n> Keep it short.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n\n<!-- part: todo -->\n- [x] Write\n- [ ] Ship\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| One | 120 |\n",
       "view": "<view v=\"1\">\n<expect for=\".hint.callout-tip .callout-body p\" max-words=\"3\"/><expect for=\"figure\" max-items=\"1\"/><expect for=\"pre\" max-items=\"1\"/><expect for=\".todo li.task[data-checked=&quot;true&quot;]\" max-items=\"1\"/><expect for=\".weekly td\" max-items=\"1\"/>\n</view>\n",
       "problems": [
@@ -416,12 +473,14 @@
     {
       "name": "every kind of rule, where it belongs",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
       "view": "<view v=\"1\">\n<tabs for=\"section.phases\"/><toggle for=\"section.faq section\" start=\"closed\"/><values for=\".weekly\"/><values for=\".stats\"/><island for=\".weekly\" place=\"below\"><script>draw()</script></island><expect for=\".weekly td:nth-child(2)\" max-items=\"4\"/><expect for=\"section:not(.faq):not(.phases) > h2\" max-words=\"3\"/>\n</view>\n",
       "problems": []
     },
     {
       "name": "positions in a table, :not() and words in headings",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
       "view": "<view v=\"1\">\n<expect for=\".weekly td:nth-child(2)\" max-items=\"3\"/><expect for=\"section:not(.faq):not(.phases) > h2\" max-words=\"2\"/><expect for=\".weekly th:last-child\" max-words=\"1\"/>\n</view>\n",
       "problems": [
         "\".weekly td:nth-child(2)\" holds at most 3 items in this view; the note has 4.",
@@ -431,11 +490,111 @@
     {
       "name": "an island where it cannot stand",
       "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
       "view": "<view v=\"1\">\n<island for=\".weekly td\"><script>draw()</script></island><island for=\"section.phases > .body\"><script>draw()</script></island>\n</view>\n",
       "problems": [
         "<island for=\".weekly td\"> matches a <td>: an island stands beside a block or a section.",
         "<island for=\"section.phases > .body\"> matches a section's body: an island stands beside a block or a section."
       ]
+    },
+    {
+      "name": "the title's words and an island on the title",
+      "note": "Words.\n",
+      "title": "A title much longer than the layout holds",
+      "view": "<view v=\"1\">\n<expect for=\".title\" max-words=\"4\"/><island for=\".title\"><script>draw()</script></island>\n</view>\n",
+      "problems": [
+        "\".title\" holds at most 4 words in this view. \"A title much longer than the layout holds\" has 8.",
+        "<island for=\".title\"> matches the title: an island stands beside a block or a section."
+      ]
+    }
+  ],
+  "values": [
+    {
+      "words": "120",
+      "n": 120,
+      "value": "120"
+    },
+    {
+      "words": " 1,250 ",
+      "n": 1250,
+      "value": "1,250"
+    },
+    {
+      "words": "-3.5",
+      "n": -3.5,
+      "value": "-3.5"
+    },
+    {
+      "words": "−4",
+      "n": -4,
+      "value": "−4"
+    },
+    {
+      "words": "$1,200.50",
+      "n": 1200.5,
+      "value": "$1,200.50"
+    },
+    {
+      "words": "₹ 300",
+      "n": 300,
+      "value": "₹ 300"
+    },
+    {
+      "words": "42%",
+      "n": 42,
+      "value": "42%"
+    },
+    {
+      "words": ".5",
+      "n": 0.5,
+      "value": ".5"
+    },
+    {
+      "words": "12,34",
+      "n": null,
+      "value": "12,34"
+    },
+    {
+      "words": "9 weeks",
+      "n": null,
+      "value": "9 weeks"
+    },
+    {
+      "words": "Done",
+      "n": null,
+      "value": "Done"
+    },
+    {
+      "words": "",
+      "n": null,
+      "value": null
+    },
+    {
+      "words": "A sentence much longer than thirty-two characters",
+      "n": null,
+      "value": null
+    }
+  ],
+  "spans": [
+    {
+      "words": [
+        "120",
+        "Done",
+        "-20",
+        "300"
+      ],
+      "span": {
+        "max": 300,
+        "min": -20,
+        "sum": 400
+      }
+    },
+    {
+      "words": [
+        "Done",
+        "Open"
+      ],
+      "span": null
     }
   ]
 }
