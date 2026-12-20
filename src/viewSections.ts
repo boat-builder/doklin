@@ -44,6 +44,8 @@ import { trailingConfig } from "@milkdown/kit/plugin/trailing";
 import { editorViewCtx } from "@milkdown/kit/core";
 import { paragraphSchema } from "@milkdown/kit/preset/commonmark";
 import { $nodeSchema, $prose, $remark, $shortcut, $view } from "@milkdown/kit/utils";
+import { isDrawingLanguage } from "./drawingSvg";
+import { isFlowchart, isMermaidLanguage } from "./flowchart/kind";
 import { PART_COMMENT, partOfComment } from "./viewSelector";
 
 export const SECTION = "dk_section";
@@ -81,6 +83,40 @@ export function noteDepth($pos: ResolvedPos): number {
   let d = 0;
   while (d < $pos.depth && (d === 0 || HOLDERS.has($pos.node(d).type.name))) d++;
   return d;
+}
+
+/** What a block of the note is in the structure a view sees (docs/views.md):
+ *  its tag and classes; null for what is drawn as nothing (markup). Only a
+ *  block's own kind: the fold's containers and lists' items are the
+ *  drawing's to say. */
+export function blockKindOf(node: ProseNode): { tag: string; classes: string[] } | null {
+  switch (node.type.name) {
+    case "heading":
+      return { tag: `h${node.attrs.level}`, classes: [] };
+    case "bullet_list":
+      return { tag: "ul", classes: [] };
+    case "ordered_list":
+      return { tag: "ol", classes: [] };
+    case "blockquote":
+      return { tag: "blockquote", classes: [] };
+    case "callout":
+      return { tag: "div", classes: ["callout", `callout-${node.attrs.kind}`] };
+    case "code_block": {
+      const lang = String(node.attrs.language ?? "");
+      const drawn = isDrawingLanguage(lang) || (isMermaidLanguage(lang) && isFlowchart(node.textContent));
+      return { tag: drawn ? "figure" : "pre", classes: [] };
+    }
+    case "table":
+      return { tag: "div", classes: ["table"] };
+    case "hr":
+      return { tag: "hr", classes: [] };
+    case "html":
+      return null;
+    default:
+      // Paragraphs, and what Doklin draws in a paragraph's place: a
+      // picture, a Drive file.
+      return { tag: "p", classes: [] };
+  }
 }
 
 /* ---------- Part names in the Markdown ---------- */
@@ -177,12 +213,17 @@ export const partSchema = $nodeSchema(PART, () => ({
 
 // A part holding a heading says so as a heading does (blockClasses.ts), so
 // that what follows sits flush under it: kept as the heading comes or goes.
+// It says what its block is (`data-dk-tag`, `data-dk-class`), so that a
+// view's step to its block can stand on the box (src/viewEditorCss.ts).
 export const partView = $view(partSchema.node, (): NodeViewConstructor => (initial) => {
   const dom = document.createElement("div");
   dom.className = "dk-part";
   const paint = (node: ProseNode) => {
     dom.dataset.part = String(node.attrs.name);
     dom.classList.toggle("dk-heading", node.firstChild?.type.name === "heading");
+    const kind = node.firstChild ? blockKindOf(node.firstChild) : null;
+    dom.dataset.dkTag = kind?.tag ?? "";
+    dom.dataset.dkClass = kind?.classes.join(" ") ?? "";
   };
   paint(initial);
   return {

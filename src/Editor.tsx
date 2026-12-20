@@ -71,8 +71,9 @@ import {
 } from "./linkMark";
 import { mentionPlugin } from "./mentionMenu";
 import { firstBlockPlugin, markHeadings } from "./blockClasses";
-import { configureSections, setFolded, viewSections } from "./viewSections";
-import { readView } from "./viewFile";
+import { configureSections, viewSections } from "./viewSections";
+import { readView, type View } from "./viewFile";
+import { showView, viewDrawPlugin, viewValuesPlugin } from "./viewDraw";
 import "./styles/views.css";
 import { leaveTopPlugin } from "./leaveTop";
 import type { LinkRecord, PersonRecord } from "./metaFile";
@@ -316,7 +317,8 @@ type Props = {
   // The note's custom view (its `.view` file's text), and whether the
   // reader has it shown rather than the plain note. Omit for a note with
   // none. While a view Doklin can read is shown, the note's sections are
-  // containers (viewSections.ts).
+  // containers (viewSections.ts) and the view is drawn over them
+  // (viewDraw.ts).
   view?: { text: string; shown: boolean } | null;
 };
 
@@ -565,13 +567,17 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onTableWidthsRef.current = onTableWidths;
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
-  // Folded into sections while a view Doklin can read is shown: read once
-  // for each text it is given.
+  // The view drawn: one Doklin can read, while it is shown. Read once for
+  // each text it is given.
   const viewText = customView?.text;
   const viewOn = customView?.shown === true;
-  const folded = useMemo(() => viewOn && viewText !== undefined && readView(viewText).ok, [viewText, viewOn]);
-  const foldedRef = useRef(folded);
-  foldedRef.current = folded;
+  const drawn = useMemo((): View | null => {
+    if (!viewOn || viewText === undefined) return null;
+    const read = readView(viewText);
+    return read.ok ? read.view : null;
+  }, [viewText, viewOn]);
+  const drawnRef = useRef(drawn);
+  drawnRef.current = drawn;
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
   // A comment's links go where the note's own do.
@@ -894,6 +900,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // Markdown, so a part names a block as the note finally has it (a
     // callout, an embed) and the records line is taken off first.
     crepe.editor.use(viewSections).config(configureSections);
+    crepe.editor.use(viewDrawPlugin).use(viewValuesPlugin);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
@@ -951,8 +958,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         // editor was being made.
         askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
         // The note's view as the host has it now: folded into sections
-        // when it is shown. The Markdown is the same either way.
-        setFolded(view, foldedRef.current);
+        // and drawn when it is shown. The Markdown is the same either way.
+        showView(view, drawnRef.current);
         // Links moved while the editor was being made: shown where they
         // are now before the baseline below, so opening writes nothing.
         if (ctx.get(linkContextCtx.key) !== linksRef.current) {
@@ -1096,11 +1103,12 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   }, [links]);
 
   // The view came, went, changed, or the reader chose the plain note or
-  // the view: the note folds or unfolds, keeping its caret and history.
+  // the view: the note folds or unfolds, keeping its caret and history,
+  // and the view is drawn or taken off.
   useEffect(() => {
     const view = viewRef.current;
-    if (view) setFolded(view, folded);
-  }, [folded]);
+    if (view) showView(view, drawn);
+  }, [drawn]);
 
   // The host opened, closed or showed a sheet, or changed Wrap: the editor
   // takes that up before the change is painted, so the pane is never one

@@ -3,9 +3,12 @@
 // (src/viewSections.ts). The Markdown stays byte for byte what it was,
 // the keys at a section's edge, undo, comments, find and callouts act as
 // in the plain note, and typing in a long note costs what it costs plain.
+// A view drawn (src/viewDraw.ts, src/viewEditorCss.ts): its selectors pick
+// in the editor what the view's matcher picks in the structure, and tabs,
+// toggles and values are drawn and follow the caret, a find and typing.
 //
 //   ENGINE=chromium|webkit PORT=1420 node verify-harness/drive-views.mjs
-//   PART=edits | PART=time   (the checks alone, or the timing alone)
+//   PART=edits | PART=draw | PART=time   (one part alone)
 //
 // Needs the harness's vite server (CLAUDE.md). WebKit's run is the one that
 // matters for the Mac and the iPhone; Chromium's for the browser.
@@ -118,7 +121,9 @@ async function undoTo(to) {
   return n;
 }
 
-if (process.env.PART !== "time") {
+const part = (name) => !process.env.PART || process.env.PART === name;
+
+if (part("edits")) {
   /* ---------- Part names in a plain note ---------- */
 
   await load("?view=0");
@@ -364,9 +369,210 @@ if (process.env.PART !== "time") {
   check(`find finds as much folded as flat (${viewedHits} vs ${plainHits})`, viewedHits > 0 && viewedHits === plainHits);
 }
 
+/* ---------- A view drawn ---------- */
+
+if (part("draw")) {
+  // Every block the structure has, as views-note.md lacks.
+  const KITCHEN = [
+    "Intro words.",
+    "",
+    "<!-- part: todo -->",
+    "- [ ] first task",
+    "- [x] done task",
+    "",
+    "## Notes",
+    "",
+    "> A quote",
+    "",
+    "> [!TIP]",
+    "> A tip",
+    "",
+    "<!-- part: code -->",
+    "```js",
+    "let a = 1;",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A --> B",
+    "```",
+    "",
+    "---",
+    "",
+    "<!-- part: closing -->",
+    "Last words.",
+    "",
+    "### Deeper",
+    "",
+    "1. one",
+    "2. two",
+    "",
+    "- loose one",
+    "",
+    "  with more",
+    "",
+    "- loose two",
+    "",
+  ].join("\n");
+  const picks = async (selectors) => {
+    for (const selector of selectors) {
+      const r = await page.evaluate((s) => window.__pick(s), selector);
+      if (typeof r === "string") check(`"${selector}" is read`, false, r);
+      else check(`"${selector}" picks in the editor what it picks in the structure (${r.want.length})`, r.want.join() === r.got.join(), `structure: ${r.want.join(" ")}\n      editor:    ${r.got.join(" ")}`);
+    }
+  };
+
+  await load("?draw=launch");
+  const outlines = await page.evaluate(() => window.__outlines());
+  check("the structure read off the editor is the one read off the Markdown", outlines.editor === outlines.markdown, `${outlines.editor}\n      ${outlines.markdown}`);
+  await picks([
+    "section", "section.level-2", "section.level-3", "header", "header > p", "header p", "header > *", "header > :last-child",
+    "header > p + *", "p + ul", "p + .stats", "header > .stats", "header > ul:last-child", "header > :nth-child(2)",
+    ".body", ".body > p", ".body > :first-child", ".body > :last-child", ".body > :not(p)", ".body > .table:first-child",
+    "section > h2", "h2 + .body", "h3 ~ .body", "h2 + .body > .weekly", ".body > .weekly:only-child", ".body > .table",
+    ".stats", "ul.stats", ".stats li", ".stats > *", ".stats > * + *", ".stats :not(.task)", ".stats p", "li", "ul", "li p",
+    ".weekly", ".table", ".weekly table", ".weekly > *", ".weekly > :first-child", ".weekly td", ".weekly th",
+    ".weekly td:last-child", ".weekly td:first-child", ".weekly tr", ".weekly *",
+    "section.phases", ".phases section", ".phases > .body > section", ".phases > .body > section:first-child",
+    ".phases > .body > section:nth-child(2)", ".phases > .body > section:last-of-type", ".faq section + section",
+    ".faq section ~ section", "section + section", "header + section", "h2:first-child", "p:first-of-type", "*",
+  ]);
+
+  await load("?draw=launch", KITCHEN);
+  await picks([
+    "li.task", 'li[data-checked="true"]', ".todo li", ".todo .task", ".todo > .task", ".todo > :not(.task)", "blockquote",
+    "blockquote > p", "blockquote p", ".callout", ".callout-tip", ".callout-body", ".callout > .callout-body",
+    ".callout-body > p", ".callout > *", "pre", "figure", "pre + figure", ".code + figure", "figure + hr", "hr + p",
+    "hr + .closing", "hr ~ p", ".code", ".closing + section", "p:first-of-type", "p:last-of-type", "pre:first-of-type",
+    "figure:only-of-type", ".body > :nth-child(3)", ".body > :nth-last-child(2)", ".body > p:only-of-type", "ol", "ol li",
+    "ol li p", "section section", ":is(pre, figure)", ".body > :is(pre, .code)", "ul li", "li p + p", "header > .todo",
+    "header > :last-child", "*",
+  ]);
+
+  /* The Launch plan drawn. */
+  await load("?draw=launch&view=0");
+  await flush();
+  const plainMd = await md();
+  await load("?draw=launch");
+  await flush();
+  check("drawing writes the Markdown byte for byte as the plain note", (await md()) === plainMd);
+  const look = await page.evaluate(() => {
+    const root = document.querySelector(".ProseMirror");
+    const card = (words) => [...root.querySelectorAll("section.level-2")].find((x) => x.querySelector("h2").textContent === words).getBoundingClientRect();
+    const style = document.querySelector("style[data-dk-view]")?.textContent ?? "";
+    return {
+      id: root.id,
+      scoped: style.includes(`#${root.id}`) && !/^\s*section/m.test(style),
+      side: Math.round(card("Goals").top) === Math.round(card("Sign-ups by week").top) && card("Goals").left < card("Sign-ups by week").left,
+      handle: getComputedStyle(document.querySelector(".milkdown-block-handle") ?? document.body).display,
+    };
+  });
+  check("the view's stylesheet is in the page, scoped to this editor", look.id.startsWith("dk-view-") && look.scoped, JSON.stringify(look));
+  check("…and lays the note out: two cards side by side", look.side, JSON.stringify(look));
+  check("the block handle is not shown in a drawn note", look.handle === "none", look.handle);
+
+  const tabs = () =>
+    page.evaluate(() => {
+      const holder = document.querySelector(".ProseMirror section.phases");
+      return {
+        tabs: holder?.hasAttribute("data-tabs"),
+        active: [...holder.querySelectorAll(":scope > .body > section")].map((x) => (x.hasAttribute("data-active") ? "*" : "") + x.querySelector("h3").textContent).join(" "),
+        shown: [...holder.querySelectorAll(":scope > .body > section > .body")].map((x) => getComputedStyle(x).display !== "none"),
+        add: !!holder.querySelector(":scope > .body > .dk-add-tab"),
+      };
+    });
+  let t = await tabs();
+  check("tabs: the first is shown, the others' bodies hidden", t.tabs && t.active === "*Build Test Launch" && t.shown.join() === "true,false,false", JSON.stringify(t));
+  check("…with a + after them", t.add);
+  await page.locator(".ProseMirror section.phases h3", { hasText: "Test" }).click();
+  await page.waitForTimeout(150);
+  t = await tabs();
+  check("a click on a tab's label shows it", t.active === "Build *Test Launch" && t.shown.join() === "false,true,false", JSON.stringify(t));
+  await page.evaluate(() => window.__handle.current.setSearch("three waves", false));
+  await page.waitForTimeout(200);
+  t = await tabs();
+  check("a find's hit in a hidden tab shows that tab", t.active === "Build Test *Launch", JSON.stringify(t));
+  await page.evaluate(() => window.__handle.current.clearSearch());
+
+  const faq = () => page.evaluate(() => [...document.querySelectorAll(".ProseMirror section.faq > .body > section")].map((x) => `${x.hasAttribute("data-toggle") ? "t" : ""}${x.hasAttribute("data-open") ? "o" : ""}:${getComputedStyle(x.querySelector(":scope > .body")).display !== "none"}`).join(" "));
+  check("toggles start closed, as the view says", (await faq()) === "t:false t:false", await faq());
+  const chevron = await page.evaluate(() => {
+    const h = document.querySelector(".ProseMirror section.faq > .body > section > h3");
+    const r = h.getBoundingClientRect();
+    return { x: r.left + 10, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  check("a click on the chevron opens the section", (await faq()) === "to:true t:false", await faq());
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  check("…and closes it again", (await faq()) === "t:false t:false", await faq());
+  await page.evaluate(() => window.__handle.current.setSearch("shorter tour", false));
+  await page.waitForTimeout(200);
+  check("a find's hit in a closed section opens it", (await faq()) === "t:false to:true", await faq());
+  await page.evaluate(() => window.__handle.current.clearSearch());
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  await caret("after the test results are in");
+  await type(" Soon.");
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  check("closing a section with the caret in it moves the caret out", (await faq()).startsWith("t:false"), await faq());
+  await press(`${MOD}+z`);
+  await page.waitForTimeout(150);
+  check("undo going back into a closed section opens it", (await faq()).startsWith("to:true"), await faq());
+
+  const values = () =>
+    page.evaluate(() => {
+      const table = document.querySelector(".ProseMirror .weekly");
+      const cells = [...table.querySelectorAll("td")].map((td) => {
+        const s = getComputedStyle(td);
+        return [td.dataset.value ?? "", s.getPropertyValue("--n").trim(), s.getPropertyValue("--max").trim(), s.getPropertyValue("--min").trim(), s.getPropertyValue("--sum").trim()].join("/");
+      });
+      return { cells, head: [...table.querySelectorAll("th")].map((th) => th.dataset.value ?? "-").join() };
+    });
+  let v = await values();
+  check(
+    "values: each cell's words and number, with its column's span",
+    v.cells.join(" ") === "Week 1//// 120/120/240/120/690 Week 2//// 180/180/240/120/690 Week 3//// 150/150/240/120/690 Week 4//// 240/240/240/120/690",
+    v.cells.join(" "),
+  );
+  check("…the header row is not read", v.head === "-,-", v.head);
+  await caret("240");
+  await type("0");
+  v = await values();
+  check("typing a new largest number: the whole column takes it", v.cells[7] === "2400/2400/2400/120/2850" && v.cells[1] === "120/120/2400/120/2850", v.cells.join(" "));
+  await press("Backspace");
+  await caret("Week 4");
+  await type("!");
+  v = await values();
+  check("typing words: the cell's value", v.cells[6] === "Week 4!////" && v.cells[7] === "240/240/240/120/690", v.cells.join(" "));
+  await flush();
+  check("…in the Markdown as typed", /\| Week 4! +\| 240 +\|/.test(await md()), await md());
+
+  await page.locator(".ProseMirror section.phases .dk-add-tab").dispatchEvent("mousedown");
+  await page.waitForTimeout(150);
+  await type("Review");
+  await flush();
+  t = await tabs();
+  check("the + adds a tab, shown, its label to type", t.active === "Build Test Launch *Review", JSON.stringify(t));
+  check("…a heading in the Markdown, and nothing else", (await md()).includes("a week apart.\n\n### Review\n\n<!-- part: faq -->"), (await md()).slice(-600));
+
+  await setView(false);
+  const plainLook = await page.evaluate(() => ({
+    id: document.querySelector(".ProseMirror").id,
+    style: document.querySelector("style[data-dk-view]")?.textContent ?? "",
+    tabs: document.querySelectorAll("[data-tabs], [data-toggle], [data-value]").length,
+    handle: document.querySelector(".milkdown")?.classList.contains("dk-drawn"),
+  }));
+  check("the plain note: nothing of the view is left", plainLook.id === "" && plainLook.style === "" && plainLook.tabs === 0 && !plainLook.handle, JSON.stringify(plainLook));
+  await setView(true);
+  check("the view drawn again", await page.evaluate(() => !!document.querySelector(".ProseMirror section.phases[data-tabs]")));
+}
+
 /* ---------- A long note ---------- */
 
-if (process.env.PART !== "edits") {
+if (part("time")) {
   async function timeTyping(query, where) {
     await load(query);
     await caretAfterFound(where);
