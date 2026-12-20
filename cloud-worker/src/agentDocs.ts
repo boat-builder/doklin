@@ -787,7 +787,7 @@ export async function putDoc(c: Call): Promise<Response> {
   const drive = created && (await driveFileAt(c, trimSlashes(path)));
   const notes = [
     ...((answer.notes as string[] | undefined) ?? []),
-    ...(drive ? [`the Drive has a file at "${trimSlashes(path)}" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes`] : []),
+    ...(drive ? [`The Drive has a file at "${trimSlashes(path)}" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes.`] : []),
   ];
   return json(
     { ...answer, created, ...(notes.length > 0 ? { notes } : {}), ...(done.wrote ? {} : { written: false }) },

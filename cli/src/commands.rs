@@ -1260,8 +1260,11 @@ pub fn rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 /// What `rm` says it did: the document and what went with it, the pages
 /// that stopped, and who can bring it back.
 fn removed_words(v: &Value, dry: bool) -> String {
-    let verb = if dry { "Would remove" } else { "Removed" };
-    let mut out = format!("{} the document {}, with its comments and its custom view.", verb, text(v, "path"));
+    let mut out = if dry {
+        format!("Would remove {}, with any comments and custom view it has.", text(v, "path"))
+    } else {
+        format!("Removed {}, with any comments and custom view it had.", text(v, "path"))
+    };
     // A page lives as long as its document: what stopped is said, since a
     // restore does not bring it back.
     let stopped = strings(&v["unpublished"]);
@@ -2057,15 +2060,15 @@ mod tests {
         let gone = json!({ "kind": "document", "path": "Library/plan", "unpublished": ["https://notes.example.com/plan"] });
         assert_eq!(
             removed_words(&gone, false),
-            format!("Removed the document Library/plan, with its comments and its custom view.\nIts public page at https://notes.example.com/plan stopped with it; restoring the document does not bring it back.\n{}", RESTORE)
+            format!("Removed Library/plan, with any comments and custom view it had.\nIts public page at https://notes.example.com/plan stopped with it; restoring the document does not bring it back.\n{}", RESTORE)
         );
         let both = json!({ "kind": "document", "path": "Library/plan", "unpublished": ["https://notes.example.com/a", "https://notes.example.com/b"] });
         assert_eq!(
             removed_words(&both, true),
-            format!("Would remove the document Library/plan, with its comments and its custom view.\nIts public pages at https://notes.example.com/a and https://notes.example.com/b would stop with it; restoring the document does not bring them back.\n{}", RESTORE_DRY)
+            format!("Would remove Library/plan, with any comments and custom view it has.\nIts public pages at https://notes.example.com/a and https://notes.example.com/b would stop with it; restoring the document does not bring them back.\n{}", RESTORE_DRY)
         );
         let quiet = json!({ "kind": "document", "path": "Library/plan" });
-        assert_eq!(removed_words(&quiet, false), format!("Removed the document Library/plan, with its comments and its custom view.\n{}", RESTORE));
+        assert_eq!(removed_words(&quiet, false), format!("Removed Library/plan, with any comments and custom view it had.\n{}", RESTORE));
     }
 
     #[test]
@@ -2152,11 +2155,11 @@ mod tests {
         assert_eq!(wrote_words(&quiet, false), "Wrote My files/plan — revision 2.");
         let drive = json!({
             "path": "Library/Brand/guide.pdf", "file": "guide.pdf.md", "rev": 1, "created": true,
-            "notes": ["the Drive has a file at \"Library/Brand/guide.pdf\" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes"],
+            "notes": ["The Drive has a file at \"Library/Brand/guide.pdf\" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes."],
         });
         assert_eq!(
             wrote_words(&drive, false),
-            "Created Library/Brand/guide.pdf — revision 1.\nthe Drive has a file at \"Library/Brand/guide.pdf\" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes"
+            "Created Library/Brand/guide.pdf — revision 1.\nThe Drive has a file at \"Library/Brand/guide.pdf\" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes."
         );
     }
 

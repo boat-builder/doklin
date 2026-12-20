@@ -12351,7 +12351,7 @@ await test("documents: a name the Drive has a file at is still a document's — 
   assert.equal(made.status, 201, made.text);
   assert.deepEqual(
     [made.json.path, made.json.file, made.json.notes],
-    [path, "guide.pdf.md", [`the Drive has a file at "${path}" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes`]],
+    [path, "guide.pdf.md", [`The Drive has a file at "${path}" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes.`]],
   );
   assert.equal((await api(docUrl(path))).text, "Notes on the guide.\n", "read by the same name");
   const again = await api(docUrl(path), { method: "PUT", body: "Notes on the guide, again.\n", headers: { "if-rev": "1" } });
