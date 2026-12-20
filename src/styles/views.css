@@ -78,7 +78,8 @@
 }
 
 /* Tabs: the sub-sections of a section, their headings in a row as the
-   labels, the shown one's body under them. */
+   labels, the shown one underlined in the accent, its body under them.
+   Pages draw tabs and toggles so too (VIEWED_CSS): change both. */
 .milkdown .ProseMirror.dk-viewed [data-tabs] > .body {
   display: flex;
   flex-wrap: wrap;
@@ -95,7 +96,21 @@
 .milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section > :first-child {
   order: 1;
   flex: none;
+  margin: 1.2em 0 0.6em;
+  padding: 0 0.5em 0.3em;
+  border-bottom: 2px solid transparent;
+  color: var(--text-3);
   cursor: pointer;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section[data-active] > :first-child {
+  color: var(--text-1);
+  border-bottom-color: var(--accent);
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section > .body > :first-child {
+  margin-top: 0;
+}
+.milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section > .body > :last-child {
+  margin-bottom: 0;
 }
 .milkdown .ProseMirror.dk-viewed [data-tabs] > .body > section > .body {
   order: 2;

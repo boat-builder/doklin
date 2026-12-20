@@ -422,6 +422,21 @@ if (part("draw")) {
     }
   };
 
+  // Folded with a view that has no stylesheet, a note looks as it does plain.
+  const tops = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll(".ProseMirror :is(h1, h2, h3, p, hr, blockquote, li, table, .milkdown-code-block, .callout)")]
+        .map((e) => `${e.tagName}:${Math.round(e.getBoundingClientRect().top)}`)
+        .join(" "),
+    );
+  for (const [name, note] of [["the Launch plan", ""], ["a note with every kind of block", KITCHEN]]) {
+    await load("?view=0", note);
+    const plainTops = await tops();
+    await load("", note);
+    const foldedTops = await tops();
+    check(`${name} folded, with no stylesheet, has every block where it is plain`, plainTops === foldedTops, `${plainTops}\n      ${foldedTops}`);
+  }
+
   await load("?draw=launch");
   const outlines = await page.evaluate(() => window.__outlines());
   check("the structure read off the editor is the one read off the Markdown", outlines.editor === outlines.markdown, `${outlines.editor}\n      ${outlines.markdown}`);
