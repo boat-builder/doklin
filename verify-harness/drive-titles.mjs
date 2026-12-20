@@ -10,8 +10,8 @@
 // leaving puts the name back; a case-only change renames; an empty title
 // keeps the name; "Untitled" shows as an empty title; New Document makes
 // "Untitled 2" with the caret in its title and typing names it; Backspace
-// in an empty note goes to the title; a pasted paragraph is one line; an
-// html-only document has no title; and a long title wraps, its letters whole.
+// in an empty note goes to the title; a pasted paragraph is one line; and a
+// long title wraps, its letters whole.
 //
 // `PORT` picks the vite server (default 1420).
 import { chromium, webkit } from "playwright";
