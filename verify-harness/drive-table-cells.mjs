@@ -233,7 +233,11 @@ await open("| A | B |\n| - | - |\n| one<br>two | <br /> |\n| **b<br/>c** | x<br>
 g = await grid();
 same("<br> in a cell opens as a line break; a cell of <br /> opens empty", g, [["A", "B"], ["one⏎two", ""], ["b⏎c", "x"]]);
 text = await md();
-step("…and is written back as it means", /\| one<br>two\s+\|\s+\|/.test(text) && text.includes("**b<br>c**") && !text.includes("<br />"), text);
+same("…and is written as the file has it while nobody edits it", text, "| A | B |\n| - | - |\n| one<br>two | <br /> |\n| **b<br/>c** | x<br> |\n");
+await caret(2, 1);
+await type("!");
+text = await md();
+step("…and a row edited is written as it means", /\| one!<br>two\s+\|\s+\|/.test(text) && text.includes("| **b<br/>c** | x<br> |") && !text.includes("<br />"), text);
 
 await open();
 await caret(2, 1);
@@ -528,7 +532,7 @@ await type("Name");
 same("…with the caret in its first cell", await grid(), [["Name", "", ""], ["", "", ""], ["", "", ""]]);
 step("…where the line that asked for it was", /^First\.\n\nSecond\.\n\n\| Name \|/.test(await md()), await md());
 await key(`${MOD}+z`, 2);
-same("two undos: the typing, then the table", [(await where()).tables, await md()], [0, "First.\n\nSecond.\n\n"]);
+same("two undos: the typing, then the table", [(await where()).tables, await md()], [0, "First.\n\nSecond.\n"]);
 
 // A table pasted from another app says each cell's alignment for itself,
 // and its header's is its column's.

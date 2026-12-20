@@ -70,6 +70,7 @@ import {
 } from "./linkMark";
 import { mentionPlugin } from "./mentionMenu";
 import { firstBlockPlugin, markHeadings } from "./blockClasses";
+import { asWritten, configureAsWritten } from "./asWritten";
 import { leaveTopPlugin } from "./leaveTop";
 import type { LinkRecord, PersonRecord } from "./metaFile";
 import type { TableCols } from "./tableWidths";
@@ -856,6 +857,10 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.use([...inlineCodeNewlines]);
     // Callouts: GitHub's `> [!NOTE]` alerts as a block (callout.ts).
     crepe.editor.use(calloutPlugins);
+    // The note written back as it was written: a block nobody edited as
+    // the file had it, an edited one in the note's own spelling
+    // (asWritten.ts).
+    crepe.editor.use(asWritten).config(configureAsWritten);
     // Crepe's block handle stays off the blocks inside a callout, as it
     // stays off those inside a quote: the callout is the block it moves.
     crepe.editor.config((ctx) => {
