@@ -58,8 +58,16 @@ const browser = await (ENGINE === "webkit" ? webkit : chromium).launch();
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: ENGINE === "chromium" });
 const page = await context.newPage();
 const errors = [];
-page.on("pageerror", (e) => errors.push(e.message));
-page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+// Said where they happen too, between the checks, with the stack.
+page.on("pageerror", (e) => {
+  errors.push(e.message);
+  console.log(`PAGEERROR: ${e.message}\n${e.stack ?? ""}`);
+});
+page.on("console", (m) => {
+  if (m.type() !== "error") return;
+  errors.push(m.text());
+  console.log(`CONSOLE ERROR: ${m.text()} (${m.location().url}:${m.location().lineNumber})`);
+});
 let failed = 0;
 const check = (name, ok, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || !detail ? "" : `\n      ${detail}`}`);
@@ -140,8 +148,8 @@ check("a plain note is not drawn", !(await drawn()));
 check("and is editable once the app says so", (await page.evaluate(() => (window.doklin.editable(true), document.querySelector(".ProseMirror").getAttribute("contenteditable")))) === "true");
 check("an edited note is a text box to VoiceOver", (await role()) === "textbox");
 check(
-  "the markdown is the note's, with its comment, link and bold",
-  plain.includes("{==keep the tour short==}{>>#tour1<<}") && plain.includes("[the home note](Home.md)") && plain.includes("* **42%** finish"),
+  "the markdown is the note's as its file has it, with its comment, link and bold",
+  plain === WITH_TAGS,
   JSON.stringify(plain.slice(0, 300)),
 );
 
@@ -255,7 +263,7 @@ check("the note did not move", Math.abs((await page.evaluate(() => window.scroll
 await page.keyboard.type(" now");
 await page.waitForTimeout(400);
 const typed = await markdown();
-check("typing goes where the double tap was", typed.includes("* Keep sign-up under two minutes now\n"), typed.slice(0, 600));
+check("typing goes where the double tap was", typed.includes("- Keep sign-up under two minutes now\n"), typed.slice(0, 600));
 const changed = (await saidOf("changed")).at(-1);
 check("and the app hears the change", changed?.markdown === typed);
 check("nothing else of the note changed", typed === plain.replace("under two minutes", "under two minutes now"));

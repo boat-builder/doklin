@@ -19,7 +19,11 @@
 //   a document holds that document, and none is left behind by a rename.
 // - **What the editor hands back** is the note as a save writes it, every
 //   link as *What a save writes* says (`linksToSave`), then a line with the
-//   records the sidecar is to hold (`recordsLine`). The app splits that line
+//   records the sidecar is to hold (`recordsLine`). Its blocks are written
+//   by `writeNote` (src/asWritten.ts): one nobody edited as the file had it.
+//   A link read in as other than the file spells it (shown where its file
+//   is now, or pasted to lead from here) is marked so (`markRewritten`):
+//   its block is written as the save writes the link. The app splits that line
 //   off before anything is written (`splitLinkRecords`). Read back in (a
 //   pane mounted again from what the editor said), the line gives the
 //   records again.
@@ -53,6 +57,7 @@ import { Plugin, PluginKey, TextSelection, type Transaction } from "@milkdown/ki
 import { Transform } from "@milkdown/kit/prose/transform";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $ctx, $prose, $remark } from "@milkdown/kit/utils";
+import { markRewritten, writeNote } from "./asWritten";
 import {
   documentName,
   driveOfKey,
@@ -231,6 +236,7 @@ function readNote(tree: MdNode, ctx: Ctx) {
       if (driveOfKey(key)) continue;
       const target = paste.from === null ? null : keyTarget(key, paste.from);
       const href = note && typeof target === "string" ? hrefOf(relativePath(note.path, target)) + destinationRest(node.url!) : node.url!;
+      if (href !== node.url) markRewritten(node);
       node.url = href;
       const record = paste.records.find((r) => r.id === key);
       if (record) node.doklin = { file: record.file, made: true, href, words: plainText(node), wrote: null, said: null };
@@ -248,6 +254,7 @@ function readNote(tree: MdNode, ctx: Ctx) {
     const written = { href: node.url!, words: plainText(node) };
     const doc = docs?.byId.get(record.file);
     const shown = doc && note ? shownLink(note.path, written, doc) : written;
+    if (shown.href !== written.href || shown.words !== written.words) markRewritten(node);
     node.url = shown.href;
     if (shown.words !== written.words) node.children = [{ type: "text", value: shown.words }];
     node.doklin = {
@@ -335,7 +342,7 @@ export const linkRemark = $remark("doklinLinks", (ctx) => {
           const records = writeLinks(node, ctx);
           const people = writePeople(node, ctx.get(linkContextCtx.key).people);
           const phrasing = (node.children ?? []).some((c) => PHRASING.has(c.type));
-          const body: string = phrasing ? state.containerPhrasing(node, info) : state.containerFlow(node, info);
+          const body: string = phrasing ? state.containerPhrasing(node, info) : writeNote(node, state, info);
           const line = recordsLine(records, people);
           return line ? `${body}\n\n${line}` : body;
         },
