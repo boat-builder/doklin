@@ -1018,6 +1018,15 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - A table cell is not a positioned box, but while something lies over it
   (`styles/table.css`): WebKit gives each positioned box a layer and tests
   every one against the blinking caret's on each change.
+- No `overflow: auto` on a box in the note that is as tall as what it holds,
+  such as a code block's scroller. Inside a flex or grid box (CodeMirror's
+  editor, the note's pane) WebKit settles an auto scrollbar after the
+  layout and then lays out that box alone, so the boxes around it keep the
+  size they had with the bar or without it: an empty strip under short
+  code, a long line cut off under its bar. A code block's style says
+  whether it scrolls, `scroll` or `hidden`, from CodeMirror's measuring
+  (`src/codeScroll.ts`, every editor's code blocks);
+  `verify-harness/drive-code-scroll.mjs` checks it, with `ENGINE=webkit`.
 - The focused pane has no editor until its tab's document is installed
   (`editorHere`, `App.tsx`): one made while the document is read would be
   made of the last note's text and thrown away.
