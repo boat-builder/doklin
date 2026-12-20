@@ -352,33 +352,33 @@ final class TaggingTests: XCTestCase {
         XCTAssertEqual(search.query, "owner:Ada", "a name the list doesn't have is words")
     }
 
-    // The automatic tags narrow a search by each document's facts, a page's
-    // too, and the results carry them, to be put in order by them.
+    // The automatic tags narrow a search by each document's facts, and the
+    // results carry them, to be put in order by them.
     func testTheAutomaticTagsNarrowASearchAndOrderIt() throws {
         try put("Library/a.md", "---\nstatus: Doing\n---\nThe heron.\n")
         try put("Library/b.md", "The heron.\n")
-        try put("Library/heron.html", "<p>A page, found by its name.</p>")
+        try put("Library/heron.markdown", "Found by its name.\n")
         try put("Library/old.md", "The heron.\n")
         let facts: [String: DocFacts] = [
             "Library/a.md": DocFacts(created: 1000, createdBy: "m-1", edited: 5000, editedBy: "a-2"),
             "Library/b.md": DocFacts(created: 2000, createdBy: "m-2", edited: 3000, editedBy: "m-2"),
-            "Library/heron.html": DocFacts(created: 1500, createdBy: "m-1", edited: 4000, editedBy: "m-1"),
+            "Library/heron.markdown": DocFacts(created: 1500, createdBy: "m-1", edited: 4000, editedBy: "m-1"),
         ]
         let files = workspace.files
         let byMaya = [TagFilter(name: "Created by", value: "Maya Chen", person: "m-1")]
-        XCTAssertEqual(files.search("", in: ["Library"], tags: byMaya, facts: facts).map(\.path), ["Library/a.md", "Library/heron.html"])
+        XCTAssertEqual(files.search("", in: ["Library"], tags: byMaya, facts: facts).map(\.path), ["Library/a.md", "Library/heron.markdown"])
         let span = DaySpan(start: 2500, next: 4500)
         let editedThen = [TagFilter(name: "edited", value: "2026-12-16", span: span)]
-        XCTAssertEqual(files.search("", in: ["Library"], tags: editedThen, facts: facts).map(\.path), ["Library/b.md", "Library/heron.html"])
+        XCTAssertEqual(files.search("", in: ["Library"], tags: editedThen, facts: facts).map(\.path), ["Library/b.md", "Library/heron.markdown"])
         let both = byMaya + [TagFilter(name: "status", value: "Doing")]
-        XCTAssertEqual(files.search("", in: ["Library"], tags: both, facts: facts).map(\.path), ["Library/a.md"], "a page has no lines")
+        XCTAssertEqual(files.search("", in: ["Library"], tags: both, facts: facts).map(\.path), ["Library/a.md"], "a note with no such tag is not found")
 
         let found = files.search("heron", in: ["Library"], facts: facts)
         XCTAssertEqual(found.first { $0.path == "Library/a.md" }?.facts, facts["Library/a.md"])
         XCTAssertNil(found.first { $0.path == "Library/old.md" }?.facts)
-        XCTAssertEqual(SearchOrder.editedNew.sorted(found).map(\.path), ["Library/a.md", "Library/heron.html", "Library/b.md", "Library/old.md"])
-        XCTAssertEqual(SearchOrder.createdOld.sorted(found).map(\.path), ["Library/a.md", "Library/heron.html", "Library/b.md", "Library/old.md"])
-        XCTAssertEqual(SearchOrder.createdNew.sorted(found).map(\.path), ["Library/b.md", "Library/heron.html", "Library/a.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.editedNew.sorted(found).map(\.path), ["Library/a.md", "Library/heron.markdown", "Library/b.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.createdOld.sorted(found).map(\.path), ["Library/a.md", "Library/heron.markdown", "Library/b.md", "Library/old.md"])
+        XCTAssertEqual(SearchOrder.createdNew.sorted(found).map(\.path), ["Library/b.md", "Library/heron.markdown", "Library/a.md", "Library/old.md"])
         XCTAssertEqual(SearchOrder.found.sorted(found), found)
     }
 

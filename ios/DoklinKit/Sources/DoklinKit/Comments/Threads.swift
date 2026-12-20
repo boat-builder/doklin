@@ -11,26 +11,15 @@
 
 import Foundation
 
-/// Which form of a document a thread is on.
-public enum CommentVersion: String, Equatable, Sendable {
-    case md
-    case html
-}
-
 public struct CommentThread: Identifiable, Equatable, Sendable {
     /// Its id as it is shown and asked for. One holding half a character —
     /// only a hand edit makes one — reads here, and is answered on a Mac.
     public let id: String
-    public let version: CommentVersion
-    /// What it is on: the marked words; on a page, its words, or the start
-    /// of the part it is on.
+    /// What it is on: the marked words.
     public let on: String
-    /// A markdown thread's line in the file, from 1, when it can be told.
+    /// Its line in the file, from 1, when it can be told.
     public let line: Int?
-    /// An html thread's part, or the part its words are in.
-    public let tag: String?
-    /// What it was on is gone: its marker was taken out of the note, or the
-    /// page's file has neither its words nor its part.
+    /// What it was on is gone: its marker was taken out of the note.
     public let orphaned: Bool
     public let comments: [CommentEntry]
 }
@@ -77,7 +66,6 @@ public enum CommentRefusal: Error, Equatable, Sendable {
     case inside(String, Closed)
     case many(String, Int)
     case nothingSaid
-    case noMarkdown
     case gone
 
     public var message: String {
@@ -98,77 +86,55 @@ public enum CommentRefusal: Error, Equatable, Sendable {
             }
         case .many(let on, let count): return "“\(on)” is in this note \(count) times — quote more of the sentence, so that it is there once."
         case .nothingSaid: return "A comment needs something to say."
-        case .noMarkdown: return "A comment can only be started on a note’s markdown."
         case .gone: return "That thread is not on this document any more."
         }
     }
 }
 
 public struct DocumentComments: Equatable, Sendable {
-    /// The markdown as its file has it; nil for a page with none.
-    public let disk: String?
-    /// The page, when the document has one.
-    public let html: String?
+    /// The markdown as its file has it.
+    public let disk: String
     /// The meta file's records as the file has them.
     private let read: EntityMeta
     /// The markdown with every marker bare: what a change starts from, and
     /// what is written back.
-    public private(set) var md: JSString?
+    public private(set) var md: JSString
     public private(set) var meta: EntityMeta
 
-    /// The document's files as they are: the markdown, the meta file's
-    /// text (nil when there is none) and the page.
-    public init(md: String?, meta: String?, html: String?) {
+    /// The document's files as they are: the markdown and the meta file's
+    /// text (nil when there is none).
+    public init(md: String, meta: String?) {
         disk = md
-        self.html = html
         read = meta.map(MetaFile.parse) ?? EntityMeta()
-        (self.md, self.meta) = MetaFile.roundTrip(md: md.map { JSString($0) }, meta: read)
+        (self.md, self.meta) = MetaFile.roundTrip(md: JSString(md), meta: read)
     }
 
     /* ---------- Reading ---------- */
 
-    /// Every thread: the markdown's in the order they are in the note, then
-    /// those whose words are gone, then the page's.
+    /// Every thread: in the order they are in the note, then those whose
+    /// words are gone.
     public var threads: [CommentThread] {
+        // Inline threads, bare markers and hand-written ones read alike:
+        // entries put back, then taken out again, as the Mac's opening and
+        // saving do.
+        let text = JSString(disk)
+        let expanded = MetaFile.expand(text, read.mthreads)
+        let extracted = MetaFile.extract(expanded.md)
+        var bodies: [JSString: [CommentEntry]] = [:]
+        for thread in extracted.mthreads { bodies[thread.id] = thread.comments }
+        let raw = CriticMarkup.blocks(in: text)
+        let bare = CriticMarkup.blocks(in: extracted.md)
         var out: [CommentThread] = []
-        if let disk {
-            // Inline threads, bare markers and hand-written ones read alike:
-            // entries put back, then taken out again, as the Mac's opening
-            // and saving do.
-            let text = JSString(disk)
-            let expanded = MetaFile.expand(text, read.mthreads)
-            let extracted = MetaFile.extract(expanded.md)
-            var bodies: [JSString: [CommentEntry]] = [:]
-            for thread in extracted.mthreads { bodies[thread.id] = thread.comments }
-            let raw = CriticMarkup.blocks(in: text)
-            let bare = CriticMarkup.blocks(in: extracted.md)
-            var seen = Set<String>()
-            for (i, block) in bare.enumerated() {
-                guard let id = CriticMarkup.parseSpans(block.spans).id, !seen.contains(id), let comments = bodies[JSString(id)] else { continue }
-                seen.insert(id)
-                let line = raw.count == bare.count ? Self.line(in: disk, at: raw[i].range.location) : nil
-                out.append(CommentThread(id: id, version: .md, on: block.anchor.string, line: line, tag: nil, orphaned: false, comments: comments))
-            }
-            let orphans = Set(expanded.orphanIds)
-            for thread in read.mthreads where orphans.contains(thread.id) {
-                out.append(CommentThread(id: thread.id.string, version: .md, on: "", line: nil, tag: nil, orphaned: true, comments: thread.comments))
-            }
-        } else {
-            for thread in read.mthreads {
-                out.append(CommentThread(id: thread.id.string, version: .md, on: "", line: nil, tag: nil, orphaned: true, comments: thread.comments))
-            }
+        var seen = Set<String>()
+        for (i, block) in bare.enumerated() {
+            guard let id = CriticMarkup.parseSpans(block.spans).id, !seen.contains(id), let comments = bodies[JSString(id)] else { continue }
+            seen.insert(id)
+            let line = raw.count == bare.count ? Self.line(in: disk, at: raw[i].range.location) : nil
+            out.append(CommentThread(id: id, on: block.anchor.string, line: line, orphaned: false, comments: comments))
         }
-        // A thread is gone when the file has neither its words nor its
-        // part, and the file can say so (`HtmlText.place`): what a page's
-        // script builds is not in it. With no page there is nothing it is on.
-        let page = read.hthreads.isEmpty ? nil : html.map(HtmlText.page)
-        for thread in read.hthreads {
-            let anchor = thread.anchor
-            let place = page.map { HtmlText.place(of: anchor, in: $0) } ?? FilePlace(level: 0, known: true)
-            out.append(CommentThread(
-                id: thread.id.string, version: .html, on: (anchor.quote.isEmpty ? anchor.text : anchor.quote).string, line: nil,
-                tag: anchor.tag.string, orphaned: place.level == 0 && place.known, comments: thread.comments
-            ))
+        let orphans = Set(expanded.orphanIds)
+        for thread in read.mthreads where orphans.contains(thread.id) {
+            out.append(CommentThread(id: thread.id.string, on: "", line: nil, orphaned: true, comments: thread.comments))
         }
         return out
     }
@@ -182,8 +148,8 @@ public struct DocumentComments: Equatable, Sendable {
     /// An id no thread of this document has, and that its markdown does not
     /// hold as `#id` anywhere.
     public func freshId<R: RandomNumberGenerator>(using random: inout R) -> String {
-        let taken = Set(meta.mthreads.map(\.id) + meta.hthreads.map(\.id))
-        let text = md?.string ?? ""
+        let taken = Set(meta.mthreads.map(\.id))
+        let text = md.string
         while true {
             let id = CriticMarkup.newThreadId(using: &random)
             if !taken.contains(JSString(id)), !text.contains("#\(id)") { return id }
@@ -199,7 +165,6 @@ public struct DocumentComments: Equatable, Sendable {
 
     /// Start a thread on `words` of the note, saying `body`.
     public mutating func start(on words: String, body: String, author: String, at: Double, id: String) throws {
-        guard let md else { throw CommentRefusal.noMarkdown }
         let said = CriticMarkup.sanitizeBody(body)
         guard !said.isEmpty else { throw CommentRefusal.nothingSaid }
         let on = JSText.trim(words)
@@ -216,13 +181,8 @@ public struct DocumentComments: Equatable, Sendable {
         guard !said.isEmpty else { throw CommentRefusal.nothingSaid }
         let entry = Self.entry(author: author, at: at, body: said)
         let key = JSString(id)
-        if let index = meta.mthreads.firstIndex(where: { $0.id == key }) {
-            meta.mthreads[index].comments.append(entry)
-        } else if let index = meta.hthreads.firstIndex(where: { $0.id == key }) {
-            meta.hthreads[index].comments.append(entry)
-        } else {
-            throw CommentRefusal.gone
-        }
+        guard let index = meta.mthreads.firstIndex(where: { $0.id == key }) else { throw CommentRefusal.gone }
+        meta.mthreads[index].comments.append(entry)
     }
 
     /// Take a reply out of a thread: `entry`, as it was shown at `index`.
@@ -239,30 +199,18 @@ public struct DocumentComments: Equatable, Sendable {
             comments.remove(at: at)
         }
         let key = JSString(id)
-        if let t = meta.mthreads.firstIndex(where: { $0.id == key }) {
-            try drop(from: &meta.mthreads[t].comments)
-        } else if let t = meta.hthreads.firstIndex(where: { $0.id == key }) {
-            try drop(from: &meta.hthreads[t].comments)
-        } else {
-            throw CommentRefusal.gone
-        }
+        guard let t = meta.mthreads.firstIndex(where: { $0.id == key }) else { throw CommentRefusal.gone }
+        try drop(from: &meta.mthreads[t].comments)
     }
 
     /// Remove a thread: its record goes, and its marker with it — the words
     /// it was on stay.
     public mutating func remove(_ id: String) throws {
         let key = JSString(id)
-        if meta.mthreads.contains(where: { $0.id == key }) {
-            meta.mthreads.removeAll { $0.id == key }
-            md = md.map { md in
-                CriticMarkup.replacingBlocks(in: md) { block in
-                    CriticMarkup.parseSpans(block.spans).id == id ? block.anchor : block.whole
-                }
-            }
-        } else if meta.hthreads.contains(where: { $0.id == key }) {
-            meta.hthreads.removeAll { $0.id == key }
-        } else {
-            throw CommentRefusal.gone
+        guard meta.mthreads.contains(where: { $0.id == key }) else { throw CommentRefusal.gone }
+        meta.mthreads.removeAll { $0.id == key }
+        md = CriticMarkup.replacingBlocks(in: md) { block in
+            CriticMarkup.parseSpans(block.spans).id == id ? block.anchor : block.whole
         }
     }
 

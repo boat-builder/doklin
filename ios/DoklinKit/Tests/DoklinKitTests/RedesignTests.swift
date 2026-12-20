@@ -56,24 +56,21 @@ final class RecentTests: XCTestCase {
         RecentFile(path: path, fileId: id ?? "f-" + path, hash: hash ?? "h-\(path)-\(mtime)", mtime: mtime, by: by, rev: rev, section: nil)
     }
 
-    func testANoteAndItsPageAreOneRowNewestFirst() {
+    func testEachNoteIsOneRowNewestFirst() {
         let recent = RecentFiles(files: [
-            file("Plans/plan.html", 500, by: "m-1"),
-            file("Plans/plan.md", 300),
+            file("Plans/plan.md", 500, by: "m-1"),
             file("Notes/new.md", 400, rev: 1),
             file("Notes/new.meta.jsonl", 900),
+            file("Notes/new.view", 950),
             file("Pages/pricing.html", 100),
         ], people: people, me: "m-me")
         let items = RecentItem.items(recent, seen: nil, wsId: "w", workspace: "Studio")
-        XCTAssertEqual(items.map(\.path), ["Plans/plan.md", "Notes/new.md", "Pages/pricing.html"])
-        XCTAssertEqual(items[0].html, "Plans/plan.html")
+        XCTAssertEqual(items.map(\.path), ["Plans/plan.md", "Notes/new.md"], "a note's comments and view are no rows, nor is a file that is no note")
         XCTAssertEqual(items[0].changed, 500)
         XCTAssertEqual(items[0].who, "Maya Chen")
-        XCTAssertEqual(items[0].verb, "edited the page")
+        XCTAssertEqual(items[0].verb, "edited")
         XCTAssertEqual(items[1].verb, "created")
         XCTAssertEqual(items[1].who, "Maya’s Research agent")
-        XCTAssertTrue(items[2].isPage)
-        XCTAssertEqual(items[2].verb, "edited")
     }
 
     func testWhatChangedSinceItWasReadIsUnreadAndYourOwnNeverIs() throws {
@@ -125,8 +122,6 @@ final class RecentTests: XCTestCase {
         XCTAssertEqual(RecentWords.excerpt(ofNote: note), "Five calls this week, all with teams.")
         XCTAssertEqual(RecentWords.excerpt(ofNote: "# Only a title\n"), nil)
         XCTAssertEqual(RecentWords.excerpt(ofNote: "- [ ] First thing\n- [ ] Second\n"), "First thing")
-        let page = "<html><head><title>T</title></head><body><h1>Pricing</h1><p class=\"lead\">Two plans, <b>monthly</b> &amp; yearly.</p></body></html>"
-        XCTAssertEqual(RecentWords.excerpt(ofPage: page), "Two plans, monthly & yearly.")
         let long = String(repeating: "word ", count: 80)
         XCTAssertTrue(RecentWords.excerpt(ofNote: long, limit: 20)!.hasSuffix("…"))
     }
@@ -224,12 +219,10 @@ final class SearchModelTests: XCTestCase {
 
     func testScopesNarrowWhatWasFound() {
         let note = SearchResult(path: "Plans/plan.md", hits: [])
-        let page = SearchResult(path: "Pages/pricing.html", hits: [])
-        XCTAssertTrue(SearchScope.notes.keeps(note))
-        XCTAssertFalse(SearchScope.notes.keeps(page))
-        XCTAssertTrue(SearchScope.pages.keeps(page))
+        let other = SearchResult(path: "Notes/pricing.md", hits: [])
+        XCTAssertTrue(SearchScope.all.keeps(other))
         XCTAssertTrue(SearchScope.folder("Plans").keeps(note))
-        XCTAssertFalse(SearchScope.folder("Plans").keeps(page))
+        XCTAssertFalse(SearchScope.folder("Plans").keeps(other))
         XCTAssertEqual(SearchScope.folder("Team/Plans").label, "Plans")
     }
 

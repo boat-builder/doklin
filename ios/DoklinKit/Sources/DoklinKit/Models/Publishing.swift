@@ -101,13 +101,13 @@ public enum Publishing {
         return DocLinks.stem(of: DocLinks.name(of: page.path))
     }
 
-    /// The pages a delete of `path` stops: a page lives as long as its
-    /// document, so the document's own (either of its versions), or every
-    /// one under a folder — src/App.tsx `pagesGoing`, change both.
+    /// The pages a delete of `path` stops: a page lives as long as its note,
+    /// so the note's own, or every one under a folder — src/App.tsx
+    /// `pagesGoing`, change both.
     public static func pagesGoing(_ path: String, folder: Bool, in status: CloudStatus) -> [PublicPage] {
-        let stem = DocLinks.stem(of: path).lowercased()
+        let lower = path.lowercased()
         return status.public.filter { page in
-            folder ? page.path.utf16.starts(with: (path + "/").utf16) : DocLinks.stem(of: page.path).lowercased() == stem
+            folder ? page.path.utf16.starts(with: (path + "/").utf16) : page.path.lowercased() == lower
         }
     }
 

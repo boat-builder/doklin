@@ -168,21 +168,20 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertTrue(cloud.contains("\"token\": \"\""), cloud)
         XCTAssertFalse(cloud.contains(try XCTUnwrap(keychain.secret(for: status.wsId))), cloud)
 
-        // A folder reads as the Mac's sidebar shows it: a page beside its
-        // note is that note's, and comment files are nobody's row.
+        // A folder reads as the Mac's sidebar shows it: comment files are
+        // nobody's row.
         let projects = try workspace.files.list("Library/Projects")
         XCTAssertTrue(projects.contains(.folder("Library/Projects/Roadmap")))
-        let plan = projects.first { $0.path == "Library/Projects/plan.md" }
-        guard case .document(let row) = plan else { return XCTFail("the plan is not a document: \(projects)") }
-        XCTAssertEqual(row.html, "Library/Projects/plan.html")
+        guard case .document = projects.first(where: { $0.path == "Library/Projects/plan.md" }) else {
+            return XCTFail("the plan is not a document: \(projects)")
+        }
         XCTAssertFalse(try workspace.files.list("Library").contains { $0.path.hasSuffix(".meta.jsonl") })
 
-        // What links to documents resolve against: every document, by id,
-        // the page beside a note part of it (`cloud_documents`).
+        // What links to documents resolve against: every document, by id
+        // (`cloud_documents`).
         await workspace.loadDocuments()
         let listed = workspace.documents.documents.map(\.path)
         XCTAssertNotNil(workspace.documents.document(at: "Library/Projects/plan.md")?.fileId, "\(listed)")
-        XCTAssertFalse(listed.contains("Library/Projects/plan.html"), "the page is the note's: \(listed)")
         XCTAssertFalse(listed.contains { $0.hasSuffix(".meta.jsonl") }, "\(listed)")
         XCTAssertEqual(listed, listed.sorted(), "by path")
         if let home = workspace.documents.document(at: "Library/Home.md")?.fileId {
@@ -193,7 +192,7 @@ final class EngineLiveTests: XCTestCase {
 
         // *Linked from*: the notes that link to a document, read off this
         // copy of the workspace (`cloud_linkers`). The seed's Home and its
-        // status link to the plan; the plan's own page beside it is the plan.
+        // status link to the plan.
         let linkedTo = DocumentModel(workspace: workspace, path: "Library/Projects/plan.md")
         await linkedTo.loadLinkedFrom()
         XCTAssertEqual(linkedTo.linkedFrom.map(\.path), ["Library/Home.md", "Library/Projects/status.md"])
@@ -245,7 +244,7 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertEqual(mine.who, "You")
         XCTAssertTrue(mine.byMe)
         XCTAssertFalse(mine.unread, "your own change is never unread")
-        XCTAssertTrue(recent.all.contains { $0.path == "Library/Projects/plan.md" && $0.html == "Library/Projects/plan.html" }, "the plan and its page, one row")
+        XCTAssertTrue(recent.all.contains { $0.path == "Library/Projects/plan.md" }, "the plan, a row")
         XCTAssertEqual(recent.all.map(\.changed), recent.all.map(\.changed).sorted(by: >), "newest first")
         await note.shown()
         XCTAssertNotNil(workspace.lastRead(made).seen, "shown, so read")

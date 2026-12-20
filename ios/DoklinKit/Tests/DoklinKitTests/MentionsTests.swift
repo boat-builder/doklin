@@ -247,7 +247,7 @@ final class MentionsTests: XCTestCase {
 
     func testACommentFilesWhomItMentions() throws {
         let directory = Self.directory
-        var document = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil, html: nil)
+        var document = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil)
         try document.start(on: "Ship the boat", body: "@Bo Li and @Sam Lee, can you?", author: "Sherin", at: 5000, id: "t1")
         // Bo by the name only one person has; Sam, a name two share, by the pick.
         document.filePeople(picked: [PersonRecord(id: "sam lee", member: "m-4")], directory: directory)

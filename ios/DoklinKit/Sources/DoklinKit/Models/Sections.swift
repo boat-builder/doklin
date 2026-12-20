@@ -99,10 +99,10 @@ extension Workspace {
     /// Whether *Share* is offered on something: a folder or a document in My
     /// files, in a private library or in something shared is shared where it
     /// is. What is in Library is everyone's already, what is in no section
-    /// syncs nowhere, and only markdown and html documents sync.
+    /// syncs nowhere, and only documents sync.
     public func shareable(_ target: ShareTarget) -> Bool {
         guard status != nil, may("work"), !isSectionFolder(target.path) else { return false }
-        guard target.isFolder || [.markdown, .html].contains(FileKind.of(target.path)) else { return false }
+        guard target.isFolder || FileKind.of(target.path) == .markdown else { return false }
         switch place(of: target.path) {
         case .mine, .team, .share: return true
         case .library, .nowhere: return false
@@ -125,8 +125,8 @@ public enum Sections {
         return path == folder || path.hasPrefix(folder + "/")
     }
 
-    /// A document's path without its extension: its markdown, its html, its
-    /// comments and its view are one document, under one name (`documentStem`,
+    /// A document's path without its extension: its markdown, its comments
+    /// and its view are one document, under one name (`documentStem`,
     /// src/cloud.ts; `split_name`, engine/src/cloud/space.rs; `splitName`,
     /// cloud-worker/src/mount.ts — change all four).
     public static func documentStem(_ path: String) -> String {
@@ -137,7 +137,7 @@ public enum Sections {
     }
 
     /// Whether `path` names one of a document's files: its markdown, its
-    /// html, its comments or its view. Anything else that only begins like a document
+    /// comments or its view. Anything else that only begins like a document
     /// — a picture beside it, a folder called `Plan.1` — is not that
     /// document (`isDocumentFile`, src/cloud.ts — change both).
     static func isDocumentFile(_ path: String) -> Bool {
@@ -384,8 +384,8 @@ public enum Sections {
     /// What *Copy path* puts on the clipboard: `path` (workspace-relative) as
     /// an agent's `doklin` names it, for a person to hand an agent. Its
     /// section comes first, spelled the CLI's way; a folder ends in `/`; a
-    /// document loses its extension, as its markdown and html are one
-    /// document: `Library/GTM/launch-plan`, `My files/Finance/Q3/`. A
+    /// document loses its markdown extension, as the CLI names it:
+    /// `Library/GTM/launch-plan`, `My files/Finance/Q3/`. A
     /// private library goes by its name (`Founders/Deals/terms`), whatever
     /// its folder is called on this device — unless this person is in two of
     /// that name, which `doklin` tells apart by a number as this device
@@ -407,7 +407,6 @@ public enum Sections {
         if isFolder { return spelled + "/" }
         return spelled
             .replacingOccurrences(of: #"\.(md|markdown|mdown|mkd)$"#, with: "", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"\.html$"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
 }
 

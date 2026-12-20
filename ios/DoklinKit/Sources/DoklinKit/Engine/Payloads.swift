@@ -168,7 +168,7 @@ public enum SpaceKind: String, Decodable, Sendable {
     case team
     /// A folder shared where it is.
     case folder
-    /// One document shared where it is: its markdown, its html and its comments.
+    /// One document shared where it is: its markdown, its comments and its view.
     case document
 }
 
@@ -427,8 +427,8 @@ public struct RecentFile: Decodable, Hashable, Sendable {
 }
 
 /// `cloud_documents`: a document of the workspace on this device, in any
-/// section — what a link to a document is resolved against. A note's html
-/// rendition is part of the note. Mirrors `WorkspaceDocument`
+/// section — what a link to a document is resolved against. Mirrors
+/// `WorkspaceDocument`
 /// (engine/src/cloud/status.rs ⇄ src/docLinks.ts): change all three.
 public struct WorkspaceDocument: Decodable, Hashable, Sendable {
     /// Workspace-relative.

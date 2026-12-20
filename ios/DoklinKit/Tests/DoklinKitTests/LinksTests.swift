@@ -243,7 +243,7 @@ final class LinksTests: XCTestCase {
     func testACommentFilesTheDocumentsItLinks() throws {
         let index = DocumentIndex(Self.fixture.documents)
         let note = "Library/Roadmap/q1.md"
-        var document = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil, html: nil)
+        var document = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil)
         try document.start(
             on: "Ship the boat", body: "see [plan](plan.md) and [todo](<../../My files/todo.md>)", author: "Sherin", at: 5000, id: "t1"
         )
@@ -256,7 +256,7 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(said(MetaFile.parse(document.metaText(fileExists: false) ?? "").links), said(document.meta.links))
         // With no pick, the list alone gets no record; with none of the
         // workspace's documents known, nothing is looked up.
-        var unpicked = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil, html: nil)
+        var unpicked = DocumentComments(md: "# Plan\n\nShip the boat on Friday.\n", meta: nil)
         try unpicked.start(on: "Ship the boat", body: "see [plan](plan.md) and [todo](<../../My files/todo.md>)", author: "Sherin", at: 5000, id: "t1")
         unpicked.fileLinks(picked: [], from: note, section: nil, documents: nil)
         XCTAssertEqual(said(unpicked.meta.links), [])

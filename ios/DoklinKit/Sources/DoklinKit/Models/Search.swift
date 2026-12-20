@@ -2,8 +2,8 @@
 // Mac's `search_workspace` and the worker's search find (`WorkspaceFiles
 // .search`) — documents by their names, and notes by their words, narrowed
 // by the tags typed as `status:Doing` (`Tags.searchQuery`). Here it is put
-// in two groups, narrowed to notes, pages or one folder, and the last few
-// searches are kept on the device.
+// in two groups, narrowed to one folder, and the last few searches are kept
+// on the device.
 //
 // The Drive's files are no files of this iPhone: the same words and tags
 // are asked of the domain (`GET /api/drive/search`, docs/drive.md
@@ -17,16 +17,12 @@ import Observation
 /// Where a search looks.
 public enum SearchScope: Hashable, Sendable {
     case all
-    case notes
-    case pages
     /// One folder and what is under it, workspace-relative.
     case folder(String)
 
     public var label: String {
         switch self {
         case .all: return "All"
-        case .notes: return "Notes"
-        case .pages: return "Pages"
         case .folder(let path): return DocLinks.name(of: path)
         }
     }
@@ -34,8 +30,6 @@ public enum SearchScope: Hashable, Sendable {
     public func keeps(_ result: SearchResult) -> Bool {
         switch self {
         case .all: return true
-        case .notes: return FileKind.of(result.path) == .markdown
-        case .pages: return FileKind.of(result.path) == .html
         case .folder(let folder): return Sections.holds(folder, result.path)
         }
     }

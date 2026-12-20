@@ -153,8 +153,6 @@ struct VersionView: View {
                 }
                 return .handled
             })
-        } else if reader.kind == .html {
-            HTMLView(html: reader.text ?? "")
         } else {
             ScrollView {
                 Text(reader.text ?? "")
