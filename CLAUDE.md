@@ -63,7 +63,7 @@ Read a doc only when the change is in its area.
 | People, spaces, leases, notifications, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
 | Worker routes, bucket, D1, the file list | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |
-| Custom views: the `.view` file and how it travels with its note, the structure a view sees, its selectors and stylesheet, the fit check (`src/viewFile.ts`, `viewSelector.ts`, `viewFit.ts`) | `docs/views.md` |
+| Custom views: the `.view` file and how it travels with its note, the structure a view sees, its selectors and stylesheet, the fit check, what drawing a view sets (`src/viewFile.ts`, `viewSelector.ts`, `viewFit.ts`, `viewValues.ts`) | `docs/views.md` |
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
