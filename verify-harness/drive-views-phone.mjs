@@ -173,6 +173,27 @@ check("a note read here takes no keys whoever holds it", (await editable()) === 
 // A tab: tapped, it shows its own body.
 const tabsBefore = await page.evaluate(() => document.querySelectorAll("[data-active]").length);
 check("its tabs are drawn", tabsBefore > 0);
+const shownTab = () =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".ProseMirror section.phases > .body > section")]
+      .map((x) => (x.hasAttribute("data-active") ? "*" : "") + x.querySelector("h3").textContent)
+      .join(" "),
+  );
+const firstTab = await shownTab();
+const testTab = page.locator(".ProseMirror section.phases h3", { hasText: "Test" });
+await testTab.scrollIntoViewIfNeeded();
+await testTab.click();
+await page.waitForTimeout(200);
+const tapped = await shownTab();
+check("a tab's label tapped shows that tab", /\*Test/.test(tapped) && tapped !== firstTab, `${firstTab} -> ${tapped}`);
+check("…with no keyboard", await page.evaluate(() => !document.querySelector(".ProseMirror").contains(document.activeElement)));
+const faq = page.locator(".ProseMirror section.faq section[data-toggle] > :first-child").first();
+const wasOpen = await page.evaluate(() => document.querySelector(".ProseMirror section.faq section[data-toggle]")?.hasAttribute("data-open"));
+const faqBox = await faq.boundingBox();
+await page.mouse.click(faqBox.x + 8, faqBox.y + faqBox.height / 2);
+await page.waitForTimeout(200);
+const nowOpen = await page.evaluate(() => document.querySelector(".ProseMirror section.faq section[data-toggle]")?.hasAttribute("data-open"));
+check("a section's chevron tapped opens or closes it", wasOpen !== nowOpen, `${wasOpen} -> ${nowOpen}`);
 
 // A tap on a link: the app follows it.
 await forget();

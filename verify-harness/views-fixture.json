@@ -1,5 +1,5 @@
 {
-  "about": "The custom view format's shared cases (docs/views.md): the reader (read), the stylesheet as a page puts it on (css), the note's outline (outline), the fit check (fit) and what a values rule reads (values, spans). The apps and the worker answer them through the same modules (src/viewFile.ts, src/viewSelector.ts, src/viewFit.ts, src/viewValues.ts); verify-harness/views.test.mjs runs them.",
+  "about": "The custom view format's shared cases (docs/views.md): the reader (read), the stylesheet as a page puts it on (css), the note's outline (outline), the fit check (fit), what a values rule reads (values, spans), and what the apps say of a view: their words (words, with sample arguments for the ones that take some) and the prompts that hand a view to an agent (prompts). The apps and the worker answer them through the same modules (src/viewFile.ts, src/viewSelector.ts, src/viewFit.ts, src/viewValues.ts, src/viewWords.ts); verify-harness/views.test.mjs runs them, and the iPhone's words (ViewWords, ios/DoklinKit) are held to words and prompts by ViewsTests.swift.",
   "read": [
     {
       "name": "the Launch plan view",
@@ -636,6 +636,57 @@
         "Open"
       ],
       "span": null
+    }
+  ],
+  "words": {
+    "COPY_CHANGE_PROMPT": "Copy a prompt to change the view",
+    "COPY_FIX_PROMPT": "Copy a prompt to fix the view",
+    "COPY_MAKE_PROMPT": "Copy a prompt for a view",
+    "PROMPT_COPIED": "Prompt copied. Paste it into your agent’s chat, and add what you want.",
+    "REMOVE_VIEW": "Remove the view…",
+    "REMOVE_VIEW_CONFIRM": "Remove view",
+    "REMOVE_VIEW_TITLE": "Remove this note’s view?",
+    "SHOW_PLAIN": "Show the plain note",
+    "SHOW_VIEW": "Show the note’s view",
+    "VIEW_MENU": "View options",
+    "VIEW_MISFIT": "The view no longer fits the note.",
+    "VIEW_REMOVED": "View removed. The note shows plain.",
+    "removeViewBody(trash)": "The note stays as it is, and shows plain for everyone. The view goes to the Trash.",
+    "removeViewBody(history)": "The note stays as it is, and shows plain for everyone. Its history keeps the view.",
+    "viewNotRemoved(why)": "Couldn’t remove the view: the disk is full.",
+    "promptNotCopied(why)": "Couldn’t copy the prompt: the clipboard is off."
+  },
+  "prompts": [
+    {
+      "kind": "make",
+      "name": "Launch plan",
+      "path": "Library/Launch plan",
+      "problems": [],
+      "prompt": "In my Doklin workspace, make a custom view for the note “Launch plan” (Library/Launch plan).\n\nFirst run `doklin help views` and keep to it. Read the note with `doklin read \"Library/Launch plan\"`, then write the view with `doklin write \"Library/Launch plan\" --view`. Every write says whether the view fits the note: it must. Change the note only to name a block that nothing else picks.\n\nHow it should look:\n"
+    },
+    {
+      "kind": "change",
+      "name": "Q3 “board” notes",
+      "path": "My files/Board/Q3 notes",
+      "problems": [],
+      "prompt": "In my Doklin workspace, change the custom view of the note “Q3 “board” notes” (My files/Board/Q3 notes).\n\nFirst run `doklin help views` and keep to it. Read the note and its view with `doklin read \"My files/Board/Q3 notes\"` and `doklin read \"My files/Board/Q3 notes\" --view`, then write the view back with `doklin write \"My files/Board/Q3 notes\" --view --if-rev <its revision>`. Every write says whether the view fits the note: it must.\n\nWhat to change:\n"
+    },
+    {
+      "kind": "fix",
+      "name": "Launch plan",
+      "path": "Founders/Launch plan",
+      "problems": [
+        "The view styles \"weekly\", but no block is named weekly. Put <!-- part: weekly --> on the line above the block it belongs to.",
+        "A second sentence."
+      ],
+      "prompt": "In my Doklin workspace, the custom view of the note “Launch plan” (Founders/Launch plan) no longer fits the note:\n- The view styles \"weekly\", but no block is named weekly. Put <!-- part: weekly --> on the line above the block it belongs to.\n- A second sentence.\n\nFirst run `doklin help views` and keep to it. Read the note and its view with `doklin read \"Founders/Launch plan\"` and `doklin read \"Founders/Launch plan\" --view`, then change the view, or the note's part names if those are what is wrong, until the write says the view fits. Keep the note's words as they are.\n"
+    },
+    {
+      "kind": "fix",
+      "name": "Plan",
+      "path": "Library/Plan",
+      "problems": [],
+      "prompt": "In my Doklin workspace, the custom view of the note “Plan” (Library/Plan) no longer fits the note:\n\nFirst run `doklin help views` and keep to it. Read the note and its view with `doklin read \"Library/Plan\"` and `doklin read \"Library/Plan\" --view`, then change the view, or the note's part names if those are what is wrong, until the write says the view fits. Keep the note's words as they are.\n"
     }
   ]
 }

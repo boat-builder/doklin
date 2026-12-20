@@ -1,11 +1,12 @@
 // The custom view format (src/viewFile.ts, src/viewSelector.ts,
-// src/viewFit.ts, src/viewValues.ts) against the shared cases in
-// verify-harness/views-fixture.json: what the reader takes or refuses and in
-// which sentence (read), the stylesheet as a page puts it on (css), the
-// outline every app and the worker draw a note with (outline), what a write
-// answers about fit (fit), and what a values rule reads (values, spans). The
-// apps and the worker run these same modules, so these cases are the
-// contract between them. Run:
+// src/viewFit.ts, src/viewValues.ts, src/viewWords.ts) against the shared
+// cases in verify-harness/views-fixture.json: what the reader takes or
+// refuses and in which sentence (read), the stylesheet as a page puts it on
+// (css), the outline every app and the worker draw a note with (outline),
+// what a write answers about fit (fit), what a values rule reads (values,
+// spans), and what the apps say of a view (words, prompts: the iPhone says
+// them too, ios/DoklinKit's ViewWords). The apps and the worker run these
+// same modules, so these cases are the contract between them. Run:
 //
 //   node verify-harness/views.test.mjs
 //
@@ -112,6 +113,32 @@ for (const c of taken) {
         assert.ok(sel === SCOPE.selector || sel.startsWith(`${SCOPE.selector} `) || sel.startsWith(`${SCOPE.selector}:`) || sel.startsWith(`${SCOPE.selector}.`) || sel.startsWith(`${SCOPE.selector}[`), `${sel} is outside the scope`);
       }
     }
+  });
+}
+
+// What the apps say of a view: every word of src/viewWords.ts, as the
+// fixture has it (and the iPhone's ViewWords is held to the same), and the
+// prompts for an agent.
+check("words: every one of viewWords.ts is in the fixture, and only those", () => {
+  const own = Object.entries(views.viewWords).filter(([, v]) => typeof v === "string");
+  const named = Object.keys(fx.words).filter((k) => !k.includes("("));
+  assert.deepEqual(own.map(([k]) => k).sort(), named.sort());
+});
+for (const [key, said] of Object.entries(fx.words)) {
+  check(`words: ${key}`, () => {
+    const w = views.viewWords;
+    const got = {
+      "removeViewBody(trash)": () => w.removeViewBody(true),
+      "removeViewBody(history)": () => w.removeViewBody(false),
+      "viewNotRemoved(why)": () => w.viewNotRemoved("the disk is full"),
+      "promptNotCopied(why)": () => w.promptNotCopied("the clipboard is off"),
+    }[key];
+    assert.equal(got ? got() : w[key], said);
+  });
+}
+for (const c of fx.prompts) {
+  check(`prompts: ${c.kind} for ${c.name}`, () => {
+    assert.equal(views.viewWords.viewPrompt(c.kind, c.name, c.path, c.problems), c.prompt);
   });
 }
 

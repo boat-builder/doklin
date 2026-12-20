@@ -38,6 +38,9 @@
 //                     the caret where a double tap asked for Edit, else at
 //                     the block at the top of the screen
 //                   window.doklin.read()  edited → read, in place
+//                   window.doklin.scrollTo(block, prefix)  that block (as
+//                     `load` takes it) at the top of the screen: the
+//                     outline, while the note is read
 //                   window.doklin.view(text, shown)  the note's view now
 //                     (null: it has none), and whether the app shows it
 //                   window.doklin.fit(view, note, name)  whether a view can
@@ -324,8 +327,8 @@ let listed: WorkspaceDocument[] = [];
 /** The note is read here, not edited (`Load.reading`). */
 let reading = false;
 /** Where a double tap asked for Edit while the note was read: the caret
- *  goes there. */
-let editAt: number | null = null;
+ *  goes there, a place in the note or its title. */
+let editAt: number | "title" | null = null;
 
 /** The sealed page a view's islands are drawn in (src/viewIslands.ts): the
  *  app serves it beside this one (vite.ios-editor.config.ts). */
@@ -654,7 +657,9 @@ function readingTaps(v: EditorView) {
       last !== null && now.at - last.at < DOUBLE_TAP_MS && Math.abs(now.x - last.x) < DOUBLE_TAP_SLOP && Math.abs(now.y - last.y) < DOUBLE_TAP_SLOP;
     last = twice ? null : now;
     if (!twice) return;
-    editAt = v.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? null;
+    // On the title: Edit with the caret in it, as the reader's title asks.
+    const target = e.target instanceof Node ? e.target : null;
+    editAt = target && slots.title.contains(target) ? "title" : (v.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? null);
     post({ kind: "edit" });
   });
   v.dom.addEventListener("click", (e) => {
@@ -714,6 +719,11 @@ function edit(editable: boolean) {
   title.editable(editable);
   const tapped = editAt;
   editAt = null;
+  if (tapped === "title") {
+    if (editable) title.focus(false);
+    report();
+    return;
+  }
   const top = tapped === null ? topBlock(v) : null;
   const at = tapped ?? (top ? top.pos + 1 : null);
   if (at !== null) {
@@ -1015,6 +1025,7 @@ declare global {
       uploadFiles: (files: Staged[]) => boolean;
       edit: (editable: boolean) => void;
       read: () => void;
+      scrollTo: (block: number, prefix: string) => void;
       view: (text: string | null, shown: boolean) => void;
       fit: (text: string, note: string, name: string) => { reads: boolean; problems: string[] };
     };
@@ -1041,6 +1052,10 @@ window.doklin = {
   },
   edit,
   read,
+  scrollTo: (block, prefix) => {
+    const v = view();
+    if (v) place(v, block, prefix);
+  },
   view: (text, shown) => {
     const v = view();
     if (v) showView(v, drawnOf(text, shown));

@@ -4,7 +4,10 @@
 // here — change both sides with src/ios-editor/main.ts.
 //
 // The web view is made once, after the first frame, and kept: Edit hands it
-// a note, it does not start a browser. It is served from a scheme of the
+// a note, it does not start a browser. A note with a custom view is read in
+// it too, drawn in its view (NoteReading.swift), and edited there in place.
+// The page holds one note at a time, for the screen that opened it last
+// (`holder`); a screen shown again opens its note again. It is served from a scheme of the
 // app's own (`doklin-editor://app/`), which answers the editor's files, the
 // note's pictures and the Drive files the note shows (`/drive/…`,
 // NoteEditorDrive.swift) from this iPhone and nothing else; every other
@@ -55,8 +58,15 @@ final class EditorPage: NSObject {
     private(set) var sheetWrap = UserDefaults.standard.bool(forKey: EditorPage.wrapKey)
     private static let wrapKey = "sheetWrap"
 
-    /// What the page says, to the editing that has it now.
-    @ObservationIgnored var heard: ((Said) -> Void)?
+    /// The screen whose note the page holds (`DocumentView`'s), and what
+    /// the page says goes to its editing or its reading, whichever has it
+    /// now.
+    private(set) var holder: UUID?
+    @ObservationIgnored private var heard: ((Said) -> Void)?
+    /// An editing holds the page until what it typed is in the file: no
+    /// other screen opens a note in it until then.
+    @ObservationIgnored private var editing: UUID?
+    @ObservationIgnored private var freed: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored fileprivate var files: WorkspaceFiles?
     @ObservationIgnored private var made: WKWebView?
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -82,6 +92,14 @@ final class EditorPage: NSObject {
         /// Show a Drive file: in the viewer, or (`folder`) in its folder
         /// of the Drive.
         case driveShow(DriveTarget, folder: Bool)
+        /// While the note is read: a link tapped (`closed`: one to a
+        /// document this person can't open), a comment's words tapped, a
+        /// double tap (Edit, there), and the block at the top of the
+        /// screen once scrolling stops, as `open` takes it.
+        case follow(String, closed: Bool)
+        case thread(String)
+        case edit
+        case top(Int, prefix: String)
     }
 
     /// Make the web view and load the editor, ahead of the first Edit.
@@ -175,6 +193,16 @@ final class EditorPage: NSObject {
                 let target = DriveTarget(space: space, file: file, version: (message["version"] as? NSNumber)?.intValue)
                 heard?(.driveShow(target, folder: message["how"] as? String == "folder"))
             }
+        case "follow":
+            if let href = message["href"] as? String { heard?(.follow(href, closed: message["closed"] as? Bool ?? false)) }
+        case "thread":
+            if let id = message["id"] as? String { heard?(.thread(id)) }
+        case "edit":
+            heard?(.edit)
+        case "top":
+            if let block = (message["block"] as? NSNumber)?.intValue {
+                heard?(.top(block, prefix: message["prefix"] as? String ?? ""))
+            }
         default:
             break
         }
@@ -184,6 +212,43 @@ final class EditorPage: NSObject {
         _ = view
         if ready { return }
         await withCheckedContinuation { waiting.append($0) }
+    }
+
+    /* ---------- Whose note it holds ---------- */
+
+    /// Whether the page holds the note of the screen `owner`, loaded.
+    func holds(_ owner: UUID) -> Bool {
+        ready && holder == owner
+    }
+
+    /// What the page says goes to `hear` from now on: the screen that holds
+    /// it, handing it from its reading to its editing and back.
+    func take(_ owner: UUID, hear: @escaping (Said) -> Void) {
+        guard holder == owner else { return }
+        heard = hear
+    }
+
+    /// `owner` edits in the page: nobody else opens a note in it until it
+    /// lets go (`release`), once what it typed is in the file.
+    func hold(editing owner: UUID) {
+        editing = owner
+    }
+
+    /// `owner` is done with the page: its editing lets go, and what the
+    /// page says goes nowhere until a screen opens a note in it.
+    func release(_ owner: UUID) {
+        if holder == owner { heard = nil }
+        guard editing == owner else { return }
+        editing = nil
+        freed.forEach { $0.resume() }
+        freed = []
+    }
+
+    /// Wait until no other screen's editing holds the page.
+    func free(for owner: UUID) async {
+        while let other = editing, other != owner {
+            await withCheckedContinuation { freed.append($0) }
+        }
     }
 
     /// Hand the editor a note, as the file has it, with the caret at the
@@ -196,13 +261,19 @@ final class EditorPage: NSObject {
     /// open, by section, for what is said of who can open a document;
     /// `tags`, the workspace's list, says which lines of its block are the
     /// tags shown under the title; `drive` is the workspace whose Drive the
-    /// note's Drive files are in.
+    /// note's Drive files are in. `view` is the note's custom view (nil:
+    /// none), drawn when `shown` and Doklin can read it; `reading`, the note
+    /// is read, not edited. The page is `owner`'s from now on, and what it
+    /// says goes to `hear`.
     func open(
         _ markdown: String, meta: String?, path: String, name: String, workspace: String, documents: [WorkspaceDocument],
         recent: [String], people: [DirectoryPerson]?, readers: [String]?, shares: [String: DocLinks.ShareNamed],
-        files: WorkspaceFiles, block: Int?, prefix: String?, naming: Bool, tags: [TagDef], drive home: Workspace
+        files: WorkspaceFiles, block: Int?, prefix: String?, naming: Bool, tags: [TagDef], drive home: Workspace,
+        view: String?, shown: Bool, reading: Bool, for owner: UUID, hear: @escaping (Said) -> Void
     ) async {
         await whenReady()
+        holder = owner
+        heard = hear
         self.files = files
         drive.open(home)
         table = nil
@@ -228,8 +299,50 @@ final class EditorPage: NSObject {
             "naming": naming,
             "tags": tags.map(Self.json),
             "drive": NoteEditorDrive.home(home).map { $0 as Any } ?? nothing,
+            "view": view.map { $0 as Any } ?? nothing,
+            "shown": shown,
+            "reading": reading,
         ]
         _ = await run("await window.doklin.load(input)", ["input": input])
+    }
+
+    /* ---------- A note's custom view ---------- */
+
+    /// Read → edited, in place: the note takes keys when `editable`, with
+    /// the caret where a double tap asked for Edit, else at the block at
+    /// the top of the screen.
+    func edit(_ editable: Bool) {
+        Task { _ = await run("window.doklin.edit(editable)", ["editable": editable]) }
+    }
+
+    /// Edited → read, in place: the keyboard goes.
+    func read() {
+        Task { _ = await run("window.doklin.read()") }
+    }
+
+    /// The note's view now (nil: it has none), and whether it is shown:
+    /// drawn again, or taken off, in place.
+    func view(_ text: String?, shown: Bool) {
+        let nothing: Any = NSNull()
+        Task { _ = await run("window.doklin.view(text, shown)", ["text": text.map { $0 as Any } ?? nothing, "shown": shown]) }
+    }
+
+    /// Bring the note's top-level block `block` (whose text starts
+    /// `prefix`) to the top of the screen: the outline, while it is read.
+    func scroll(to block: Int, prefix: String) {
+        Task { _ = await run("window.doklin.scrollTo(block, prefix)", ["block": block, "prefix": prefix]) }
+    }
+
+    /// Whether Doklin can read `view` and what of it no longer fits `note`
+    /// (the file as it is) called `name`, as a write answers an agent;
+    /// nil when the page can't say.
+    func fit(_ view: String, note: String, name: String) async -> ViewFit? {
+        await whenReady()
+        let arguments: [String: Any] = ["view": view, "note": note, "name": name]
+        guard let said = await run("return window.doklin.fit(view, note, name)", arguments) as? [String: Any],
+            let reads = said["reads"] as? Bool
+        else { return nil }
+        return ViewFit(view: view, reads: reads, problems: said["problems"] as? [String] ?? [])
     }
 
     /// Write a Drive file the picker chose into the note at the caret, by
@@ -377,9 +490,10 @@ final class EditorPage: NSObject {
         Task { _ = await run("await window.doklin.copyAsMarkdown()") }
     }
 
-    /// What the note would hold if it were written now.
-    func markdown() async -> EditorText? {
-        guard ready, let said = await run("return window.doklin.markdown()") as? [String: Any] else { return nil }
+    /// What `owner`'s note would hold if it were written now: nil once the
+    /// page holds another screen's.
+    func markdown(for owner: UUID) async -> EditorText? {
+        guard holds(owner), let said = await run("return window.doklin.markdown()") as? [String: Any], holder == owner else { return nil }
         return EditorText(said)
     }
 
@@ -430,6 +544,9 @@ final class EditorPage: NSObject {
 
     fileprivate func restart() {
         ready = false
+        // The note it held is gone with it: its screen opens it again.
+        holder = nil
+        heard = nil
         if let page = URL(string: "\(Self.scheme)://app/index.html") {
             made?.load(URLRequest(url: page))
         }
@@ -480,6 +597,23 @@ private final class EditorFiles: NSObject, WKURLSchemeHandler {
         }
         guard let data else {
             task.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        // The page a custom view's islands are drawn in (src/viewIslands.ts)
+        // is sealed as a browser's /app/island is (cloud-worker/web/_headers):
+        // a sandbox of its own, wherever it is opened.
+        if path == "/island.html",
+            let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": "text/html; charset=utf-8", "Content-Length": String(data.count),
+                    "Content-Security-Policy": "sandbox allow-scripts", "Referrer-Policy": "no-referrer",
+                ]
+            )
+        {
+            task.didReceive(response)
+            task.didReceive(data)
+            task.didFinish()
             return
         }
         task.didReceive(URLResponse(url: url, mimeType: Self.type(of: path), expectedContentLength: data.count, textEncodingName: nil))
@@ -608,26 +742,27 @@ extension WKWebView {
     }
 }
 
-/// The editor's web view, in a screen.
+/// The editor's web view, in the screen whose note it holds. A screen
+/// behind another, or in another tab, keeps its place for it: the web view
+/// comes back once the page holds that screen's note again (`held`).
 struct EditorSurface: UIViewRepresentable {
+    /// Whether the page holds this screen's note (`EditorPage.holder`).
+    let held: Bool
+
     func makeUIView(context: Context) -> UIView {
         let holder = UIView()
         holder.backgroundColor = .clear
-        let view = EditorPage.shared.view
-        view.removeFromSuperview()
-        view.frame = holder.bounds
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        holder.addSubview(view)
+        updateUIView(holder, context: context)
         return holder
     }
 
     func updateUIView(_ holder: UIView, context: Context) {
         let view = EditorPage.shared.view
-        if view.superview !== holder {
-            view.removeFromSuperview()
-            view.frame = holder.bounds
-            holder.addSubview(view)
-        }
+        guard held, view.superview !== holder else { return }
+        view.removeFromSuperview()
+        view.frame = holder.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.addSubview(view)
     }
 }
 
@@ -689,6 +824,11 @@ final class NoteEditing {
     }
 
     let model: DocumentModel
+    /// The screen it edits for: the editor's page is its while it edits.
+    let owner: UUID
+    /// Whether the note's custom view, when it has one, is drawn while it
+    /// is edited: this device shows it, rather than the plain note.
+    let showsView: Bool
     private(set) var phase: Phase = .opening
     /// What the file holds, as far as this editing knows.
     private(set) var saved: String
@@ -716,10 +856,15 @@ final class NoteEditing {
     /// The renames a title asked for, one after another.
     @ObservationIgnored private var renaming: Task<Void, Never>?
 
-    init(model: DocumentModel) {
+    init(model: DocumentModel, owner: UUID, showsView: Bool) {
         self.model = model
+        self.owner = owner
+        self.showsView = showsView
         saved = model.text ?? ""
     }
+
+    /// What the editor holds now, as a write would hold it.
+    var text: EditorText? { current ?? baseline }
 
     /// Typed here and not in the file yet.
     var unsaved: Bool {
@@ -733,30 +878,53 @@ final class NoteEditing {
     /// `block` — or, `naming`, in its title.
     func start(at block: Int?, prefix: String?, naming: Bool = false) async {
         let page = EditorPage.shared
-        page.heard = { [weak self] said in self?.hear(said) }
+        // Another screen's editing lets go of the page first.
+        await page.free(for: owner)
+        page.hold(editing: owner)
         await model.editing(true)
         let meta = try? model.workspace.files.text(DocLinks.metaFile(of: model.path))
         let workspace = model.workspace
         head = Frontmatter.split(saved).head
         shownTags = workspace.tagList
         await workspace.loadDirectory()
-        let (people, readers) = whom()
+        let (people, readers) = Self.whom(model)
         await page.open(
             saved, meta: meta, path: model.path, name: model.title, workspace: workspace.name,
             documents: workspace.documents.documents, recent: workspace.recent?.files.map(\.path) ?? [], people: people,
             readers: readers, shares: Sections.named(in: workspace.status), files: workspace.files, block: block,
-            prefix: prefix, naming: naming, tags: shownTags, drive: workspace
-        )
+            prefix: prefix, naming: naming, tags: shownTags, drive: workspace, view: model.view, shown: showsView,
+            reading: false, for: owner
+        ) { [weak self] said in self?.hear(said) }
         page.editable(lease == nil && !changedElsewhere)
         // Somebody invited a minute ago can be mentioned: the domain is
         // asked who is here, when what this device holds is old.
         await workspace.loadDirectory(fresh: true)
     }
 
-    /// Whom the note can mention: the workspace's people (no agent is one),
-    /// once it is known who they are and which section the note is in. And
-    /// who can open it, by member id: nil when everyone can.
-    private func whom() -> (people: [DirectoryPerson]?, readers: [String]?) {
+    /// Edit the note the page holds for reading (a note with a custom view,
+    /// NoteReading.swift), in place: `loaded` is what it loaded, as the
+    /// editor would write it. Nothing is loaded again: the note stays where
+    /// it is, and the caret goes where a double tap asked for Edit, else to
+    /// the block at the top of the screen.
+    func start(inPlace loaded: EditorText) async {
+        let page = EditorPage.shared
+        page.hold(editing: owner)
+        page.take(owner) { [weak self] said in self?.hear(said) }
+        head = Frontmatter.split(saved).head
+        shownTags = model.workspace.tagList
+        baseline = loaded
+        current = loaded
+        written = nil
+        phase = .editing
+        page.edit(lease == nil && !changedElsewhere)
+        await model.editing(true)
+        await model.workspace.loadDirectory(fresh: true)
+    }
+
+    /// Whom `model`'s note can mention: the workspace's people (no agent is
+    /// one), once it is known who they are and which section the note is
+    /// in. And who can open it, by member id: nil when everyone can.
+    static func whom(_ model: DocumentModel) -> (people: [DirectoryPerson]?, readers: [String]?) {
         let workspace = model.workspace
         let place = workspace.place(of: model.path)
         let people = workspace.status == nil || place == .nowhere ? nil : workspace.directory.filter(\.isPerson)
@@ -784,7 +952,7 @@ final class NoteEditing {
     /// them, and names them, as they are now.
     func peopleChanged() {
         guard phase == .editing else { return }
-        let (people, readers) = whom()
+        let (people, readers) = Self.whom(model)
         EditorPage.shared.people(people, readers: readers, shares: Sections.named(in: model.workspace.status))
     }
 
@@ -824,6 +992,10 @@ final class NoteEditing {
             rename(to: title, left: left)
         case .driveShow(let target, let folder):
             showing = DriveShowing(target: target, folder: folder)
+        case .follow, .thread, .edit, .top:
+            // Said only while a note is read: an edited one takes a tap as
+            // the caret's.
+            break
         }
     }
 
@@ -864,7 +1036,7 @@ final class NoteEditing {
     /// Write what was typed. True when the file now holds it.
     @discardableResult
     func save() async -> Bool {
-        if let now = await EditorPage.shared.markdown(), phase == .editing { current = now }
+        if let now = await EditorPage.shared.markdown(for: owner), phase == .editing { current = now }
         guard unsaved, let typed = current else { return true }
         guard !changedElsewhere else { return false }
         saving = true
@@ -978,7 +1150,7 @@ final class NoteEditing {
         EditorPage.shared.closeTablePanel()
         EditorPage.shared.blur()
         await model.editing(false)
-        EditorPage.shared.heard = nil
+        EditorPage.shared.release(owner)
         model.load()
         return true
     }
@@ -992,7 +1164,7 @@ final class NoteEditing {
         await save()
         EditorPage.shared.closeTablePanel()
         await model.editing(false)
-        EditorPage.shared.heard = nil
+        EditorPage.shared.release(owner)
     }
 }
 
