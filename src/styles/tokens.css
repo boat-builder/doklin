@@ -20,6 +20,11 @@
    file a flat list of rules (no @media or nesting): the worker's tests fail
    on a block it can't find.
 
+   Custom views colour and type themselves with the names src/viewTokens.ts
+   lists (and `doklin help views`, cli/src/help.rs, whose test checks each
+   is defined for every theme). Every view written relies on them: those
+   names are never renamed or removed, only added to.
+
    Keep colour values hex or rgb()/rgba(): scripts/ios-colors.mjs reads the
    tokens the iPhone app uses with a hex/rgb reader, and fails on an oklch()
    or color-mix() VALUE. (color-mix() is fine in component rules that consume

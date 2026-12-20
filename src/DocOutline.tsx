@@ -21,6 +21,7 @@
 import { glideTo } from "./panePlace";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EditorView } from "@milkdown/kit/prose/view";
+import { eachNoteBlock } from "./viewSections";
 
 type Entry = { el: HTMLElement; depth: number; title: string };
 type Place = { side: "right" | "left"; top: number; x: number; maxHeight: number };
@@ -34,14 +35,17 @@ const EDGE = 16;
 const LAND = 24;
 
 // Read off the document, not the DOM: the editor's DOM also holds Crepe's
-// widgets (the block handle sits first among the children).
+// widgets (the block handle sits first among the children). The note's own
+// blocks, through a part or a view's sections (viewSections.ts).
 function readEntries(view: EditorView): Entry[] {
   const heads: { el: HTMLElement; level: number; title: string }[] = [];
-  view.state.doc.forEach((node, offset, index) => {
+  let index = 0;
+  eachNoteBlock(view.state.doc, (node, pos) => {
+    const first = index++ === 0;
     if (node.type.name !== "heading") return;
     const level = Number(node.attrs.level);
-    if (level > 3 || (index === 0 && level === 1)) return;
-    const el = view.nodeDOM(offset);
+    if (level > 3 || (first && level === 1)) return;
+    const el = view.nodeDOM(pos);
     if (!(el instanceof HTMLElement)) return;
     heads.push({ el, level, title: node.textContent.replace(/\s+/g, " ").trim() || "Untitled" });
   });

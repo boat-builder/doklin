@@ -40,6 +40,9 @@ const dirs = new Set<string>([ROOT, LIB, `${LIB}/Projects`]);
 const put = (path: string, text: string) => files.set(path, { text, rev: 1, meta: null });
 // Each document's automatic tags, by its path, as an engine would say them.
 const facts = new Map<string, DocFacts>();
+// The notes' custom views (`<stem>.view`, docs/views.md), by the note's
+// path, as an agent wrote them: the garden has one.
+const views = new Map<string, string>();
 
 put(
   `${LIB}/Launch plan.md`,
@@ -56,6 +59,8 @@ Ship the launch to ten teams by the end of the quarter.
 put(`${LIB}/Ideas.md`, `- A weekly digest of what changed\n- Pin a note to the top of a folder\n`);
 put(`${LIB}/Old.md`, `---\nstatus: Blocked\n---\nWaiting on the vendor.\n`);
 put(`${LIB}/Roadmap.md`, `---\nstatus: doing\n---\n## Now\n\nTags on notes.\n`);
+put(`${LIB}/Garden.md`, `## Seeds\n\nTomatoes and basil.\n\n## Harvest\n\nIn August.\n`);
+views.set(`${LIB}/Garden.md`, `<view v="1">\n<style>.note h2 { color: var(--accent); }</style>\n<toggle for="section.level-2"/>\n</view>\n`);
 put(`${LIB}/Projects/Beta.md`, `---\r\nStatus: Doing\r\n---\r\nTen teams in the beta.\r\n`);
 put(`${LIB}/Projects/Notes.md`, `---\nStatus: Todo\n---\nNothing yet.\n`);
 put(
@@ -116,15 +121,17 @@ const documents: Documents = {
     const f = need(path);
     const rendition = isMd(path) && files.has(htmlOf(path)) ? htmlOf(path) : null;
     const note = isHtml(path) && files.has(mdOf(path)) ? mdOf(path) : null;
-    return { text: f.text, rev: revOf(f), meta: f.meta, view: null, rendition, note };
+    return { text: f.text, rev: revOf(f), meta: f.meta, view: views.get(path) ?? null, rendition, note };
   },
   async read(path) {
     const f = need(path);
     return { text: f.text, rev: revOf(f) };
   },
   meta: async (path) => files.get(path)?.meta ?? null,
-  view: async () => null,
-  removeView: async () => {},
+  view: async (path) => views.get(path) ?? null,
+  async removeView(path) {
+    views.delete(path);
+  },
   async save(path, parts, over) {
     let f = files.get(path);
     if (parts.text !== undefined) {
@@ -373,6 +380,14 @@ window.__tags = {
   disconnect() {
     connected = false;
     tell();
+  },
+  // A note's view as it is here; and an agent writing it (null: removing
+  // it), the change heard.
+  view: (path: string) => views.get(path) ?? null,
+  writeView(path: string, text: string | null) {
+    if (text === null) views.delete(path);
+    else views.set(path, text);
+    for (const cb of listeners) cb({ path, part: "view" });
   },
   // Another device changed a note: its text, and the change heard.
   external(path: string, text: string) {

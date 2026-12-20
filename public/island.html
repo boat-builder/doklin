@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Its own policy, the same on every app (the browser's /app/island adds
+      its sandbox in headers, cloud-worker/web/_headers; the editor frames
+      it with the same): it runs what is written in it and loads or sends
+      nothing. Trusted Types keep a script from being made from text but by
+      this page's loader, so an island cannot write a frame of its own,
+      where WebRTC (which no policy covers) would be whole again.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="require-trusted-types-for 'script'; trusted-types doklin-island; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Drawing</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: transparent;
+        color: var(--text-1);
+        font: 14px/1.5 var(--font-ui, system-ui, sans-serif);
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      An island of a custom view (docs/views.md, *Islands*): a frame the
+      editor draws beside a block, sandboxed (`allow-scripts` alone), so it
+      runs under an origin that is nobody's. It is told the view's markup,
+      style and script once (`start`), then the block's data whenever it
+      changes (`data`). It says back only that it is ready, its height, and
+      a place in the data to put the caret (`select`).
+    -->
+    <script>
+      (function () {
+        "use strict";
+        var send = function (message) {
+          message.doklin = "island";
+          parent.postMessage(message, "*");
+        };
+        // No policy covers WebRTC: a peer connection sends a packet wherever
+        // it is told. Taken away before the island's script runs.
+        [
+          "RTCPeerConnection",
+          "webkitRTCPeerConnection",
+          "RTCDataChannel",
+          "RTCRtpSender",
+          "RTCRtpReceiver",
+          "RTCRtpTransceiver",
+          "RTCIceTransport",
+          "RTCDtlsTransport",
+          "RTCSctpTransport",
+          "RTCSessionDescription",
+          "RTCIceCandidate",
+          "RTCCertificate",
+          "RTCEncodedAudioFrame",
+          "RTCEncodedVideoFrame",
+          "RTCRtpScriptTransform",
+        ].forEach(function (name) {
+          try {
+            Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+          } catch (e) {}
+        });
+        // Without Trusted Types an island's script could write a frame of its
+        // own and have WebRTC back: it does not start.
+        if (!self.trustedTypes) {
+          send({ type: "unsupported" });
+          return;
+        }
+        // Kept here, never on the page: the island's script cannot make one.
+        var policy = trustedTypes.createPolicy("doklin-island", {
+          createScript: function (text) {
+            return text;
+          },
+          createHTML: function (text) {
+            return text;
+          },
+        });
+        // What markup may not hold: a frame (a page of its own) and what loads.
+        var REFUSED = "iframe, frame, frameset, object, embed, portal, fencedframe, script, link, meta, base";
+
+        var listeners = [];
+        var last = null;
+        var started = false;
+        var tell = function (fn) {
+          try {
+            fn(last);
+          } catch (e) {
+            console.error(e);
+          }
+        };
+        Object.defineProperty(window, "doklin", {
+          value: Object.freeze({
+            /** `fn` is called with the block's data now, if it came, and
+             *  each time it changes. */
+            ready: function (fn) {
+              if (typeof fn !== "function") return;
+              listeners.push(fn);
+              if (last) tell(fn);
+            },
+            /** Put the caret in the note at a place of the data: a table's
+             *  { row, column } (rows counted from 0, below the header), a
+             *  list's { item }. */
+            select: function (place) {
+              var p = place || {};
+              send({ type: "select", row: Number(p.row), column: Number(p.column), item: Number(p.item) });
+            },
+          }),
+          writable: false,
+          configurable: false,
+        });
+
+        addEventListener("message", function (event) {
+          if (event.source !== parent) return;
+          var said = event.data;
+          if (!said || said.doklin !== "island") return;
+          if (said.type === "start" && !started) {
+            started = true;
+            var style = document.createElement("style");
+            style.textContent = String(said.style || "");
+            document.head.append(style);
+            var markup = document.createElement("template");
+            markup.innerHTML = policy.createHTML(String(said.markup || ""));
+            markup.content.querySelectorAll(REFUSED).forEach(function (el) {
+              el.remove();
+            });
+            document.body.append(markup.content);
+            var script = document.createElement("script");
+            script.textContent = policy.createScript(String(said.script || ""));
+            document.body.append(script);
+          } else if (said.type === "data") {
+            var root = document.documentElement;
+            var theme = said.theme || {};
+            for (var name in theme) root.style.setProperty(name, String(theme[name]));
+            root.style.colorScheme = String(said.scheme || "");
+            last = Object.freeze({ data: said.data, width: root.clientWidth });
+            listeners.forEach(tell);
+          }
+        });
+        // A new width is told as the data is: a drawing fits its box.
+        addEventListener("resize", function () {
+          var width = document.documentElement.clientWidth;
+          if (!last || last.width === width) return;
+          last = Object.freeze({ data: last.data, width: width });
+          listeners.forEach(tell);
+        });
+        new ResizeObserver(function () {
+          send({ type: "height", height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
+        }).observe(document.documentElement);
+        send({ type: "ready" });
+      })();
+    </script>
+  </body>
+</html>

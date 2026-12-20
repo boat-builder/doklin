@@ -217,6 +217,9 @@ function island(attrs: Map<string, string>, body: string): ViewRule {
   if (/<\/?(script|style|island)\b/i.test(body)) refuse("An <island>'s <script> and <style> take no attributes: write <script>…</script> with the code inside, and no island within an island.");
   if (styles.length > 1) refuse("An <island> has at most one <style>.");
   if (scripts.length !== 1) refuse("An <island> holds one <script>: what draws it.");
+  // The island's page takes these out of its markup too (public/island.html).
+  const loads = /<(iframe|frame|frameset|object|embed|portal|fencedframe|link|meta|base)\b/i.exec(body);
+  if (loads) refuse(`An <island>'s markup holds no <${loads[1].toLowerCase()}>: an island is a frame that loads nothing, and draws with its script.`);
   return { kind: "island", place: place as "above" | "below" | "instead", style: styles[0] ?? "", markup: body.trim(), script: scripts[0], ...picks("island", attrs) };
 }
 
@@ -416,7 +419,14 @@ function stylesheetParts(css: string): string[] {
 /** What says where a view is drawn: the note's box (`.note` becomes it,
  *  and every other selector is looked for inside it), and the prefix its
  *  animations' names take, so they cannot stand in for the app's. */
-export type ViewScope = { selector: string; animations: string };
+export type ViewScope = {
+  selector: string;
+  animations: string;
+  /** How a selector is written for the page it goes on: `scopedText` for a
+   *  page drawn as the structure is, the editor's own for its DOM
+   *  (`editorSelector`, src/viewEditorCss.ts). */
+  write?: (c: Complex, scope: string) => string;
+};
 
 /** The view's stylesheet as a page puts it on: every rule inside the note,
  *  `position: fixed` held to the note's box, animations renamed. Only for
@@ -439,7 +449,7 @@ export function viewCss(view: View, scope: ViewScope): string {
     let out = "";
     for (const s of list) {
       if (s.kind === "rule") {
-        const head = inKeyframes ? s.prelude : checkSelectors(s.prelude).map((c) => scopedText(c, scope.selector)).join(", ");
+        const head = inKeyframes ? s.prelude : checkSelectors(s.prelude).map((c) => (scope.write ?? scopedText)(c, scope.selector)).join(", ");
         out += `${indent}${head} { ${block(declarations(s.block, s.prelude))} }\n`;
       } else if (s.name === "keyframes") out += `${indent}@keyframes ${scope.animations}${s.prelude} {\n${write(statements(s.block ?? ""), indent + "  ", true)}${indent}}\n`;
       else out += `${indent}@${s.name} ${s.prelude} {\n${write(statements(s.block ?? ""), indent + "  ")}${indent}}\n`;

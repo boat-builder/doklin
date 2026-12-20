@@ -689,7 +689,7 @@ const onSheet = () =>
     return {
       page: document.documentElement.classList.contains("is-sheet"),
       editor: !!document.querySelector(".milkdown .ProseMirror.dk-sheet-on"),
-      title: shows(document.querySelector("#title")),
+      title: shows(document.querySelector(".dk-note-title")),
       // Of the note's blocks, the ones that show.
       blocks: [...document.querySelectorAll(".milkdown .ProseMirror > *")].filter((el) => shows(el) && !el.classList.contains("ProseMirror-virtualcursor")).length,
       numbers: document.querySelectorAll(".sheet-number").length,

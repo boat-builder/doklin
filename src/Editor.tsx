@@ -71,6 +71,11 @@ import {
 } from "./linkMark";
 import { mentionPlugin } from "./mentionMenu";
 import { firstBlockPlugin, markHeadings } from "./blockClasses";
+import { configureSections, viewSections } from "./viewSections";
+import { readView, type View } from "./viewFile";
+import { showView, viewDrawPlugin, viewValuesPlugin } from "./viewDraw";
+import { noteHeadPlugin, showHead, type NoteHead } from "./noteHead";
+import "./styles/views.css";
 import { leaveTopPlugin } from "./leaveTop";
 import type { LinkRecord, PersonRecord } from "./metaFile";
 import type { TableCols } from "./tableWidths";
@@ -310,7 +315,21 @@ type Props = {
   // The platform's own Paste, at the selection (`Backend.paste`), for a
   // Paste chosen from a menu. Omit where there is none.
   paste?: () => Promise<void>;
+  // The note's custom view (its `.view` file's text), and whether the
+  // reader has it shown rather than the plain note. Omit for a note with
+  // none. While a view Doklin can read is shown, the note's sections are
+  // containers (viewSections.ts) and the view is drawn over them
+  // (viewDraw.ts).
+  view?: { text: string; shown: boolean } | null;
+  // The sealed page a view's islands are drawn in (`Backend.islandPage`).
+  // Omit where there is none: an island then says it can't be shown.
+  islandPage?: string;
+  // Where the host draws the note's title and its tags (noteHead.ts): put
+  // first in the note, as every note has them. Omit where the note is shown
+  // with neither.
+  head?: NoteHead | null;
 };
+
 
 /** The address a note's picture is asked for at. A picture on the web is
  *  asked for as written. One named by a path is a file beside the note on
@@ -367,6 +386,17 @@ const tableIcon = `
 function infoOf(view: EditorView): SearchInfo {
   const s = getSearchState(view.state);
   return { count: s?.matches.length ?? 0, current: s?.current ?? 0 };
+}
+
+// Where a comment's card lines up: the top of its words, or, where a view
+// hides them (a tab not shown, a closed section), of the nearest thing
+// holding them that shows, so the card sits by the tabs or the heading.
+function anchorTop(view: EditorView, pos: number): number {
+  const { node } = view.domAtPos(pos);
+  let el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  if (!el || el.getClientRects().length > 0) return view.coordsAtPos(pos).top;
+  while (el && el !== view.dom && el.getClientRects().length === 0) el = el.parentElement;
+  return (el ?? view.dom).getBoundingClientRect().top;
 }
 
 // Scroll a doc position into view WITHOUT touching the editor selection. Resolves
@@ -467,6 +497,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onLeaveTop,
     onNotice,
     paste,
+    view: customView,
+    islandPage,
+    head,
   },
   ref,
 ) {
@@ -555,6 +588,21 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onTableWidthsRef.current = onTableWidths;
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
+  // The view drawn: one Doklin can read, while it is shown. Read once for
+  // each text it is given.
+  const viewText = customView?.text;
+  const viewOn = customView?.shown === true;
+  const drawn = useMemo((): View | null => {
+    if (!viewOn || viewText === undefined) return null;
+    const read = readView(viewText);
+    return read.ok ? read.view : null;
+  }, [viewText, viewOn]);
+  const drawnRef = useRef(drawn);
+  drawnRef.current = drawn;
+  const islandPageRef = useRef(islandPage);
+  islandPageRef.current = islandPage;
+  const headRef = useRef(head ?? null);
+  headRef.current = head ?? null;
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
   // A comment's links go where the note's own do.
@@ -683,8 +731,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       for (const t of inDoc) {
         let top: number;
         try {
-          const coords = view.coordsAtPos(t.ranges[0].from);
-          top = coords.top - wrapRect.top + wrap.scrollTop;
+          top = anchorTop(view, t.ranges[0].from) - wrapRect.top + wrap.scrollTop;
         } catch {
           // position momentarily unmappable mid-edit; keep doc order
           top = items.length > 0 ? items[items.length - 1].anchorTop + 1 : 0;
@@ -872,6 +919,15 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.use(mentionPlugin);
     // Drive files in the note (driveEmbedView.ts), after the links.
     crepe.editor.use(driveEmbedPlugins(() => ({ pick: openFilePick, notice: (text) => onNoticeRef.current?.(text) })));
+    // Part names in every note, and a note's sections while its view is
+    // shown (viewSections.ts). After every other plugin that reads the
+    // Markdown, so a part names a block as the note finally has it (a
+    // callout, an embed) and the records line is taken off first.
+    crepe.editor.use(viewSections).config(configureSections);
+    crepe.editor
+      .use(viewDrawPlugin(() => recompute(), () => islandPageRef.current))
+      .use(viewValuesPlugin)
+      .use(noteHeadPlugin);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
@@ -928,6 +984,12 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         // The host's sheets as they are now, were they changed while the
         // editor was being made.
         askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
+        // The note's view as the host has it now: folded into sections
+        // and drawn when it is shown. The Markdown is the same either way.
+        showView(view, drawnRef.current);
+        // The title and tags, unless another editor replaced this one
+        // while it was being made: they are that one's now.
+        if (crepeRef.current === crepe) showHead(view, headRef.current);
         // Links moved while the editor was being made: shown where they
         // are now before the baseline below, so opening writes nothing.
         if (ctx.get(linkContextCtx.key) !== linksRef.current) {
@@ -1069,6 +1131,31 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.ctx.set(linkContextCtx.key, next);
     if (relinkDocument(view, next)) onRelinkedRef.current?.(crepe.getMarkdown());
   }, [links]);
+
+  // The view came, went, changed, or the reader chose the plain note or
+  // the view: the note folds or unfolds, keeping its caret and history,
+  // and the view is drawn or taken off.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view) showView(view, drawn);
+  }, [drawn]);
+
+  // The host's title and tags came or went (a sheet shown in the note's
+  // place has neither).
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view) showHead(view, head ?? null);
+  }, [head]);
+
+  // An editor that goes takes the title and tags out as it goes: its view
+  // lives on out of the page until Milkdown has destroyed it.
+  useLayoutEffect(
+    () => () => {
+      const gone = viewRef.current;
+      if (gone) showHead(gone, null);
+    },
+    [],
+  );
 
   // The host opened, closed or showed a sheet, or changed Wrap: the editor
   // takes that up before the change is painted, so the pane is never one

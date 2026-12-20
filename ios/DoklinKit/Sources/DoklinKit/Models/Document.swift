@@ -36,6 +36,10 @@ public final class DocumentModel {
     public private(set) var tableWidths: [Int: [Double]] = [:]
     /// The html: a page's own, or a note's rendition beside it.
     public private(set) var html: String?
+    /// The note's custom view (docs/views.md): its `<stem>.view` file, as it
+    /// is on disk; nil when it has none. The editor's page draws it
+    /// (src/ios-editor/), and says whether it reads and fits.
+    public private(set) var view: String?
     /// Any other file, as bytes.
     public private(set) var data: Data?
     public private(set) var phase: LoadPhase = .idle
@@ -149,12 +153,12 @@ public final class DocumentModel {
     }
 
     /// Whether a change of the workspace's files is this document's: one of
-    /// its files, a folder it is in, or the other half of its pair, there or
-    /// not — a page that came beside the note or went, a note that came
-    /// beside the page.
+    /// its files (its sidecar and its view among them), a folder it is in,
+    /// or the other half of its pair, there or not — a page that came beside
+    /// the note or went, a note that came beside the page.
     public func isAffected(by changed: Set<String>) -> Bool {
         let lower = path.lowercased()
-        let mine = [lower, DocLinks.metaFile(of: path).lowercased()]
+        let mine = [lower, DocLinks.metaFile(of: path).lowercased(), DocLinks.viewFile(of: path).lowercased()]
         return changed.contains { mine.contains($0) || lower.hasPrefix($0 + "/") || isOtherHalf($0) }
     }
 
@@ -182,6 +186,7 @@ public final class DocumentModel {
                 readRecords()
                 show(reading(source))
                 html = try htmlPath.map { try workspace.files.text($0) }
+                readView()
             case .html:
                 html = try workspace.files.text(path)
             default:
@@ -200,6 +205,31 @@ public final class DocumentModel {
     public func readPage() {
         guard isNote else { return }
         html = htmlPath.flatMap { try? workspace.files.text($0) }
+    }
+
+    /// Read the note's view again, and only that: it came, went or was
+    /// written while the note is edited, when nothing else is read.
+    public func readView() {
+        guard isNote else { return }
+        let file = DocLinks.viewFile(of: path)
+        var now: String?
+        if workspace.files.exists(file) { now = try? workspace.files.text(file) }
+        if now != view { view = now }
+    }
+
+    /// Take the note's view away (*Remove the view…*): the note stays as it
+    /// is, and shows plain on every device. This iPhone has no Trash: the
+    /// note's history keeps the view, so what is pending goes into it first.
+    public func removeView() async throws {
+        let file = DocLinks.viewFile(of: path)
+        guard isNote, workspace.files.exists(file) else {
+            view = nil
+            return
+        }
+        try? await Engine.shared.run("versions_flush", ["ms": 2000])
+        let gone = try workspace.files.remove(.file(FileRow(path: file, size: 0, modified: nil)))
+        view = nil
+        await workspace.wrote(gone)
     }
 
     /// What the note's sidecar files for its links, its mentions and its

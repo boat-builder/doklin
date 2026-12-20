@@ -37,6 +37,7 @@ import { TextSelection, type Command, type EditorState } from "@milkdown/kit/pro
 import { liftTarget } from "@milkdown/kit/prose/transform";
 import type { EditorView, NodeViewConstructor } from "@milkdown/kit/prose/view";
 import { CALLOUTS, CALLOUT_KINDS, calloutIconSvg, calloutMarkerLine, parseCalloutMarker, type CalloutKind } from "./calloutTypes";
+import { noteDepth } from "./viewSections";
 
 export const CALLOUT_NODE = "callout";
 
@@ -270,17 +271,20 @@ export const calloutView = $view(calloutSchema.node, (): NodeViewConstructor => 
 
 /* ---------- Commands ---------- */
 
-/** Make the current block a callout (the slash menu's Callout). Top level only, as GitHub requires. */
+/** Make the current block a callout (the slash menu's Callout). One of the
+ *  note's own blocks only, as GitHub requires: at the top level, or through
+ *  a part or a view's sections (viewSections.ts). */
 export const insertCalloutCommand = $command("InsertCallout", (ctx) => (kind: CalloutKind = "note") => {
   return (state, dispatch) => {
     const type = calloutSchema.type(ctx);
     const { $from } = state.selection;
-    if ($from.depth < 1) return false;
+    const level = noteDepth($from);
+    if (level < 1) return false;
     const attrs = { kind, marker: "", gap: false };
-    if ($from.depth === 1 && $from.parent.isTextblock) {
-      // A top-level paragraph: it becomes the callout's body.
-      const start = $from.before(1);
-      const block = $from.node(1);
+    if ($from.depth === level && $from.parent.isTextblock) {
+      // One of the note's own paragraphs: it becomes the callout's body.
+      const start = $from.before(level);
+      const block = $from.node(level);
       const para = block.type.name === "paragraph" ? block : state.schema.nodes.paragraph.create(null, block.content);
       const callout = type.create(attrs, para);
       if (dispatch) {
@@ -291,8 +295,8 @@ export const insertCalloutCommand = $command("InsertCallout", (ctx) => (kind: Ca
       return true;
     }
     // Inside something else (a list, a quote, a table): a new callout after
-    // the top-level block holding the caret.
-    const after = $from.after(1);
+    // the note's block holding the caret.
+    const after = $from.after(level);
     const callout = type.createAndFill(attrs);
     if (!callout) return false;
     if (dispatch) {
@@ -327,14 +331,15 @@ export function removeCallout(view: EditorView, pos: number): void {
 function markerToCallout(type: NodeType): Command {
   return (state: EditorState, dispatch) => {
     const { $from, empty } = state.selection;
-    if (!empty || $from.depth !== 2 || !$from.parent.isTextblock) return false;
-    const quote = $from.node(1);
-    if (quote.type.name !== "blockquote" || $from.index(1) !== 0) return false;
+    const level = noteDepth($from);
+    if (!empty || level < 1 || $from.depth !== level + 1 || !$from.parent.isTextblock) return false;
+    const quote = $from.node(level);
+    if (quote.type.name !== "blockquote" || $from.index(level) !== 0) return false;
     if ($from.parentOffset !== $from.parent.content.size) return false;
     const found = parseCalloutMarker($from.parent.textContent.trim());
     if (!found) return false;
     if (dispatch) {
-      const start = $from.before(1);
+      const start = $from.before(level);
       const rest: ProseNode[] = [];
       quote.forEach((child, _o, i) => {
         if (i > 0) rest.push(child);
@@ -355,8 +360,9 @@ function markerToCallout(type: NodeType): Command {
 // callout (a heading, say), crossing the box.
 const liftOutOfCallout: Command = (state, dispatch) => {
   const { $from, empty } = state.selection;
-  if (!empty || $from.parentOffset !== 0 || $from.depth !== 2) return false;
-  if ($from.node(1).type.name !== CALLOUT_NODE || $from.index(1) !== 0) return false;
+  const level = noteDepth($from);
+  if (!empty || $from.parentOffset !== 0 || level < 1 || $from.depth !== level + 1) return false;
+  if ($from.node(level).type.name !== CALLOUT_NODE || $from.index(level) !== 0) return false;
   const range = $from.blockRange();
   const target = range ? liftTarget(range) : null;
   if (!range || target == null) return false;

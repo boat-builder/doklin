@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   NOTIFIED_EACH,
   addsQuestion,
@@ -77,6 +78,10 @@ import { dragWindowFromGap } from "./windowDrag";
 import { keys, type AppShortcut } from "./keys";
 import Editor, { type EditorHandle } from "./Editor";
 import DocTitle, { type DocTitleHandle } from "./DocTitle";
+import { noteHeadSlots } from "./noteHead";
+import NoteViewSwitch from "./NoteViewSwitch";
+import { choosePlain, readShownPlain } from "./viewChoice";
+import * as viewWords from "./viewWords";
 import { titleProblem } from "./titleText";
 import type { SearchInfo } from "./searchPlugin";
 import Sidebar, {
@@ -903,6 +908,26 @@ export default function App() {
   const [titleFocus, setTitleFocus] = useState<string | null>(null);
   // The title above the focused pane's note.
   const docTitleRef = useRef<DocTitleHandle>(null);
+  // Where each pane's note shows its title and tags: inside its editor,
+  // first in the note (src/noteHead.ts). Kept for as long as the pane is,
+  // so a title being typed keeps its words when the editor is made again.
+  const [headSlots] = useState(() => ({ left: noteHeadSlots(), right: noteHeadSlots() }));
+  // The custom views of the notes open in a pane, by path, as each was read
+  // with its note and again when it changed (docs/views.md); a note with
+  // none is not here. Which of them this device shows plain is its own
+  // choice, kept on it (viewChoice.ts).
+  const [viewTexts, setViewTexts] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const rememberView = useCallback((path: string, text: string | null) => {
+    setViewTexts((had) => {
+      if ((had.get(path) ?? null) === text) return had;
+      const next = new Map(had);
+      if (text === null) next.delete(path);
+      else next.set(path, text);
+      return next;
+    });
+  }, []);
+  const [shownPlain, setShownPlain] = useState(readShownPlain);
+  const showPlain = useCallback((path: string, plain: boolean) => setShownPlain((had) => choosePlain(had, path, plain)), []);
   const unsavedAnswerRef = useRef<((choice: UnsavedChoice) => void) | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => readStoredSidebarOpen());
   // The comment layer: visible by default, hideable app-wide (persisted) so a
@@ -2305,6 +2330,7 @@ export default function App() {
         console.error("read failed", tab.path, e);
         return noDocument(true);
       }
+      rememberView(tab.path, opened.view);
       const contents = opened.text;
       const snapshot = opened.rev;
       const htmlPath = htmlOnly ? tab.path : tab.kind === "file" ? opened.rendition : null;
@@ -2361,7 +2387,7 @@ export default function App() {
         note: opened.note,
       };
     },
-    [],
+    [rememberView],
   );
 
   // A same-document split whose focused side is moving to ANOTHER tab: the
@@ -2455,6 +2481,7 @@ export default function App() {
       return;
     }
     setTabMissing(tab.id, false); // the file is back (or was never gone)
+    rememberView(tab.path, opened.view);
 
     const contents = opened.text;
     const snapshot = opened.rev;
@@ -2517,6 +2544,7 @@ export default function App() {
     // isn't watched.
     await refreshWatchSet();
   }, [
+    rememberView,
     setTabMissing,
     adoptFrontmatter,
     applyDocView,
@@ -3200,6 +3228,39 @@ export default function App() {
       );
     },
     [pushToast],
+  );
+
+  // A prompt for an agent to make, change or fix a note's custom view
+  // (viewWords.ts), copied inside the click that asked for it.
+  const copyViewPrompt = useCallback(
+    (prompt: string) => {
+      navigator.clipboard.writeText(prompt).then(
+        () => pushToast("done", viewWords.PROMPT_COPIED),
+        (e) => pushToast("error", viewWords.promptNotCopied(errText(e))),
+      );
+    },
+    [pushToast],
+  );
+
+  // *Remove the view…*: asked first; the note stays as it is and shows
+  // plain everywhere.
+  const removeNoteView = useCallback(
+    async (path: string) => {
+      const yes = await askUser({
+        title: viewWords.REMOVE_VIEW_TITLE,
+        body: viewWords.removeViewBody(backend.localFiles != null),
+        confirm: viewWords.REMOVE_VIEW_CONFIRM,
+      });
+      if (!yes) return;
+      try {
+        await backend.documents.removeView(path);
+        rememberView(path, null);
+        pushToast("done", viewWords.VIEW_REMOVED);
+      } catch (e) {
+        pushToast("error", viewWords.viewNotRemoved(errText(e)));
+      }
+    },
+    [askUser, rememberView, pushToast],
   );
 
   // Settings → *Copy instructions for agents*: the few lines an agent saves
@@ -5887,8 +5948,15 @@ export default function App() {
   useEffect(() => {
     return backend.documents.onChange((change: DocumentChange) => {
       const { path, part } = change;
-      // A note's view changing changes neither its text nor its comments.
-      if (part === "view") return;
+      // A note's view written, made or removed: read again, and drawn so
+      // wherever the note is shown. Its text and comments are as they were.
+      if (part === "view") {
+        backend.documents.view(path).then(
+          (text) => rememberView(path, text),
+          (e) => console.error("view read failed", path, e),
+        );
+        return;
+      }
       // The split pane's document changed somewhere else: refresh that pane.
       // It is never the active document (a same-document split has no record
       // and falls through to the active branches below).
@@ -6163,6 +6231,7 @@ export default function App() {
       })();
     });
   }, [
+    rememberView,
     reloadFromDisk,
     scheduleAutosave,
     applyHtmlThreads,
@@ -6791,10 +6860,21 @@ export default function App() {
     const rel = workspaceRoot ? relPathIn(workspaceRoot, tab.path) : null;
     const forAgent =
       doc && !tab.missing && cloudForRoot && rel !== null ? agentPath(cloudForRoot, rel, false) : null;
+    // A prompt for a view, for a note shown in a pane, whose view is known:
+    // to make one, or to change the one it has.
+    const shownHere = tab.id === activeId || tab.id === split?.tabId;
+    const viewText = viewTexts.get(tab.path);
     const copy: ContextMenuItem[] = forAgent
       ? [
           { label: "Copy link", onClick: () => void copyPageLink(tab.path) },
           { label: "Copy path", onClick: () => copyAgentPath(forAgent) },
+          ...(shownHere && !isHtmlPath(tab.path)
+            ? [
+                viewText === undefined
+                  ? { label: viewWords.COPY_MAKE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("make", tabLabel(tab), forAgent)) }
+                  : { label: viewWords.COPY_CHANGE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("change", tabLabel(tab), forAgent)) },
+              ]
+            : []),
         ]
       : [];
     const more: ContextMenuItem[] = [];
@@ -7743,6 +7823,32 @@ export default function App() {
   // `ready` flips, unmounting the whole app.
   if (!ready) return null;
 
+  // The switch of a note with a custom view (NoteViewSwitch.tsx): in the
+  // tab bar for the note in front, in each pane's header in a split.
+  // `markdownOf` is the note as it is now, read again when `stamp` changes.
+  const noteViewSwitch = (path: string, name: string, markdownOf: () => string, stamp: unknown, mayRemove: boolean) => {
+    const viewText = viewTexts.get(path);
+    if (viewText === undefined) return null;
+    const rel = workspaceRoot ? relPathIn(workspaceRoot, path) : null;
+    return (
+      <NoteViewSwitch
+        viewText={viewText}
+        shown={!shownPlain.has(path)}
+        onShow={(shown) => showPlain(path, !shown)}
+        markdownOf={markdownOf}
+        stamp={stamp}
+        title={name}
+        agentPath={cloudForRoot && rel !== null ? agentPath(cloudForRoot, rel, false) : null}
+        onCopy={copyViewPrompt}
+        onRemove={mayRemove ? () => void removeNoteView(path) : undefined}
+      />
+    );
+  };
+  // The note in front as it is now: read from where the editor reports it,
+  // again once it is saved (`dirty` goes) or read anew.
+  const activeMarkdown = () => frontmatterRef.current + currentMarkdownRef.current;
+  const activeStamp = dirty ? 1 : initialMarkdown;
+
   // One editor pane (either side, either role). BOTH roles render the same
   // slot structure — header?, [FindBar?, Editor?, HtmlView?, Missing?,
   // Scratch?, Hud?] — so a focus swap only changes props: the editors are
@@ -7828,6 +7934,19 @@ export default function App() {
     const noteKey = paneKey(side);
     const sheetHere = showEditorHere && noteKey ? paneSheet(side) : null;
     const paneReadOnly = !focused || leasedHere;
+    // The note's custom view, drawn unless this device shows it plain.
+    const panePath = paneTab?.kind === "file" ? paneTab.path : null;
+    const paneViewText = panePath !== null ? viewTexts.get(panePath) : undefined;
+    const paneDrawn =
+      panePath !== null && paneViewText !== undefined ? { text: paneViewText, shown: !shownPlain.has(panePath) } : null;
+    const paneViewSwitch =
+      panePath !== null && paneTab && showEditorHere && !sheetHere
+        ? focused || isMirror
+          ? noteViewSwitch(panePath, tabLabel(paneTab), activeMarkdown, activeStamp, focused && !leasedHere)
+          : doc
+            ? noteViewSwitch(panePath, tabLabel(paneTab), () => doc.head + doc.contents, doc.contents, false)
+            : null
+        : null;
 
     const wrapClass = `${
       focused
@@ -7883,6 +8002,7 @@ export default function App() {
             hasMd={!paneIsHtmlOnlyDoc}
             hasHtml={paneHasHtml}
             toolSlotRef={side === "left" ? setLeftToolSlot : setRightToolSlot}
+            viewSwitch={paneViewSwitch}
             onSelectView={(v) =>
               focused ? void selectDocView(v) : void setCompanionView(v)
             }
@@ -7930,9 +8050,10 @@ export default function App() {
           {sheetHere && !sheetHere.found && paneTab && noteKey && (
             <SheetGone note={tabLabel(paneTab)} onNote={() => leaveSheet(noteKey, false)} />
           )}
-          {showEditorHere && paneTab && !sheetHere && (
+          {showEditorHere && paneTab && !sheetHere && createPortal(
             // The note's title: its file's name, which typing here renames.
             // Only the focused pane's is written; the other pane's shows it.
+            // Drawn in the note's editor, first in the note.
             <DocTitle
               // Its own key: the html view beside it is keyed by the tab.
               key={`title:${paneTab.id}`}
@@ -7946,9 +8067,10 @@ export default function App() {
               onRename={focused && paneTab.kind === "file" ? renameActiveTo : undefined}
               onEnterBody={focused ? () => editorRef.current?.focusStart() : undefined}
               onPutBack={(sentence) => pushToast("info", sentence)}
-            />
+            />,
+            headSlots[side].title,
           )}
-          {showEditorHere && paneTab?.kind === "file" && !sheetHere && (
+          {showEditorHere && paneTab?.kind === "file" && !sheetHere && createPortal(
             // The note's tags, right below its title, from its frontmatter
             // block (src/tags.ts). Only the focused pane's can be changed,
             // not while another device holds the note, and only in a
@@ -7964,7 +8086,8 @@ export default function App() {
               addToken={addTagToken}
               people={focused || isMirror ? activeTagPeople : companionTagPeople}
               auto={rowFacts(paneTab.path)}
-            />
+            />,
+            headSlots[side].tags,
           )}
           {editorHere && (
             // Three wirings, one slot: the live machinery editor (focused),
@@ -8037,6 +8160,9 @@ export default function App() {
                     : onCompanionRelinked
               }
               onLeaveTop={focused && !leasedHere ? () => docTitleRef.current?.focus() : undefined}
+              head={sheetHere ? null : headSlots[side]}
+              view={paneDrawn}
+              islandPage={backend.islandPage}
             />
           )}
           {previewHere && versionPreview && versionStore && (
@@ -8302,6 +8428,10 @@ export default function App() {
               {/* The unsplit html view's controls dock here; split mode moves
                   them into each pane's header, like the MD/HTML switcher. */}
               {!effectiveSplit && <div className="html-tool-slot" ref={setBarToolSlot} />}
+              {/* The note's custom view, and plain one tap away; in each
+                  pane's header in a split. */}
+              {!effectiveSplit && !frontSheet && activeTab.kind === "file" && !activeIsHtmlDoc &&
+                noteViewSwitch(activeTab.path, tabLabel(activeTab), activeMarkdown, activeStamp, !leased)}
               {/* Split mode moves the MD/HTML switcher into each pane's
                   header; the bar keeps the split-wide controls. */}
               {!effectiveSplit && !frontSheet && (
@@ -8918,6 +9048,7 @@ function PaneHeader({
   mdHint,
   htmlHint,
   toolSlotRef,
+  viewSwitch,
   onSelectView,
   onClose,
 }: {
@@ -8930,6 +9061,8 @@ function PaneHeader({
   mdHint?: string;
   htmlHint?: string;
   toolSlotRef?: (el: HTMLDivElement | null) => void;
+  // The pane's note's custom view switch, when it has a view.
+  viewSwitch?: React.ReactNode;
   onSelectView: (v: DocView) => void;
   onClose: () => void;
 }) {
@@ -8940,6 +9073,7 @@ function PaneHeader({
       </span>
       {/* An html pane's own controls land here (empty otherwise). */}
       <div className="html-tool-slot" ref={toolSlotRef} />
+      {viewSwitch}
       <ViewToggle
         view={view}
         hasMd={hasMd}

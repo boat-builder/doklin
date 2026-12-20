@@ -556,6 +556,7 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     device: "browser",
     home: ws.root,
     htmlFrame: "/app/frame",
+    islandPage: "/app/island",
     access: accessOf(ws),
     worker: {
       status: () => askJson<WorkerAnswer>("GET", "/api/worker"),

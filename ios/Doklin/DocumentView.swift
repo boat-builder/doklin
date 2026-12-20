@@ -7,13 +7,28 @@ import UIKit
 /// when it changed since this person last read it here — what changed, marked. *Edit*, or a double tap
 /// on a paragraph, edits it right here, and a double tap on the title edits
 /// that: a new title renames the file. Its comments, its link, its page on
-/// the web and its history are in the bar along the bottom.
+/// the web and its history are in the bar along the bottom. A note with a
+/// custom view is read in the editor's page, drawn in its view
+/// (NoteReading.swift), unless this device shows it plain, and edited
+/// there in place; *More* switches between the two.
 struct DocumentView: View {
     @Binding var route: [Route]
     @State private var model: DocumentModel
     @State private var comments: CommentsModel
     /// The note being edited here, while it is.
     @State private var session: NoteEditing?
+    /// This screen, as the editor's page knows it: the page holds this
+    /// screen's note while `EditorPage.holder` is it.
+    @State private var pageOwner: UUID
+    /// The note read in the editor's page, drawn in its custom view.
+    @State private var noteReading: NoteReading
+    /// What the page said of the note's view: whether Doklin reads it, and
+    /// what of it no longer fits the note.
+    @State private var fitted: Fitted?
+    /// The screen is the one shown in its stack.
+    @State private var inFront = false
+    /// *Remove the view…*, while it is asked.
+    @State private var removingView = false
     /// *Aa*: the panel that turns a block into another kind, in place of the keyboard.
     @State private var turning = false
     /// The top-level block at the top of the screen, by id: where Edit starts.
@@ -62,7 +77,11 @@ struct DocumentView: View {
 
     init(workspace: Workspace, path: String, route: Binding<[Route]>, find: String? = nil, line: Int? = nil, naming: Bool = false) {
         _route = route
-        _model = State(initialValue: DocumentModel(workspace: workspace, path: path))
+        let model = DocumentModel(workspace: workspace, path: path)
+        let owner = UUID()
+        _model = State(initialValue: model)
+        _pageOwner = State(initialValue: owner)
+        _noteReading = State(initialValue: NoteReading(model: model, owner: owner))
         _comments = State(initialValue: CommentsModel(workspace: workspace, path: path))
         _find = State(initialValue: find)
         _naming = State(initialValue: naming)
@@ -142,12 +161,131 @@ struct DocumentView: View {
     /// The note, the viewer a link to a Drive file in it opens, and what
     /// the editor's + raises.
     private var linking: some View {
-        following
+        viewed
             .modifier(DriveLinkOpening(workspace: workspace, ask: $driveLink, back: model.title))
             .modifier(NoteAdding(workspace: workspace, ask: $adding) { model.problem = $0 })
             .onChange(of: session?.showing) { _, asked in
                 if let asked { show(asked) }
             }
+    }
+
+    /// A note's custom view: whether Doklin reads it, asked of the page
+    /// whenever the view or the note changes; the note read in the page
+    /// while it is drawn there; what the page asks while it is read; and
+    /// *Remove the view…*, asked.
+    private var viewed: some View {
+        following
+            .task(id: FitAsk(view: model.isNote ? model.view : nil, note: model.text, name: model.title)) {
+                guard model.isNote, let view = model.view, let text = model.text else {
+                    fitted = nil
+                    return
+                }
+                let fit = await EditorPage.shared.fit(view, note: text, name: model.title)
+                guard !Task.isCancelled else { return }
+                fitted = Fitted(view: view, fit: fit)
+            }
+            // Read in the page whenever it shows here: opened in it again
+            // when another screen opened its note in it meanwhile, or its
+            // web content started again.
+            .task(id: PageAsk(on: inPage && session == nil && inFront, note: model.text, view: model.view, lost: EditorPage.shared.holder != pageOwner)) {
+                guard inPage, session == nil, inFront else { return }
+                await noteReading.show()
+            }
+            .onChange(of: noteReading.asked) { _, asked in
+                guard let asked else { return }
+                noteReading.asked = nil
+                switch asked.ask {
+                case .follow(let href, let closed):
+                    if closed {
+                        model.problem = LinkProblem.closed(in: workspace.name)
+                    } else if DocLinks.driveLink(href) != nil {
+                        followDrive(href)
+                    } else {
+                        follow(href)
+                    }
+                case .thread(let id):
+                    commentStart = CommentStart(version: .md, thread: id)
+                case .edit:
+                    startEditing(at: nil)
+                case .drive(let showing):
+                    show(showing)
+                }
+            }
+            // Its view written elsewhere while it is edited: drawn again,
+            // in place.
+            .onChange(of: model.view) {
+                if session != nil { noteReading.redraw(shown: !showsPlain) }
+            }
+            .alert(ViewWords.removeViewTitle, isPresented: $removingView) {
+                Button(ViewWords.removeViewConfirm, role: .destructive) { removeView() }
+                    .accessibilityIdentifier("remove-view-confirm")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(ViewWords.removeViewBody(trash: false))
+            }
+    }
+
+    /// Where this device keeps its choice of the note's view or the plain
+    /// note (`ViewChoice`): where the note is on this iPhone.
+    private var viewChoiceKey: String { workspace.files.absolute(model.path) }
+
+    /// This device shows the note plain, though it has a view.
+    private var showsPlain: Bool { ViewChoice.shared.showsPlain(viewChoiceKey) }
+
+    /// The note has a view that this device shows, and nothing asks for the
+    /// plain note now (a search, whose words the reader marks).
+    private var wantsView: Bool {
+        model.isNote && model.view != nil && !showsPlain && !showingPage && find == nil
+    }
+
+    /// The page is still to say whether Doklin reads the note's view.
+    private var deciding: Bool { wantsView && fitted == nil }
+
+    /// The note is read in the editor's page, drawn in its view: it has a
+    /// view this device shows, Doklin reads it, and the page can show the
+    /// note. Otherwise the reader shows it plain. A view written anew is
+    /// taken as the last one was until the page has said (the page draws
+    /// only one it reads), so the note does not leave the page meanwhile.
+    private var inPage: Bool {
+        guard wantsView, fitted?.fit?.reads == true else { return false }
+        if case .failed = noteReading.phase { return false }
+        return true
+    }
+
+    /// The first thing of the note's view that no longer fits the note (or
+    /// why Doklin can't read it); nil while it fits.
+    private var misfit: String? {
+        guard let fitted, fitted.view == model.view else { return nil }
+        return fitted.fit?.problems.first
+    }
+
+    /// *Copy a prompt…*: one an agent is handed to make the note's view,
+    /// change it, or fix what no longer fits.
+    private func copyPrompt(_ kind: ViewWords.Prompt, agentPath: String) {
+        let problems = kind == .fix ? fitted?.fit?.problems ?? [] : []
+        UIPasteboard.general.string = ViewWords.prompt(kind, name: model.title, path: agentPath, problems: problems)
+        toaster.show(ViewWords.promptCopied)
+    }
+
+    /// *Remove view*, confirmed: the view file goes, and the note shows
+    /// plain everywhere.
+    private func removeView() {
+        Task {
+            do {
+                try await model.removeView()
+                toaster.show(ViewWords.viewRemoved)
+            } catch {
+                let why = (error as? DoklinError)?.message ?? error.localizedDescription
+                toaster.show(ViewWords.viewNotRemoved(why.hasSuffix(".") ? String(why.dropLast()) : why), tone: .error)
+            }
+        }
+    }
+
+    /// Bring the reader's block `id` to the top of the page that reads the
+    /// note: the same block, counted as the editor counts them.
+    private func scrollPage(to id: Int) {
+        guard let blocks = model.document?.blocks, let index = blocks.firstIndex(where: { $0.id == id }) else { return }
+        noteReading.scroll(to: index, prefix: String(blocks[index].plainText.prefix(40)))
     }
 
     /// What + asks for, while the note's workspace has a Drive to put a
@@ -215,8 +353,14 @@ struct DocumentView: View {
         framed
             .onAppear {
                 shell.documents += 1
+                inFront = true
                 model.load()
                 comments.load()
+                // Edited here, and another screen opened its note in the
+                // page meanwhile: this note is opened in it again.
+                if let session, session.phase == .editing, !session.unsaved, EditorPage.shared.holder != pageOwner {
+                    Task { await session.start(at: nil, prefix: nil) }
+                }
             }
             .task {
                 await workspace.loadDocuments()
@@ -225,17 +369,18 @@ struct DocumentView: View {
             .onChange(of: workspace.documents) {
                 model.relink()
                 session?.documentsChanged()
+                if session == nil { noteReading.documentsChanged() }
             }
             // Who is in the workspace, and who can open the note (a share
             // just made): its mentions, and whom it offers, follow.
             .onChange(of: workspace.directory) {
                 model.relink()
-                session?.peopleChanged()
+                peopleChanged()
             }
-            .onChange(of: workspace.readers(of: model.path)) { session?.peopleChanged() }
+            .onChange(of: workspace.readers(of: model.path)) { peopleChanged() }
             // A share or a private library made, renamed, or with other
             // people in it: what is said of who can open a document follows.
-            .onChange(of: Sections.named(in: workspace.status)) { session?.peopleChanged() }
+            .onChange(of: Sections.named(in: workspace.status)) { peopleChanged() }
             .task(id: model.phase == .loaded) {
                 guard model.phase == .loaded else { return }
                 if naming {
@@ -261,8 +406,12 @@ struct DocumentView: View {
                 if let moved = workspace.relocated, model.follow(moved) { session?.relocated() }
                 if let session {
                     // The note's page came, went or was written: the menu
-                    // offers it, or not, once editing is done.
-                    if model.isAffected(by: workspace.lastChanged) { model.readPage() }
+                    // offers it, or not, once editing is done. Its view is
+                    // drawn again as it is now.
+                    if model.isAffected(by: workspace.lastChanged) {
+                        model.readPage()
+                        model.readView()
+                    }
                     Task {
                         if await session.heardChange() { close() }
                     }
@@ -280,6 +429,7 @@ struct DocumentView: View {
             }
             .onDisappear {
                 shell.documents = max(0, shell.documents - 1)
+                inFront = false
                 if let session { Task { await session.leave() } }
             }
             .onChange(of: model.html == nil) { _, gone in
@@ -287,6 +437,16 @@ struct DocumentView: View {
                 // what is shown, edited and outlined is the markdown again.
                 if gone { showingPage = false }
             }
+    }
+
+    /// Who the note can mention or open changed: its editing, or the page
+    /// reading it, names them as they are now.
+    private func peopleChanged() {
+        if let session {
+            session.peopleChanged()
+        } else {
+            noteReading.peopleChanged()
+        }
     }
 
     private var unsharedShown: Binding<Bool> {
@@ -326,17 +486,22 @@ struct DocumentView: View {
                     NoticeBar(text: LeaseWords.line(lease))
                 }
                 ZStack {
-                    reader(document)
-                        .opacity(session?.phase == .editing ? 0 : 1)
-                    if let session {
-                        if case .failed(let message) = session.phase {
-                            ContentUnavailableView("Can't edit this note here", systemImage: "pencil.slash", description: Text(message))
-                                .background(Theme.sheet)
-                        } else {
-                            EditorSurface()
-                                .opacity(session.phase == .editing ? 1 : 0)
-                                .accessibilityIdentifier("editor")
-                        }
+                    // A note read in the page has no reader: the page is
+                    // the note, edited or read.
+                    if !inPage, !deciding {
+                        reader(document)
+                            .opacity(session?.phase == .editing ? 0 : 1)
+                    }
+                    if let session, case .failed(let message) = session.phase {
+                        ContentUnavailableView("Can't edit this note here", systemImage: "pencil.slash", description: Text(message))
+                            .background(Theme.sheet)
+                    } else if inPage || session != nil {
+                        EditorSurface(held: EditorPage.shared.holder == pageOwner)
+                            .opacity(pageShown ? 1 : 0)
+                            .accessibilityIdentifier(session == nil ? "note-page" : "editor")
+                    }
+                    if deciding || (inPage && !pageShown && !editingFailed) {
+                        ProgressView()
                     }
                 }
                 .animation(.easeInOut(duration: 0.2), value: session?.phase)
@@ -344,6 +509,18 @@ struct DocumentView: View {
         } else if let data = model.data {
             FileView(path: model.path, data: data)
         }
+    }
+
+    /// The note can't be edited here, and says why.
+    private var editingFailed: Bool {
+        guard let session, case .failed = session.phase else { return false }
+        return true
+    }
+
+    /// The editor's page shows: the note edited in it, or read in it.
+    private var pageShown: Bool {
+        if let session { return session.phase == .editing }
+        return noteReading.phase == .shown
     }
 
     private var marks: ReaderMarks {
@@ -576,11 +753,32 @@ struct DocumentView: View {
     private func startEditing(at index: Int?, naming: Bool = false) {
         // Another device's hold opens the editor view-only, with Take over.
         guard session == nil, model.canEdit, let document = model.document else { return }
-        let block = index ?? topBlock.flatMap { id in document.blocks.firstIndex { $0.id == id } }
-        let prefix = block.flatMap { document.blocks[safe: $0]?.plainText }.map { String($0.prefix(40)) }
-        let editing = NoteEditing(model: model)
+        let editing = NoteEditing(model: model, owner: pageOwner, showsView: !showsPlain)
+        if inPage {
+            // Read in the page: edited there, in place, once it shows.
+            if let loaded = noteReading.inPlace {
+                turning = false
+                session = editing
+                Task { await editing.start(inPlace: loaded) }
+                return
+            }
+            guard noteReading.phase == .shown else { return }
+        }
+        // Where it starts: the block asked for, else the one at the top of
+        // the page or the reader.
+        var block = index
+        var prefix: String?
+        if block == nil, inPage, let top = noteReading.top {
+            block = top.block
+            prefix = top.prefix
+        } else {
+            block = block ?? topBlock.flatMap { id in document.blocks.firstIndex { $0.id == id } }
+            prefix = block.flatMap { document.blocks[safe: $0]?.plainText }.map { String($0.prefix(40)) }
+        }
         turning = false
         session = editing
+        // The page is the editing's now: a reading opens the note again.
+        noteReading.letGo()
         Task { await editing.start(at: block, prefix: prefix, naming: naming) }
     }
 
@@ -588,11 +786,20 @@ struct DocumentView: View {
     private func finish() {
         guard let session else { return }
         Task {
-            if await session.finish() { close() }
+            if await session.finish() { close(resuming: session.text) }
         }
     }
 
-    private func close() {
+    /// Editing is over. The note read in the page is read there again as the
+    /// editing left it (`resuming`, what the editor held), in place;
+    /// otherwise the page is let go of, and the note is opened in it anew
+    /// when it is next read there.
+    private func close(resuming text: EditorText? = nil) {
+        if text != nil, inPage {
+            noteReading.resume(after: text)
+        } else {
+            noteReading.letGo()
+        }
         withAnimation(.easeInOut(duration: 0.2)) {
             session = nil
             turning = false
@@ -710,7 +917,11 @@ struct DocumentView: View {
         case .heading(let fragment):
             let wanted = DocLinks.slug(fragment)
             if let heading = model.document?.headings.first(where: { DocLinks.slug($0.title) == wanted }) {
-                scrollTarget = heading.id
+                if inPage, session == nil {
+                    scrollPage(to: heading.id)
+                } else {
+                    scrollTarget = heading.id
+                }
             }
         case .external(let address):
             guard let url = URL(string: address) else { return }
@@ -813,9 +1024,20 @@ struct DocumentView: View {
                 Label("More", systemImage: "ellipsis")
                     .labelStyle(.iconOnly)
                     .frame(width: 24, height: 24)
+                    // The note's view no longer fits it: a dot, as on the
+                    // Mac's switch, and the menu says what.
+                    .overlay(alignment: .topTrailing) {
+                        if misfit != nil {
+                            Circle()
+                                .fill(Theme.warnInk)
+                                .frame(width: 8, height: 8)
+                                .offset(x: 5, y: -5)
+                        }
+                    }
             }
             .buttonStyle(.glass)
             .accessibilityIdentifier("more")
+            .accessibilityValue(misfit == nil ? "" : ViewWords.viewMisfit)
             if model.canEdit, !showingPage {
                 Button {
                     startEditing(at: nil)
@@ -825,6 +1047,7 @@ struct DocumentView: View {
                         .padding(.horizontal, 6)
                 }
                 .buttonStyle(.glassProminent)
+                .disabled(inPage && noteReading.phase != .shown)
                 .accessibilityIdentifier("edit")
             }
         }
@@ -838,11 +1061,18 @@ struct DocumentView: View {
                 Text("Page").tag(true)
             }
         }
+        if model.isNote, model.view != nil, !showingPage {
+            viewItems
+        }
         if let headings = model.document?.headings, headings.count > 1, !showingPage {
             Menu {
                 ForEach(headings) { heading in
                     Button(String(repeating: "  ", count: max(0, heading.level - 1)) + heading.title) {
-                        scrollTarget = heading.id
+                        if inPage {
+                            scrollPage(to: heading.id)
+                        } else {
+                            scrollTarget = heading.id
+                        }
                     }
                 }
             } label: {
@@ -858,7 +1088,7 @@ struct DocumentView: View {
         }
         // A page scrolls by itself and has no end the app draws: the notes
         // that link to it are listed here.
-        if model.kind == .html || showingPage, !model.linkedFrom.isEmpty {
+        if model.kind == .html || showingPage || inPage, !model.linkedFrom.isEmpty {
             Menu {
                 ForEach(model.linkedFrom) { note in
                     Button {
@@ -889,6 +1119,15 @@ struct DocumentView: View {
         }
         if model.isNote || model.kind == .html {
             CopyItems(workspace: workspace, path: model.path)
+        }
+        // A note with no view: an agent is handed the making of one.
+        if model.isNote, model.view == nil, let agentPath = workspace.agentPath(of: model.path, isFolder: false) {
+            Button {
+                copyPrompt(.make, agentPath: agentPath)
+            } label: {
+                Label(ViewWords.copyMakePrompt, systemImage: "wand.and.stars")
+            }
+            .accessibilityIdentifier("copy-make-prompt")
         }
         if let shareTarget {
             Button {
@@ -927,6 +1166,41 @@ struct DocumentView: View {
         }
     }
 
+    /// A note with a custom view: the switch between the view and the plain
+    /// note, on this device; a prompt for an agent to change the view, or
+    /// to fix what no longer fits, which the section's header says; and
+    /// *Remove the view…* where the note can be changed here.
+    private var viewItems: some View {
+        Section {
+            Button {
+                ViewChoice.shared.show(viewChoiceKey, plain: !showsPlain)
+            } label: {
+                Label(showsPlain ? ViewWords.showView : ViewWords.showPlain, systemImage: showsPlain ? "rectangle.on.rectangle" : "doc.plaintext")
+            }
+            .accessibilityIdentifier("view-switch")
+            if let agentPath = workspace.agentPath(of: model.path, isFolder: false) {
+                Button {
+                    copyPrompt(misfit == nil ? .change : .fix, agentPath: agentPath)
+                } label: {
+                    Label(misfit == nil ? ViewWords.copyChangePrompt : ViewWords.copyFixPrompt, systemImage: "wand.and.stars")
+                }
+                .accessibilityIdentifier("copy-view-prompt")
+            }
+            if model.canEdit, model.lease == nil {
+                Button(role: .destructive) {
+                    removingView = true
+                } label: {
+                    Label(ViewWords.removeView, systemImage: "trash")
+                }
+                .accessibilityIdentifier("remove-view")
+            }
+        } header: {
+            if let misfit {
+                Text("\(ViewWords.viewMisfit) \(misfit)")
+            }
+        }
+    }
+
     /// *Find in note*: what the last search was for, or a word to type.
     @State private var askingFind = false
     @State private var findWords = ""
@@ -938,6 +1212,30 @@ struct DocumentView: View {
 }
 
 extension DocumentView {
+    /// What the page said of a note's view (`view`): nil when it couldn't
+    /// say.
+    struct Fitted: Equatable {
+        let view: String
+        let fit: ViewFit?
+    }
+
+    /// What the page is asked whether Doklin reads, and what of it fits.
+    struct FitAsk: Equatable {
+        let view: String?
+        let note: String?
+        let name: String
+    }
+
+    /// When the note is read in the page: it is (`on`), the note and its
+    /// view as they are now, and whether the page holds another screen's
+    /// note, or none.
+    struct PageAsk: Equatable {
+        let on: Bool
+        let note: String?
+        let view: String?
+        let lost: Bool
+    }
+
     /// What *Linked from* was last asked for: the document, the workspace's
     /// files as they then stood, and whether the reader was showing.
     struct LinkedFromAsk: Equatable {

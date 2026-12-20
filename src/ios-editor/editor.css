@@ -22,26 +22,6 @@ body {
   padding: 16px 0 120px;
 }
 
-/* The title and the tags keep to the text's column, centred in a page
-   wider than it (an iPad's); what room each leaves above and under itself
-   is its own to say. The editor is as wide as the page: the margins
-   beside its text are the note's own padding (`.ProseMirror`, below), and
-   a table grows into them as far as the screen's edges, as the reader's
-   does (tablePane.ts: the room a note has is the box around it). */
-#title,
-#tags {
-  box-sizing: border-box;
-  max-width: 700px;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-#title,
-#tags {
-  padding-left: 20px;
-  padding-right: 20px;
-}
-
 /* ---------- A table as a sheet (./sheet.ts, styles/sheet.css) ----------
    On an iPad with a keyboard. The page is the pane, so it is the page that
    is laid out for a sheet: the title, the tags and the room around the
@@ -52,8 +32,7 @@ html.is-sheet body {
   padding: 0;
 }
 
-html.is-sheet #title,
-html.is-sheet #tags {
+html.is-sheet .milkdown .ProseMirror > :is(.dk-note-title, .dk-note-tags) {
   display: none;
 }
 
@@ -62,9 +41,28 @@ html.is-sheet #editor {
   min-width: 100%;
 }
 
+/* ---------- The note's title and tags ----------
+   The first two children of the note's editor (src/noteHead.ts), as in
+   every note on a Mac, where a custom view reaches them as .title and
+   .tags: in the text's column, set as the reader sets them. They are the
+   app's own, not the note's text: ProseMirror's text settings (kept
+   spaces, words broken anywhere, no ligatures) stop at them. */
+.milkdown .ProseMirror > :is(.dk-note-title, .dk-note-tags) {
+  white-space: normal;
+  overflow-wrap: normal;
+  line-break: auto;
+  font-variant-ligatures: normal;
+  font-feature-settings: normal;
+  caret-color: auto;
+}
+
+.milkdown .ProseMirror > .dk-note-title {
+  margin-top: 0;
+}
+
 /* The note's tags under the title, as the reader's chips look
    (ios/Doklin/TagsRow.swift, change both): shown, never changed here. */
-#tags {
+.milkdown .ProseMirror > .dk-note-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -72,7 +70,7 @@ html.is-sheet #editor {
   margin-bottom: 16px;
 }
 
-#tags[hidden] {
+.milkdown .ProseMirror > .dk-note-tags[hidden] {
   display: none;
 }
 
@@ -230,7 +228,8 @@ html.is-sheet #editor {
    marks (src/blockClasses.ts), never the editor's first child: Crepe's virtual
    cursor is an element at the top of the document. Its class is written
    twice so that the rule outweighs each kind of block's own margin. */
-.milkdown .ProseMirror > .dk-first-block.dk-first-block {
+.milkdown .ProseMirror > .dk-first-block.dk-first-block,
+.milkdown .ProseMirror > :where(.dk-part) > .dk-first-block.dk-first-block {
   margin-top: 0;
   padding-top: 0;
 }
