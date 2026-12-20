@@ -2,9 +2,7 @@
 // at its end. A row opens its note as a link to it would: in the pane's own
 // tab, or with ⌘ in a new tab beside it.
 //
-// Under a note the list is part of what scrolls, after the text. An html
-// page scrolls inside its own frame, so under one the list is a line along
-// the pane's foot (`bar`) that opens when pressed.
+// The list is part of what scrolls, after the note's text.
 //
 // Which notes those are is the backend's to say (`Documents.linkers`,
 // src/backend.ts). They are asked for when the document is shown, when the
@@ -50,11 +48,9 @@ type Props = {
   refreshToken: number;
   /** Open a note, by its absolute path: with `newTab`, in a tab beside this one. */
   onOpen: (path: string, newTab: boolean) => void;
-  /** Under an html page: one line at the pane's foot, opened by a press. */
-  bar?: boolean;
 };
 
-export function LinkedFrom({ root, path, sections, inSection, refreshToken, onOpen, bar = false }: Props) {
+export function LinkedFrom({ root, path, sections, inSection, refreshToken, onOpen }: Props) {
   // What was last read, and the document it was read for: another
   // document's list is never shown under this one.
   const [found, setFound] = useState<{ of: string; notes: string[] } | null>(null);
@@ -103,37 +99,24 @@ export function LinkedFrom({ root, path, sections, inSection, refreshToken, onOp
 
   if (rows.length === 0) return null;
   // Keyed by the document: what was opened under one is closed under the next.
-  return <List key={path} rows={rows} root={root} bar={bar} onOpen={onOpen} />;
+  return <List key={path} rows={rows} root={root} onOpen={onOpen} />;
 }
 
-function List({ rows, root, bar, onOpen }: { rows: Row[]; root: string; bar: boolean; onOpen: Props["onOpen"] }) {
-  // A bar: whether it is open. A list: whether all of it was asked for.
+function List({ rows, root, onOpen }: { rows: Row[]; root: string; onOpen: Props["onOpen"] }) {
+  // Whether all of it was asked for.
   const [open, setOpen] = useState(false);
-  const cut = !bar && !open && rows.length >= SHOWN + SPARE;
-  const shown = bar && !open ? [] : cut ? rows.slice(0, SHOWN) : rows;
+  const cut = !open && rows.length >= SHOWN + SPARE;
+  const shown = cut ? rows.slice(0, SHOWN) : rows;
   const count = rows.length === 1 ? "1 note" : `${rows.length.toLocaleString()} notes`;
 
   // A plain press follows in this tab, ⌘ or Ctrl in a new one, as a link does.
   const follow = (row: Row) => (e: MouseEvent) => onOpen(`${root}/${row.path}`, e.metaKey || e.ctrlKey);
 
   return (
-    <nav
-      className={`doc-linked-from${bar ? " is-bar" : ""}${open ? " is-open" : ""}`}
-      aria-label="Linked from"
-      data-testid="linked-from"
-    >
-      {bar ? (
-        <button type="button" className="doc-linked-from-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          <svg className="doc-linked-from-chevron" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
-            <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          Linked from <span className="doc-linked-from-count">{count}</span>
-        </button>
-      ) : (
-        <div className="doc-linked-from-head">
-          Linked from <span className="doc-linked-from-count">{count}</span>
-        </div>
-      )}
+    <nav className="doc-linked-from" aria-label="Linked from" data-testid="linked-from">
+      <div className="doc-linked-from-head">
+        Linked from <span className="doc-linked-from-count">{count}</span>
+      </div>
       {shown.length > 0 && (
         <ul className="doc-linked-from-list">
           {shown.map((row) => (

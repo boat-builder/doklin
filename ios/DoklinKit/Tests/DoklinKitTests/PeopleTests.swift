@@ -163,7 +163,7 @@ final class PeopleTests: XCTestCase {
         let line = "doklin login https://notes.example.com dkla-7QK2M-9XVR4-8TBHN-3WGYD"
         let bot = AgentPrompt.login(domain: "notes.example.com", line: line, expiresAt: 1_794_735_000_000, workspace: true)
         let lines = bot.components(separatedBy: "\n")
-        XCTAssertTrue(bot.hasPrefix("Doklin is a workspace of markdown and HTML documents."), "a workspace agent's opens the same way")
+        XCTAssertTrue(bot.hasPrefix("Doklin is a workspace of Markdown documents."), "a workspace agent's opens the same way")
         XCTAssertEqual(lines.firstIndex(of: line), lines.firstIndex(of: AgentPrompt.installLine).map { $0 + 1 }, "with the same two commands")
         XCTAssertTrue(bot.contains("You are a workspace agent: you belong to nobody."), "says it is nobody's")
         XCTAssertFalse(bot.contains("the person who gave you this"), "and never that it sees what a person sees")

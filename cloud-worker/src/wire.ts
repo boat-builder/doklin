@@ -235,9 +235,8 @@ export type SearchHit = {
   space: string;
   fid: string;
   path: string;
-  /** The lines that hold the text, a markdown file's numbered as the file
-   *  numbers them. */
-  matches: { line?: number; text: string }[];
+  /** The lines that hold the text, numbered as the file numbers them. */
+  matches: { line: number; text: string }[];
   /** Matching lines beyond the ones in `matches`. */
   moreLines?: number;
   /** Its name holds the text. */

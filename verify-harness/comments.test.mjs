@@ -1,10 +1,8 @@
 // The comment code of the Mac and of the iPhone, held to one set of cases:
 // verify-harness/comments-fixture.json. This side checks the TypeScript —
 // src/criticMarkup.ts, src/metaFile.ts, the worker's reading and placing of
-// threads (cloud-worker/src/agentComments.ts), its reading of a page and of
-// how much of a thread's place the file has (cloud-worker/src/htmlText.ts)
-// and the merge of a sidecar (src/web/merge.ts, which the engine's must
-// answer alike) — and
+// threads (cloud-worker/src/agentComments.ts) and the merge of a sidecar
+// (src/web/merge.ts, which the engine's must answer alike) — and
 // ios/DoklinKit/Tests/DoklinKitTests/CommentsTests.swift checks the Swift
 // port against the same file. A change to either side's rule fails here or
 // there until both say the same again. Run:
@@ -33,7 +31,6 @@ const cm = await load("src/criticMarkup.ts");
 const mf = await load("src/metaFile.ts");
 const ac = await load("cloud-worker/src/agentComments.ts");
 const mg = await load("src/web/merge.ts");
-const ht = await load("cloud-worker/src/htmlText.ts");
 const fx = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/comments-fixture.json"), "utf8"));
 
 let checked = 0;
@@ -71,23 +68,7 @@ for (const c of fx.extract) {
 
 const metaOf = (raw) => (raw === null ? mf.emptyMeta() : mf.parseEntityMeta(raw));
 
-for (const c of fx.threads) same(ac.threadsOf(c.md, c.html, metaOf(c.meta)), c.threads, `threads: ${c.about}`);
-
-// A page read from its file: what it says as one run of text, and each
-// element's tag, id and the start of what it says. Then how much of a
-// thread's place a file has (`level`), and whether a 0 says it is gone
-// (`known`). A case's `state` is the app's script's, in the page as drawn:
-// drive.mjs checks it.
-for (const c of fx.pages) {
-  const page = ht.readPage(c.html);
-  same(page.text, c.text, `page, text: ${c.about}`);
-  same(page.runsScript, c.runsScript, `page, script: ${c.about}`);
-  same(page.elements.map((el) => [el.tag, el.id, el.text]), c.elements, `page, elements: ${c.about}`);
-}
-for (const c of fx.places) {
-  const place = ht.placeOf(ht.readPage(c.html), c.anchor);
-  same([place.level, place.known], [c.level, c.known], `place: ${c.about}`);
-}
+for (const c of fx.threads) same(ac.threadsOf(c.md, metaOf(c.meta)), c.threads, `threads: ${c.about}`);
 
 /* ---------- What the phone does to a document, done the worker's way ---------- */
 
@@ -108,7 +89,6 @@ function operate(c) {
   // To the second, as the worker stamps an agent's comment.
   const stamp = (author, at, body) => ({ author: cm.sanitizeAuthor(author), at: Math.floor(at / 1000) * 1000, body });
   if (op.start) {
-    if (md === null) return { refusal: { kind: "noMarkdown" } };
     const said = cm.sanitizeBody(op.start.body);
     if (!said) return { refusal: { kind: "nothingSaid" } };
     const on = op.start.on.trim();
@@ -127,18 +107,14 @@ function operate(c) {
   } else if (op.reply) {
     const said = cm.sanitizeBody(op.reply.body);
     if (!said) return { refusal: { kind: "nothingSaid" } };
-    const found = m.mthreads.find((t) => t.id === op.reply.id) ?? m.hthreads.find((t) => t.id === op.reply.id);
+    const found = m.mthreads.find((t) => t.id === op.reply.id);
     if (!found) return { refusal: { kind: "gone" } };
     found.comments = [...found.comments, stamp(op.reply.author, op.reply.at, said)];
   } else if (op.remove) {
     const id = op.remove.id;
     if (m.mthreads.some((t) => t.id === id)) {
       m.mthreads = m.mthreads.filter((t) => t.id !== id);
-      if (md !== null) {
-        md = md.replace(new RegExp(cm.CRITIC_BLOCK_RE.source, "g"), (whole, anchor, spans) => (cm.parseSpans(spans).id === id ? anchor : whole));
-      }
-    } else if (m.hthreads.some((t) => t.id === id)) {
-      m.hthreads = m.hthreads.filter((t) => t.id !== id);
+      md = md.replace(new RegExp(cm.CRITIC_BLOCK_RE.source, "g"), (whole, anchor, spans) => (cm.parseSpans(spans).id === id ? anchor : whole));
     } else {
       return { refusal: { kind: "gone" } };
     }
@@ -146,7 +122,7 @@ function operate(c) {
     // The reply shown at `index`, found again by who wrote it and when (the
     // fold key of metaFile.ts): sync may have moved the thread on since.
     const { id, entry, index } = op.deleteReply;
-    const found = m.mthreads.find((t) => t.id === id) ?? m.hthreads.find((t) => t.id === id);
+    const found = m.mthreads.find((t) => t.id === id);
     if (!found) return { refusal: { kind: "gone" } };
     const key = (e) => `${e.author}|${e.at}`;
     const matching = found.comments.flatMap((e, i) => (i > 0 && key(e) === key(entry) ? [i] : []));
@@ -162,7 +138,7 @@ for (const c of fx.operations) {
   const { about: _about, md: _md, meta: _meta, do: _do, ...expected } = c;
   const done = operate(c);
   same(done, expected, `operation: ${c.about}`);
-  if (done.outMeta !== undefined && done.outMeta !== null && done.outMd !== null) {
+  if (done.outMeta !== undefined && done.outMeta !== null) {
     // What the phone leaves is what a Mac opening and saving it would write:
     // expanded into the editor and extracted back, the same bytes.
     const meta = mf.parseEntityMeta(done.outMeta);

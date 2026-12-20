@@ -51,7 +51,7 @@ import {
   type Rev,
   type Saved,
 } from "../backend";
-import { MD_EXT_RE, htmlSiblingOf, metaFileOf, parseEntityMeta, viewFileOf } from "../metaFile";
+import { MD_EXT_RE, metaFileOf, parseEntityMeta, viewFileOf } from "../metaFile";
 import { KEEPALIVE_BYTES, Refused, Unreachable, ask, askJson, send } from "./http";
 import { conflictCopyNames, mergeMeta, mergeText } from "./merge";
 import type { StoredFile, Workspace } from "./workspace";
@@ -219,9 +219,8 @@ async function inHand<T>(p: Promise<T>, otherwise: T): Promise<T> {
   return value;
 }
 
-/** A document's own files: its text, its sidecar, its view, and the
- *  rendition beside a markdown one. */
-const filesOf = (path: string): string[] => [path, metaFileOf(path), viewFileOf(path), ...(MD_EXT_RE.test(path) ? [htmlSiblingOf(path)] : [])];
+/** A document's own files: its text, its sidecar and its view. */
+const filesOf = (path: string): string[] => [path, metaFileOf(path), viewFileOf(path)];
 
 export class Saving {
   private marks = 0;
@@ -359,13 +358,7 @@ export class Saving {
 
   async open(path: string): Promise<OpenedDocument> {
     const doc = await this.read(path);
-    return {
-      ...doc,
-      meta: await this.meta(path),
-      view: await this.view(path),
-      rendition: this.ws.renditionOf(path),
-      note: this.ws.noteOf(path),
-    };
+    return { ...doc, meta: await this.meta(path), view: await this.view(path) };
   }
 
   /** Take a note's view away (`DELETE /api/web/view`): its file goes, in its
@@ -583,13 +576,11 @@ export class Saving {
     sent: { text: string | null; meta: string | null },
   ): Promise<{ people: string[]; tagged: { tag: string; person: string }[] }> {
     try {
-      // An html page's own text holds no mentions, and no tags: its comments do.
-      const note = MD_EXT_RE.test(path);
-      const was = { md: note ? await this.storedText(path) : null, meta: await this.storedText(metaFileOf(path)) };
+      const was = { md: await this.storedText(path), meta: await this.storedText(metaFileOf(path)) };
       const now = { md: sent.text ?? was.md, meta: sent.meta ?? was.meta };
-      const count = (md: string | null, meta: string | null) => countsOf(note ? md : null, parseEntityMeta(meta ?? ""));
+      const count = (md: string | null, meta: string | null) => countsOf(md, parseEntityMeta(meta ?? ""));
       const list = this.ws.tagList();
-      const tagged = (md: string | null, meta: string | null) => taggedPeople(note ? md : null, list, parseEntityMeta(meta ?? "").people);
+      const tagged = (md: string | null, meta: string | null) => taggedPeople(md, list, parseEntityMeta(meta ?? "").people);
       return {
         people: newlyMentioned(count(was.md, was.meta), count(now.md, now.meta)),
         tagged: newlyTagged(tagged(was.md, was.meta), tagged(now.md, now.meta)),
@@ -1041,7 +1032,6 @@ export class Saving {
       if (h) this.held.set(there(file), h);
     }
     if (kind === "dir") this.ws.movedFolder(from, to);
-    else if (MD_EXT_RE.test(from)) this.held.delete(htmlSiblingOf(from));
     await this.ws.reread([a.space, b.space]);
     this.relinking = this.relink(body, links);
   }

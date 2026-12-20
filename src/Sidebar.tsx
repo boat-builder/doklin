@@ -27,7 +27,7 @@ import {
 import { backend, type FileClipboardPayload, type FileDrag, type TreeNode } from "./backend";
 import { keys } from "./keys";
 
-// A file row the app can open (markdown, html, or a bundled pair). Folders and
+// A file row the app can open: a markdown note. Folders and
 // documents-only trees are always openable; only "show every file" rows differ.
 const isOpenable = (node: TreeNode) => node.kind !== "file" || node.supported !== false;
 
@@ -254,11 +254,8 @@ const dirname = (p: string) => {
   const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
   return i > 0 ? p.slice(0, i) : p;
 };
-// Extensions the tree shows (and hides in labels): markdown documents and
-// standalone html renditions. A tree row can also be an md+html pair — the
-// backend folds those into one row on the markdown path.
-const DOC_EXT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
-const HTML_EXT_RE = /\.html$/i;
+// Extensions the tree shows (and hides in labels): markdown's.
+const DOC_EXT_RE = /\.(md|markdown|mdown|mkd)$/i;
 
 // "Show all files" — whether the tree lists the whole filesystem (with
 // non-documents greyed out) or only openable documents. A view preference, so
@@ -290,8 +287,7 @@ const STRAY_LINE = "In no section, so it stays on this Mac — move it into Libr
 const UNSHARED_LINE = "Nobody shared this with you, so it stays on this Mac — move it into Library or My files";
 
 // What something shared is keyed by among the rows: a folder by its path, a
-// document by its path without an extension — its markdown and its html are
-// one row.
+// document by its path without an extension.
 const shareKey = (path: string, kind: "file" | "dir") => (kind === "dir" ? path : `${documentStem(path)}\u0000`);
 
 // How the tree was left, per workspace — a view preference kept on this Mac:
@@ -1233,8 +1229,7 @@ export default function Sidebar({
   );
 
   // New Document: "Untitled" in the folder (else "Untitled 2", and so on),
-  // opened with the caret in its title. A document's name is either of its
-  // versions', so a name with an html file is taken too.
+  // opened with the caret in its title.
   const newDocument = useCallback(
     async (wantedDir: string) => {
       const dir = makeRoomIn(wantedDir);
@@ -1242,10 +1237,7 @@ export default function Sidebar({
       let path = "";
       for (let n = 1; !path; n++) {
         const stem = `${dir}/${n === 1 ? "Untitled" : `Untitled ${n}`}`;
-        const taken = await Promise.all(
-          [`${stem}.md`, `${stem}.html`].map((p) => backend.documents.exists(p).catch(() => false)),
-        );
-        if (!taken.some(Boolean)) path = `${stem}.md`;
+        if (!(await backend.documents.exists(`${stem}.md`).catch(() => false))) path = `${stem}.md`;
       }
       try {
         await backend.documents.create(path, "file");
@@ -2442,8 +2434,8 @@ function TreeItem({
   // Why the row at this level is in no section, so syncs nowhere; null when
   // it is in one.
   loose?: string | null;
-  // The workspace is connected: what it holds besides markdown and html stays
-  // on this Mac, and its row says so.
+  // The workspace is connected: what it holds besides its notes stays on
+  // this Mac, and its row says so.
   synced: boolean;
   onToggle: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -2517,11 +2509,11 @@ function TreeItem({
             openable
               ? node.path
               : synced
-                ? "Stays on this Mac — Doklin syncs markdown and html"
+                ? "Stays on this Mac — Doklin syncs Markdown documents only"
                 : `${node.path} — Doklin can’t open this file type`
           }
         >
-          {openable ? <DocTypeIcon node={node} /> : <FileIcon />}
+          {openable ? <MarkdownDocIcon /> : <FileIcon />}
           <span className="tree-label">
             {active && currentTitle ? currentTitle : openable ? stripDocExt(node.name) : node.name}
           </span>
@@ -2898,17 +2890,8 @@ function FileIcon() {
   );
 }
 
-// The row glyph for a file, chosen by document type. Shape-only — all three
-// keep the same muted stroke as FolderIcon, so the type reads without any
-// color. A standalone .html gets the code-page mark; a markdown row with a
-// folded html rendition gets the stacked "pair" mark; plain markdown gets the
-// text-page mark.
-function DocTypeIcon({ node }: { node: Extract<TreeNode, { kind: "file" }> }) {
-  if (HTML_EXT_RE.test(node.name)) return <HtmlDocIcon />;
-  if (node.paired) return <BundledDocIcon />;
-  return <MarkdownDocIcon />;
-}
-
+// The row glyph for a note: a text page, in the same muted stroke as
+// FolderIcon.
 function MarkdownDocIcon() {
   return (
     <svg
@@ -2926,47 +2909,6 @@ function MarkdownDocIcon() {
       <polyline points="14 2 14 8 20 8" />
       <line x1="9" y1="13" x2="15" y2="13" />
       <line x1="9" y1="17" x2="13" y2="17" />
-    </svg>
-  );
-}
-
-function HtmlDocIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <polyline points="10 12 8 15 10 18" />
-      <polyline points="14 12 16 15 14 18" />
-    </svg>
-  );
-}
-
-function BundledDocIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M15 2H9a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6z" />
-      <polyline points="15 2 15 6 19 6" />
-      <path d="M4 7v12a2 2 0 0 0 2 2h9" />
     </svg>
   );
 }

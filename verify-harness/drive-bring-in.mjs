@@ -211,7 +211,7 @@ got = await calls();
 text = await toastText();
 step(
   "nothing to add says so, with a few names",
-  text === "Nothing added. Doklin opens only Markdown and HTML files, so it left out pic.png, a.jpg, b.jpg and 2 more.",
+  text === "Nothing added. Doklin opens only Markdown files, so it left out pic.png, a.jpg, b.jpg and 2 more.",
   String(text),
 );
 step("a folder with no documents is not selected", !(await rowSelected("/docs/Photos")));

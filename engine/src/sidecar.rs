@@ -320,7 +320,7 @@ fn same_entry(a: &Entry, b: &Entry) -> bool {
     a.author == b.author && a.at == b.at
 }
 
-/// One thread's entries, three ways (`mergeEntries`, src/web/merge.ts):
+/// One thread's entries, three ways (`mergeEntries`, src/metaFile.ts):
 /// an entry is known by who wrote it and when; its body follows whichever
 /// side changed it, this one when both did; a deletion sticks.
 fn merge_entries(base: &[Entry], mine: &[Entry], theirs: &[Entry]) -> Vec<Entry> {
@@ -344,9 +344,9 @@ fn merge_entries(base: &[Entry], mine: &[Entry], theirs: &[Entry]) -> Vec<Entry>
     out
 }
 
-/// Threads, three ways (`mergeThreads`): one on both sides merges its
-/// entries, and goes when none are left; one new on a side is kept; one
-/// deleted on a side stays deleted.
+/// Threads, three ways (`mergeThreads`, src/metaFile.ts): one on both
+/// sides merges its entries, and goes when none are left; one new on a side
+/// is kept; one deleted on a side stays deleted.
 fn merge_threads(base: &[Thread], mine: &[Thread], theirs: &[Thread]) -> Vec<Thread> {
     let base_by: HashMap<&str, &Thread> = base.iter().map(|t| (t.id.as_str(), t)).collect();
     let mine_ids: HashSet<&str> = mine.iter().map(|t| t.id.as_str()).collect();

@@ -1556,23 +1556,6 @@
       }
     },
     {
-      "about": "a page has no markdown to start on",
-      "md": null,
-      "meta": null,
-      "do": {
-        "start": {
-          "on": "anything",
-          "body": "Agreed.",
-          "author": "iPhone 17 Pro",
-          "at": 1784020353123,
-          "id": "ph0ne1"
-        }
-      },
-      "refusal": {
-        "kind": "noMarkdown"
-      }
-    },
-    {
       "about": "reply",
       "md": "# Comments\n\nA sentence with {==a highlighted phrase==}{>>#plain1<<} and more after it.\n",
       "meta": "{\"doklin\":\"meta\",\"v\":1}\n{\"t\":\"mthread\",\"id\":\"plain1\",\"comments\":[{\"author\":\"Ada\",\"at\":1757000000000,\"body\":\"Say it plainer.\"}]}\n",

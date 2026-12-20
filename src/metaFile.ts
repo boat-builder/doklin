@@ -275,6 +275,56 @@ export const metaIsEmpty = (meta: EntityMeta): boolean =>
   meta.people.length === 0 &&
   meta.foreign.length === 0;
 
+/* ---------- Merging threads, three ways ----------
+   Between this window and what arrives: the sidecar on disk when another
+   device's change lands, or a browser's save over a newer stored copy.
+   `base` is what both sides last agreed on, `mine` this side's, `theirs`
+   what arrived — so an addition on either side lands on both, and a
+   deletion on either side sticks instead of coming back on the next write
+   (`merge_threads`, engine/src/sidecar.rs — change both). */
+
+// An entry is known by who wrote it and when: editing keeps `at`.
+const sameEntry = (a: CommentEntry, b: CommentEntry): boolean => a.author === b.author && a.at === b.at;
+
+/** One thread's entries: a body follows whichever side changed it, this
+ *  one when both did. */
+function mergeEntries(base: CommentEntry[], mine: CommentEntry[], theirs: CommentEntry[]): CommentEntry[] {
+  const inBase = (e: CommentEntry) => base.find((b) => sameEntry(b, e));
+  const out: CommentEntry[] = [];
+  for (const e of mine) {
+    const b = inBase(e);
+    const t = theirs.find((x) => sameEntry(x, e));
+    if (t) out.push({ ...t, body: b && e.body === b.body ? t.body : e.body });
+    else if (!b) out.push(e); // mine, not sent yet
+    // b && !t: deleted on their side, and it stays deleted.
+  }
+  for (const e of theirs) {
+    if (!mine.some((m) => sameEntry(m, e)) && !inBase(e)) out.push(e); // theirs
+  }
+  return out;
+}
+
+/** Threads: one on both sides merges its entries, and goes when none are
+ *  left; one new on a side is kept; one deleted on a side stays deleted. */
+export function mergeThreads(base: MdThread[], mine: MdThread[], theirs: MdThread[]): MdThread[] {
+  const baseBy = new Map(base.map((t) => [t.id, t]));
+  const mineIds = new Set(mine.map((t) => t.id));
+  const theirsBy = new Map(theirs.map((t) => [t.id, t]));
+  const out: MdThread[] = [];
+  for (const t of mine) {
+    const b = baseBy.get(t.id);
+    const other = theirsBy.get(t.id);
+    if (other) {
+      const comments = mergeEntries(b?.comments ?? [], t.comments, other.comments);
+      if (comments.length > 0) out.push({ id: t.id, comments });
+    } else if (!b) {
+      out.push(t);
+    }
+  }
+  for (const t of theirs) if (!mineIds.has(t.id) && !baseBy.has(t.id)) out.push(t);
+  return out;
+}
+
 /* ---------- entry / thread union (fold-ins) ---------- */
 
 // An entry's identity for folding two copies of a thread: author+time

@@ -1,5 +1,5 @@
 // A person as a face: their initials on a hue derived from their name, so
-// the same person reads the same everywhere — a comment, an html pin, the
+// the same person reads the same everywhere — a comment, the
 // title row's facepile, a sidebar row somebody is editing. A blank name is
 // somebody nobody could name, drawn as "?" on grey.
 

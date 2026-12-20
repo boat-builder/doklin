@@ -100,7 +100,7 @@
       "counts": { "m-1": 2 }
     },
     {
-      "about": "a document with no markdown: its comments alone",
+      "about": "a document with no markdown stored: its comments alone",
       "md": null,
       "bodies": ["@Maya Chen, @Maya Chen"],
       "records": [{ "id": "maya chen", "member": "m-1" }],

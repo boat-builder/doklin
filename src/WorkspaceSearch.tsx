@@ -410,7 +410,7 @@ export default function WorkspaceSearch({
                             <button
                               className="ws-result-row"
                               onClick={() => onOpenResult(file.path, words)}
-                              title={m.line == null ? basename(file.path) : `${basename(file.path)}:${m.line}`}
+                              title={`${basename(file.path)}:${m.line}`}
                             >
                               <span className="ws-result-line">{m.line}</span>
                               <span className="ws-result-preview">

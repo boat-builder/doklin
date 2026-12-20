@@ -6,8 +6,8 @@
 // history, an updater. What it has that a Mac has not is a sign-in to end
 // (`session`).
 //
-// Here a document is stored copies named by a file list: the note, the html
-// rendition beside it and its sidecar are three files of one section. What
+// Here a document is stored copies named by a file list: the note, its
+// sidecar and its view are three files of one section. What
 // the worker holds is workspace.ts's; what this page has yet to send it, and
 // what it changes, is saving.ts's.
 
@@ -115,7 +115,7 @@ async function search(ws: Workspace, query: string, tags: TagFilter[], withDrive
         name: path.slice(path.lastIndexOf("/") + 1),
         named: hit.inName === true,
         matches: hit.matches.map((m) => ({
-          line: m.line ?? null,
+          line: m.line,
           column: Math.max(0, m.text.toLowerCase().indexOf(needle)),
           preview: m.text,
         })),
@@ -555,7 +555,6 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     },
     device: "browser",
     home: ws.root,
-    htmlFrame: "/app/frame",
     islandPage: "/app/island",
     access: accessOf(ws),
     worker: {

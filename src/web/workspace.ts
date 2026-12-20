@@ -66,7 +66,7 @@ import type {
 import { isShare } from "../cloud";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
 import { changeOf } from "../docFiles";
-import { HTML_EXT_RE, MD_EXT_RE, htmlSiblingOf, isDocumentPart, mdSiblingOf } from "../metaFile";
+import { MD_EXT_RE, isDocumentPart } from "../metaFile";
 import { Refused, Unreachable, ask, askJson, deviceId, deviceName, nextDay, send, usedToday } from "./http";
 import { tabs, type Tabs } from "./tabs";
 
@@ -517,14 +517,12 @@ export class Workspace {
   }
 
   /** What is at the top of a section: each folder by its name, each
-   *  document by one file of it — its markdown, where it has one. */
+   *  document by its markdown. */
   topOf(id: string): { name: string; dir: boolean }[] {
     const paths = [...(this.sections.get(id)?.files.keys() ?? [])];
     const dirs = new Set(paths.filter((p) => p.includes("/")).map((p) => p.split("/", 1)[0]));
     const flat = paths.filter((p) => !p.includes("/"));
-    const documents = flat.filter(
-      (p) => !isDocumentPart(p) && !(HTML_EXT_RE.test(p) && flat.some((q) => MD_EXT_RE.test(q) && q.replace(MD_EXT_RE, "") === p.replace(HTML_EXT_RE, ""))),
-    );
+    const documents = flat.filter((p) => !isDocumentPart(p));
     return [...[...dirs].map((name) => ({ name, dir: true })), ...documents.map((name) => ({ name, dir: false }))];
   }
 
@@ -597,26 +595,16 @@ export class Workspace {
   }
 
   /** Each document's automatic tags as the lists held here say them
-   *  (`factsOf`, src/tags.ts), under the path of every file it is made of:
-   *  a note's markdown and its html are one document (`facts_by_file`,
+   *  (`factsOf`, src/tags.ts), under its markdown's path (`facts_by_file`,
    *  engine/src/cloud/status.rs — change both). A page's writes are sent as
    *  they are made, so nothing here is unsynced. */
   facts(): Map<string, DocFacts> {
-    const documents = new Map<string, { path: string; file: ManifestFile }[]>();
+    const out = new Map<string, DocFacts>();
     for (const section of this.sections.values()) {
       if (!section.placed) continue;
       for (const { file } of section.files.values()) {
-        const path = `${this.root}/${shownPath(section.at, file.path)}`;
-        const ext = /\.(md|markdown|mdown|mkd|html)$/i.exec(path);
-        if (!ext) continue;
-        const key = path.slice(0, ext.index).toLowerCase();
-        documents.set(key, [...(documents.get(key) ?? []), { path, file }]);
+        if (MD_EXT_RE.test(file.path)) out.set(`${this.root}/${shownPath(section.at, file.path)}`, factsOf(file));
       }
-    }
-    const out = new Map<string, DocFacts>();
-    for (const files of documents.values()) {
-      const facts = factsOf(files.map((f) => f.file));
-      for (const f of files) out.set(f.path, facts);
     }
     return out;
   }
@@ -635,21 +623,6 @@ export class Workspace {
     read.catch(() => this.texts.delete(key));
     if (this.texts.size > TEXTS_KEPT) this.texts.delete(this.texts.keys().next().value as string);
     return read;
-  }
-
-  /** The html rendition beside a markdown document, by its path. */
-  renditionOf(abs: string): string | null {
-    if (!MD_EXT_RE.test(abs)) return null;
-    const sibling = htmlSiblingOf(abs);
-    return this.fileAt(sibling) ? sibling : null;
-  }
-
-  /** The markdown note beside an html document, whose rendition it is, by
-   *  its path. */
-  noteOf(abs: string): string | null {
-    if (!HTML_EXT_RE.test(abs)) return null;
-    const sibling = mdSiblingOf(abs);
-    return this.fileAt(sibling) ? sibling : null;
   }
 
   /** Whether a file or a folder is at an absolute path. */
@@ -725,8 +698,8 @@ export class Workspace {
   }
 
   /** The documents under a folder, as the Mac's tree lists them (`walk`,
-   *  src-tauri/src/lib.rs): folders first, each by name; an html file beside
-   *  a markdown file of its name folded into that row; no sidecars. */
+   *  src-tauri/src/lib.rs): folders first, each by name; no sidecars or
+   *  views. */
   tree(abs: string): TreeNode {
     const top = this.relOf(abs);
     const dirs = this.dirs();
@@ -742,10 +715,6 @@ export class Workspace {
 
     const node = (dir: string): TreeNode => {
       const row = at(dir);
-      const names = row.files.map(nameIn);
-      const stems = (ext: RegExp) => new Set(names.filter((n) => ext.test(n)).map((n) => n.replace(ext, "")));
-      const markdown = stems(MD_EXT_RE);
-      const html = stems(HTML_EXT_RE);
       const files: TreeNode[] = [];
       let board = false;
       for (const path of row.files) {
@@ -757,15 +726,7 @@ export class Workspace {
           board = true;
           continue;
         }
-        // An html file beside a markdown file of its stem is that document's rendition.
-        if (HTML_EXT_RE.test(name) && markdown.has(name.replace(HTML_EXT_RE, ""))) continue;
-        files.push({
-          kind: "file",
-          name,
-          path: `${this.root}/${path}`,
-          paired: MD_EXT_RE.test(name) && html.has(name.replace(MD_EXT_RE, "")),
-          supported: true,
-        });
+        files.push({ kind: "file", name, path: `${this.root}/${path}`, supported: true });
       }
       return {
         kind: "dir",
@@ -863,9 +824,8 @@ export class Workspace {
     const paths = files.flatMap((file) => this.relOf(file) ?? []);
     if (paths.length > 0) tell(this.appliedHeard, { root: this.root, paths });
     for (const file of files) {
-      const present = this.fileAt(file) !== null;
       for (const path of this.watched) {
-        const change = changeOf(path, file, present);
+        const change = changeOf(path, file);
         if (change) tell(this.changeHeard, change);
       }
     }
@@ -1259,9 +1219,8 @@ export class Workspace {
         path = section.at.mount;
         dir = true;
       } else if (section) {
-        // A shared document's own file: its markdown, else its html.
-        const files = [...section.files.keys()].filter((p) => !isDocumentPart(p));
-        const file = files.find((p) => MD_EXT_RE.test(p)) ?? files[0];
+        // A shared document's own file: its markdown.
+        const file = [...section.files.keys()].find((p) => MD_EXT_RE.test(p));
         path = file === undefined ? null : shownPath(section.at, file);
       }
     } else if (drive !== null) {
