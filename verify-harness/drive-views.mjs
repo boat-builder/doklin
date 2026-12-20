@@ -131,11 +131,7 @@ if (part("edits")) {
   await load("?view=0");
   await flush();
   const plain = await md();
-  check(
-    "a part's comment and its block are written as the file has them",
-    ["<!-- part: stats -->\n* **42%**", "<!-- part: weekly -->\n| Week", "<!-- part: phases -->\n## Plan", "<!-- part: faq -->\n## Questions"].every((t) => plain.includes(t)),
-    plain.slice(0, 300),
-  );
+  check("the note is written as the file has it, its parts' comments too", plain === (await page.evaluate(() => window.__in)), plain.slice(0, 300));
   check("its parts are named around their blocks, its sections are not made", /^p,dk_part\(stats\)\[b\],h2,/.test(await structure()), await structure());
   check(
     "a part's comment is not shown",
@@ -336,6 +332,44 @@ if (part("edits")) {
     await page.keyboard.up("Shift");
     await press("Backspace");
   });
+
+  /* ---------- Kept as written, folded ---------- */
+
+  // A heading right above its words, a list and a table spelled as an agent
+  // might: an edit while the view is shown writes only what it changed, as
+  // an edit to the plain note does (src/asWritten.ts).
+  const AS_WRITTEN =
+    "Intro words.\n\n<!-- part: phases -->\n## Plan\nRight under the heading.\n\n<!-- part: stats -->\n*   **42%**  done\n*   **60%** target\n\n## Other\nText *here*.\n\n<!-- part: weekly -->\n|Week|N|\n|-|-|\n|1|2|\n|3|4|\n";
+  await load("", AS_WRITTEN);
+  await flush();
+  check("a viewed note is written as the file has it", (await md()) === AS_WRITTEN, JSON.stringify(await md()));
+  await caret("Right under");
+  await type("Z");
+  await flush();
+  let expected = AS_WRITTEN.replace("Right under", "Right underZ");
+  check("words under a named heading: only they change", (await md()) === expected, JSON.stringify(await md()));
+  await caret("60%");
+  await type("Y");
+  await flush();
+  const listed = await md();
+  check(
+    "an item of a named list: the others as the file has them",
+    listed.includes("<!-- part: stats -->\n*   **42%**  done\n* **60%Y** target\n\n## Other") && listed.replace("* **60%Y**", "*   **60%Y**") === expected.replace("60%", "60%Y"),
+    JSON.stringify(listed),
+  );
+  expected = listed;
+  await caret("3", 0, ".ProseMirror table");
+  await type("Q");
+  await flush();
+  const tabled = await md();
+  check(
+    "a row of a named table: the others as the file has them",
+    tabled.endsWith("<!-- part: weekly -->\n|Week|N|\n|-|-|\n|1|2|\n| Q3 | 4 |\n") && tabled.startsWith(expected.slice(0, expected.indexOf("|Week"))),
+    JSON.stringify(tabled),
+  );
+  await setView(false);
+  await flush();
+  check("…and the plain note writes it the same", (await md()) === tabled, JSON.stringify(await md()));
 
   /* ---------- Comments and find ---------- */
 

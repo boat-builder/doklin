@@ -1,7 +1,9 @@
 // Drives the inline-code newline normalization (src/inlineCodeNewlines.ts) in
 // Chromium: inline code spans hard-wrapped across source lines must parse to
 // a single-space value (no literal newline reaching ProseMirror's pre-wrap
-// surface), render as one line fragment, and serialize back on one line.
+// surface), render as one line fragment, and serialize back on one line once
+// their block is edited (a block nobody edited is written as the file has
+// it: src/asWritten.ts).
 // Needs the repo-root vite dev server (port 1420).
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
@@ -100,13 +102,24 @@ const md = await poll(async () => {
   return m.includes("Edited.") ? m : null;
 });
 step(
-  "round-trip writes the wrapped spans on one line",
-  md.includes("`Money{Micros int64, Currency string}`") &&
-    md.includes("`retry with backoff`"),
+  "an edit elsewhere leaves the wrapped spans as the file has them",
+  md.includes("`Money{Micros int64,\n  Currency string}`") && md.includes("`retry with\nbackoff`"),
 );
 step(
   "round-trip keeps the control span verbatim",
   md.includes("Control: `single-line span` must be untouched. Edited."),
+);
+await page.locator(".milkdown .ProseMirror p", { hasText: "A paragraph case" }).click();
+await page.keyboard.press("End");
+await page.keyboard.type(" Again.");
+const edited = await poll(async () => {
+  const m = await page.evaluate(() => window.__md);
+  return m.includes("Again.") ? m : null;
+});
+step(
+  "its block edited, a wrapped span is written on one line",
+  edited.includes("A paragraph case: prefer `retry with backoff` for flaky calls. Again."),
+  JSON.stringify(edited),
 );
 
 await browser.close();
