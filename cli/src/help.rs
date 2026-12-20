@@ -8,8 +8,8 @@ use crate::{Command, Failure, COMMANDS};
 const OVERVIEW: &str = r#"doklin — work with a Doklin workspace from anywhere
 
 A workspace is a folder of documents that lives on people's Macs and syncs through
-a domain of their own. Doklin syncs markdown and html documents; any other file in
-the folder stays on the device it is on. This program reads and changes the
+a domain of their own. Doklin syncs Markdown documents; any other file in the
+folder stays on the device it is on. This program reads and changes the
 workspace through that domain. Nothing is copied to this machine.
 
 A personal agent sees what its person sees. A workspace agent sees Library and the
@@ -33,8 +33,8 @@ Getting in
 
 Reading
   ls [folder] [--deep]         what a folder holds            [--where tag=value] [--sort tag]
-  info <doc>                   a document's versions, view, tags, comments, link and public addresses
-  read <doc>                   a document's text              [--md|--html|--view] [--clean] [-o file]
+  info <doc>                   a document's file, view, tags, comments, link and public addresses
+  read <doc>                   a document's text              [--view] [--clean] [-o file]
   search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
                                [--where tag=value] [--docs | --drive] [--kind k] [--type ext]
   links <doc>                  what it links to, and what links to it   [--from|--to]
@@ -43,11 +43,11 @@ Reading
   published                    everything that is public
 
 Changing
-  write <doc>                  create or replace a document   [--md|--html|--view] [--if-rev n|--force] [--from file]
+  write <doc>                  create or replace a document   [--view] [--if-rev n|--force] [--from file]
   edit <doc>                   change part of a document      --find "…" --replace "…" [--all] [--view]
   tag <doc> <tag>=<value>…     set a document's tags; <tag>= removes one
   mv <from> <to>               move or rename a document or a folder
-  rm <doc>                     remove a document, one version of it, or its view   [--md|--html|--view]
+  rm <doc>                     remove a document, or its view [--view]
                                (only a person can restore it: doklin help rm)
   comment <doc>                start a comment thread         --on "…" -m "…"
   reply <doc> <thread>         answer a thread                -m "…"
@@ -81,7 +81,7 @@ Everywhere
   --dry-run       say what a change would do, without doing it
 
 More
-  doklin help documents        one document, two versions: markdown and html
+  doklin help documents        what a document is: its name, its revisions, mentions
   doklin help comments         how a comment attaches to text
   doklin help tags             tags: the list, a document's values, finding by them
   doklin help publishing       what public means
@@ -101,37 +101,16 @@ Exit codes: 0 done · 2 bad usage · 3 not found · 4 not permitted · 5 conflic
 
 const DOCUMENTS: &str = r#"DOCUMENTS
 
-A document is named by its path, without an extension: Library/Projects/plan
+A document is a Markdown note, named by its path without an extension:
+Library/Projects/plan. People write and review it in the Doklin app; here you read
+and write it as text. A note can also have a custom view, which dresses it without
+changing a word of it (doklin help views).
 
-A dot in a document's own name is part of the name, and needs nothing after it:
-"Library/Push test 17.06", Library/v1.2. Only a name that ends as a file of
-another kind does (chart.png, node.js) is taken for one, and refused; to make a
-document really called that, say --md.
-
-One document can have two versions.
-
-  markdown   The source. People write and review it in the Doklin app.
-  html       An optional designed page, usually made from the markdown. When the
-             document is public and has one, visitors see it first.
-
-They are one document: one name, one set of comments, one public address. `ls`
-shows which versions a document has, and --md or --html picks one.
-
-  doklin read Library/Projects/plan            the markdown (the html, when that is all there is)
-  doklin read Library/Projects/plan --html     the html version
-  doklin write Library/Projects/plan --html    create or replace the html version
-
-Keep the two in step. Changing the markdown does not change the html, which goes on
-saying what the old text said. Doklin tells you when that has happened: `ls` and
-`info` show "html is behind", and so does the answer to a markdown write. Then
-either write the html again from the new markdown, or remove it:
-
-  doklin rm Library/Projects/plan --html
-
-A document may have only an html version. Everything works on it, with one
-exception: `write` with no flag is refused, so that markdown text never replaces an
-html page by accident. Say --html to replace the page, or --md to add a markdown
-version beside it.
+A name is taken as it is written. A dot in it is part of the name and needs
+nothing after it: "Library/Push test 17.06", Library/v1.2, Library/node.js. Where
+the Drive has a file at that path (Library/Brand/guide.pdf), the document of that
+name is still a document, and the file stays the Drive's: a read that finds no
+document there says so, and `doklin drive` reads and changes the file.
 
 Replacing needs the revision you read. `read` shows a document's revision; hand it
 back with `write --if-rev <n>`. If somebody changed the document in between, the
@@ -144,15 +123,13 @@ it mentioning them more often than it did. Moving a mention tells nobody again.
 The answer to a write says who is newly mentioned, and which @names are no
 mention: a name two people have, an agent's, somebody who has left. Text in code
 mentions nobody. A comment takes a mention the same way (doklin comment, doklin
-reply), and in an html page only its comments do.
+reply).
 
-Doklin syncs markdown and html documents, nothing else. Any other file in a person's
-folder stays on their device: it is not part of the workspace, and a path to one is
-refused.
+Doklin syncs Markdown documents, nothing else. Any other file in a person's folder
+stays on their device: it is not part of the workspace.
 
-`mv` and `rm` act on the whole document — both versions and its comments —
-whatever extension you type. `rm --md` or `rm --html` removes one version, and
-never the last one.
+`mv` and `rm` act on the whole document: its comments and its custom view go with
+it.
 
 doklin cannot bring back what `rm` removed. A person can, in the Doklin app
 (doklin help rm)."#;
@@ -166,19 +143,12 @@ A comment thread sits on some text of a document.
   doklin reply Library/Projects/plan c7k2x9 -m "Yes."
   doklin comment rm Library/Projects/plan c7k2x9
 
---on says which words the thread is on.
+--on says which words the thread is on. They must occur exactly once, in ordinary
+text — not in code, a link's address or another comment — and be plain words, with
+no formatting marks. If they occur more than once, quote more of the sentence; the
+refusal lists every place.
 
-  In markdown   They must occur exactly once, in ordinary text — not in code, a
-                link's address or another comment — and be plain words, with no
-                formatting marks. If they occur more than once, quote more of the
-                sentence; the refusal lists every place.
-  In html       (--html) They are the opening words of one element: a heading, a
-                paragraph, a list item. Or the element's id, as #id: the way
-                to comment on a picture or a chart, which has no words.
-
-                  doklin comment Library/Projects/plan --html --on "#revenue-chart" -m "Which year?"
-
-In markdown, a thread's place is marked in the text itself:
+A thread's place is marked in the text itself:
 
   The boat {==ships in June==}{>>#c7k2x9<<} if the paint dries.
 
@@ -186,17 +156,8 @@ In markdown, a thread's place is marked in the text itself:
 move with its words. A write that removes, changes or adds one is refused: start a
 thread with `doklin comment`, remove one with `doklin comment rm`.
 
-In html, a thread is on words of the page or on one element of it, and is found
-again by what the page says. A write may reword what a thread is on a little, and
-may move it. A write that takes it away is refused the same way: the refusal says
-which words or which element to keep.
-
-So that comments keep their place when you write a page again, give its sections,
-figures, charts and tables an id that says what they are (id="revenue-chart", not
-id="s3"), and keep the ids a page already has.
-
-`read --clean` gives the text without markers, to read or to make an html version
-from. Written back over the markdown, it is refused.
+`read --clean` gives the text without markers, to read. Written back over the note,
+it is refused.
 
 A comment is one line of plain words. Two things in it are read:
 
@@ -309,8 +270,8 @@ has the address can read it. There is no login.
   doklin unpublish Library/Projects/plan              stop
 
 The page is the document, live: a change shows on the page as soon as it is made.
-A document with an html version shows that first, with a switch to the markdown.
-Comments are never shown.
+A note with a custom view shows on its page as the app draws it. Comments are never
+shown.
 
 Only a document is published, one at a time: a folder has no page. To make
 several public, publish each.
@@ -457,10 +418,8 @@ Tables
 
 Pictures and pages
   · A diagram is a ```svg drawing: doklin help drawings.
-  · A designed page (layout, columns, colour) is the document's html version:
-    doklin help documents. Give its sections, figures, charts and tables an id
-    that says what they are, and keep those ids when you write the page again:
-    comments find their place by them (doklin help comments)."#;
+  · A designed look (layout, tabs, columns, colour) is the note's custom view,
+    beside its text: doklin help views."#;
 
 const DRAWINGS: &str = r##"DRAWINGS
 
@@ -994,17 +953,11 @@ Read before you write
                                for a small change. It handles the revision itself.
 
 What matters here
-  · A document can have a markdown and an html version (doklin help documents).
-    When you change the markdown and an html version exists, the html is now out
-    of date: write it again, or remove it. The answer to your write tells you.
   · Text like {==these words==}{>>#c7k2x9<<} marks a comment. Keep it exactly as
     it is, or the write is refused (doklin help comments).
   · A comment in a table's cell like <!-- row: red --> or <!-- freeze: header -->
     is the table's colour, stripes or what a sheet of it keeps in view. Keep it
     with its row or cell; write or delete one to change them (doklin help tables).
-  · An html page's comments are on its words and its elements. When you write a
-    page again, keep what they are on and the ids the page has; a write that
-    takes a commented part away is refused, and says what to keep.
   · To say something about a document without changing it, comment on it:
     doklin comment <doc> --on "<words in it>" -m "<what you think>"
   · To get a person's attention, mention them where it matters: @ and their
@@ -1076,7 +1029,7 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         return Ok(());
     };
     let words = match topic {
-        "documents" | "document" | "versions" => DOCUMENTS,
+        "documents" | "document" => DOCUMENTS,
         "comments" => COMMENTS,
         "tags" => TAGS,
         "publishing" => PUBLISHING,
@@ -1115,16 +1068,16 @@ pub fn command(command: &Command) {
 fn options_of(command: &str) -> &'static str {
     match command {
         "read" => {
-            "  --md, --html   which version (default: the markdown; the html when that is all there is)\n  --view         the note's custom view instead (doklin help views)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
+            "  --view         the note's custom view instead (doklin help views)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
         }
         "write" => {
-            "  --md, --html   which version (default: markdown; an html-only document needs one said)\n  --view         the note's custom view instead (doklin help views)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --dry-run      say what would happen"
+            "  --view         the note's custom view instead (doklin help views)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --dry-run      say what would happen"
         }
         "edit" => {
-            "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --md, --html   which version\n  --view         the note's custom view instead\n  --dry-run      say what would happen"
+            "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --view         the note's custom view instead\n  --dry-run      say what would happen"
         }
         "comment" => {
-            "  --on \"…\"       the words the thread is on (doklin help comments)\n  -m \"…\"         the comment\n  --md, --html   which version the words are in (default: the markdown, or the one the name's extension picks)"
+            "  --on \"…\"       the words the thread is on (doklin help comments)\n  -m \"…\"         the comment\n  --dry-run      say what would happen"
         }
         "search" => {
             "  --in <folder>  only under this folder\n  --limit <n>    how many documents to show (default 20, at most 30). Where much is\n                 shared the search takes several requests, and shows that many of each\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value, <tag>!=<value>\n                 any other, and a date tag's, Created's or Edited's <, <=, > and >= a day\n                 before or after one. Repeat it for several. With no text, every\n                 document that has them\n  --docs         documents alone\n  --drive        Drive files alone, by name and description\n  --kind <k>     Drive files of a kind: image, vector, pdf, video, audio, design, text,\n                 sheet, slides, archive, font or file (means --drive)\n  --type <ext>   Drive files with that extension (means --drive)"
@@ -1145,7 +1098,7 @@ fn options_of(command: &str) -> &'static str {
         "drive tag" => "  <tag>=<value>  a value the tag lists, as doklin tag takes it (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
         "drive describe" => "  -m \"…\"         what the file is; -m \"\" clears it\n  --dry-run      say what would happen",
         "drive resolve" => "  --reopen       make a resolved thread open again\n  --dry-run      say what would happen",
-        "rm" => "  --md, --html   remove one version, keeping the other and the document\n  --view         remove the note's custom view; the note stays\n  --dry-run      say what would happen",
+        "rm" => "  --view         remove the note's custom view; the note stays\n  --dry-run      say what would happen",
         _ => "",
     }
 }
