@@ -6,7 +6,7 @@
 //     with the folder and what moved;
 //   - a note on screen that the engine wrote is read again, with nothing to
 //     reconcile;
-//   - a note's html version goes with it, and is a move of its own;
+//   - a note is one move: its view goes with it;
 //   - notes that could not be written are said, once, in a sentence.
 //
 // What the engine writes, and where, is its own test (engine/src/links/moved.rs).
@@ -114,7 +114,7 @@ await rename("right", "goal");
   await poll(async () => (await page.locator(".pane-header").count()) === 0);
 }
 
-/* 3 — a note's html version is a move of its own */
+/* 3 — a note is one move: its view goes with it, and the engine hears of the note alone */
 await page.evaluate(() => {
   window.__relinked.length = 0;
   window.__relink = null;
@@ -125,17 +125,11 @@ await rename("left", "duo");
 {
   const once = await poll(async () => (await asked()).length === 1);
   const ask = (await asked())[0];
-  const want = {
-    root: "/docs",
-    moves: [
-      { from: "/docs/pair.md", to: "/docs/duo.md" },
-      { from: "/docs/pair.html", to: "/docs/duo.html" },
-    ],
-  };
+  const want = { root: "/docs", moves: [{ from: "/docs/pair.md", to: "/docs/duo.md" }] };
   const there = await files();
   step(
-    "a note's html version goes with it, and the engine is told it moved too",
-    once && JSON.stringify(ask) === JSON.stringify(want) && there.includes("/docs/duo.html") && !there.includes("/docs/pair.html"),
+    "a note's view goes with it, and the engine is told of the note's move alone",
+    once && JSON.stringify(ask) === JSON.stringify(want) && there.includes("/docs/duo.view") && !there.includes("/docs/pair.view"),
     JSON.stringify(ask),
   );
 }

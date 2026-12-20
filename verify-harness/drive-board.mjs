@@ -5,12 +5,10 @@
 // the folder's note with no value gets the tag's first, and writes the
 // folder's boards.json, and its board opens in a tab: a column per value in
 // the list's order, always; after them what has no column of the tag's (an
-// html document, which has no tags, and an unlisted value's notes); a
-// subfolder's notes left out, other tags as chips. A card dragged to
-// another column sets its note's tag (that line alone) and ranks the
-// column; one dragged within its column changes only boards.json; an html
-// document can't change column, and no card is dragged to the notes with no
-// value. A card lifted adds no column and moves none. "+ New" makes a note
+// unlisted value's notes); a subfolder's notes left out, other tags as
+// chips. A card dragged to another column sets its note's tag (that line
+// alone) and ranks the column; one dragged within its column changes only
+// boards.json; no card is dragged to an unlisted value. A card lifted adds no column and moves none. "+ New" makes a note
 // with the column's value, ranked at its end, open with the caret in its
 // title. The tree never opens a board's folder: its row opens the board,
 // and nothing opened from the board opens the folder. A card clicked opens
@@ -182,25 +180,24 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
 }
 
 /* 2 — the columns: the list's values in order, then what has no column of
-       the tag's (an html document, an unlisted value); a subfolder's notes
-       are not cards; other tags show as chips. */
+       the tag's (an unlisted value); every note has a value, so none is
+       a column for none; a subfolder's notes are not cards; other tags show
+       as chips. */
 {
   const cols = await columns();
   const chips = await card("Fix the login.md").locator(".board-chip").allInnerTexts();
   await settle(200);
   await page.screenshot({ path: SHOTS + "board-02-columns.png" });
   step(
-    "a column per value in the list's order (values matched whatever their case), every note in one; after them an html document with no value and an unlisted value's notes, neither offering + New; no subfolder note; other tags as chips",
+    "a column per value in the list's order (values matched whatever their case), every note in one; after them an unlisted value's notes, offering no + New; no column for none; no subfolder note; other tags as chips",
     same(cols, [
       ["Todo", ["Loose idea.md", "Write the docs.md"]],
       ["Doing", ["Fix the login.md"]],
       ["Done", ["Ship it.md"]],
-      ["No Status", ["Pricing.html"]],
       ["Blocked", ["Old.md"]],
     ]) &&
       (await columnOf("Blocked").evaluate((el) => el.classList.contains("is-unlisted"))) &&
       (await columnOf("Todo").locator('[data-testid="board-new"]').count()) === 1 &&
-      (await columnOf("No Status").locator('[data-testid="board-new"]').count()) === 0 &&
       (await columnOf("Blocked").locator('[data-testid="board-new"]').count()) === 0 &&
       same(chips, ["p1"]),
     JSON.stringify({ cols, chips }),
@@ -240,30 +237,16 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   );
 }
 
-/* 5 — an html document can't change column: it has no tags. And no card
-       is dragged to the notes with no value, or to an unlisted value. */
+/* 5 — no card is dragged to an unlisted value. */
 {
   const before = await text(`${DIR}/boards.json`);
   const writes = await page.evaluate(() => window.__board.boardWrites());
-  const why = await card("Pricing.html").getAttribute("title");
-  await drag("Pricing.html", "Todo");
-  await settle(500);
   const cols = await columns();
-  step(
-    "an html document stays in No Status, and says why",
-    same(cols.find((c) => c[0] === "No Status")[1], ["Pricing.html"]) &&
-      (await text(`${DIR}/boards.json`)) === before &&
-      (await page.evaluate(() => window.__board.boardWrites())) === writes &&
-      /html document has no tags/.test(why ?? ""),
-    JSON.stringify({ cols, why }),
-  );
   const note = await text(`${DIR}/Ship it.md`);
-  await drag("Ship it.md", "No Status");
-  await settle(400);
   await drag("Ship it.md", "Blocked");
   await settle(400);
   step(
-    "a card dragged to the notes with no value, or to an unlisted value, stays where it was: its note and boards.json unchanged",
+    "a card dragged to an unlisted value stays where it was: its note and boards.json unchanged",
     same(await columns(), cols) &&
       (await text(`${DIR}/Ship it.md`)) === note &&
       (await text(`${DIR}/boards.json`)) === before &&
@@ -381,7 +364,6 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
       ["p1", ["Write the docs.md", "Fix the login.md", "Loose idea.md", "Untitled.md", "Old.md"]],
       ["p2", ["Ship it.md"]],
       ["p3", []],
-      ["No Priority", ["Pricing.html"]],
     ]) &&
       (await text(`${DIR}/Old.md`)) === "---\nStatus: Blocked\nPriority: p1\n---\nWaiting on the vendor.\n" &&
       (await fill.count()) === 0 &&
@@ -461,7 +443,7 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
   await poll(async () => (await boardFile())?.tag === "Stage", 8000);
   await page.locator(".tab.is-active .tab-close").click();
   await poll(async () => (await activeLabel()) === "Launch");
-  await poll(async () => (await columns()).some((c) => c[0] === "No Stage"));
+  await poll(async () => (await page.locator('[data-testid="board-group"]').textContent())?.includes("Group by Stage"));
   step(
     "a tag renamed rewrites the boards grouped by it, and their columns follow",
     (await boardFile()).tag === "Stage" && (await columns()).some((c) => c[0] === "Doing"),
@@ -560,7 +542,6 @@ await poll(async () => (await activeLabel()) === "Ideas", 15000);
         [
           ["S", 6],
           ["M", 0],
-          ["No Size", 1],
         ],
       ) &&
       (await text(`${DIR}/Ship it.md`)).includes("Size: S"),

@@ -65,7 +65,7 @@ step(
   await seam(() => !("__TAURI_INTERNALS__" in window)),
 );
 
-/* 2 — a document is opened as one thing: text, sidecar, rendition */
+/* 2 — a document is opened as one thing: text and sidecar */
 await poll(async () =>
   (await page.locator(".comment-card").first().textContent()).includes("needs a stronger opening"),
 );

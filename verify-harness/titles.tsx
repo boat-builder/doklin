@@ -1,7 +1,7 @@
 // Mounts the REAL App on a pretend workspace held in memory, to try a
 // document's title by hand: the name above each note is its file's, and
-// typing there renames it. Folders, an html-only document and an "Untitled"
-// one are there to rename into, against and over. The files rename and
+// typing there renames it. Folders and an "Untitled" note are there to
+// rename into, against and over. The files rename and
 // collide the way a Mac's do (a name is taken whatever its case). Nothing
 // is kept: a reload starts again.
 import React from "react";
@@ -38,7 +38,6 @@ put(
 - Press Enter, ↓ at the end of the title, or Tab: the caret goes to the start of the note. ↑ on the note's first line comes back up.
 - Name it **Ideas**: that name is taken in this folder, so a line under the title says so. Click away and the title goes back.
 - Type a \`/\` in the title: a file name can't hold one, and the line says that at once.
-- Open **Projects → Launch plan** and name it **Pricing**: Pricing is an html document there, so the name is taken.
 - Change only the case of a title (welcome): that's a rename too.
 - Clear the title and click away: the name stays.
 - Open **Untitled**: its title is empty with a grey placeholder, so you just type.
@@ -55,10 +54,6 @@ put(
   `${ROOT}/Projects/Launch plan.md`,
   `## Goals\n\nShip the first version to ten teams by the end of the quarter.\n\n## Milestones\n\n1. Private beta\n2. Public page\n3. Pricing\n\n## Risks\n\nThe import from other tools is the slowest part.\n`,
 );
-put(
-  `${ROOT}/Projects/Pricing.html`,
-  `<!doctype html><html><body style="font-family: sans-serif; padding: 32px"><h1>Pricing</h1><p>An html document: its view has no title above it.</p></body></html>`,
-);
 put(`${ROOT}/Projects/Roadmap.md`, `## Now\n\nTitles that are file names.\n\n## Next\n\nThe iPhone.\n`);
 put(`${ROOT}/Meetings/2026-11-24 Standup.md`, `- Titles: phase 1 in review\n- Release on Thursday\n`);
 
@@ -66,9 +61,6 @@ const lower = (p: string) => p.toLowerCase();
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirName = (p: string) => p.slice(0, p.lastIndexOf("/"));
 const isMd = (p: string) => /\.(md|markdown|mdown|mkd)$/i.test(p);
-const htmlOf = (md: string) => md.replace(/\.(md|markdown|mdown|mkd)$/i, ".html");
-const isHtml = (p: string) => /\.html$/i.test(p);
-const mdOf = (html: string) => html.replace(/\.html$/i, ".md");
 const revOf = (f: File) => f.rev as unknown as Rev;
 
 // A name is taken whatever its case, as on a Mac's disk.
@@ -91,31 +83,26 @@ const treeOf = (dir: string): TreeNode & { kind: "dir" } => {
   const children: TreeNode[] = [];
   for (const d of [...dirs].filter((d) => dirName(d) === dir).sort()) children.push(treeOf(d));
   for (const path of [...files.keys()].filter((p) => dirName(p) === dir).sort()) {
-    if (path.endsWith(".html") && [...files.keys()].some((p) => isMd(p) && htmlOf(p) === path)) continue;
-    children.push({ kind: "file", name: baseName(path), path, paired: isMd(path) && files.has(htmlOf(path)) });
+    children.push({ kind: "file", name: baseName(path), path });
   }
   return { kind: "dir", name: baseName(dir), path: dir, children };
 };
 
-// Every path a move takes along: a document's html and nothing else beside
-// it (no sidecars here), a folder's whole inside.
+// Every path a move takes along: a document alone (no sidecars here), a
+// folder's whole inside.
 const movePairs = (from: string, to: string, kind: "file" | "dir"): [string, string][] => {
   if (kind === "dir") {
     return [...files.keys()]
       .filter((p) => p.startsWith(`${from}/`))
       .map((p): [string, string] => [p, to + p.slice(from.length)]);
   }
-  const pairs: [string, string][] = [[from, to]];
-  if (isMd(from) && files.has(htmlOf(from))) pairs.push([htmlOf(from), htmlOf(to)]);
-  return pairs;
+  return [[from, to]];
 };
 
 const documents: Documents = {
   async open(path) {
     const f = need(path);
-    const rendition = isMd(path) && files.has(htmlOf(path)) ? htmlOf(path) : null;
-    const note = isHtml(path) && files.has(mdOf(path)) ? mdOf(path) : null;
-    return { text: f.text, rev: revOf(f), meta: f.meta, view: null, rendition, note };
+    return { text: f.text, rev: revOf(f), meta: f.meta, view: null };
   },
   async read(path) {
     const f = need(path);

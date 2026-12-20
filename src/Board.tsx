@@ -19,11 +19,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend, type BoardsText, type TreeNode } from "./backend";
+import { MD_EXT_RE } from "./metaFile";
 import { cardNames, cardPairs, fillFirst, notesBy, type Pairs } from "./boardCards";
 import {
   boardColumns,
   dropCard,
-  holdsTags,
   parseBoards,
   pruneBoard,
   regroup,
@@ -39,7 +39,6 @@ import { BoardFillDialog } from "./TagDialogs";
 import { todayHere } from "./docDates";
 import { isChoiceTag, noteTagOf, tagShown, type TagDef } from "./tags";
 
-const DOC_RE = /\.(md|markdown|mdown|mkd|html)$/i;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** A press becomes a drag past this many pixels; a shorter one is a click. */
@@ -160,7 +159,6 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   /** Why a card can't change columns, or null. */
   const fixedWhy = useCallback(
     (name: string): string | null => {
-      if (!holdsTags(name)) return "An html document has no tags, so it stays here.";
       return heldBy(`${dir}/${name}`);
     },
     [dir, heldBy],
@@ -209,7 +207,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   const newCard = useCallback(
     async (col: Column) => {
       if (!board || !def || !read || busy || col.value === null) return;
-      const taken = new Set(read.names.map((n) => n.replace(DOC_RE, "").toLowerCase()));
+      const taken = new Set(read.names.map((n) => n.replace(MD_EXT_RE, "").toLowerCase()));
       let stem = "Untitled";
       for (let n = 2; taken.has(stem.toLowerCase()); n += 1) stem = `Untitled ${n}`;
       const name = `${stem}.md`;
@@ -395,7 +393,6 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
   const others = list.filter((d) => !same(d.name, def.name));
   const today = todayHere();
   const chipsOf = (card: string) => {
-    if (!holdsTags(card)) return [];
     const pairs = read.pairs.get(card.toLowerCase()) ?? [];
     return others.flatMap((d) => {
       const pair = pairs.find((p) => same(p.name, d.name));
@@ -461,7 +458,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
                           if (e.key === "Enter") onOpen(`${dir}/${card}`, e.metaKey);
                         }}
                       >
-                        <div className="board-card-title">{card.replace(DOC_RE, "")}</div>
+                        <div className="board-card-title">{card.replace(MD_EXT_RE, "")}</div>
                         {chips.length > 0 && (
                           <div className="board-card-chips">
                             {chips.map((c) => (
@@ -488,7 +485,7 @@ export default function Board({ dir, list, refreshToken, heldBy, onOpen, onCardM
       </div>
       {drag && (
         <div className="board-ghost" style={{ left: drag.x + 8, top: drag.y + 8 }}>
-          {drag.card.replace(DOC_RE, "")}
+          {drag.card.replace(MD_EXT_RE, "")}
         </div>
       )}
       {layers}

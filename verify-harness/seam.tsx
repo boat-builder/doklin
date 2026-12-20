@@ -20,7 +20,7 @@ import {
 
 // A document as something that is not a disk holds it: one record, its parts
 // inside. `rev` counts the text's writes.
-type Doc = { text: string; rev: number; meta: string | null; html: string | null };
+type Doc = { text: string; rev: number; meta: string | null };
 
 const ROOT = "/docs";
 const docs = new Map<string, Doc>([
@@ -34,15 +34,12 @@ const docs = new Map<string, Doc>([
       meta:
         `{"doklin":"meta","v":1}\n` +
         `{"t":"mthread","id":"m1seam","comments":[{"author":"Studio","at":1782900000000,"body":"needs a stronger opening"}]}\n`,
-      html: `<!doctype html><html><body><main><h1>Notes rendition</h1></main></body></html>`,
     },
   ],
-  [`${ROOT}/other.md`, { text: `# Other\n\nNo comments here.\n`, rev: 1, meta: null, html: null }],
+  [`${ROOT}/other.md`, { text: `# Other\n\nNo comments here.\n`, rev: 1, meta: null }],
 ]);
 
 const revOf = (doc: Doc) => doc.rev as unknown as Rev;
-const renditionOf = (path: string) => path.replace(/\.md$/, ".html");
-const ownerOf = (htmlPath: string) => docs.get(htmlPath.replace(/\.html$/, ".md"));
 const need = (path: string): Doc => {
   const doc = docs.get(path);
   if (!doc) throw new Error(`There is no document at ${path}.`);
@@ -58,12 +55,9 @@ const listeners = new Set<(change: DocumentChange) => void>();
 const documents: Documents = {
   async open(path) {
     const doc = need(path);
-    // Every document here is a note: none is a page a note could come beside.
-    return { text: doc.text, rev: revOf(doc), meta: doc.meta, view: null, rendition: doc.html === null ? null : renditionOf(path), note: null };
+    return { text: doc.text, rev: revOf(doc), meta: doc.meta, view: null };
   },
   async read(path) {
-    const html = path.endsWith(".html") ? ownerOf(path) : undefined;
-    if (html && html.html !== null) return { text: html.html, rev: revOf(html) };
     const doc = need(path);
     return { text: doc.text, rev: revOf(doc) };
   },
@@ -81,14 +75,14 @@ const documents: Documents = {
     let doc = docs.get(path);
     if (parts.text !== undefined) {
       if (doc && over !== null && (over as unknown as number) !== doc.rev) throw new SaveConflict(revOf(doc));
-      if (!doc) docs.set(path, (doc = { text: "", rev: 0, meta: null, html: null }));
+      if (!doc) docs.set(path, (doc = { text: "", rev: 0, meta: null }));
       doc.text = parts.text;
       doc.rev += 1;
     }
     if (parts.meta !== undefined) need(path).meta = parts.meta;
     return { rev: parts.text === undefined ? null : revOf(need(path)), meta: true };
   },
-  exists: async (path) => path === ROOT || docs.has(path) || (path.endsWith(".html") && ownerOf(path)?.html != null),
+  exists: async (path) => path === ROOT || docs.has(path),
   // A folder that doesn't sync: its documents, with no ids.
   documents: async (root) =>
     [...docs.keys()].sort().map((path) => ({ path: path.slice(root.length + 1), fileId: null, section: null })),
@@ -100,15 +94,14 @@ const documents: Documents = {
     kind: "dir",
     name: "docs",
     path: root,
-    children: [...docs].map(([path, doc]) => ({
+    children: [...docs.keys()].map((path) => ({
       kind: "file" as const,
       name: path.slice(ROOT.length + 1),
       path,
-      paired: doc.html !== null,
     })),
   }),
   async create(path, kind) {
-    if (kind === "file") docs.set(path, { text: "", rev: 1, meta: null, html: null });
+    if (kind === "file") docs.set(path, { text: "", rev: 1, meta: null });
   },
   async move(from, to) {
     docs.set(to, need(from));

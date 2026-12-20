@@ -5,7 +5,7 @@
 // The walk: the title is the file's name and the note holds no heading for
 // it; the tab and the tree row follow each key and the file is renamed once
 // typing stops; Enter goes into the note at its start and ↑ comes back; a
-// name another document has (its markdown or its html) and a character a
+// name another document has and a character a
 // file name can't hold are said under the title and never renamed to, and
 // leaving puts the name back; a case-only change renames; an empty title
 // keeps the name; "Untitled" shows as an empty title; New Document makes
@@ -218,24 +218,11 @@ await poll(async () => (await title().inputValue()) === "Call notes from Tuesday
 await poll(() => has(`${ROOT}/Call notes from Tuesday.md`), 4000);
 step("pasting several lines into the title keeps one", true);
 
-/* 11 — an html document is named by its tree row and has no title; its
-       name still counts as taken. */
-await row(`${ROOT}/Projects`).click();
-await open(`${ROOT}/Projects/Pricing.html`, "Pricing");
-const htmlUntitled = !(await page.locator(".editor-pane.is-focused .doc-title").isVisible());
-await open(`${ROOT}/Projects/Launch plan.md`, "Launch plan");
-await typeTitle("Pricing");
-await poll(async () => (await problem().count()) === 1, 4000);
-step(
-  "an html document has no title, and its name is taken for the markdown beside it",
-  htmlUntitled && (await problem().innerText()) === "There’s already a document called “Pricing” here.",
-);
-await editor().click();
-await poll(async () => (await title().inputValue()) === "Launch plan");
-
-/* 12 — a long title wraps and the field grows to hold every line, with room
+/* 11 — a long title wraps and the field grows to hold every line, with room
         past its line boxes for the tails of g, y and p and the tops of
         accents (a textarea clips whatever leaves it). */
+await row(`${ROOT}/Projects`).click();
+await open(`${ROOT}/Projects/Launch plan.md`, "Launch plan");
 await typeTitle("A long title with gypsy descenders, Ågé accents, and enough words to wrap");
 await poll(() => has(`${ROOT}/Projects/A long title with gypsy descenders, Ågé accents, and enough words to wrap.md`), 4000);
 const fit = await title().evaluate((el) => {

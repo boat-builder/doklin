@@ -598,16 +598,15 @@ type DeletedRecord = {
   pages: { abs: string; page: PublicPage }[];
 };
 
-/** The pages a delete of `target` stops: a page lives as long as its
- *  document, so the document's own (either of its versions), or every one
- *  under a folder. The iPhone says the same (`pagesGoing`, EntryActions.swift
- *  — change both). */
+/** The pages a delete of `target` stops: a page lives as long as its note,
+ *  so the note's own, or every one under a folder. The iPhone says the same
+ *  (`Publishing.pagesGoing` — change both). */
 function pagesGoing(cloud: CloudStatus | null, target: string, kind: "file" | "dir"): { abs: string; page: PublicPage }[] {
   if (!cloud) return [];
-  const stem = documentStem(target).toLowerCase();
+  const lower = target.toLowerCase();
   return cloud.public
     .map((page) => ({ abs: `${cloud.root}/${page.path}`, page }))
-    .filter(({ abs }) => (kind === "dir" ? abs.startsWith(`${target}/`) : documentStem(abs).toLowerCase() === stem));
+    .filter(({ abs }) => (kind === "dir" ? abs.startsWith(`${target}/`) : abs.toLowerCase() === lower));
 }
 
 /** What a delete says of the pages it stops, as a sentence: before it, when

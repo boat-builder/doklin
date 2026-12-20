@@ -15,6 +15,7 @@ import type { Person } from "./docPeople";
 import { whereOf, type DriveFound } from "./drive";
 import { DriveIcon, DriveThumb } from "./DriveIcons";
 import { driveStore, trailTo, useDriveStore } from "./driveStore";
+import { MD_EXT_RE } from "./metaFile";
 import {
   SEARCH_ALL,
   SEARCH_DOCUMENTS,
@@ -487,7 +488,7 @@ function FactsLine({ facts, created, nameOf }: { facts: DocFacts; created: boole
 }
 
 function stripDocExt(name: string): string {
-  return name.replace(/\.(md|markdown|mdown|mkd|html)$/i, "");
+  return name.replace(MD_EXT_RE, "");
 }
 
 // Wrap occurrences of `query` in <mark> for the preview line. Case-insensitive

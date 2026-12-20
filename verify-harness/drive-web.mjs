@@ -25,9 +25,9 @@
 //   - a link in the address survives the sign-in screen and opens its page;
 //   - the sign-in screen says what is wrong with what was pasted, and loads
 //     none of the editor until somebody is signed in;
-//   - the tree is the workspace's documents, a note and an html document
-//     open and read, comments come from the sidecar, a diagram draws, and
-//     nothing a note carries runs as script;
+//   - the tree is the workspace's documents, a note opens and reads,
+//     comments come from the sidecar, a diagram draws, and nothing a note
+//     carries runs as script;
 //   - what somebody else changes arrives by itself;
 //   - the page refuses to be framed, a phone and an old browser get a
 //     sentence and none of the app, and a browser signed out from elsewhere
@@ -519,12 +519,6 @@ async function driveFiles() {
   const script = entry ? await get(entry) : null;
   say("its scripts are named by their content and kept for good", script?.status === 200 && script.headers.get("cache-control") === "public, max-age=31536000, immutable", entry ?? "no script in the page");
   say("no script is written into the page itself", !/<script(?![^>]* src=)[^>]*>/.test(html));
-  const frame = await get("/app/frame");
-  say(
-    "the page an html document is shown in is sandboxed, and only this domain's pages frame it",
-    frame.status === 200 && (frame.headers.get("content-security-policy") ?? "").startsWith("sandbox allow-scripts allow-popups;") && /frame-ancestors 'self'/.test(frame.headers.get("content-security-policy") ?? ""),
-    frame.headers.get("content-security-policy") ?? "no policy",
-  );
   const spelled = await get("/app.html");
   say("the page has one address", spelled.status === 307 && spelled.headers.get("location") === "/app", `${spelled.status} ${spelled.headers.get("location")}`);
 }
@@ -627,8 +621,8 @@ async function driveApp(name) {
   await row("Projects/plan.md").waitFor({ timeout: 10_000 });
   const inFolder = await page.evaluate(() => [...document.querySelectorAll("[title]")].map((el) => el.getAttribute("title")));
   say(
-    "a note's html rendition and its sidecar are not rows of their own",
-    inFolder.includes(`${LIBRARY}/Projects/plan.md`) && !inFolder.includes(`${LIBRARY}/Projects/plan.html`) && !inFolder.some((t) => t?.endsWith(".meta.jsonl")),
+    "a note's sidecar is not a row of its own",
+    inFolder.includes(`${LIBRARY}/Projects/plan.md`) && !inFolder.some((t) => t?.endsWith(".meta.jsonl")),
   );
   say("the person's own section is there", (await page.getByText("My files", { exact: true }).count()) > 0);
 
@@ -644,21 +638,7 @@ async function driveApp(name) {
 
   await row("Projects/plan.md").click();
   await page.waitForFunction(() => /Ship it by June/.test(document.querySelector(".ProseMirror")?.innerText ?? ""), null, { timeout: 30_000 });
-  await page.locator('.view-toggle [role="tab"]', { hasText: "HTML" }).click();
-  const shown = page.frameLocator("iframe.html-preview");
-  const rendered = await shown.locator("#rendered").innerText({ timeout: 20_000 }).catch((e) => `nothing: ${String(e).split("\n")[0]}`);
-  say("an html document is shown, in the page that is served for it", rendered === "Rendered by hand." && (await page.getAttribute("iframe.html-preview", "src")) === "/app/frame", rendered);
-  say("its own script runs there", (await shown.locator("body").getAttribute("data-ran").catch(() => null)) === "yes");
-  // The probe is this drive's own: a browser that refuses it may say so as
-  // an error on the page, which is the answer wanted and not the app's trouble.
-  const untroubled = trouble.length;
-  const inside = await shown.locator("body").evaluate(async () => ({
-    origin: self.origin,
-    api: await fetch("/api/meta", { credentials: "include" }).then((r) => r.status, () => "blocked"),
-  }));
-  await page.waitForTimeout(300);
-  trouble.length = untroubled;
-  say("under an origin that is nobody's, with no sign-in to send", inside.origin === "null" && inside.api !== 200, JSON.stringify(inside));
+  say("a note a folder down opens and reads", true);
 
   /* 5b — an HTML file of the Drive: its page, in the viewer */
   stage = "an HTML file of the Drive";
@@ -701,7 +681,7 @@ async function driveApp(name) {
   await row("Scratch.md").click();
   // By its heading: the engines share one worker, and the one driven before
   // this left the note rewritten.
-  await page.waitForFunction(() => /^\s*Scratch/.test(document.querySelector(".ProseMirror")?.innerText ?? ""), null, { timeout: 30_000 });
+  await page.waitForFunction(() => /^\s*Scratch/.test(document.querySelector(".ProseMirror h1")?.innerText ?? ""), null, { timeout: 30_000 });
   const scratch = await storedAt("Scratch.md");
   const rewritten = await other.ask("/api/web/doc?path=Scratch.md", { method: "PUT", body: JSON.stringify({ md: { text: `# Scratch\n\nRewritten elsewhere, seen from ${name}.\n`, ifRev: scratch.rev } }) });
   const arrived = await row(`Fresh from ${name}.md`).waitFor({ timeout: 80_000 }).then(() => true, () => false);

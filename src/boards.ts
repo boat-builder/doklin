@@ -190,7 +190,7 @@ export function orderCards(board: Board, names: string[]): string[] {
 }
 
 /** A note as a board sees it: its file name and its value for the board's
- *  tag (null: none, or an html-only document, which has no tags). */
+ *  tag (null: none). */
 export type BoardNote = { name: string; value: string | null };
 
 /** A column: the value it is for (null: the notes with none), whether that
@@ -201,10 +201,6 @@ export type Column = { value: string | null; known: boolean; cards: string[] };
  *  value of the tag's takes one. */
 export const takesCards = (column: Column): boolean => column.value !== null && column.known;
 
-/** Whether the document holds tags: a markdown note does, an html-only
- *  document has none. */
-export const holdsTags = (name: string): boolean => /\.(md|markdown|mdown|mkd)$/i.test(name);
-
 /**
  * The notes a board grouped by `def` gives the tag's first value as it is
  * made: the markdown notes of `notes` with none, in name order. None when
@@ -213,7 +209,7 @@ export const holdsTags = (name: string): boolean => /\.(md|markdown|mdown|mkd)$/
 export function unvalued(def: TagDef, notes: BoardNote[]): string[] {
   if (def.values.length === 0) return [];
   return notes
-    .filter((n) => holdsTags(n.name) && (n.value === null || n.value === ""))
+    .filter((n) => n.value === null || n.value === "")
     .map((n) => n.name)
     .sort(compareNames);
 }

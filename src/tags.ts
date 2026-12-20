@@ -583,9 +583,8 @@ export function matchesTags(text: string, filters: TagFilter[], records: readonl
    Every document's four, from the file list: never a line, never written.
    A file's row says when it was made and by whom (`made`, `madeBy`, kept
    by the domain from its first write) and when its text last changed and
-   by whom (`mtime`, `by`; a rename or a move is no change). A document is
-   its markdown and its html: made when the first of them was, changed when
-   the last was. Held to verify-harness/tags-fixture.json with the iPhone
+   by whom (`mtime`, `by`; a rename or a move is no change): a document's
+   are its markdown's. Held to verify-harness/tags-fixture.json with the iPhone
    and the engine: change all three. */
 
 /** When a document was made and last changed, and by whom (member ids or

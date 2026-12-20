@@ -5,10 +5,10 @@
 // person first (`BoardFill`, src/TagDialogs.tsx).
 
 import { backend, type CardPair, type TreeNode } from "./backend";
-import { holdsTags, isBoardsFile, unvalued, type BoardNote } from "./boards";
+import { isBoardsFile, unvalued, type BoardNote } from "./boards";
+import { MD_EXT_RE } from "./metaFile";
 import type { TagDef } from "./tags";
 
-const DOC_RE = /\.(md|markdown|mdown|mkd|html)$/i;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Each of a folder's notes' tag pairs, by its lowercased file name. */
@@ -18,7 +18,7 @@ export type Pairs = Map<string, CardPair[]>;
 export const cardNames = (node: TreeNode | null): string[] =>
   node?.kind === "dir"
     ? node.children
-        .filter((c) => c.kind === "file" && c.supported !== false && DOC_RE.test(c.name) && !isBoardsFile(c.name))
+        .filter((c) => c.kind === "file" && c.supported !== false && MD_EXT_RE.test(c.name) && !isBoardsFile(c.name))
         .map((c) => c.name)
     : [];
 
@@ -31,14 +31,14 @@ export const cardPairs = async (dir: string): Promise<Pairs> =>
 export const notesBy = (names: string[], pairs: Pairs, def: TagDef): BoardNote[] =>
   names.map((name) => ({
     name,
-    value: holdsTags(name) ? (pairs.get(name.toLowerCase())?.find((p) => same(p.name, def.name))?.value ?? null) : null,
+    value: pairs.get(name.toLowerCase())?.find((p) => same(p.name, def.name))?.value ?? null,
   }));
 
 /** The notes in `dir` that a board grouped by `def` gives the tag's first
  *  value. */
 export async function unvaluedIn(dir: string, def: TagDef): Promise<string[]> {
   const names = cardNames(await backend.documents.tree(dir));
-  if (def.values.length === 0 || !names.some(holdsTags)) return [];
+  if (def.values.length === 0 || names.length === 0) return [];
   return unvalued(def, notesBy(names, await cardPairs(dir), def));
 }
 
@@ -63,7 +63,7 @@ export async function fillFirst(
     const failed = heldBy(path) ?? (await setTag(path, def.name, def.values[0]));
     if (failed === null) continue;
     if (left.length === 0) why = failed;
-    left.push(name.replace(DOC_RE, ""));
+    left.push(name.replace(MD_EXT_RE, ""));
   }
   if (left.length === 0) return null;
   return left.length === 1
