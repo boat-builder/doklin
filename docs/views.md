@@ -37,7 +37,7 @@ fixture writes it as `tag.class(children)`.
 | List | `ul` or `ol`, then `li`, each holding its blocks (a tight item is one `p`) |
 | Task item | `li.task` with `data-checked="true"` or `"false"` |
 | Quote | `blockquote` holding its blocks |
-| Callout (`> [!TIP]`) | `div.callout.callout-<kind>` holding `div.callout-body` |
+| Callout (`> [!TIP]`, a quote of the note's own: not one in a list or a quote) | `div.callout.callout-<kind>` holding `div.callout-body` |
 | Code block | `pre` |
 | Drawing (`svg`) or Mermaid flowchart | `figure` |
 | Table | `div.table`, then `table`, `tr`, `th` (the first row), `td` |
@@ -111,7 +111,9 @@ classes, the attributes above, `:not() :is() :where()`, the structural and
 - `:first-of-type` and the other `-of-type` pseudo-classes need a tag
   before them (`p:first-of-type`): a block's kind is its tag.
 - `.note` only starts a selector, takes nothing but pointer pseudo-classes
-  and a pseudo-element, and steps only inward (` ` or `>`).
+  and a pseudo-element, and steps only inward (` ` or `>`). Nothing else
+  picks the note itself (`*` is everything inside it), as a page's scoped
+  stylesheet does.
 - In a rule's `for`: no pointer pseudo-classes, no pseudo-elements, no
   inline tags, no attribute but `data-checked`, not the tags. A rule picks
   blocks of the note as written (and the title, for `expect`).
