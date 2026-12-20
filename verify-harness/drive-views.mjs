@@ -18,6 +18,8 @@ const ENGINE = process.env.ENGINE ?? "chromium";
 const PORT = process.env.PORT ?? "1420";
 const ORIGIN = process.env.HARNESS_ORIGIN ?? `http://localhost:${PORT}`;
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
+// End does not move the caret in a Mac's WebKit; Cmd+Right does.
+const LINE_END = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
 const browser = await (ENGINE === "webkit" ? webkit : chromium).launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 1600 } });
 const errors = [];
@@ -323,7 +325,7 @@ if (part("edits")) {
   });
   await parity("Enter in the middle of a heading", async () => {
     await caret("B", 0);
-    await press("End");
+    await press(LINE_END);
     await press("ArrowLeft");
     await press("Enter");
   });
