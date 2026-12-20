@@ -1080,18 +1080,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       });
       // The document changed: keep the search count and the comment rail
       // fresh, and report the text. Milkdown calls this 200ms after the last
-      // change and never cancels that wait, so it calls it for an editor
-      // destroyed in the meantime too: a note left right after a keystroke,
-      // or right after it mounted, where a document that ends in a list, a
-      // table or a code block is given a last paragraph. That editor has
-      // nothing left to read; a host that wanted its text took it before
-      // letting it go (flushMarkdown).
-      // The text is serialized here and not by subscribing to
-      // markdownUpdated, which has Milkdown serialize on that same wait:
-      // writing a paragraph asks for the view, and that throws once the
-      // editor is destroyed.
+      // change, and never for an editor destroyed in the meantime: a host
+      // that wanted its text took it before letting it go (flushMarkdown).
       api.updated(() => {
-        if (crepe.editor.status !== EditorStatus.Created) return;
         report();
         recompute();
         tell(crepe);

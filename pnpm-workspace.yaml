@@ -1,2 +1,4 @@
 patchedDependencies:
+  '@milkdown/components@7.21.1': patches/@milkdown__components@7.21.1.patch
+  '@milkdown/plugin-listener@7.21.1': patches/@milkdown__plugin-listener@7.21.1.patch
   '@milkdown/transformer@7.21.1': patches/@milkdown__transformer@7.21.1.patch
