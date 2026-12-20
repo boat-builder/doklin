@@ -410,6 +410,12 @@ enum Leaving {
 /// Moves a file to the platform's trash; true when it did.
 pub type Trash = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
+/// Says that sync moved a file here, `from` → `to` (absolute), or took it
+/// to another section (`to` None): the version stores' `VersionBus::moved`.
+/// They keep history by name, and a move they are not told of reads as a
+/// deletion in *Recently deleted*.
+pub type TellMoved = Arc<dyn Fn(&Path, Option<&Path>) + Send + Sync>;
+
 /* ---------- The engine ---------- */
 
 pub struct EngineConfig {
@@ -431,6 +437,9 @@ pub struct EngineConfig {
     /// Where a real deletion goes: the platform's trash (`Host::trash`).
     /// None — the tests, and a platform with no trash — removes outright.
     pub trash: Option<Trash>,
+    /// Who hears of each file sync renames, moves or takes to another
+    /// section here. None — the tests — tells nobody.
+    pub moved: Option<TellMoved>,
     /// Called when a space's folder appears on this Mac or leaves it, so the
     /// manager can start and stop what follows a folder — its versioner.
     pub on_spaces: Option<Box<dyn Fn(SpacesChanged) + Send + Sync>>,
@@ -2121,6 +2130,7 @@ impl<R: Remote> Engine<R> {
             events: self.events.as_ref(),
             ws_root: &ws_root,
             trash: self.cfg.trash.clone(),
+            moved: self.cfg.moved.clone(),
             releasing: &releasing,
             moved_out: &moved_out,
             moved_in: &moved_in,
@@ -2219,6 +2229,12 @@ impl<R: Remote> Engine<R> {
                     }
                 }
                 touched.push(unit.ws_rel(&held.path));
+                // Not deleted from this section: taken to another, or out of
+                // this person's reach — either way its history here must not
+                // offer it back (`Recently deleted`).
+                if let Some(tell) = self.cfg.moved.as_ref().filter(|_| std::fs::symlink_metadata(&from).is_err()) {
+                    tell(&from, None);
+                }
                 if let Some(parent) = from.parent() {
                     space::prune_empty(parent, &unit.root);
                 }

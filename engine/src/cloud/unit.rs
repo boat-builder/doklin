@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use super::engine::{PublishRequest, Trash};
+use super::engine::{PublishRequest, TellMoved, Trash};
 use super::located::{next_written, Stamp};
 use super::manifest::{
     clean_text, dedupe_paths, random_slug, unique_slug, valid_rel_path, valid_slug, Manifest, ManifestFile, Mount,
@@ -233,6 +233,8 @@ pub(crate) struct Ctx<'a> {
     /// The workspace's root, as every event names it.
     pub ws_root: &'a str,
     pub trash: Option<Trash>,
+    /// Who hears of each file a cycle renames here (`EngineConfig::moved`).
+    pub moved: Option<TellMoved>,
     /// Public addresses another section on this Mac still has to give up.
     pub releasing: &'a HashSet<String>,
     /// Files of this unit that are in another section on this Mac now.
@@ -1314,6 +1316,9 @@ impl<R: Remote> Unit<R> {
                         let _ = std::fs::create_dir_all(parent);
                     }
                     if std::fs::rename(&from, &target).is_ok() {
+                        if let Some(tell) = &ctx.moved {
+                            tell(&from, Some(&target));
+                        }
                         touched.push(self.ws_rel(&rf.path));
                         if p.hash == rf.hash {
                             // A rename moves no bytes, so the snapshot from

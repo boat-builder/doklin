@@ -128,51 +128,55 @@ export const criticCommentSchema = $markSchema(CRITIC_MARK, () => ({
 //     and unwrap refs whose thread is gone. What a comment says is taken
 //     out of the markdown before the parser reads it (`shieldComments`):
 //     nothing in a comment is markdown.
-// Must be a normal `function` (not an arrow) so `this` is the unified processor.
-export const criticRemark = $remark("criticComment", () => {
-  return function (this: any) {
-    const data = this.data();
-    const toMarkdownExtensions =
-      data.toMarkdownExtensions || (data.toMarkdownExtensions = []);
-    toMarkdownExtensions.push({
-      handlers: {
-        criticComment(node: any, _parent: any, state: any, info: any) {
-          const children: any[] = node.children ?? [];
-          // Bold, a link, code or a picture in the run: the comment goes
-          // inside every part with words in it, and on nothing else.
-          if (!children.every(isWords)) {
-            return state.containerPhrasing({ ...node, children: onWords(node, children) }, info);
-          }
-          // Spaces alone, or nothing: Milkdown writes a mark's edge spaces
-          // outside it, so a run that was a space between bold and a link
-          // has nothing left. No words, no marker.
-          if (!children.some(saysWords)) return state.containerPhrasing(node, info);
-          const inner = state.containerPhrasing(node, {
-            ...info,
-            before: "{==",
-            after: "=",
-          });
-          const id = (node.threadId as string) || newThreadId();
-          const spans = formatThreadSpans(id, (node.comments as CommentEntry[]) ?? []);
-          return `{==${inner}==}${spans}`;
-        },
+// A normal `function` (not an arrow), so `this` is the unified processor.
+export function criticComments(this: any) {
+  const data = this.data();
+  const toMarkdownExtensions =
+    data.toMarkdownExtensions || (data.toMarkdownExtensions = []);
+  toMarkdownExtensions.push({
+    handlers: {
+      criticComment(node: any, _parent: any, state: any, info: any) {
+        const children: any[] = node.children ?? [];
+        // Bold, a link, code or a picture in the run: the comment goes
+        // inside every part with words in it, and on nothing else.
+        if (!children.every(isWords)) {
+          return state.containerPhrasing({ ...node, children: onWords(node, children) }, info);
+        }
+        // Spaces alone, or nothing: Milkdown writes a mark's edge spaces
+        // outside it, so a run that was a space between bold and a link
+        // has nothing left. No words, no marker.
+        if (!children.some(saysWords)) return state.containerPhrasing(node, info);
+        const inner = state.containerPhrasing(node, {
+          ...info,
+          before: "{==",
+          after: "=",
+        });
+        const id = (node.threadId as string) || newThreadId();
+        const spans = formatThreadSpans(id, (node.comments as CommentEntry[]) ?? []);
+        return `{==${inner}==}${spans}`;
       },
-    });
-    // Every parse goes through here: a note read in, one replaced, a paste.
-    const parse = this.parser as (((doc: string, file: unknown) => any) & { shielded?: true }) | undefined;
-    if (parse && !parse.shielded) {
-      const plain = (anchor: string) => isPlainText(parse(`{==${anchor}==}`, undefined));
-      const shielded = (doc: string, file: unknown) => parse(shieldComments(String(doc), plain), file);
-      shielded.shielded = true as const;
-      this.parser = shielded;
-    }
-    return (tree: any) => {
-      splitCriticTextNodes(tree);
-      resolveThreadRefs(tree);
-      unshieldTree(tree);
+    },
+  });
+  // Every parse goes through here: a note read in, one replaced, a paste.
+  const parse = this.parser as (((doc: string, file: unknown) => any) & { shielded?: true }) | undefined;
+  if (parse && !parse.shielded) {
+    const plain = (anchor: string) => isPlainText(parse(`{==${anchor}==}`, undefined));
+    const shielded = (doc: string, file: unknown) => {
+      const md = String(doc);
+      const read = shieldComments(md, plain);
+      return placedInNote(parse(read.md, file), md, read.shields);
     };
+    shielded.shielded = true as const;
+    this.parser = shielded;
+  }
+  return (tree: any) => {
+    splitCriticTextNodes(tree);
+    resolveThreadRefs(tree);
+    unshieldTree(tree);
   };
-});
+}
+
+export const criticRemark = $remark("criticComment", () => criticComments);
 
 /* ---------- A marker holds words ---------- */
 //
@@ -230,6 +234,15 @@ function onWords(comment: any, children: any[]): any[] {
 // words (anything else in an anchor already keeps a comment from being
 // found, and is left for markdown as it always was), and never across a
 // blank line, which ends a paragraph.
+//
+// A shield is longer than the words it stands for, so the parser places
+// every part after one further on than the note has it. Its tree is the
+// note's, though, and is read against the note: Milkdown takes each bold's
+// and italic's marker from the note's text at the place the tree gives
+// (`remarkMarker`), and from a place a shield moved it reads a letter, a
+// dot or nothing, and the next write puts that in place of the stars. So
+// every place in the tree is taken back to the note's own
+// (`placedInNote`) before anything reads it.
 
 const SHIELD = "\u{E001}";
 const SHIELDED_RE = /\u{E001}((?:[0-9a-f]{4})*)\u{E001}/gu;
@@ -248,14 +261,96 @@ const fromHex = (hex: string): string => {
   return text;
 };
 
-/** Markdown with what each comment says shielded from the parser. `plain`:
- *  whether an anchor is plain words, one run of text. */
-export function shieldComments(md: string, plain: (anchor: string) => boolean): string {
-  if (!md.includes("{>>")) return md;
-  return md.replace(new RegExp(CRITIC_BLOCK_RE.source, "g"), (whole: string, anchor: string, spans: string) => {
-    if (whole.includes(SHIELD) || BLANK_LINE_RE.test(whole) || !plain(anchor)) return whole;
-    return `{==${anchor}==}${spans.replace(SPAN_SAID_RE, (_span, said: string) => `{>>${SHIELD}${toHex(said)}${SHIELD}<<}`)}`;
-  });
+/** One shield in the markdown the parser reads: where it starts there and
+ *  how long it is, and how long the words it stands for are in the note. */
+export type Shield = { at: number; length: number; said: number };
+
+/** Markdown with what each comment says shielded from the parser, and each
+ *  shield in it, in order. `plain`: whether an anchor is plain words, one
+ *  run of text. */
+export function shieldComments(md: string, plain: (anchor: string) => boolean): { md: string; shields: Shield[] } {
+  const shields: Shield[] = [];
+  if (!md.includes("{>>")) return { md, shields };
+  let out = "";
+  let taken = 0;
+  for (const block of md.matchAll(new RegExp(CRITIC_BLOCK_RE.source, "g"))) {
+    const [whole, anchor, spans] = block;
+    if (whole.includes(SHIELD) || BLANK_LINE_RE.test(whole) || !plain(anchor)) continue;
+    const spansAt = block.index + whole.length - spans.length;
+    for (const span of spans.matchAll(SPAN_SAID_RE)) {
+      const said = span[1];
+      const saidAt = spansAt + span.index + "{>>".length;
+      out += md.slice(taken, saidAt);
+      const shield = `${SHIELD}${toHex(said)}${SHIELD}`;
+      shields.push({ at: out.length, length: shield.length, said: said.length });
+      out += shield;
+      taken = saidAt + said.length;
+    }
+  }
+  return { md: out + md.slice(taken), shields };
+}
+
+/** `tree`, read from the shielded copy of `md`, with every place in it
+ *  taken back to `md`'s own: offset, line and column, as the parser counts
+ *  them. A place inside a shield (none is: a shield holds no markdown, so
+ *  no part starts or ends in one) goes to the same place in the words. */
+export function placedInNote<T>(tree: T, md: string, shields: readonly Shield[]): T {
+  if (shields.length === 0) return tree;
+  // Where each shield ends in what was read, and how much longer than its
+  // words all shields up to and with it are.
+  const ends: number[] = [];
+  const longer: number[] = [];
+  let grown = 0;
+  for (const s of shields) {
+    grown += s.length - s.said;
+    ends.push(s.at + s.length);
+    longer.push(grown);
+  }
+  const lines = lineStarts(md);
+  const inNote = (offset: number): number => {
+    // The shields that end at or before `offset`: all of them move it.
+    const before = lastAtMost(ends, offset) + 1;
+    const moved = before === 0 ? 0 : longer[before - 1];
+    const inside = shields[before];
+    if (inside && inside.at < offset) return inside.at - moved + Math.min(offset - inside.at, inside.said);
+    return offset - moved;
+  };
+  const place = (point: any) => {
+    if (!point || typeof point.offset !== "number") return;
+    const offset = inNote(point.offset);
+    const line = lastAtMost(lines, offset);
+    point.offset = offset;
+    point.line = line + 1;
+    point.column = offset - lines[line] + 1;
+  };
+  const walk = (node: any) => {
+    if (!node || typeof node !== "object") return;
+    place(node.position?.start);
+    place(node.position?.end);
+    if (Array.isArray(node.children)) for (const child of node.children) walk(child);
+  };
+  walk(tree);
+  return tree;
+}
+
+/** Where each line of `md` starts. A line ends at `\r\n`, `\r` or `\n`, as
+ *  the parser reads them. */
+function lineStarts(md: string): number[] {
+  const starts = [0];
+  for (const end of md.matchAll(/\r\n?|\n/g)) starts.push(end.index + end[0].length);
+  return starts;
+}
+
+/** The index of the last of `sorted` at most `value`; -1 when none is. */
+function lastAtMost(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (sorted[mid] <= value) low = mid + 1;
+    else high = mid;
+  }
+  return low - 1;
 }
 
 /** Text with every shield in it back as the words it stood for. */

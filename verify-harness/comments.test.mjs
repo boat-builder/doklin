@@ -1,8 +1,10 @@
 // The comment code of the Mac and of the iPhone, held to one set of cases:
 // verify-harness/comments-fixture.json. This side checks the TypeScript —
 // src/criticMarkup.ts, src/metaFile.ts, the worker's reading and placing of
-// threads (cloud-worker/src/agentComments.ts) and the merge of a sidecar
-// (src/web/merge.ts, which the engine's must answer alike) — and
+// threads (cloud-worker/src/agentComments.ts), the merge of a sidecar
+// (src/web/merge.ts, which the engine's must answer alike) and how the
+// editor reads a note (verify-harness/editor-read.ts: every editor's,
+// which the iPhone's page runs too) — and
 // ios/DoklinKit/Tests/DoklinKitTests/CommentsTests.swift checks the Swift
 // port against the same file. A change to either side's rule fails here or
 // there until both say the same again. Run:
@@ -27,10 +29,24 @@ async function load(rel) {
   return import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
 }
 
+// The editor's reading of a note runs Milkdown's own remark, whose
+// packages have a page's build and one for Node: built for Node here.
+async function loadForNode(rel) {
+  const out = await build({
+    configFile: false,
+    logLevel: "warn",
+    ssr: { noExternal: true },
+    build: { write: false, target: "node22", ssr: path.join(repoRoot, rel), rollupOptions: { output: { format: "es" } } },
+  });
+  const chunk = (Array.isArray(out) ? out[0] : out).output.find((o) => o.type === "chunk");
+  return import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
+}
+
 const cm = await load("src/criticMarkup.ts");
 const mf = await load("src/metaFile.ts");
 const ac = await load("cloud-worker/src/agentComments.ts");
 const mg = await load("src/web/merge.ts");
+const er = await loadForNode("verify-harness/editor-read.ts");
 const fx = JSON.parse(readFileSync(path.join(repoRoot, "verify-harness/comments-fixture.json"), "utf8"));
 
 let checked = 0;
@@ -69,6 +85,36 @@ for (const c of fx.extract) {
 const metaOf = (raw) => (raw === null ? mf.emptyMeta() : mf.parseEntityMeta(raw));
 
 for (const c of fx.threads) same(ac.threadsOf(c.md, metaOf(c.meta)), c.threads, `threads: ${c.about}`);
+
+/* ---------- How the editor reads a note ---------- */
+
+// Every place in the tree the editor reads a note as is the note's own,
+// whatever its comments' shields did to the text the parser read: each
+// part is at its words (Milkdown reads a bold's stars at its place, and
+// writes what it read there), and every line and column agrees with the
+// offset beside it. The comments are found all the same.
+const PARTS = new Set(["strong", "emphasis", "link", "image", "inlineCode", "code", "html"]);
+for (const c of fx.editorRead) {
+  const tree = er.readNote(c.md);
+  const lineStarts = [0, ...[...c.md.matchAll(/\r\n?|\n/g)].map((end) => end.index + end[0].length)];
+  const parts = [];
+  const comments = [];
+  const misplaced = [];
+  const walk = (node) => {
+    for (const point of [node.position?.start, node.position?.end]) {
+      if (!point) continue;
+      const line = lineStarts.findLastIndex((start) => start <= point.offset);
+      if (point.line !== line + 1 || point.column !== point.offset - lineStarts[line] + 1) misplaced.push([node.type, point]);
+    }
+    if (PARTS.has(node.type)) parts.push([node.type, c.md.slice(node.position.start.offset, node.position.end.offset)]);
+    if (node.type === "criticComment") comments.push(node.comments.map((entry) => entry.body));
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  same(parts, c.parts, `editor reads, parts: ${c.about}`);
+  same(comments, c.comments, `editor reads, comments: ${c.about}`);
+  same(misplaced, [], `editor reads, lines and columns: ${c.about}`);
+}
 
 /* ---------- What the phone does to a document, done the worker's way ---------- */
 

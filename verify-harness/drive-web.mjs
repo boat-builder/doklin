@@ -41,6 +41,7 @@
 //   - what is typed is saved once the typing settles, no more often than a
 //     document's pace allows, and at once when the page loses attention;
 //   - an `@` in a comment's box offers a date and people, as the note's;
+//   - bold and italic after a comment are saved as the note has them;
 //   - a save over a document that moved on is merged, and one that overlaps
 //     leaves the other version beside it as a conflict copy;
 //   - the browser says which document it is editing: a Mac that takes the
@@ -1105,6 +1106,39 @@ async function driveWriting(name) {
     "and the record stays through a save of the note's own text, and a reopening shows the link",
     !!again && linkKept.text.includes(`{"t":"link","id":"Home.md","file":"${home.fid}"}`) && stillShown === "Home",
     `${again ? again.parts.join(" + ") : "not saved"}; ${linkKept.text.includes('"t":"link"') ? "kept" : "no record"}; shown “${stillShown}”`,
+  );
+
+  /* 7b — bold and italic after a comment are saved as the note has them:
+     the parser reads a copy with each comment's words shielded, and longer,
+     but the places it gives are the note's own (src/criticMark.ts) */
+  stage = "bold and italic after a comment";
+  const TOUR = `${DIR}/Tour.md`;
+  const starred = ["**42%** finish onboarding today", "__60%__ is the _target_"];
+  await put(TOUR, {
+    md: {
+      text:
+        `# Tour\n\nKeep {==the tour short==}{>>#tour1<<} for everyone.\n\n- ${starred[0]}\n- ${starred[1]}\n\n` +
+        "A closing paragraph, long enough that a place moved by the comment's length lands inside it.\n",
+      ifRev: null,
+    },
+    meta: {
+      text: '{"doklin":"meta","v":1}\n{"t":"mthread","id":"tour1","comments":[{"author":"Ada","at":1757000000000,"body":"Under a minute, and say why the tour matters to someone new."}]}\n',
+      ifRev: null,
+    },
+  });
+  await row(TOUR).click({ timeout: 30_000 });
+  await editorHas("finish onboarding today");
+  await page.locator(".ProseMirror li", { hasText: "finish onboarding" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Done.");
+  const toured = await until(async () => {
+    const stored = await storedAt(TOUR);
+    return stored?.text.includes("Done.") ? stored : null;
+  }, 15_000);
+  say(
+    "bold and italic after a comment are saved as the note has them",
+    toured && starred.every((part) => toured.text.includes(part)) && toured.text.includes("{==the tour short==}{>>#tour1<<}"),
+    toured?.text ?? "not saved",
   );
 
   /* 8 — leaving with unsaved text */

@@ -951,6 +951,9 @@ final class EngineLiveTests: XCTestCase {
         await deleted.load(stores: device.stores(of: workspace))
         let gone = try XCTUnwrap(deleted.documents.first { $0.primary.path == "Ideas.md" }, "\(deleted.documents)")
         XCTAssertEqual(deleted.place(of: gone), "Library")
+        // The note renamed above was not deleted: the engine heard where it
+        // went, so it is not listed under the name it had before.
+        XCTAssertFalse(deleted.documents.contains { $0.primary.path == inLibrary }, "\(deleted.documents)")
         let back = try await gone.bringBack(in: workspace)
         XCTAssertEqual(back, "Library/Ideas.md")
         let ideasText = try workspace.files.text("Library/Ideas.md")

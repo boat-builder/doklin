@@ -161,6 +161,7 @@ import { drawingLanguage, drawingPreview, isDrawingLanguage } from "../drawing";
 import { criticCommentSchema, criticRemark } from "../criticMark";
 import { inlineCodeNewlines } from "../inlineCodeNewlines";
 import { codeTheme } from "../codeTheme";
+import { codeScroll } from "../codeScroll";
 import { splitFrontmatter } from "../frontmatter";
 import { expandMarkdown, extractMarkdown, markerIds, parseEntityMeta } from "../metaFile";
 import { CALLOUT_PICK_EVENT, calloutPlugins, removeCallout, setCalloutKind, type CalloutPickDetail } from "../callout";
@@ -482,7 +483,7 @@ async function load(input: Load): Promise<void> {
         [Crepe.Feature.Table]: false,
       },
       featureConfigs: {
-        [Crepe.Feature.CodeMirror]: { theme: codeTheme },
+        [Crepe.Feature.CodeMirror]: { theme: codeTheme, extensions: [codeScroll] },
         placeholder: { text: "Write something…", mode: "doc" },
       },
     });
