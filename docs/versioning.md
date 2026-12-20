@@ -12,6 +12,8 @@ A local snapshot store per open folder, mirrored to the bucket when connected. C
 - What was shared from inside a section is not deleted from it: its *Recently deleted*, a snapshot's diff and a snapshot's restore leave out what the section's reach no longer holds (`snapshot_at`, `workspace::deleted`). The app's *Recently deleted* for a section lists each shared folder inside it from that folder's own store, each file restored in its own, and the deleted shares this person can restore, which the domain keeps ([cloud-people-agents.md](cloud-people-agents.md) *Spaces*).
 - A share that leaves this device takes its store with it (`forget_store`), and a workspace's copy taken off a device takes every section's (`delete_copy`).
 - The versioner is independent of the cloud engine: own watcher plus `edits::touched`, own `scan_local`, path-keyed snapshots (no sync file ids); works with no cloud.
+- **A move is written down, never inferred from a deletion** (`versions/moves.rs`). Snapshots are keyed by path, so the index keeps a log beside them (`moves`): each `{after, from, to}` says the newest snapshot when it was made — it and every older one hold what moved at `from`. Told by `Core::moved` (the app's every rename and move: the Mac's `move_path`, the iPhone's `moved` command) and by sync (`EngineConfig::moved`: a rename it applies in `apply_file`, a file `relocate` takes to another section) through `VersionBus::moved`, to the store the move left (`to` null when it went to another store's folder or none: not deleted from here); a move nobody told of (the Finder, a shell) the capture finds by Git's rule against the last capture (`by_content`: one gone, one new, same bytes). A new move on either app or in sync must tell it too. In the index and not the snapshots, so thinning loses no move; kept while *Recently deleted* reads back to it (`keep_recent`).
+- *Recently deleted* reads each snapshot's paths through the moves made after it (`moves::now_of`): what was renamed or moved is not listed, and what was deleted after it moved is listed — and restored — under the name and in the folder it had last, once.
 - Write order: blobs → snapshot → index (`write_atomic`). Sweep order: index → snapshots → blobs. A crash leaves orphans, never a row missing bytes.
 - A restore is one Rust command (`versions_restore_file`, `versions_restore_snapshot`): capture `pre-restore`, write through the app's write path, capture `restore` with `restoredFrom`. Never a capture plus `write_file` from the frontend: the cadence can land between them. Undo is another restore (of `preRestoreHash`, or `preRestoreTs` + same paths). History never branches.
 - A document restored from this store brings its sidecar's records from the same snapshot, written before the text and beside what the sidecar holds now (`sidecar_then`, `with_records_of`), and a note its view as it was then, where it had one (`view_then`): one it had none of keeps the view it has. Recently Deleted lists a document's files as one row and restores them together, the sidecar and the view first, under one name (`deletedDocuments`, `src/RecentlyDeleted.tsx` ⇄ `DeletedDocument.group` on the iPhone, **change both**).
@@ -41,13 +43,14 @@ A local snapshot store per open folder, mirrored to the bucket when connected. C
 <app_data>/versions/
   settings.json               {version, enabled, horizonDays}
   <key>/                      "r-" + first 16 hex of sha256(canonical root, as `paths::stored` writes it)
-    index.json                {version, root, createdMs, lastCaptureMs, lastSweepMs, horizonDays?, snapshots[]}
+    index.json                {version, root, createdMs, lastCaptureMs, lastSweepMs, horizonDays?, snapshots[], moves[]?}
     snapshots/<ts13>.json.gz  {version, ts, reason, restoredFrom, by, files: {path: {h, s, m}}}
     blobs/<hh>/<sha256>.gz
     cloud-cache/<id>.json.gz  mirrored snapshots; a droppable cache
 ```
 
 - Row: `{ts, reason, files, bytes, digest, pinned, label, restoredFrom}`. `ts` is unique (collision → last + 1). `digest` = sha256 over `<path>\0<h>\n` in path order.
+- Move: `{after, from, to}`, store-relative, a file or a folder (it takes what is in it); `to` null = out of this store. In the order they were made; absent when there are none.
 - `h` = full sha256 (sync `hash16` is its first 16 chars). `s`/`m` are the stat cache.
 - `horizonDays` has three states: absent = settings default, `null` = forever, a number = days (`Option<Option<u32>>`, `chosen_horizon`).
 - Reasons live in `store.rs`, `src/versions.ts` (`versionReasonWord`), the worker's `REASONS` and the iPhone's `HistoryWords.reason`; change all four (the worker 400s an unknown one).

@@ -142,10 +142,13 @@ impl Core {
     /// whose folder holds them. A document renamed and edited before the
     /// engine next looks then stays the same document, and something shared
     /// is that share where it went. A tip the engine checks against the
-    /// folder, never taken on trust; the versioner keeps history by name,
-    /// and is not told.
+    /// folder, never taken on trust. The versioner whose folder it left
+    /// writes the move down: it keeps history by name, and *Recently
+    /// deleted* must neither list what was renamed nor bring back under its
+    /// old name what was renamed and then deleted.
     pub fn moved(&self, from: &str, to: &str) {
         self.edit_bus.moved(Path::new(from), Path::new(to));
+        self.version_bus.moved(Path::new(from), Some(Path::new(to)));
     }
 
     /// Where sign-ins are kept: the app's keeper, or cloud.json itself.

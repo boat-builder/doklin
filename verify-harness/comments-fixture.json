@@ -1,5 +1,5 @@
 {
-  "about": "Cases the comment code of the Mac (src/criticMarkup.ts, src/metaFile.ts, and the worker's placement rule in cloud-worker/src/agentComments.ts) and of the iPhone (ios/DoklinKit/Sources/DoklinKit/Comments/) must answer alike, byte for byte. Read by verify-harness/comments.test.mjs and ios/DoklinKit/Tests/DoklinKitTests/CommentsTests.swift; mergeMeta, how a sidecar changed in two places is merged, by src/web/merge.ts and the engine (engine/src/sidecar.rs, its tests); a case's `files` are the file ids the workspace holds. pages and places, how a page reads as text and how much of a thread's place its file has, by cloud-worker/src/htmlText.ts and its port; a place's `state` is what the app's script finds in the page as drawn (src/htmlBridge.ts, checked by verify-harness/drive.mjs). Times are milliseconds since 1970.",
+  "about": "Cases the comment code of the Mac (src/criticMarkup.ts, src/metaFile.ts, and the worker's placement rule in cloud-worker/src/agentComments.ts) and of the iPhone (ios/DoklinKit/Sources/DoklinKit/Comments/) must answer alike, byte for byte. Read by verify-harness/comments.test.mjs and ios/DoklinKit/Tests/DoklinKitTests/CommentsTests.swift; mergeMeta, how a sidecar changed in two places is merged, by src/web/merge.ts and the engine (engine/src/sidecar.rs, its tests); a case's `files` are the file ids the workspace holds. pages and places, how a page reads as text and how much of a thread's place its file has, by cloud-worker/src/htmlText.ts and its port; a place's `state` is what the app's script finds in the page as drawn (src/htmlBridge.ts, checked by verify-harness/drive.mjs). Times are milliseconds since 1970. editorRead, how every editor (the Mac's, the browser's, the iPhone's page: one editor, src/criticMark.ts) reads a note's markdown, by comments.test.mjs alone: the iPhone has no port of it. A case's `parts` are each bold, italic, link, picture, code and html the parser found, as the note's own text at the place the parser gave it (Milkdown reads a bold's stars there); `comments`, each comment found, as the bodies of its entries.",
   "metaFile": [
     {
       "path": "/a/notes.md",
@@ -2800,6 +2800,104 @@
       "level": 0,
       "known": false,
       "state": "lost"
+    }
+  ],
+  "editorRead": [
+    {
+      "about": "a thread and a reply before bold, italic and links (the editor's markdown, every entry written out): each part is read where the note has it, so its stars are the note's",
+      "md": "See [the home note](Home.md) before the launch, and {==keep the tour short==}{>>#tour1 Sam · 2026-07-14T09:12:33Z: Keep it under a minute<<}{>>Maya · 2026-07-14T10:00:00Z: Agreed, and say *why* at https://example.com<<}.\n- **42%** finish onboarding today\n- __60%__ is the _target_, see [the plan](Plan.md)\n",
+      "parts": [
+        [
+          "link",
+          "[the home note](Home.md)"
+        ],
+        [
+          "strong",
+          "**42%**"
+        ],
+        [
+          "strong",
+          "__60%__"
+        ],
+        [
+          "emphasis",
+          "_target_"
+        ],
+        [
+          "link",
+          "[the plan](Plan.md)"
+        ]
+      ],
+      "comments": [
+        [
+          "Keep it under a minute",
+          "Agreed, and say *why* at https://example.com"
+        ]
+      ]
+    },
+    {
+      "about": "comments on several lines, one written by hand over two lines and one with nothing said, in a note whose lines end in \\r\\n, and the pattern in a code block: every line and column is the note's too",
+      "md": "# Plan\r\n\r\nFirst {==one==}{>>#abcd A · 2026-07-14T09:12:33Z: a `code` aside<<} and *two*.\r\nNext {==three==}{>>said by hand\r\nover two lines<<} then **four** and {==five==}{>><<} _six_\r\n\r\n```\r\n{==seven==}{>>in code, only text<<}\r\n```\r\n\r\n> **eight** <b>nine</b> ![ten](ten.png)\r\n",
+      "parts": [
+        [
+          "emphasis",
+          "*two*"
+        ],
+        [
+          "strong",
+          "**four**"
+        ],
+        [
+          "emphasis",
+          "_six_"
+        ],
+        [
+          "code",
+          "```\r\n{==seven==}{>>in code, only text<<}\r\n```"
+        ],
+        [
+          "strong",
+          "**eight**"
+        ],
+        [
+          "html",
+          "<b>"
+        ],
+        [
+          "html",
+          "</b>"
+        ],
+        [
+          "image",
+          "![ten](ten.png)"
+        ]
+      ],
+      "comments": [
+        [
+          "a `code` aside"
+        ],
+        [
+          "said by hand\r\nover two lines"
+        ],
+        [
+          ""
+        ]
+      ]
+    },
+    {
+      "about": "a comment on bold is no comment and is left as markdown: nothing is shielded, and nothing moves",
+      "md": "{==**bold** words==}{>>#abcd A · 2026-07-14T09:12:33Z: note<<} then *after*\n",
+      "parts": [
+        [
+          "strong",
+          "**bold**"
+        ],
+        [
+          "emphasis",
+          "*after*"
+        ]
+      ],
+      "comments": []
     }
   ]
 }
