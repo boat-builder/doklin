@@ -149,12 +149,13 @@ are Doklin's own, for the look it gives tabs and toggles.
 - `toggle`: the section gets `data-toggle`, and `data-open` while it is
   open; it starts as `start` says. A closed section's body is hidden.
 - `values` (`src/viewValues.ts`): every `td` of a table, or every `li`
-  directly in a list, is read by `viewValue` from its words as shown. A
-  number sets `--n`, and with it its column's (or list's) `--max`,
-  `--min` and `--sum` (`valueSpan`, over the numbers only). Words of up to
-  32 characters (`VALUE_MAX_CHARS`) set `data-value`. A number is written
-  as people write one: a sign, a currency sign (`$ € £ ¥ ₹`), digits grouped
-  by commas in threes or not, a decimal part, `%`.
+  directly in a list, is read by `viewValue` from its words as shown (an
+  item's from its first block's). A number sets `--n`, and with it its
+  column's (or list's) `--max`, `--min` and `--sum` (`valueSpan`, over the
+  numbers only). Words of up to 32 characters (`VALUE_MAX_CHARS`) set
+  `data-value`. A number is written as people write one: a sign, a
+  currency sign (`$ € £ ¥ ₹`), digits grouped by commas in threes or not,
+  a decimal part, `%`.
 - What hides a tab or a closed section stays hidden over the view's
   stylesheet; a caret, a find hit or a comment that lands in one opens it.
 
