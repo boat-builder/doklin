@@ -177,6 +177,9 @@ are Doklin's own, for the look it gives tabs and toggles.
   by commas in threes or not, a decimal part, `%`.
 - What hides a tab or a closed section stays hidden over the view's
   stylesheet; a caret, a find hit or a comment that lands in one opens it.
+- A public page draws a note in its view on the worker, with no islands,
+  no tags and no switch to the plain note
+  ([cloud-publishing.md](cloud-publishing.md) *Rendering*).
 
 ## The fit check
 

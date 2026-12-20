@@ -16,6 +16,7 @@
 //
 //   /__web/<tag>/flowchart.js    the standalone flowchart module (immutable, content-tagged)
 //   /__web/<tag>/tables.js       the standalone tables module (likewise)
+//   /__web/<tag>/views.js        the standalone views module (likewise)
 //   /__web/fonts/<file>          the font files the app bundles (theme.ts)
 //   /og.png                      the site's static Open Graph image
 //   robots.txt, favicon.ico, apple-touch-icon.png
@@ -33,7 +34,7 @@ import { RESERVED_SLUGS, SLUG_RE } from "./layout";
 import { STAMP, fileRequestOf, servePageFile, stampHolds } from "./pageFiles";
 import { driveSpacesOf, noteBody, notePage, rawRendition, type Linked } from "./pages";
 import { PublicMap, type Page } from "./publicMap";
-import { flowchartModulePath, tablesModulePath } from "./render";
+import { flowchartModulePath, tablesModulePath, viewsModulePath } from "./render";
 import { landingPage, notFoundPage } from "./static";
 import { spaceStore } from "./spaces";
 import { dbOf, openWorkspace, type Workspace } from "./workspace";
@@ -82,7 +83,7 @@ function withCacheControl(res: Response, value: string): Response {
    A note's markdown may carry HTML of its own, and its page draws that as
    written — on the address the workspace's API answers on. So every page the
    worker draws goes out under a policy that lets it show and never act. The
-   scripts it runs are the page's two modules (flowcharts, tables), each
+   scripts it runs are the page's three modules (flowcharts, tables, views), each
    named by its whole address (a policy has no other way to say "this path,
    on this domain"): a script, a handler or a `javascript:` link written
    into a note does nothing. A form
@@ -101,7 +102,7 @@ const POLICY = "content-security-policy";
 const pagePolicy = (origin: string): string =>
   [
     "default-src 'none'",
-    `script-src ${origin}${flowchartModulePath(WEB_TAG)} ${origin}${tablesModulePath(WEB_TAG)}`,
+    `script-src ${origin}${flowchartModulePath(WEB_TAG)} ${origin}${tablesModulePath(WEB_TAG)} ${origin}${viewsModulePath(WEB_TAG)}`,
     "style-src 'unsafe-inline'",
     "img-src * data:",
     "media-src *",

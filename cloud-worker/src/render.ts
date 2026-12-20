@@ -5,7 +5,7 @@
 // (pages.ts) does the reading.
 //
 // Everything renders without JavaScript, and no page carries a script of its
-// own: the policy a page is served under (public.ts) runs the page's two
+// own: the policy a page is served under (public.ts) runs the page's three
 // modules and nothing written into a page. A ```svg drawing is drawn here,
 // through the app's own sanitizer (src/drawingSvg.ts); a ```mermaid flowchart
 // keeps its source as a code block until the flowchart module swaps the
@@ -13,7 +13,10 @@
 // other kind of Mermaid diagram is a code block and nothing else. A table is
 // drawn here whole; the tables module only keeps its header row in view
 // while its rows are read. A callout (`> [!NOTE]`, GitHub's alert) is drawn
-// as the app draws it, from the app's own kinds (src/calloutTypes.ts).
+// as the app draws it, from the app's own kinds (src/calloutTypes.ts). A
+// note with a custom view is drawn in the structure every app draws it in
+// (docs/views.md), its view's stylesheet on it; the views module only lets
+// a reader pick a tab or open a section.
 
 import { Marked, Renderer, TextRenderer, type Token, type Tokens } from "marked";
 import { escapeHtml } from "./http";
@@ -32,8 +35,11 @@ import {
 import { isDrawingLanguage, sanitizeDrawing } from "../../src/drawingSvg";
 import { CALLOUTS, calloutIconSvg, parseCalloutMarker, type CalloutKind } from "../../src/calloutTypes";
 import { isFlowchart, isMermaidLanguage } from "../../src/flowchart/kind";
+import { PART_COMMENT, partOfComment } from "../../src/viewSelector";
+import { valueSpan, viewValue, type ViewValue } from "../../src/viewValues";
 import { FONT_PRELOAD, KIND_COLOURS, PAGE_THEME } from "./theme";
 import type { PageDriveLink } from "./pageFiles";
+import { NOTE_ID, type PageView } from "./viewPage";
 
 /* ---------- Words ---------- */
 
@@ -90,8 +96,9 @@ export function leadTitle(md: string): string | null {
 
 const normalizeHeaderText = (s: string): string => s.replace(/\s+/g, " ").trim();
 
-/** A header cell's text as the app's editor reads it: the words, and
- *  nothing for html written among them. */
+/** A cell's text as the app's editor reads it: the words, and nothing for
+ *  html written among them. A table is known by its header's; a view's
+ *  `values` read its cells'. */
 class HeaderText extends TextRenderer {
   override html(): string {
     return "";
@@ -107,8 +114,9 @@ const HEADER_TEXT = new HeaderText();
    cells, and each cell is drawn with what they come to for it: its colour,
    or a stripe. */
 
-/** A cell as the table's renderer draws it. */
-type TintedCell = Tokens.TableCell & { colour?: TableColour | null; striped?: boolean };
+/** A cell as the table's renderer draws it: what it is tinted with, and
+ *  what a view's `values` read in it (`valueAttrs`). */
+type TintedCell = Tokens.TableCell & { colour?: TableColour | null; striped?: boolean; value?: string };
 
 /** The colour comments among a cell's tokens, taken out of them. */
 function takeMarks(tokens: Token[], header: boolean, said: ColourMark[] = []): ColourMark[] {
@@ -177,6 +185,9 @@ export type MarkdownInputs = {
   /** A Drive file of this workspace the address names, as the page draws
    *  it (pageFiles.ts); asked before `links`. */
   drive?: (href: string) => PageDriveLink | null;
+  /** The note's custom view (viewPage.ts): the note is drawn in the
+   *  structure every app draws it in, with what the view's rules set. */
+  view?: PageView | null;
 };
 
 /* ---------- Drive files ----------
@@ -222,9 +233,11 @@ function markCallouts(tokens: Token[], lex: (md: string) => Token[]): void {
   }
 }
 
-/** The app's callout markup (App.css restated in PAGE_CSS): the title, then the body. */
+/** The app's callout markup (App.css restated in PAGE_CSS): the title, then
+ *  the body. The title is a div, as the app's is: in a view's structure a
+ *  callout holds its body, and no paragraph but the note's. */
 function calloutHtml(kind: CalloutKind, body: string): string {
-  return `<div class="callout callout-${kind}" role="note"><p class="callout-title">${calloutIconSvg(kind)}${CALLOUTS[kind].name}</p><div class="callout-body">${body}</div></div>\n`;
+  return `<div class="callout callout-${kind}" role="note"><div class="callout-title">${calloutIconSvg(kind)}${CALLOUTS[kind].name}</div><div class="callout-body">${body}</div></div>\n`;
 }
 
 /**
@@ -243,12 +256,20 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
     base.parser = self.parser;
     base.options = self.options;
   };
-  // A cell says what it is drawn in (`tinted`): its colour, else its stripe.
+  const view = inputs.view ?? null;
+  // Tables and lists, each by its place among its kind as they are drawn:
+  // how a view's `values` rule finds them (viewPage.ts).
+  let tables = 0;
+  let lists = 0;
+  // A cell says what it is drawn in (`tinted`): its colour, else its
+  // stripe; and what a view's `values` read in it.
   const cell = base.tablecell.bind(base);
   base.tablecell = (token: TintedCell): string => {
-    const says = token.colour ? ` ${COLOUR_ATTR}="${token.colour}"` : token.striped ? ` ${STRIPED_ATTR}` : "";
+    const says = (token.colour ? ` ${COLOUR_ATTR}="${token.colour}"` : token.striped ? ` ${STRIPED_ATTR}` : "") + (token.value ?? "");
     return says ? cell(token).replace(/^<t[hd]/, (tag) => tag + says) : cell(token);
   };
+  const words = (tokens: Token[]): string => decodeEntities(base.parser.parseInline(tokens, HEADER_TEXT));
+  if (view) base.listitem = (item: ValuedItem): string => structureItem(base, item);
   const instance = new Marked({
     gfm: true,
     breaks: false,
@@ -258,10 +279,12 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
         borrow(this);
         // In a block of its own (TABLE_BLOCK), inside the box that scrolls it
         // sideways; the page's tables module stands the copy of its header
-        // row in the block, outside that box.
+        // row in the block, outside that box. In a view, the block is the
+        // structure's `div.table`.
         const block = (table: string) =>
-          `<div class="${TABLE_BLOCK}"><div class="${TABLE_SCROLL}">${table}</div></div>\n`;
+          `<div class="${TABLE_BLOCK}${view ? " table" : ""}"><div class="${TABLE_SCROLL}">${table}</div></div>\n`;
         tinted(token);
+        if (view?.tables.has(tables++)) readTableValues(token, (c) => words(c.tokens));
         const html = base.table(token);
         if (byId.size === 0) return block(html);
         // HeaderText flattens the cell's inline tokens to plain text — the
@@ -290,7 +313,9 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
         }
         if (!isDrawingLanguage(lang)) return base.code(token);
         const drawn = sanitizeDrawing(token.text, `dg${++drawings}-`);
-        if (!drawn.ok) return base.code(token);
+        // In a view the source is still the structure's figure, as the
+        // app's card saying the drawing doesn't parse is.
+        if (!drawn.ok) return view ? `<figure class="dk-drawing">${base.code(token)}</figure>\n` : base.code(token);
         return `<figure class="dk-drawing">${drawn.svg}</figure>\n`;
       },
       link(this: Renderer, token: Tokens.Link): string {
@@ -305,6 +330,11 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
         if (outcome.words === undefined || outcome.words === words) return base.link({ ...token, href: outcome.href });
         const said: Tokens.Text = { type: "text", raw: outcome.words, text: outcome.words, escaped: false };
         return base.link({ ...token, href: outcome.href, tokens: [said] });
+      },
+      list(this: Renderer, token: Tokens.List): string {
+        borrow(this);
+        if (view?.lists.has(lists++)) readListValues(token, (tokens) => itemWords(tokens, words));
+        return base.list(token);
       },
       blockquote(this: Renderer, token: Tokens.Blockquote): string {
         borrow(this);
@@ -331,6 +361,7 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
         return escapeHtml(token.text);
       },
     },
+    extensions: [boxExtension, partExtension],
   });
   const tokens = instance.lexer(md);
   markCallouts(tokens, (body) => instance.lexer(body));
@@ -344,7 +375,167 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
     });
     await inputs.prepare(hrefs);
   }
-  return instance.parser(tokens);
+  return instance.parser(view ? inStructure(tokens, view) : tokens);
+}
+
+/* ---------- A note in its custom view ----------
+
+   The structure every app draws a note in when it has a view
+   (docs/views.md, *The structure a view sees*): the blocks before the
+   first heading in a `header`, each heading's `section.level-N` holding it
+   and a `div.body` with what follows, up to a heading of its level or
+   higher; a part's name a class on the block under its comment; a list
+   item's blocks as blocks (a tight item's words a `p`), a task item
+   `li.task` with `data-checked`. It is `noteOutline`'s (src/viewFit.ts),
+   built here from the tokens the page draws: change both. The title and
+   the tags are the page's (notePageHtml). */
+
+/** A header or a section, holding the blocks drawn in it. */
+type Box = {
+  type: "dkBox";
+  raw: "";
+  /** A section's heading; none for the header. */
+  heading: Token | null;
+  /** The section's classes and what drawing sets on it (viewPage.ts). */
+  classes: string[];
+  attrs: readonly string[];
+  /** The blocks in its body, or in the header. */
+  blocks: Token[];
+};
+
+/** A block a part comment names. */
+type Named = { type: "dkPart"; raw: ""; part: string; block: Token };
+
+/** The tokens of a note's top level, as the structure holds them. */
+function inStructure(tokens: Token[], view: PageView): Token[] {
+  const out: Token[] = [];
+  const open: { level: number; box: Box }[] = [];
+  let header: Box | null = null;
+  let part: string | null = null;
+  let sections = 0;
+  const holder = (): Token[] => {
+    if (open.length) return open[open.length - 1].box.blocks;
+    if (!header) out.push((header = { type: "dkBox", raw: "", heading: null, classes: [], attrs: [], blocks: [] }));
+    return header.blocks;
+  };
+  for (const token of tokens) {
+    if (token.type === "space" || token.type === "def") continue;
+    if (token.type === "html") {
+      // A part's comment names the block under it and is not drawn. Other
+      // markup is drawn where it stands, and names nothing.
+      if (PART_COMMENT.test(token.raw.trim())) {
+        part = partOfComment(token.raw);
+        continue;
+      }
+      part = null;
+      (open.length || header ? holder() : out).push(token);
+      continue;
+    }
+    if (token.type === "heading") {
+      const level = (token as Tokens.Heading).depth;
+      while (open.length && open[open.length - 1].level >= level) open.pop();
+      const into = open.length ? open[open.length - 1].box.blocks : out;
+      const box: Box = {
+        type: "dkBox",
+        raw: "",
+        heading: token,
+        classes: [`level-${level}`, ...(part ? [part] : [])],
+        attrs: view.sections.get(sections++) ?? [],
+        blocks: [],
+      };
+      into.push(box);
+      open.push({ level, box });
+      part = null;
+      continue;
+    }
+    holder().push(part ? ({ type: "dkPart", raw: "", part, block: token } satisfies Named) : token);
+    part = null;
+  }
+  return out;
+}
+
+const boxExtension = {
+  name: "dkBox",
+  renderer(this: { parser: { parse(tokens: Token[]): string } }, token: Tokens.Generic): string {
+    const box = token as unknown as Box;
+    if (!box.heading) return `<header>\n${this.parser.parse(box.blocks)}</header>\n`;
+    const attrs = box.attrs.map((a) => ` ${a}`).join("");
+    return `<section class="${box.classes.join(" ")}"${attrs}>\n${this.parser.parse([box.heading])}<div class="body">\n${this.parser.parse(box.blocks)}</div>\n</section>\n`;
+  },
+};
+
+const partExtension = {
+  name: "dkPart",
+  renderer(this: { parser: { parse(tokens: Token[]): string } }, token: Tokens.Generic): string {
+    const named = token as unknown as Named;
+    return withClass(this.parser.parse([named.block]), named.part);
+  },
+};
+
+/** `html` with `name` among the classes of the element it opens with. */
+function withClass(html: string, name: string): string {
+  const open = /^<([a-z][a-z0-9]*)([^>]*)>/i.exec(html);
+  if (!open) return html;
+  const classes = /\sclass="([^"]*)"/.exec(open[2]);
+  const attrs = classes ? open[2].replace(classes[0], ` class="${classes[1]} ${name}"`) : ` class="${name}"${open[2]}`;
+  return `<${open[1]}${attrs}>${html.slice(open[0].length)}`;
+}
+
+/** A list item as the renderer draws it in a view: what `values` read in it. */
+type ValuedItem = Tokens.ListItem & { value?: string };
+
+/** A list item in the structure: its blocks as blocks, a task's box in its
+ *  first paragraph. */
+function structureItem(base: Renderer, item: ValuedItem): string {
+  let inner = base.parser.parse(item.tokens, true);
+  if (item.task) {
+    const box = `${base.checkbox({ checked: !!item.checked })} `;
+    inner = inner.startsWith("<p>") ? `<p>${box}${inner.slice(3)}` : box + inner;
+  }
+  const task = item.task ? ` class="task" data-checked="${item.checked ? "true" : "false"}"` : "";
+  return `<li${task}${item.value ?? ""}>${inner}</li>\n`;
+}
+
+/** An item's words as shown: each of its blocks' words. */
+function itemWords(tokens: Token[], words: (tokens: Token[]) => string): string {
+  return tokens
+    .map((t): string => {
+      if (t.type === "list") return (t as Tokens.List).items.map((i) => itemWords(i.tokens, words)).join(" ");
+      if (t.type === "blockquote") return itemWords((t as Tokens.Blockquote).tokens, words);
+      if (t.type === "code") return (t as Tokens.Code).text;
+      return "tokens" in t && t.tokens ? words(t.tokens) : "";
+    })
+    .join(" ");
+}
+
+/* ---------- A view's values ----------
+
+   Every cell of a table's body, or item directly in a list, that a view's
+   `values` picks: a number sets `--n`, and its column's (or list's)
+   `--max`, `--min` and `--sum`; short words set `data-value`
+   (src/viewValues.ts, which the editor reads them with too). */
+
+function valueAttrs(value: ViewValue, span: { max: number; min: number; sum: number } | null): string {
+  const n = value.n !== null && span ? ` style="--n:${value.n};--max:${span.max};--min:${span.min};--sum:${span.sum}"` : "";
+  return value.value !== null ? `${n} data-value="${escapeHtml(value.value)}"` : n;
+}
+
+function readTableValues(table: Tokens.Table, words: (cell: Tokens.TableCell) => string): void {
+  const read = table.rows.map((row) => row.map((c) => viewValue(words(c))));
+  const spans = table.header.map((_, c) => valueSpan(read.flatMap((row) => (row[c] ? [row[c]] : []))));
+  table.rows.forEach((row, r) =>
+    row.forEach((c: TintedCell, at) => {
+      c.value = valueAttrs(read[r][at], spans[at] ?? null);
+    }),
+  );
+}
+
+function readListValues(list: Tokens.List, words: (tokens: Token[]) => string): void {
+  const read = list.items.map((item) => viewValue(words(item.tokens)));
+  const span = valueSpan(read);
+  list.items.forEach((item: ValuedItem, i) => {
+    item.value = valueAttrs(read[i], span);
+  });
 }
 
 /* ---------- Page chrome ---------- */
@@ -401,30 +592,41 @@ export type NotePageInputs = {
   meta: PageMeta;
   /** Whether the note has an html rendition — the pill shows when it does. */
   hasHtml: boolean;
-  /** The title drawn above the body, or null when the body opens with its own H1. */
+  /** The title drawn above the body, or null when the body opens with its
+   *  own H1. In a view, the title the note's box opens with. */
   heading: string | null;
   bodyHtml: string;
-  /** The tag the page's modules are served under (/__web/<tag>/flowchart.js, tables.js). */
+  /** The note's custom view, when the body is drawn in it (`markdownHtml`'s
+   *  `view`): the note's box, its title and its tags (none on a page) are
+   *  drawn around the body, and its stylesheet is put on it. */
+  view: PageView | null;
+  /** The tag the page's modules are served under (/__web/<tag>/flowchart.js, tables.js, views.js). */
   webTag: string;
 };
 
 export function notePageHtml(p: NotePageInputs): string {
+  const doc = p.view
+    ? `<div class="note" id="${NOTE_ID}"><div class="title" role="heading" aria-level="1">${escapeHtml(p.heading ?? "")}</div><div class="tags"></div>\n${p.bodyHtml}</div>\n`
+    : `${p.heading === null ? "" : `<h1>${escapeHtml(p.heading)}</h1>\n`}${p.bodyHtml}`;
+  const styles = p.view
+    ? `<style>${PAGE_CSS}${VIEWED_CSS}</style>\n<style>${p.view.css}</style>${p.view.moves ? `\n<noscript><style>${UNMOVED_CSS}</style></noscript>` : ""}`
+    : `<style>${PAGE_CSS}</style>`;
   return `<!doctype html>
 <html lang="en">
 <head>
 ${headHtml(p.meta)}
 ${FONT_PRELOAD}
-<style>${PAGE_CSS}</style>
+${styles}
 </head>
 <body>
 ${p.hasHtml ? pillHtml(p.meta.pageUrl, "md") : ""}
 <main class="doc">
-${p.heading === null ? "" : `<h1>${escapeHtml(p.heading)}</h1>\n`}${p.bodyHtml}
-</main>
+${doc}</main>
 ${footerHtml(p.meta.hostname)}
 ${[
   p.bodyHtml.includes(FLOWCHART_MARK) ? moduleScript(flowchartModulePath(p.webTag)) : "",
-  p.bodyHtml.includes(`class="${TABLE_BLOCK}"`) ? moduleScript(tablesModulePath(p.webTag)) : "",
+  p.bodyHtml.includes(`class="${TABLE_BLOCK}`) ? moduleScript(tablesModulePath(p.webTag)) : "",
+  p.view?.moves ? moduleScript(viewsModulePath(p.webTag)) : "",
 ]
   .filter(Boolean)
   .join("\n")}
@@ -472,6 +674,11 @@ const FLOWCHART_MARK = "data-dk-flowchart";
  *  on pages with a table, it keeps each table's header row in view while
  *  its rows are read. */
 export const tablesModulePath = (tag: string): string => `/__web/${tag}/tables.js`;
+
+/** Where a domain serves the views module (cloud-worker/web/views-entry.ts):
+ *  on a note drawn in a view with tabs or sections that open and close, it
+ *  lets a reader pick a tab and open or close a section. */
+export const viewsModulePath = (tag: string): string => `/__web/${tag}/views.js`;
 
 /** The block every table is drawn in, and what tells a page it has one. In
  *  it are the box that scrolls the table sideways and, once the tables
@@ -818,6 +1025,90 @@ footer {
 }
 footer a { color: var(--text-2); text-decoration: none; }
 footer a:hover { color: var(--accent); }
+`;
+
+/* A note in its custom view: the structure every app draws it in
+   (docs/views.md), read as the same note drawn plain. The title in the
+   app's title look; no tags, as no page shows them; sections, bodies and
+   the header take no room of their own, so the block after a heading
+   starts flush, as it does on every page. Then the look Doklin gives tabs
+   and sections that open and close (*Drawing a view*): a view's
+   stylesheet, scoped to the note's box, dresses it and the rest, and
+   outweighs all of it but what hides a tab or a closed section.
+
+   Until the views module has taken the note (`data-live`), what is not
+   shown is hidden outright, so nothing shows that then closes. The module
+   hides it until found instead (`hidden="until-found"`): a find in the page
+   opens the tab or section it lands in. */
+const VIEWED_CSS = `
+.doc .note > .title {
+  margin: 0 0 0.45em;
+  font-family: var(--font-heading);
+  font-weight: var(--doc-heading-weight);
+  font-size: var(--doc-h1);
+  line-height: 1.15;
+  letter-spacing: var(--doc-h1-track);
+  color: var(--text-1);
+}
+.doc .note > .tags { display: none !important; }
+.doc .note > .tags + * > :first-child,
+.doc .note :is(h1, h2, h3, h4, h5, h6) + .body > :first-child,
+.doc .note :is(h1, h2, h3, h4, h5, h6) + .body > section:first-child > :first-child { margin-top: 0; }
+.doc li.task { list-style: none; margin-left: -1.2em; }
+.doc .note [data-toggle] > :first-child { position: relative; padding-left: 28px; cursor: pointer; }
+.doc .note [data-toggle] > :first-child::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -6px;
+  border-right: 2px solid var(--text-3);
+  border-bottom: 2px solid var(--text-3);
+  transform: rotate(-45deg);
+  transform-origin: 60% 60%;
+  transition: transform 0.16s;
+}
+.doc .note [data-toggle][data-open] > :first-child::before { transform: rotate(45deg); }
+.doc .note [data-tabs] > .body { display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 4px; }
+.doc .note [data-tabs] > .body > * { flex: 0 0 100%; min-width: 0; }
+.doc .note [data-tabs] > .body > section { display: contents; }
+.doc .note [data-tabs] > .body > section > :first-child {
+  order: 1;
+  flex: none;
+  margin: 1.2em 0 0.6em;
+  padding: 0 0.5em 0.3em;
+  border-bottom: 2px solid transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.doc .note [data-tabs] > .body > section[data-active] > :first-child { color: var(--text-1); border-bottom-color: var(--accent); }
+.doc .note [data-tabs] > .body > section > .body { order: 2; flex: 0 0 100%; min-width: 0; }
+.doc .note [data-tabs] > .body > section > .body > :first-child { margin-top: 0; }
+.doc .note [data-tabs] > .body > section > .body > :last-child { margin-bottom: 0; }
+.doc .note:not([data-live]) [data-toggle]:not([data-open]) > .body,
+.doc .note:not([data-live]) [data-tabs] > .body > section:not([data-active]) > .body { display: none !important; }
+.doc .note .body[hidden] {
+  content-visibility: hidden !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+}
+`;
+
+/* A reader with scripts off can pick no tab and open no section: the note
+   is read whole, every tab and section open, one after another. */
+const UNMOVED_CSS = `
+.doc .note:not([data-live]) [data-toggle]:not([data-open]) > .body,
+.doc .note:not([data-live]) [data-tabs] > .body > section:not([data-active]) > .body,
+.doc .note:not([data-live]) [data-tabs] > .body,
+.doc .note:not([data-live]) [data-tabs] > .body > section { display: block !important; }
+.doc .note:not([data-live]) [data-tabs] > .body > section > :first-child { padding: 0; border-bottom: 0; cursor: auto; }
+.doc .note:not([data-live]) [data-toggle] > :first-child { padding-left: 0; cursor: auto; }
+.doc .note:not([data-live]) [data-toggle] > :first-child::before { display: none; }
 `;
 
 /* The framed rendition: it owns the whole viewport; only the pill floats

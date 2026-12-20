@@ -1,9 +1,8 @@
 # Custom views — the build plan (not built)
 
-Not built past the format, the view in sync and agents' `--view`. Read only to build what is
-left; each pull request removes its part from this file, and the last one
-deletes it. The
-format is in `views.md`. The approved design (with Sherin's decisions, the
+Not built past the format, the view in sync, agents' `--view` and public
+pages. Read only to build what is left; each pull request removes its part
+from this file, and the last one deletes it. The format is in `views.md`. The approved design (with Sherin's decisions, the
 safety table and the migration list) is the plan document Sherin reviews;
 this file holds what building takes.
 
@@ -66,6 +65,10 @@ caret menu (copy a prompt to change the view, remove the view, which asks
 first), the dot when the view no longer fits (`fitOf`), copy a prompt for a
 note with none. The choice is per note on each device, not synced. A tab or
 closed section opens when the caret, a find hit or a comment lands in it.
+Public pages already give tabs and toggles a look (`VIEWED_CSS`,
+`cloud-worker/src/render.ts`: the labels in a row, the one shown underlined
+in the accent, a chevron before a toggled heading): the editor's is the
+same look, and the two say **change both**.
 
 ## Pull request 6: islands
 
@@ -77,7 +80,8 @@ removing the RTC constructors close WebRTC, which CSP does not; a `srcdoc`
 child frame otherwise gets them back. A host page with no CSP (the Mac's
 Tauri window, the iPhone page) lets an island navigate itself out: refuse
 subframe navigations natively (wry's navigation handler sees every frame;
-on iPhone a `WKNavigationDelegate`).
+on iPhone a `WKNavigationDelegate`). Public pages draw no island; putting
+them there waits until each app's guard is proven.
 
 ## Pull request 7: iPhone and iPad
 
@@ -85,12 +89,6 @@ A note with a view is read in the editor's web page, not the native reader
 (choosing the plain note goes back to it). More menu: the same entries and
 dot. Editing in place, islands with the navigation guard. Simulator check
 on GitHub's macOS runner.
-
-## Pull request 8: public pages
-
-The worker renders the outline from the Markdown, applies `viewCss` and the
-page's existing script for tabs and toggles. Islands stay off on public
-pages until each app's guard is proven there. Visitors get no switch.
 
 ## Pull request 9: HTML removal
 

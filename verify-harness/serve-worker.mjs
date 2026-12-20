@@ -14,7 +14,11 @@
 // asks when it updates itself (cloud-worker/src/update.ts): here no release
 // is out, and Cloudflare knows of no token.
 //
-//   node verify-harness/serve-worker.mjs [--no-app]   # http://localhost:8787
+//   node verify-harness/serve-worker.mjs [--no-app] [--seed views]   # http://localhost:8787
+//
+// --seed views serves another workspace: notes drawn in custom views
+// (VIEW_SEED_FILES, cloud-worker/test/seed.mjs), what drive-public-views.mjs
+// drives.
 //
 // The domain's key is "owner-secret", and it is spent at start: traded, as an
 // app would at setup, for the superadmin's device sign-in, which the seed is
@@ -26,12 +30,15 @@ import { pathToFileURL } from "node:url";
 import { withAssets } from "../cloud-worker/test/assets.mjs";
 import { FakeCache, FakeR2 } from "../cloud-worker/test/fake-r2.mjs";
 import { FakeD1 } from "../cloud-worker/test/fake-d1.mjs";
-import { seedThroughApi } from "../cloud-worker/test/seed.mjs";
+import { VIEW_SEED_FILES, VIEW_SEED_PUBLIC, seedThroughApi } from "../cloud-worker/test/seed.mjs";
 import { WEB_DIR, buildWeb, bundleWorker } from "../scripts/bundle-worker.mjs";
 
 const PORT = Number(process.env.PORT || 8787);
 const KEY = "owner-secret";
 const withApp = !process.argv.includes("--no-app");
+const seedAt = process.argv.indexOf("--seed");
+const seedName = seedAt === -1 ? null : process.argv[seedAt + 1];
+if (seedName !== null && seedName !== "views") throw new Error(`--seed takes views, not ${seedName}`);
 
 console.log("bundling the worker…");
 const distDir = new URL("../cloud-worker/dist/serve-worker/", import.meta.url);
@@ -72,7 +79,7 @@ const traded = await worker.fetch(
 );
 if (traded.status !== 201) throw new Error(`trading the key failed: ${traded.status} ${await traded.text()}`);
 const { token } = await traded.json();
-const seq = await seedThroughApi(worker, env, { token });
+const seq = await seedThroughApi(worker, env, { token, ...(seedName === "views" ? { files: VIEW_SEED_FILES, publicMap: VIEW_SEED_PUBLIC } : {}) });
 console.log(`seeded the workspace (its file list at ${seq})`);
 console.log(`superadmin token: ${token}`);
 
