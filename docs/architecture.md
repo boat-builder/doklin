@@ -305,6 +305,8 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   would be one), indented text under a fresh gap, a fence or raw html the
   file's end closed with a block after it now, a list that cannot
   interrupt a paragraph right under one.
+- **A part (`dkPart`, `src/viewSections.ts`) is the block it names**: its
+  list's items and its table's rows are kept as a top-level block's are.
 - **Kept text is read off the file at the tree's places, so they must be
   the file's.** A remark wrapper that parses changed text (the comments'
   shield) maps every place back (`placedInNote`). A tree whose root does not
@@ -1419,7 +1421,9 @@ The format and the structure a view sees are in `views.md`.
   becomes its section's. Folding and lifting are wrap and lift steps out of
   the history; the fold's one `appendTransaction` refolds only after a step
   that changes blocks, never after typing. Folded or flat, the Markdown is
-  the same, byte for byte.
+  the same, byte for byte: a section writes the `dk_part` its heading had
+  in the flat note, so a note kept as written stays so while its view is
+  shown.
 - Code that goes through a note's blocks uses `eachNoteBlock` (through
   sections and parts), and a depth check uses `noteDepth`: the outline, the
   sheet's heading lookup, the iPhone page's block index, callouts. Never

@@ -50,6 +50,8 @@ export const SECTION = "dk_section";
 export const BODY = "dk_body";
 export const LEAD = "dk_lead";
 export const PART = "dk_part";
+/** A part in the Markdown tree: its comment and the block it names. */
+export const PART_MD = "dkPart";
 
 /** What the fold makes: never a block of the note's own. */
 const FOLDS = new Set([SECTION, BODY, LEAD]);
@@ -116,7 +118,7 @@ function liftParts(tree: MdNode): void {
     const end = kids[i].position?.end?.line;
     const start = next.position?.start?.line;
     kids.splice(i, 2, {
-      type: "dkPart",
+      type: PART_MD,
       name,
       marker: marker.trim(),
       // No blank line between the comment and its block in the file.
@@ -127,14 +129,14 @@ function liftParts(tree: MdNode): void {
   }
 }
 
-export const partRemark = $remark("dkPart", () => {
+export const partRemark = $remark(PART_MD, () => {
   // remark's processor and tree, as callout.ts has them.
   return function (this: any) {
     const data = this.data();
     const ext: unknown[] = data.toMarkdownExtensions || (data.toMarkdownExtensions = []);
     ext.push({
       handlers: {
-        dkPart(node: { marker: string; tight: boolean }, _parent: unknown, state: { containerFlow: (n: unknown, i: unknown) => string }, info: unknown) {
+        [PART_MD](node: { marker: string; tight: boolean }, _parent: unknown, state: { containerFlow: (n: unknown, i: unknown) => string }, info: unknown) {
           return node.marker + (node.tight ? "\n" : "\n\n") + state.containerFlow(node, info);
         },
       },
@@ -157,7 +159,7 @@ export const partSchema = $nodeSchema(PART, () => ({
   parseDOM: [],
   toDOM: (node) => ["div", { class: "dk-part", "data-part": node.attrs.name }, 0],
   parseMarkdown: {
-    match: (node) => node.type === "dkPart",
+    match: (node) => node.type === PART_MD,
     runner: (state, node, type: NodeType) => {
       state.openNode(type, { name: String(node.name), marker: String(node.marker), tight: node.tight === true });
       state.next(node.children);
@@ -168,7 +170,7 @@ export const partSchema = $nodeSchema(PART, () => ({
   toMarkdown: {
     match: (node) => node.type.name === PART,
     runner: (state, node) => {
-      state.openNode("dkPart", undefined, { marker: node.attrs.marker, tight: node.attrs.tight });
+      state.openNode(PART_MD, undefined, { marker: node.attrs.marker, tight: node.attrs.tight });
       state.next(node.content);
       state.closeNode();
     },
@@ -216,9 +218,11 @@ export const sectionSchema = $nodeSchema(SECTION, () => ({
         state.next(node.content);
         return;
       }
-      state.openNode("dkPart", undefined, { marker: node.attrs.marker, tight: node.attrs.tight });
-      state.next(node.child(0));
-      state.closeNode();
+      // The part around its heading, as the flat note holds it: written as
+      // any block of the note is, so a note kept as written (asWritten.ts)
+      // is the same folded or flat.
+      const { part, marker, tight } = node.attrs;
+      state.next(node.type.schema.nodes[PART].create({ name: part, marker, tight }, node.child(0)));
       state.next(node.child(1));
     },
   },

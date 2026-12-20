@@ -50,6 +50,7 @@ import { ParserState, SerializerState, type MarkdownNode } from "@milkdown/kit/t
 import { $remark } from "@milkdown/kit/utils";
 import { defaultHandlers } from "mdast-util-to-markdown";
 import { gfmTableToMarkdown } from "mdast-util-gfm-table";
+import { PART_MD } from "./viewSections";
 
 /* ---------- The trees ---------- */
 
@@ -210,10 +211,16 @@ const within = (span: Span | null, block: Span): span is Span =>
   !!span && span.from >= block.from && span.to <= block.to && span.to > span.from;
 
 /** The items of a top-level list and the rows of a top-level table, each
- *  with what it was read from, when the tree's and the editor's agree. */
+ *  with what it was read from, when the tree's and the editor's agree. A
+ *  part (src/viewSections.ts) is the block it names: its list's items and
+ *  its table's rows are read so too. */
 function readParts(made: ProseNode, node: Md, text: string, block: Span): void {
   const kids = node.children ?? [];
   if (made.childCount !== kids.length) return;
+  if (node.type === PART_MD) {
+    if (kids.length === 1) readParts(made.child(0), kids[0], text, block);
+    return;
+  }
   if (node.type === "list") {
     // Items written as read stand where they stood: at the line's start.
     if (node.position?.start?.column !== 1) return;
@@ -291,15 +298,16 @@ class ReadingState extends ParserState {
   }
 }
 
-/** The serializer: Milkdown's, saying on each block of the note's top level
- *  and each item of a list which of the editor's nodes it is made of. */
+/** The serializer: Milkdown's, saying on each block of the note's top level,
+ *  the block a part names and each item of a list which of the editor's
+ *  nodes it is made of. */
 class WritingState extends SerializerState {
   constructor(schema: Schema) {
     super(schema);
     const next = this.next;
     const one = (node: ProseNode) => {
       const top = this.top() as unknown as { type: string; children?: Md[] } | undefined;
-      if (!top || (top.type !== "root" && top.type !== "list")) {
+      if (!top || (top.type !== "root" && top.type !== "list" && top.type !== PART_MD)) {
         next(node);
         return;
       }
