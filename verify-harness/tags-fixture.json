@@ -1,5 +1,5 @@
 {
-  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), and of the sync engine, which the Mac's search reads a note's lines with (engine/src/cloud/tags.rs) must answer alike. A `query` is read on the day `today`. `facts` are a document's automatic tags from its files, and `auto` whether they hold a filter; a filter of Created or Edited carries the span of its day, as the asker reckons it. The engine reads `lines`, `match`, `names`, `values`, `defs`, `changes`, `people`, `news`, `facts` and `auto` (the Mac's search is the engine's `matches_tags`, and the engine tells who is put in a person tag); the iPhone reads all but `changes` and `news`, since the engine changes its list and tells. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, and engine/src/cloud/tags.rs: change all three.",
+  "about": "Cases the tag rules of the Mac and browser (src/tags.ts), of the iPhone (Markdown/Tags.swift), and of the sync engine, which the Mac's search reads a note's lines with (engine/src/cloud/tags.rs) must answer alike. A `query` is read on the day `today`. `facts` are a document's automatic tags from its file's row, and `auto` whether they hold a filter; a filter of Created or Edited carries the span of its day, as the asker reckons it. The engine reads `lines`, `match`, `names`, `values`, `defs`, `changes`, `people`, `news`, `facts` and `auto` (the Mac's search is the engine's `matches_tags`, and the engine tells who is put in a person tag); the iPhone reads all but `changes` and `news`, since the engine changes its list and tells. Read by verify-harness/tags.test.mjs, ios/DoklinKit/Tests/DoklinKitTests/TagsTests.swift, and engine/src/cloud/tags.rs: change all three.",
   "today": {
     "year": 2026,
     "month": 12,
@@ -4188,14 +4188,12 @@
   ],
   "facts": [
     {
-      "files": [
-        {
-          "made": 100,
-          "madeBy": "m-1",
-          "mtime": 300,
-          "by": "m-2"
-        }
-      ],
+      "file": {
+        "made": 100,
+        "madeBy": "m-1",
+        "mtime": 300,
+        "by": "m-2"
+      },
       "facts": {
         "created": 100,
         "createdBy": "m-1",
@@ -4204,34 +4202,10 @@
       }
     },
     {
-      "files": [
-        {
-          "made": 200,
-          "madeBy": "m-2",
-          "mtime": 500,
-          "by": "m-2"
-        },
-        {
-          "made": 100,
-          "madeBy": "m-1",
-          "mtime": 400,
-          "by": "a-3"
-        }
-      ],
-      "facts": {
-        "created": 100,
-        "createdBy": "m-1",
-        "edited": 500,
-        "editedBy": "m-2"
-      }
-    },
-    {
-      "files": [
-        {
-          "mtime": 300,
-          "by": "m-2"
-        }
-      ],
+      "file": {
+        "mtime": 300,
+        "by": "m-2"
+      },
       "facts": {
         "created": null,
         "createdBy": null,
@@ -4240,49 +4214,7 @@
       }
     },
     {
-      "files": [
-        {
-          "mtime": 300,
-          "by": "m-2"
-        },
-        {
-          "made": 250,
-          "madeBy": "m-4",
-          "mtime": 250,
-          "by": "m-4"
-        }
-      ],
-      "facts": {
-        "created": 250,
-        "createdBy": "m-4",
-        "edited": 300,
-        "editedBy": "m-2"
-      }
-    },
-    {
-      "files": [
-        {
-          "made": 100,
-          "madeBy": "m-1",
-          "mtime": 100,
-          "by": "m-1"
-        },
-        {
-          "made": 100,
-          "madeBy": "m-2",
-          "mtime": 100,
-          "by": "m-2"
-        }
-      ],
-      "facts": {
-        "created": 100,
-        "createdBy": "m-1",
-        "edited": 100,
-        "editedBy": "m-1"
-      }
-    },
-    {
-      "files": [],
+      "file": {},
       "facts": {
         "created": null,
         "createdBy": null,

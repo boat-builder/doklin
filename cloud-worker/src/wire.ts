@@ -229,15 +229,14 @@ export type NotificationsAnswer = {
 
 /* ---------- Searching ---------- */
 
-/** One document `GET /api/web/search` found: its section and its file there
- *  (the markdown, or the html of a document that has no markdown). */
+/** One document `GET /api/web/search` found: its section and its markdown
+ *  file there. */
 export type SearchHit = {
   space: string;
   fid: string;
   path: string;
-  /** The lines that hold the text, a markdown file's numbered as the file
-   *  numbers them. */
-  matches: { line?: number; text: string }[];
+  /** The lines that hold the text, numbered as the file numbers them. */
+  matches: { line: number; text: string }[];
   /** Matching lines beyond the ones in `matches`. */
   moreLines?: number;
   /** Its name holds the text. */

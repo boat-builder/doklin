@@ -84,8 +84,6 @@ pub struct Command {
     run: fn(&Args, &Ctx) -> Result<(), Failure>,
 }
 
-const VERSION_FLAGS: &[&str] = &["md", "html"];
-
 /// The commands whose words name documents. Each also takes a link to a page
 /// there, and runs in the workspace the link is to (`commands::follow_links`).
 const TAKE_LINKS: &[&str] = &["info", "read", "links", "comments", "comment", "reply", "write", "edit", "tag", "mv", "rm", "publish", "unpublish"];
@@ -115,14 +113,14 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "ls",
         usage: "doklin ls [folder] [--deep] [--where <tag>=<value>]… [--sort [-]<tag>]",
-        about: "What a folder holds: its folders and its documents, with their versions and tags. A document that is shared with people right there says only that it is: --deep, or `doklin info`, shows its versions. --deep lists everything beneath the folder; --where only the documents with that tag — or with another value (status!=Done), or a day before or after one (due<=friday, edited>=2026-12-01). --sort lists them in the order of a tag's value, -<tag> the other way. With no folder, the sections this agent can see.",
+        about: "What a folder holds: its folders and its documents, with their tags and whether each has a custom view. A document that is shared with people right there says only that it is: --deep, or `doklin info`, shows the rest. --deep lists everything beneath the folder; --where only the documents with that tag — or with another value (status!=Done), or a day before or after one (due<=friday, edited>=2026-12-01). --sort lists them in the order of a tag's value, -<tag> the other way. With no folder, the sections this agent can see.",
         accepts: Accepts { values: &["where", "sort"], switches: &["deep"] },
         run: commands::ls,
     },
     Command {
         name: "info",
         usage: "doklin info <doc>",
-        about: "A document's versions — revision, size, who changed it and when — its custom view and whether it still fits, its comment threads, its link and its public addresses.",
+        about: "A document's file — revision, size, who changed it and when — its custom view and whether it still fits, its comment threads, its link and its public addresses.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::info,
     },
@@ -130,7 +128,7 @@ pub const COMMANDS: &[Command] = &[
         name: "read",
         usage: "doklin read <doc> [--view] [--clean] [-o <file>]",
         about: "Print a document's text. Its revision goes to stderr, for `write --if-rev`, and whether the note has a custom view. --clean leaves out comment markers. --view prints the note's custom view instead (doklin help views).",
-        accepts: Accepts { values: &["output"], switches: &["md", "html", "view", "clean"] },
+        accepts: Accepts { values: &["output"], switches: &["view", "clean"] },
         run: commands::read,
     },
     Command {
@@ -165,7 +163,7 @@ pub const COMMANDS: &[Command] = &[
         name: "comment",
         usage: "doklin comment <doc> --on \"<text>\" -m \"<comment>\"\n       doklin comment rm <doc> <thread>",
         about: "Start a comment thread on some text of a document — or, with rm, remove a thread.",
-        accepts: Accepts { values: &["on", "message"], switches: VERSION_FLAGS },
+        accepts: Accepts { values: &["on", "message"], switches: &[] },
         run: commands::comment,
     },
     Command {
@@ -179,14 +177,14 @@ pub const COMMANDS: &[Command] = &[
         name: "write",
         usage: "doklin write <doc> [--view] [--if-rev <n> | --force] [--from <file>]",
         about: "Create a document, or replace its text, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
-        accepts: Accepts { values: &["if-rev", "from"], switches: &["md", "html", "view", "force"] },
+        accepts: Accepts { values: &["if-rev", "from"], switches: &["view", "force"] },
         run: commands::write,
     },
     Command {
         name: "edit",
         usage: "doklin edit <doc> --find \"<old>\" --replace \"<new>\" [--all] [--view]",
         about: "Change part of a document, or of a note's custom view with --view. --find must occur exactly once, unless --all. Refused if the document changed while this ran.",
-        accepts: Accepts { values: &["find", "replace"], switches: &["md", "html", "view", "all"] },
+        accepts: Accepts { values: &["find", "replace"], switches: &["view", "all"] },
         run: commands::edit,
     },
     Command {
@@ -199,15 +197,15 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "mv",
         usage: "doklin mv <from> <to>",
-        about: "Move or rename a document (with its comments and its custom view) or a folder. A destination that is a folder or a section means into it. The links to it, and the links in it, are rewritten in the notes that hold them: the answer says in how many (links.rewritten), and --dry-run in how many it would be (links.left). Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
+        about: "Move or rename a document (its comments and its custom view go with it) or a folder. A destination that is a folder or a section means into it. The links to it, and the links in it, are rewritten in the notes that hold them: the answer says in how many (links.rewritten), and --dry-run in how many it would be (links.left). Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::mv,
     },
     Command {
         name: "rm",
         usage: "doklin rm <doc> [--view]",
-        about: "Remove a document, with its comments, its custom view and its public pages — or, with --view, only its view. doklin cannot bring back what it removed, and there is no undo here: only a person can restore it, in the Doklin app. Its Recently deleted lists the document for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash. So ask the person you work for before removing what you did not make, and look first with --dry-run. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin. --view removes only the note's custom view; the note stays as it is.",
-        accepts: Accepts { values: &[], switches: &["md", "html", "view"] },
+        about: "Remove a document, with its comments, its custom view and its public pages. doklin cannot bring back what it removed, and there is no undo here: only a person can restore it, in the Doklin app. Its Recently deleted lists the document for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash. So ask the person you work for before removing what you did not make, and look first with --dry-run. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin. --view removes only the note's custom view; the note stays as it is.",
+        accepts: Accepts { values: &[], switches: &["view"] },
         run: commands::rm,
     },
     Command {

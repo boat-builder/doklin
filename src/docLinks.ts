@@ -77,8 +77,7 @@ export function linkTargetPath(href: string, fromPath: string | null): string | 
 /* ---------- Links to documents ---------- */
 
 /** A document of the workspace that a link can lead to, as a backend lists
- *  them (`Documents.documents`, src/backend.ts). A markdown note's html
- *  rendition is part of the note, not a document of its own. Mirrors
+ *  them (`Documents.documents`, src/backend.ts). Mirrors
  *  `WorkspaceDocument` (engine/src/cloud/status.rs ⇄ Payloads.swift): change
  *  all three. */
 export type WorkspaceDocument = {
@@ -90,21 +89,17 @@ export type WorkspaceDocument = {
   section: string | null;
 };
 
-const DOCUMENT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
+const DOCUMENT_RE = /\.(md|markdown|mdown|mkd)$/i;
 
-/** Whether a path names a document: markdown or html. */
+/** Whether a path names a document, a markdown note, by its ending alone
+ *  (`is_markdown`, engine/src/links/rule.rs — change both). */
 export const isDocumentPath = (p: string): boolean => DOCUMENT_RE.test(p);
 
-const MARKDOWN_RE = /\.(md|markdown|mdown|mkd)$/i;
-
-/** Which of `files` are documents: markdown, and html that is not a
- *  markdown note's rendition (`<stem>.html` beside `<stem>.md`), sorted by
- *  path. The engine's rule (`documents_of`, engine/src/cloud/status.rs):
- *  change both. */
+/** Which of `files` are documents, sorted by path. The engine's rule
+ *  (`documents_of`, engine/src/cloud/status.rs): change both. */
 export function documentsOf(files: WorkspaceDocument[]): WorkspaceDocument[] {
-  const notes = new Set(files.filter((f) => MARKDOWN_RE.test(f.path)).map((f) => f.path.replace(MARKDOWN_RE, "").toLowerCase()));
   return files
-    .filter((f) => MARKDOWN_RE.test(f.path) || (/\.html$/i.test(f.path) && !notes.has(f.path.slice(0, -".html".length).toLowerCase())))
+    .filter((f) => isDocumentPath(f.path))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 

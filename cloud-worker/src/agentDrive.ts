@@ -290,6 +290,17 @@ async function find(db: D1Database, at: Typed, caller: DriveCaller): Promise<Fou
   return folder ? { kind: "folder", folder, trail } : notThere(at.section, at.names);
 }
 
+/** Whether the Drive has a file at an agent's path. A document's name is
+ *  taken as it is, so `Library/logo.svg` may name a document that is not
+ *  there while the Drive holds a file at it: the document routes say so
+ *  (agentDocs.ts). */
+export async function driveFileAt(c: Call, path: string): Promise<boolean> {
+  const at = await typed(c, path);
+  if (at instanceof Refusal) return false;
+  const found = await find(await dbOf(c.env), at, callerOf(c));
+  return !(found instanceof Refusal) && found.kind === "file";
+}
+
 /** A file at a path, or the refusal that says what is there instead. */
 async function findFile(db: D1Database, at: Typed, caller: DriveCaller): Promise<{ file: FileRow; trail: Crumb[] } | Refusal> {
   const found = await find(db, at, caller);

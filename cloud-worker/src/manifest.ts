@@ -58,7 +58,7 @@ export type Tombstone = { path: string; rev: number; ts: number; by: string; to?
 
 /**
  * The public map, keyed by slug. Each entry is the page of one document, by
- * the id of the file it shows — its markdown, else its html — so a rename
+ * the id of the file it shows — its markdown — so a rename
  * carries the page. A page lives as long as its file: whoever removes a file
  * removes its pages in the same write, and a PUT naming a file the manifest
  * does not hold is refused. `root` on at most one entry makes it the page at
@@ -109,7 +109,7 @@ const isAuthor = (v: unknown): boolean => typeof v === "string" && (MEMBER_ID_RE
 /** What a shared document's manifest is told when it would hold anything else. */
 export const ONE_DOCUMENT_SENTENCE = "a shared document's section holds that document and nothing else";
 
-/** A document's files share a name: `plan.md`, `plan.html`, `plan.meta.jsonl`, `plan.view`. */
+/** A document's files share a name: `plan.md`, `plan.meta.jsonl`, `plan.view`. */
 function documentStem(path: string): string {
   const lower = path.toLowerCase();
   if (lower.endsWith(".meta.jsonl")) return lower.slice(0, -".meta.jsonl".length);
@@ -118,7 +118,7 @@ function documentStem(path: string): string {
 }
 
 /** What a manifest naming a file outside `syncs` is told. */
-const unsynced = (path: string): string => `${UNSYNCED_SENTENCE} — "${path}" is neither`;
+const unsynced = (path: string): string => `${UNSYNCED_SENTENCE} — "${path}" is not one`;
 
 /** What is wrong with one file of a manifest, or null: every rule but the
  *  ones about the list as a whole. */

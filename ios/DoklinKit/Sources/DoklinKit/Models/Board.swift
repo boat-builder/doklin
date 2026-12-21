@@ -24,8 +24,7 @@ struct BoardRead: Sendable {
     let exists: Bool
     /// Every document directly in the folder.
     let rows: [DocumentRow]
-    /// Each one's file name, its card's: its markdown, or its html when it
-    /// has none.
+    /// Each one's file name: its card's.
     var names: [String] { rows.map { DocLinks.name(of: $0.path) } }
     /// The `boards.json` as the folder spells it, and its text.
     let file: (path: String, text: String)?
@@ -49,7 +48,7 @@ struct BoardRead: Sendable {
         let file = files.boardsFile(in: dir).flatMap { path in (try? files.text(path)).map { (path: path, text: $0) } }
         var pairs: [String: [KeyedLine]] = [:]
         if file != nil || becoming {
-            for row in rows where !row.isHTML {
+            for row in rows {
                 if let text = try? files.text(row.path) { pairs[DocLinks.name(of: row.path).lowercased()] = Tags.keyedLines(text) }
             }
         }
@@ -178,8 +177,7 @@ public final class BoardModel {
     /// Why a card can't change columns, in a sentence, or nil when it can.
     /// Reordering it is still fine: that writes only `boards.json`.
     public func fixed(_ card: String) -> String? {
-        guard FileKind.of(card) == .markdown else { return "An html document has no tags, so it stays here." }
-        return workspace.held(path(of: card))
+        workspace.held(path(of: card))
     }
 
     /// Whether `card` may be dropped in `column`: its own, or one of the
@@ -420,8 +418,7 @@ extension Workspace {
     func followCards(_ moves: WorkspaceFiles.Moved) -> [String] {
         var byFolder: [String: WorkspaceFiles.Moved] = [:]
         for move in moves where DocLinks.directory(of: move.from) == DocLinks.directory(of: move.to) {
-            let kind = FileKind.of(move.from)
-            guard kind == .markdown || kind == .html, !move.from.lowercased().hasSuffix(".meta.jsonl") else { continue }
+            guard FileKind.of(move.from) == .markdown else { continue }
             byFolder[DocLinks.directory(of: move.from), default: []].append(move)
         }
         var wrote: [String] = []

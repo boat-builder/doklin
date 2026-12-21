@@ -4,8 +4,6 @@ import SwiftUI
 /// What the comments sheet opens on.
 struct CommentStart: Identifiable {
     let id = UUID()
-    /// The form of the document being read: its markdown, or its page.
-    var version: CommentVersion
     /// A thread to show first.
     var thread: String?
     /// Words offered for a new thread.
@@ -108,17 +106,13 @@ struct CommentsView: View {
         self.start = start
         self.mayComment = mayComment
         self.openDocument = openDocument
-        _composing = State(initialValue: start.composing && mayComment && start.version == .md)
+        _composing = State(initialValue: start.composing && mayComment)
         _words = State(initialValue: start.words)
     }
 
-    /// Only a note's markdown takes a new thread here: one on a page is
-    /// anchored to an element, which is chosen on a Mac.
-    private var mayStart: Bool { mayComment && start.version == .md }
-
     /// The thread the sheet was opened for comes first.
     private var threads: [CommentThread] {
-        let all = model.threads(on: start.version)
+        let all = model.threads
         guard let first = start.thread, let found = all.first(where: { $0.id == first }) else { return all }
         return [found] + all.filter { $0.id != first }
     }
@@ -160,7 +154,7 @@ struct CommentsView: View {
     /// The Drive files of this workspace the comments link to.
     private var driveRefs: [DriveDestination] {
         CommentRuns.driveRefs(
-            in: model.threads(on: start.version).flatMap { $0.comments.map(\.body.string) }, of: model.workspace.status?.wsId
+            in: model.threads.flatMap { $0.comments.map(\.body.string) }, of: model.workspace.status?.wsId
         )
     }
 
@@ -186,7 +180,7 @@ struct CommentsView: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") { dismiss() }
                     }
-                    if mayStart {
+                    if mayComment {
                         ToolbarItem(placement: .primaryAction) {
                             Button {
                                 composing.toggle()
@@ -234,8 +228,7 @@ struct CommentsView: View {
     }
 
     private var emptyWords: String {
-        if start.version == .html { return "Nobody has commented on this page. A comment on a page is started on a Mac." }
-        return mayStart ? "Start one with the plus above, or press and hold a paragraph of the note." : "Nobody has commented on this."
+        mayComment ? "Start one with the plus above, or press and hold a paragraph of the note." : "Nobody has commented on this."
     }
 
     /* ---------- Writing a new one ---------- */
@@ -319,8 +312,7 @@ struct CommentsView: View {
     /* ---------- A thread ---------- */
 
     private func heading(_ thread: CommentThread) -> String {
-        if thread.orphaned { return thread.version == .md ? "On words that are gone" : "On part of the page that is gone" }
-        return thread.on.isEmpty ? "On the page" : "On “\(thread.on)”"
+        thread.orphaned ? "On words that are gone" : "On “\(thread.on)”"
     }
 
     private func section(_ thread: CommentThread) -> some View {

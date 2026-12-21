@@ -63,18 +63,11 @@ put(`${LIB}/Garden.md`, `## Seeds\n\nTomatoes and basil.\n\n## Harvest\n\nIn Aug
 views.set(`${LIB}/Garden.md`, `<view v="1">\n<style>.note h2 { color: var(--accent); }</style>\n<toggle for="section.level-2"/>\n</view>\n`);
 put(`${LIB}/Projects/Beta.md`, `---\r\nStatus: Doing\r\n---\r\nTen teams in the beta.\r\n`);
 put(`${LIB}/Projects/Notes.md`, `---\nStatus: Todo\n---\nNothing yet.\n`);
-put(
-  `${LIB}/Projects/Pricing.html`,
-  `<!doctype html><html><body style="font-family: sans-serif; padding: 32px"><h1>Pricing</h1><p>An html document: no tags.</p></body></html>`,
-);
 
 const lower = (p: string) => p.toLowerCase();
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirName = (p: string) => p.slice(0, p.lastIndexOf("/"));
 const isMd = (p: string) => /\.(md|markdown|mdown|mkd)$/i.test(p);
-const htmlOf = (md: string) => md.replace(/\.(md|markdown|mdown|mkd)$/i, ".html");
-const isHtml = (p: string) => /\.html$/i.test(p);
-const mdOf = (html: string) => html.replace(/\.html$/i, ".md");
 const revOf = (f: File) => f.rev as unknown as Rev;
 
 // A name is taken whatever its case, as on a Mac's disk.
@@ -97,31 +90,26 @@ const treeOf = (dir: string): TreeNode & { kind: "dir" } => {
   const children: TreeNode[] = [];
   for (const d of [...dirs].filter((d) => dirName(d) === dir).sort()) children.push(treeOf(d));
   for (const path of [...files.keys()].filter((p) => dirName(p) === dir).sort()) {
-    if (path.endsWith(".html") && [...files.keys()].some((p) => isMd(p) && htmlOf(p) === path)) continue;
-    children.push({ kind: "file", name: baseName(path), path, paired: isMd(path) && files.has(htmlOf(path)) });
+    children.push({ kind: "file", name: baseName(path), path });
   }
   return { kind: "dir", name: baseName(dir), path: dir, children };
 };
 
-// Every path a move takes along: a document's html and nothing else beside
-// it (no sidecars here), a folder's whole inside.
+// Every path a move takes along: a document alone (no sidecars here), a
+// folder's whole inside.
 const movePairs = (from: string, to: string, kind: "file" | "dir"): [string, string][] => {
   if (kind === "dir") {
     return [...files.keys()]
       .filter((p) => p.startsWith(`${from}/`))
       .map((p): [string, string] => [p, to + p.slice(from.length)]);
   }
-  const pairs: [string, string][] = [[from, to]];
-  if (isMd(from) && files.has(htmlOf(from))) pairs.push([htmlOf(from), htmlOf(to)]);
-  return pairs;
+  return [[from, to]];
 };
 
 const documents: Documents = {
   async open(path) {
     const f = need(path);
-    const rendition = isMd(path) && files.has(htmlOf(path)) ? htmlOf(path) : null;
-    const note = isHtml(path) && files.has(mdOf(path)) ? mdOf(path) : null;
-    return { text: f.text, rev: revOf(f), meta: f.meta, view: views.get(path) ?? null, rendition, note };
+    return { text: f.text, rev: revOf(f), meta: f.meta, view: views.get(path) ?? null };
   },
   async read(path) {
     const f = need(path);
@@ -388,14 +376,6 @@ window.__tags = {
     if (text === null) views.delete(path);
     else views.set(path, text);
     for (const cb of listeners) cb({ path, part: "view" });
-  },
-  // An html page from before custom views beside a note (null: it goes),
-  // the change heard.
-  writePage(path: string, html: string | null) {
-    const at = htmlOf(path);
-    if (html === null) files.delete(at);
-    else put(at, html);
-    for (const cb of listeners) cb({ path, part: "rendition", rendition: html === null ? null : at });
   },
   // Another device changed a note: its text, and the change heard.
   external(path: string, text: string) {

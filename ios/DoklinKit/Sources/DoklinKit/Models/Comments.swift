@@ -11,7 +11,7 @@ import Observation
 @Observable
 public final class CommentsModel {
     public let workspace: Workspace
-    /// The document: a note's markdown, or a page's html.
+    /// The note's markdown.
     public let path: String
     public private(set) var threads: [CommentThread] = []
     /// Whom the document's mentions mean, from its sidecar: what a
@@ -29,32 +29,17 @@ public final class CommentsModel {
     }
 
     private var files: WorkspaceFiles { workspace.files }
-    private var isNote: Bool { FileKind.of(path) == .markdown }
     private var metaPath: String { DocLinks.metaFile(of: path) }
-
-    /// The page: the document itself, or a note's rendition beside it.
-    private var pagePath: String? {
-        if FileKind.of(path) == .html { return path }
-        let rendition = MetaFile.stem(of: path) + ".html"
-        return files.exists(rendition) ? rendition : nil
-    }
-
-    /// The threads on one form of the document, in the order they are listed.
-    public func threads(on version: CommentVersion) -> [CommentThread] {
-        threads.filter { $0.version == version }
-    }
 
     /// Whether a change of the workspace's files is this document's comments'.
     public func isAffected(by changed: Set<String>) -> Bool {
-        [path, metaPath, pagePath].compactMap { $0?.lowercased() }.contains { changed.contains($0) }
+        [path, metaPath].contains { changed.contains($0.lowercased()) }
     }
 
     /// The files as they are now, and what the meta file said.
     private func read() throws -> (document: DocumentComments, meta: String?) {
         let meta = files.exists(metaPath) ? try files.text(metaPath) : nil
-        let md = isNote ? try files.text(path) : nil
-        let html = try pagePath.map { try files.text($0) }
-        return (DocumentComments(md: md, meta: meta, html: html), meta)
+        return (DocumentComments(md: try files.text(path), meta: meta), meta)
     }
 
     /// Read the threads again. A document that cannot be read has none to show.
@@ -227,8 +212,8 @@ public final class CommentsModel {
         // Only what changed is written: a file written for nothing is one
         // more change for every other device to take.
         var changed: [String] = []
-        if let md = document.md, let disk = before.disk, md != JSString(disk) {
-            changed += try files.write(path, Data(md.string.utf8))
+        if document.md != JSString(before.disk) {
+            changed += try files.write(path, Data(document.md.string.utf8))
         }
         if let text = document.metaText(fileExists: metaText != nil), metaText.map(JSText.key) != JSText.key(text) {
             changed += try files.write(metaPath, Data(text.utf8))

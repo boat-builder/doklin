@@ -6,8 +6,8 @@ worker renders synced blobs on request. See also [cloud.md](cloud.md).
 
 ## The map
 
-- An entry is `{file, title?, desc?, root?, by, at}`: the fileId of a document's file, its markdown, else its html. A rename or a move carries the page. Only a document has a page: a folder, a section, a picture or a PDF never does (`pageTarget`, `publishing.ts`; `queue_publish`, `unit.rs`).
-- **A page lives as long as its file.** Every writer takes a file's pages out in the same write that removes the file, or moves them onto the document's other version when it keeps one (`Tx.remove`, `commit.ts`; `fold_public`, `unit.rs`). The worker refuses a change whose page names a file it does not hold live, or one that is no document. A document made again at the same path, or restored, is public only once it is published again. With no `root` entry, `/` serves the landing page.
+- An entry is `{file, title?, desc?, root?, by, at}`: the fileId of a document's markdown. A rename or a move carries the page. Only a document has a page: a folder, a section, a picture or a PDF never does (`pageTarget`, `publishing.ts`; `queue_publish`, `unit.rs`).
+- **A page lives as long as its file.** Every writer takes a file's pages out in the same write that removes the file (`Tx.remove`, `commit.ts`; `fold_public`, `unit.rs`). The worker refuses a change whose page names a file it does not hold live, or one that is no document. A document made again at the same path, or restored, is public only once it is published again. With no `root` entry, `/` serves the landing page.
 - Every surface says which pages a delete stops: the Mac and the iPhone in the question or the toast (the Mac's Undo publishes them again at the same addresses: `pagesGoing`, `App.tsx` ⇄ `Publishing.swift`, **change both**), the browser in its question, the worker's own removals in `unpublished`, and the CLI's `rm`.
 - Offline publishing: the engine queues `public_ops` in its state and `fold_public` folds them into the next change that lands: the pages of files that are gone first, then the ops. An op whose document was deleted before it synced is dropped.
 - Slug grammar `^[a-z0-9][a-z0-9-]{2,63}$` and reserved words live in `layout.ts`, `manifest.rs`, `src/cloud.ts` and the iPhone's `Publishing.swift`; the random-slug alphabet (8 of `abcdefghjkmnpqrstuvwxyz23456789`) in `manifest.rs` and `publishing.ts`. **Change all.** `app` is reserved for the browser version: every public address starts with a slug, so nothing is ever published under `/app`. Custom slugs are checked against the list locally; two devices racing one slug: the loser gets a suffix.
@@ -18,9 +18,8 @@ worker renders synced blobs on request. See also [cloud.md](cloud.md).
 
 ## Addresses
 
-- `/<slug>`, and nothing under it but `/<slug>/raw` and the Drive files the page shows: `/<slug>/f/<file id>/<n>/<name>[?download]` and `/<slug>/p/<file id>/<n>` (`/f/…`, `/p/…` for the root page; `f` and `p` can never be slugs). A document has at most the addresses of its own pages; `PublicMap.urlFor` is its first.
+- `/<slug>`, and nothing under it but the Drive files the page shows: `/<slug>/f/<file id>/<n>/<name>[?download]` and `/<slug>/p/<file id>/<n>` (`/f/…`, `/p/…` for the root page; `f` and `p` can never be slugs). A document has at most the addresses of its own pages; `PublicMap.urlFor` is its first.
 - A Drive file's address answers only while the page's note names the file, the file is live in the page's section or Library, and `n` is the version the page shows ([drive.md](drive.md) *Published pages*). It is checked before the page cache and never kept under a page's key.
-- `<stem>.html` beside a note is its rendition: framed by default, `?v=md` the markdown, `/raw` verbatim. html serves under `Content-Security-Policy: sandbox allow-scripts allow-popups`.
 
 ## Rendering (`cloud-worker/src/`)
 
@@ -45,7 +44,7 @@ The files pages ask for — fonts, icons, `og.png`, `robots.txt`, the page's thr
 
 HTML written into a note's markdown is drawn as written, on the origin the workspace's API answers on. What keeps it from acting is the page policy (`pagePolicy`, `public.ts`), not the renderer.
 
-- Every page the worker draws — note, framed rendition, landing, 404 — is served under one `Content-Security-Policy`: `default-src 'none'`; `script-src` the full addresses of the page's three modules (`flowchart.js`, `tables.js`, `views.js`) and nothing else; `style-src 'unsafe-inline'` (the inline sheet, `<col style>`); pictures, media and frames from anywhere; `form-action 'none'`; `base-uri 'none'`. An html document keeps its `sandbox` instead, never both.
+- Every page the worker draws — note, landing, 404 — is served under one `Content-Security-Policy`: `default-src 'none'`; `script-src` the full addresses of the page's three modules (`flowchart.js`, `tables.js`, `views.js`) and nothing else; `style-src 'unsafe-inline'` (the inline sheet, `<col style>`); pictures, media and frames from anywhere; `form-action 'none'`; `base-uri 'none'`.
 - No page carries an inline script, and none may: `script-src` has no hash, nonce or `'self'`. Browser code a page needs goes in one of its modules, built by `scripts/bundle-worker.mjs` from `cloud-worker/web/*-entry.ts`; a new one is a new address in `pagePolicy` and a new cache rule in `_headers`. `'self'` would let a note run any script the domain serves.
 - The policy is set on the way out (`deliver`), never where a page is drawn: it names the request's origin, and the cache key names no host.
 - Every answer of the worker's (`index.ts`) and every static file (`_headers`) is `X-Content-Type-Options: nosniff`, so a stored file is never loaded as a script or a stylesheet.

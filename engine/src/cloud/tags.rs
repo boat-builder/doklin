@@ -535,9 +535,8 @@ pub fn matches_tags(text: &str, filters: &[TagFilter], records: &[(String, Strin
    Every document's four, from the file list: never a line, never written.
    A file's row says when it was made and by whom (`made`, `made_by`, kept
    by the domain from its first write) and when its text last changed and
-   by whom (`mtime`, `by`; a rename or a move is no change). A document is
-   its markdown and its html: made when the first of them was, changed when
-   the last was. `factsOf`, `factsHold` in src/tags.ts, held to
+   by whom (`mtime`, `by`; a rename or a move is no change). `factsOf`,
+   `factsHold` in src/tags.ts, held to
    verify-harness/tags-fixture.json with the iPhone: change all three. */
 
 /// The four tags every document has without anybody writing them, by the
@@ -575,7 +574,7 @@ pub struct DocFacts {
     pub edited_by: Option<String>,
 }
 
-/// One file of a document, as the file list's row says.
+/// A document's file, as the file list's row says.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileFacts {
@@ -589,24 +588,14 @@ pub struct FileFacts {
     pub by: Option<String>,
 }
 
-/// A document's facts from its files: made by whoever made the first of
-/// them, changed by whoever changed the last; of two at once, the first.
-pub fn facts_of(files: &[FileFacts]) -> DocFacts {
-    let mut made: Option<&FileFacts> = None;
-    let mut changed: Option<&FileFacts> = None;
-    for f in files {
-        if f.made.is_some_and(|at| made.is_none_or(|m| at < m.made.unwrap_or(u64::MAX))) {
-            made = Some(f);
-        }
-        if f.mtime.is_some_and(|at| changed.is_none_or(|c| at > c.mtime.unwrap_or(0))) {
-            changed = Some(f);
-        }
-    }
+/// A document's facts from its file's row: who made it goes with when,
+/// and who changed it last with when.
+pub fn facts_of(file: &FileFacts) -> DocFacts {
     DocFacts {
-        created: made.and_then(|f| f.made),
-        created_by: made.and_then(|f| f.made_by.clone()),
-        edited: changed.and_then(|f| f.mtime),
-        edited_by: changed.and_then(|f| f.by.clone()),
+        created: file.made,
+        created_by: file.made.and(file.made_by.clone()),
+        edited: file.mtime,
+        edited_by: file.mtime.and(file.by.clone()),
     }
 }
 
@@ -830,9 +819,9 @@ mod tests {
     fn a_documents_facts_and_their_filters_are_the_apps() {
         let fx = fixture();
         for case in fx["facts"].as_array().unwrap() {
-            let files: Vec<FileFacts> = serde_json::from_value(case["files"].clone()).unwrap();
+            let file: FileFacts = serde_json::from_value(case["file"].clone()).unwrap();
             let want: DocFacts = serde_json::from_value(case["facts"].clone()).unwrap();
-            assert_eq!(facts_of(&files), want, "{case}");
+            assert_eq!(facts_of(&file), want, "{case}");
         }
         for case in fx["auto"].as_array().unwrap() {
             let facts: Option<DocFacts> = serde_json::from_value(case["facts"].clone()).unwrap();

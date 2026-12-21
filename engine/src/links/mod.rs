@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::cloud::link::PageLink;
 use crate::cloud::scan::{scan_local, ScanEntry};
-use crate::cloud::space::{split_name, Reach};
+use crate::cloud::space::Reach;
 use crate::sidecar;
 
 pub use moved::Rewritten;
@@ -121,17 +121,6 @@ impl NoteLinks {
 
 /* ---------- Which notes link to a document ---------- */
 
-/// Whether two paths of one section name files of one document: its
-/// markdown and its html are one document, by their folder and their name
-/// without the extension.
-pub(crate) fn same_document(a: &str, b: &str) -> bool {
-    let parts = |path: &str| {
-        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-        (dir.to_lowercase(), split_name(name).0.to_lowercase())
-    };
-    crate::is_document(a) && crate::is_document(b) && parts(a) == parts(b)
-}
-
 /// One section of a workspace on this device, as a walk needs it.
 pub struct Section {
     /// Its id; a folder that doesn't sync is one section, "".
@@ -172,7 +161,8 @@ pub struct Ask {
     /// The section the document is in, and its path there.
     pub section: String,
     pub rel: String,
-    /// The ids of its files (`same_document`), where a list carries them.
+    /// The ids its file has, where a list carries them
+    /// (`Unit::document_ids`).
     pub files: Vec<String>,
 }
 
@@ -257,15 +247,12 @@ pub(crate) fn linkers(cache: &Cache, root: &str, ask: &Ask) -> Vec<String> {
     let walked = walk(&ask.sections);
 
     let mut target = Target { files: ask.files.clone(), paths: Vec::new(), library: false };
-    for (section, files) in &walked {
+    for (section, _) in &walked {
         if section.id != ask.section {
             continue;
         }
         target.library = section.library;
         target.paths.push(section.ws_rel(&ask.rel).to_lowercase());
-        target.paths.extend(
-            files.keys().filter(|rel| same_document(rel, &ask.rel)).map(|rel| section.ws_rel(rel).to_lowercase()),
-        );
     }
 
     let mut out: Vec<String> = notes(cache, root, &walked)
@@ -380,11 +367,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         write(root, "Library/GTM/launch.md", "# Launch\n");
-        write(root, "Library/GTM/launch.html", "<h1>Launch</h1>");
         write(root, "My files/launch.md", "mine\n");
-        // Beside it, by any spelling of the path; and a link to its html is a link to it.
+        // Beside it, by any spelling of the path.
         write(root, "Library/GTM/a.md", "[x](./LAUNCH.md#when)\n");
-        write(root, "Library/GTM/b.md", "[the page](launch.html)\n");
         // The note itself is never one of its linkers.
         write(root, "Library/GTM/launch.meta.jsonl", &meta(&[]));
         // From My files into Library.
@@ -396,7 +381,7 @@ mod tests {
 
         let cache = Cache::default();
         let library = linkers(&cache, "/ws", &asked(root, "", "GTM/launch.md", &[]));
-        assert_eq!(library, ["Library/GTM/a.md", "Library/GTM/b.md", "My files/c.md"]);
+        assert_eq!(library, ["Library/GTM/a.md", "My files/c.md"]);
         let mine = linkers(&cache, "/ws", &asked(root, "p-me", "launch.md", &[]));
         assert_eq!(mine, Vec::<String>::new());
         write(root, "My files/f.md", "[x](launch.md)\n");

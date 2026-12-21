@@ -236,28 +236,16 @@ struct SearchView: View {
                         chip(only.label, on: model.only == only) { model.only = only }
                             .accessibilityIdentifier("search-only-\(only.rawValue)")
                     }
-                } else {
-                    ForEach([SearchScope.all, .notes, .pages], id: \.self) { scope in
-                        chip(scope.label, on: model.scope == scope) { model.scope = scope }
-                    }
                 }
                 if model.showsDocuments {
                     Menu {
                         Button("Anywhere") { model.scope = .all }
-                        if model.hasDrive {
-                            // All is taken by both sides: which documents is here.
-                            Button(SearchScope.notes.label) { model.scope = .notes }
-                            Button(SearchScope.pages.label) { model.scope = .pages }
-                            Divider()
-                        }
                         ForEach(workspace.files.everyFolder().filter { workspace.place(of: $0) != .nowhere }, id: \.self) { folder in
                             Button(folder) { model.scope = .folder(folder) }
                         }
                     } label: {
                         if case .folder(let folder) = model.scope {
                             chipLabel("In \(DocLinks.name(of: folder))", on: true, chevron: true)
-                        } else if model.hasDrive, model.scope != .all {
-                            chipLabel(model.scope.label, on: true, chevron: true)
                         } else {
                             chipLabel("Anywhere", on: false, chevron: true)
                         }
@@ -330,24 +318,14 @@ private struct NameResult: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: FileKind.of(result.path) == .html ? "doc.richtext" : "doc.text")
+            Image(systemName: "doc.text")
                 .font(.title3)
                 .foregroundStyle(Theme.text2)
                 .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(result.name)
-                        .foregroundStyle(Theme.text1)
-                    if FileKind.of(result.path) == .html {
-                        Text("Page")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Theme.text2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Theme.sunken, in: Capsule())
-                    }
-                }
+                Text(result.name)
+                    .foregroundStyle(Theme.text1)
                 Text(place)
                     .font(.footnote)
                     .foregroundStyle(Theme.text3)
@@ -445,8 +423,7 @@ private struct TextResult: View {
     }
 }
 
-/// A document's first screen, for a press and hold: the note as it reads,
-/// or the page.
+/// A note's first screen, for a press and hold, as it reads.
 struct DocumentPeek: View {
     let workspace: Workspace
     let path: String
@@ -454,9 +431,7 @@ struct DocumentPeek: View {
 
     var body: some View {
         Group {
-            if FileKind.of(path) == .html {
-                HTMLView(html: (try? workspace.files.text(path)) ?? "")
-            } else if let text = try? workspace.files.text(path) {
+            if let text = try? workspace.files.text(path) {
                 let document = MarkdownDocument.parse(text)
                 ReaderScroll {
                     MarkdownView(document: document, file: path, workspace: workspace)

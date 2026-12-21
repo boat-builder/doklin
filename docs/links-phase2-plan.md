@@ -44,11 +44,6 @@ worker's part in `cloud-worker/README.md`, *The links around a move*.
 - **Version previews:** a link in one (`src/VersionPreview.tsx`) isn't followed.
 - **Old apps:** a move across sections on an app older than v0.1.136 gives the
   file a new id, so new apps grey the links to it.
-- **Links to a note's html version** (`framework.html` beside `framework.md`):
-  the app treats the html file as part of the note, so a save gives such a
-  link no record. It counts as a link to the note all the same (**decided**),
-  found by its path: on a device (`engine/src/links/`) and in the worker's
-  `links` index alike.
 
 ## Decisions that bind phase 2
 

@@ -5,8 +5,7 @@
 // workspace's, or a space's:
 //
 //   GET /                        the root page when the map names one, else the landing page
-//   GET /<slug>                  a published document (html rendition when it has one; ?v=md the markdown)
-//   GET /<slug>/raw              the html rendition verbatim, sandboxed (what the framed page loads)
+//   GET /<slug>                  a published document
 //   GET /<slug>/f/<id>/<n>/<name> a Drive file the page shows, version n (pageFiles.ts; `/f/…` for the root page)
 //   GET /<slug>/p/<id>/<n>       its larger thumbnail
 //
@@ -32,7 +31,7 @@ import type { Env } from "./env";
 import { pageAt } from "./files";
 import { RESERVED_SLUGS, SLUG_RE } from "./layout";
 import { STAMP, fileRequestOf, servePageFile, stampHolds } from "./pageFiles";
-import { driveSpacesOf, noteBody, notePage, rawRendition, type Linked } from "./pages";
+import { driveSpacesOf, noteBody, notePage, type Linked } from "./pages";
 import { PublicMap, type Page } from "./publicMap";
 import { flowchartModulePath, tablesModulePath, viewsModulePath } from "./render";
 import { landingPage, notFoundPage } from "./static";
@@ -94,8 +93,8 @@ function withCacheControl(res: Response, value: string): Response {
 
    The policy is set here, on the way out, and not where a page is drawn: it
    names the domain the request came to, and the cache keeps a page under a
-   key that names none. An html document is not the worker's drawing: it
-   brings its sandbox (pages.ts) and keeps it. */
+   key that names none. A response that brings a policy of its own keeps it:
+   a Drive file a page shows comes with its own (driveBytes.ts). */
 
 const POLICY = "content-security-policy";
 
@@ -222,17 +221,11 @@ async function route(ws: Workspace, shared: Workspace, db: () => Promise<D1Datab
   };
   const segs = decodeSegments(url.pathname);
   if (!segs) return notFoundPage();
-  const view = url.searchParams.get("v") === "md" ? "md" : "auto";
 
-  if (segs.length === 0) return pub.root ? pageResponse(linked, pub.root, [], url, view, true) : landingPage(ws.name);
-  // The root page's own rendition: `/raw` is reserved, so it can't be a slug.
-  if (segs.length === 1 && segs[0] === "raw") {
-    const loc = pub.root ? await ws.file(pub.root.entry.file) : null;
-    return loc ? rawRendition(ws, loc) : notFoundPage();
-  }
+  if (segs.length === 0) return pub.root ? pageResponse(linked, pub.root, [], url, true) : landingPage(ws.name);
   const page = pub.page(segs[0]);
   if (!page) return notFoundPage();
-  return pageResponse(linked, page, segs.slice(1), url, view, false);
+  return pageResponse(linked, page, segs.slice(1), url, false);
 }
 
 /** The two routes under a page that serve its Drive files: never a slug (SLUG_RE). */
@@ -269,21 +262,9 @@ async function pageResponse(
   page: Page,
   rest: string[],
   url: URL,
-  view: "auto" | "md",
   atRoot: boolean,
 ): Promise<Response> {
-  const { ws } = linked;
-  const loc = await ws.file(page.entry.file);
+  const loc = rest.length === 0 ? await linked.ws.file(page.entry.file) : null;
   if (!loc) return notFoundPage();
-  if (rest.length === 0) {
-    return notePage(linked, loc, {
-      url,
-      pagePath: atRoot ? "/" : `/${page.slug}`,
-      title: page.entry.title,
-      desc: page.entry.desc,
-      view,
-    });
-  }
-  if (rest.length === 1 && rest[0] === "raw") return rawRendition(ws, loc);
-  return notFoundPage();
+  return notePage(linked, loc, { url, pagePath: atRoot ? "/" : `/${page.slug}`, title: page.entry.title, desc: page.entry.desc });
 }

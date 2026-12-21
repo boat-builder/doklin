@@ -11,8 +11,7 @@
 //
 // Fixed to the window at the pane's measured box, so it stays put while the
 // note scrolls with no work per frame. Editor.tsx renders it inside the
-// pane's .editor-wrap (App.css hides it in the html view and behind a
-// version preview) and re-measures it on the comment rail's tick: every
+// pane's .editor-wrap (App.css hides it behind a version preview) and re-measures it on the comment rail's tick: every
 // editor update, a resize, a comment layer change.
 //
 // The card is a hover surface, not a layer: nothing to put away, so it has

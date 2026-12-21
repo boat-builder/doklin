@@ -22,10 +22,10 @@
 // of a bar) names the trigger beside its element. A layer with no element
 // (a full-window viewer) has no outside.
 //
-// Presses inside a sandboxed frame never reach this window; the frame's
-// bridge reports them and HtmlView hands them to `pressedOutside`, saying
-// which frame: a press there is a layer's own where its trigger holds the
-// frame (the card over an html page, opened from the page's words).
+// Presses inside a sandboxed frame never reach this window; the window's
+// focus going into the frame says one happened, and the viewer that holds
+// the frame (DriveViewerHtml.tsx) hands it to `pressedOutside`, saying which
+// frame: a press there is a layer's own where its trigger holds the frame.
 
 import { useEffect, useRef, type RefObject } from "react";
 

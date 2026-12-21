@@ -124,7 +124,7 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(DiffLine.read("--- original\n+++ modified\n"), [])
     }
 
-    func testADeletedNoteComesBackWithItsPageCommentsAndView() {
+    func testADeletedNoteComesBackWithItsCommentsAndView() {
         let files = [
             DeletedFile(path: "Comments.md", lastSeenMs: 100, hash: "c", size: 1),
             DeletedFile(path: "pic.png", lastSeenMs: 50, hash: "p", size: 1),
@@ -134,7 +134,7 @@ final class HistoryTests: XCTestCase {
             DeletedFile(path: "Notes/a.meta.jsonl", lastSeenMs: 10, hash: "a", size: 1),
         ]
         let rows = DeletedDocument.group(files, store: "/ws")
-        XCTAssertEqual(rows.map(\.name), ["plan", "Comments", "pic.png", "a.meta.jsonl"])
+        XCTAssertEqual(rows.map(\.name), ["plan.html", "Comments", "pic.png", "a.meta.jsonl"], "an html file is a file like any other")
         XCTAssertEqual(rows[1].primary.path, "Comments.md")
         XCTAssertEqual(rows[1].companions.map(\.path), ["Comments.meta.jsonl", "Comments.view"])
 
@@ -213,14 +213,17 @@ final class HistoryTests: XCTestCase {
         XCTAssertNotNil(workspace.documentShare(keptIn: plan))
         XCTAssertNil(workspace.documentShare(keptIn: finance))
 
-        let page = DeletedDocument.group([DeletedFile(path: "Plan.html", lastSeenMs: 5, hash: "h", size: 3)], store: plan)[0]
+        let note = DeletedDocument.group([
+            DeletedFile(path: "Plan.view", lastSeenMs: 5, hash: "v", size: 3),
+            DeletedFile(path: "Plan.md", lastSeenMs: 5, hash: "h", size: 3),
+        ], store: plan)[0]
         let deleted = RecentlyDeleted(workspace: workspace)
-        XCTAssertEqual(deleted.place(of: page), "My files/Work")
-        XCTAssertEqual(deleted.open(page).path, "My files/Work/Plan (Dee).html")
+        XCTAssertEqual(deleted.place(of: note), "My files/Work")
+        XCTAssertEqual(deleted.open(note).path, "My files/Work/Plan (Dee).md")
         XCTAssertEqual(
-            page.targets(at: { workspace.files.absolute(workspace.path($0, in: plan)) }) { _ in false }.map(\.path),
-            ["/phone/Team/My files/Work/Plan (Dee).html"],
-            "its page comes back beside it"
+            note.targets(at: { workspace.files.absolute(workspace.path($0, in: plan)) }) { _ in false }.map(\.path),
+            ["/phone/Team/My files/Work/Plan (Dee).md", "/phone/Team/My files/Work/Plan (Dee).view"],
+            "its view comes back beside it"
         )
     }
 }

@@ -10,9 +10,7 @@
 //   - a long list shows its first rows, and the rest when asked;
 //   - the list is read again when a sync is applied, when another note
 //     saved here no longer links to the document, and when a row's note
-//     turns out to be gone;
-//   - under an html document the list is a line at the pane's foot that
-//     opens when pressed, and the page ends where it begins.
+//     turns out to be gone.
 //
 // Needs a vite server on the worktree (see CLAUDE.md); HARNESS_ORIGIN
 // overrides it (default http://localhost:1420).
@@ -159,28 +157,6 @@ step("a row whose note is gone opens nothing, and the list is read again without
   );
   await page.locator(".pane-header-close").last().click();
   await poll(async () => (await page.locator(".pane-header").count()) === 0);
-}
-
-/* 7 — under an html document */
-await openInTree("/docs/web.html");
-await poll(async () => (await page.locator(".html-preview").count()) === 1);
-await poll(async () => (await list().count()) === 1);
-{
-  const head = list().locator(".doc-linked-from-head");
-  const closed = (await rows().count()) === 0 && (await head.getAttribute("aria-expanded")) === "false";
-  const bar = await list().boundingBox();
-  const frame = await page.locator(".html-view").boundingBox();
-  step(
-    "under an html document the list is a line at the pane's foot, and the page ends where it begins",
-    closed && (await count()) === "1 note" && Math.abs(frame.y + frame.height - bar.y) <= 1 && Math.abs(bar.y + bar.height - 800) <= 1,
-    `frame ends ${frame.y + frame.height}, bar ${bar.y}–${bar.y + bar.height}`,
-  );
-  await head.click();
-  const opened = await poll(async () => (await names()) === "h");
-  const shorter = await poll(async () => (await page.locator(".html-view").boundingBox()).height < frame.height, 2000);
-  step("pressed, it opens, and the page ends above it", opened && shorter);
-  await rows().first().click();
-  step("…and a row there opens its note in the tab", await at("H"));
 }
 
 step("no page errors", errors.length === 0, errors.join(" | "));

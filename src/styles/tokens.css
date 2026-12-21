@@ -106,7 +106,6 @@
   /* Constants that don't change with the theme. */
   --on-identity: #ffffff;   /* initials on a person's avatar hue */
   --knob: #ffffff;          /* a switch's thumb */
-  --html-page: #ffffff;     /* an html rendition paints its own page on white */
 
   /* Drawing hues that read on every ground. */
   --dg-good: #0ca30c;

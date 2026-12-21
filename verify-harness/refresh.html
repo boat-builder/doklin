@@ -22,15 +22,6 @@
             `Paragraph ${i + 1} of ${seed}. The quick brown fox jumps over the lazy dog, ` +
             `again and again, so the document grows tall enough to scroll.`,
         ).join("\n\n");
-      const htmlDoc = (title, n) =>
-        `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>` +
-        `<main><h1>${title}</h1>` +
-        Array.from(
-          { length: n },
-          (_, i) => `<p id="p${i + 1}">Rendition block ${i + 1} for ${title}.</p>`,
-        ).join("") +
-        `</main></body></html>`;
-
       window.__fs = new Map([
         ["/docs/notes.md", `# Quarterly planning notes
 
@@ -69,7 +60,6 @@ export function resolveTheme(t: Theme): ResolvedTheme {
 
 A closing paragraph long enough to wrap a few times, so the measure and the leading are easy to judge at a glance. The quick brown fox jumps over the lazy dog, and then it does it again.
 `],
-        ["/docs/notes.html", htmlDoc("Notes rendition", 80)],
         ["/docs/other.md", `# Other\n\n${para("other", 40)}\n`],
         ["/docs/third.md", `# Third\n\n${para("third", 40)}\n`],
         // A note that links to its neighbours — the internal half of
@@ -125,7 +115,7 @@ A closing paragraph long enough to wrap a few times, so the measure and the lead
                 name: "docs",
                 path: "/docs",
                 children: [
-                  { kind: "file", name: "notes.md", path: "/docs/notes.md", paired: true },
+                  { kind: "file", name: "notes.md", path: "/docs/notes.md" },
                   { kind: "file", name: "other.md", path: "/docs/other.md" },
                   { kind: "file", name: "third.md", path: "/docs/third.md" },
                   { kind: "file", name: "linked.md", path: "/docs/linked.md" },

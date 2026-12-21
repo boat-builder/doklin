@@ -90,7 +90,6 @@ More
   doklin help tables           a table's colours, stripes and frozen header
   doklin help drawings         diagrams: how to draw one that reads well
   doklin help views            a note's custom view: how it looks, and how to make one
-  doklin help html             an html version from before views: reading one, moving it to a view
   doklin help drive            the Drive: files that are not documents, and their versions
   doklin help agent            a short brief for an AI agent using this
   doklin help <command>
@@ -107,10 +106,11 @@ Library/Projects/plan. People write and review it in the Doklin app; here you re
 and write it as text. A note can also have a custom view, which dresses it without
 changing a word of it (doklin help views).
 
-A dot in a document's own name is part of the name, and needs nothing after it:
-"Library/Push test 17.06", Library/v1.2. Only a name that ends as a file of
-another kind does (chart.png, node.js) is taken for one, and refused; to make a
-document really called that, say --md.
+A name is taken as it is written. A dot in it is part of the name and needs
+nothing after it: "Library/Push test 17.06", Library/v1.2, Library/node.js. Where
+the Drive has a file at that path (Library/Brand/guide.pdf), the document of that
+name is still a document, and the file stays the Drive's: a read that finds no
+document there says so, and `doklin drive` reads and changes the file.
 
 Replacing needs the revision you read. `read` shows a document's revision; hand it
 back with `write --if-rev <n>`. If somebody changed the document in between, the
@@ -125,77 +125,14 @@ mention: a name two people have, an agent's, somebody who has left. Text in code
 mentions nobody. A comment takes a mention the same way (doklin comment, doklin
 reply).
 
-Doklin syncs Markdown documents. Any other file in a person's folder stays on
-their device: it is not part of the workspace, and a path to one is refused.
+Doklin syncs Markdown documents, nothing else. Any other file in a person's folder
+stays on their device: it is not part of the workspace.
 
 `mv` and `rm` act on the whole document: its comments and its custom view go with
 it.
 
-Where `ls` shows a document as [md · html] or [html], it still has an html version
-from before custom views. Doklin shows those and no longer writes them: doklin
-help html says how to read one and move it to a view.
-
 doklin cannot bring back what `rm` removed. A person can, in the Doklin app
 (doklin help rm)."#;
-
-const HTML: &str = r#"HTML
-
-A designed page (layout, columns, colour, tabs) is a note's custom view: the
-note's own words, dressed, and still edited in place (doklin help views).
-
-Before custom views a designed page was a second version of its document, written
-in html. Doklin still shows the ones that exist, and no longer writes them:
-`write --html` and `edit --html` are refused, and so is a write to a name ending
-.html. `ls` and `info` say which documents have one:
-
-  Library/Projects/plan  [md · html]       a note, and an html version beside it
-  Library/Projects/poster  [html]          an html page with no note
-
-What is left to do with an html version is to read it and to move it out.
-
-  doklin read Library/Projects/plan --html     the page as it was written
-  doklin comments Library/Projects/plan        its threads, the page's among them
-  doklin rm Library/Projects/plan --html       remove it; the note stays
-
-While it is there, people who open the document can switch to it, visitors of a
-public page see it first, and it goes on saying what it said when it was written,
-whatever the note says now ("html is behind" in `ls` and `info`).
-
-MOVING A PAGE TO A VIEW
-
-Ask the person first when somebody else made the page or it is public: this
-changes what they and their visitors see.
-
-  1. Read both, and keep the page:
-       doklin read <doc>
-       doklin read <doc> --html -o page.html
-  2. Make the note say everything the page says: the words are the note's, the
-     look is the view's. A page with no note gets one with `doklin write <doc>
-     --md`.
-  3. Give the note its look: read `doklin help views`, then
-       doklin write <doc> --view
-     until the answer says the view fits the note.
-  4. Remove the html:
-       doklin rm <doc> --html --dry-run        says what goes with it
-       doklin rm <doc> --html
-     Comment threads on the page go with it. Where one still matters, say it
-     again on the note's words first (doklin comment).
-  5. A link in another note that names the page's file (plan.html) should name
-     the note: `doklin links <doc> --to` lists the notes that link to it.
-
-A PAGE THAT IS NO NOTE'S LOOK
-
-An app, a game, a whole site in one file, a letterhead: that is a file, and its
-place is the Drive, where Doklin shows an HTML file as its page and its scripts
-run (doklin help drive). Name the copy as the document is named:
-
-  doklin read <doc> --html -o "poster.html"
-  doklin drive put "poster.html" "Library/Projects/"
-  doklin rm <doc> --html                  `doklin rm <doc>` when it has no note
-
-A public address follows its document. Once the html is removed it shows the
-note, in its view. A page with no note that is removed whole stops being public:
-say so to the person first, who decides whether the address matters."#;
 
 const COMMENTS: &str = r##"COMMENTS
 
@@ -219,12 +156,8 @@ A thread's place is marked in the text itself:
 move with its words. A write that removes, changes or adds one is refused: start a
 thread with `doklin comment`, remove one with `doklin comment rm`.
 
-On an html version from before custom views (doklin help html), a thread is on
-one element of the page: `doklin comment <doc> --html --on "…"` takes the
-element's opening words, or its id as #id.
-
-`read --clean` gives the text without markers, to read. Written back over the
-note, it is refused.
+`read --clean` gives the text without markers, to read. Written back over the note,
+it is refused.
 
 A comment is one line of plain words. Two things in it are read:
 
@@ -1020,9 +953,6 @@ Read before you write
                                for a small change. It handles the revision itself.
 
 What matters here
-  · A designed look is a note's custom view (doklin help views). A document
-    that `ls` shows with html still has a page from before views, which Doklin
-    shows and no longer writes: move it to a view (doklin help html).
   · Text like {==these words==}{>>#c7k2x9<<} marks a comment. Keep it exactly as
     it is, or the write is refused (doklin help comments).
   · A comment in a table's cell like <!-- row: red --> or <!-- freeze: header -->
@@ -1099,7 +1029,7 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         return Ok(());
     };
     let words = match topic {
-        "documents" | "document" | "versions" => DOCUMENTS,
+        "documents" | "document" => DOCUMENTS,
         "comments" => COMMENTS,
         "tags" => TAGS,
         "publishing" => PUBLISHING,
@@ -1110,11 +1040,10 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         "writing" | "callouts" | "callout" => WRITING,
         "tables" | "table" | "colours" | "colors" | "colour" | "color" => TABLES,
         "views" | "view" => VIEWS,
-        "html" => HTML,
         name => {
             let Some(found) = COMMANDS.iter().find(|c| c.name == name) else {
                 return Err(Failure::usage(format!(
-                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, views, html, drive, agent, or a command's name",
+                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, views, drive, agent, or a command's name",
                     name
                 )));
             };
@@ -1139,16 +1068,16 @@ pub fn command(command: &Command) {
 fn options_of(command: &str) -> &'static str {
     match command {
         "read" => {
-            "  --view         the note's custom view instead (doklin help views)\n  --html         its html version from before views, where it has one (doklin help html)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
+            "  --view         the note's custom view instead (doklin help views)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
         }
         "write" => {
-            "  --view         the note's custom view instead (doklin help views)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --dry-run      say what would happen"
+            "  --view         the note's custom view instead (doklin help views)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --dry-run      say what would happen"
         }
         "edit" => {
-            "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --view         the note's custom view instead\n  --md           the note, where the name alone would not say so\n  --dry-run      say what would happen"
+            "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --view         the note's custom view instead\n  --dry-run      say what would happen"
         }
         "comment" => {
-            "  --on \"…\"       the words the thread is on (doklin help comments)\n  -m \"…\"         the comment\n  --html         on its html version from before views (doklin help html)"
+            "  --on \"…\"       the words the thread is on (doklin help comments)\n  -m \"…\"         the comment\n  --dry-run      say what would happen"
         }
         "search" => {
             "  --in <folder>  only under this folder\n  --limit <n>    how many documents to show (default 20, at most 30). Where much is\n                 shared the search takes several requests, and shows that many of each\n  --where <tag>=<value>\n                 only documents with that tag; a tag alone is any value, <tag>!=<value>\n                 any other, and a date tag's, Created's or Edited's <, <=, > and >= a day\n                 before or after one. Repeat it for several. With no text, every\n                 document that has them\n  --docs         documents alone\n  --drive        Drive files alone, by name and description\n  --kind <k>     Drive files of a kind: image, vector, pdf, video, audio, design, text,\n                 sheet, slides, archive, font or file (means --drive)\n  --type <ext>   Drive files with that extension (means --drive)"
@@ -1169,7 +1098,7 @@ fn options_of(command: &str) -> &'static str {
         "drive tag" => "  <tag>=<value>  a value the tag lists, as doklin tag takes it (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
         "drive describe" => "  -m \"…\"         what the file is; -m \"\" clears it\n  --dry-run      say what would happen",
         "drive resolve" => "  --reopen       make a resolved thread open again\n  --dry-run      say what would happen",
-        "rm" => "  --view         remove the note's custom view; the note stays\n  --html         remove its html version from before views; the note stays (doklin help html)\n  --md           remove the note, keeping its html version\n  --dry-run      say what would happen",
+        "rm" => "  --view         remove the note's custom view; the note stays\n  --dry-run      say what would happen",
         _ => "",
     }
 }

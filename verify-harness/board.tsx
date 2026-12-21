@@ -1,6 +1,6 @@
 // Mounts the REAL App on a pretend workspace held in memory, to try boards
 // by hand: a folder of notes with tags (one whose value isn't in the list,
-// one with none, an html document, a note in a subfolder). The tag list is
+// one with none, a note in a subfolder). The tag list is
 // the cloud status's, changed as tags.tsx changes it.
 // A folder's `boards.json` is a file here like any other, read and written
 // as the Mac's backend does (src-tauri/src/boards.rs): a write over a file
@@ -41,10 +41,6 @@ put(`${ROOT}/Launch/Write the docs.md`, `---\nstatus: todo\n---\nWhat to write f
 put(`${ROOT}/Launch/Ship it.md`, `---\nStatus: Done\npriority: p2\n---\nOut on Friday.\n`);
 put(`${ROOT}/Launch/Loose idea.md`, `A weekly digest of what changed.\n`);
 put(`${ROOT}/Launch/Old.md`, `---\nStatus: Blocked\n---\nWaiting on the vendor.\n`);
-put(
-  `${ROOT}/Launch/Pricing.html`,
-  `<!doctype html><html><body style="font-family: sans-serif; padding: 32px"><h1>Pricing</h1><p>An html document: no tags.</p></body></html>`,
-);
 put(`${ROOT}/Launch/Archive/Done before.md`, `---\nStatus: Done\n---\nLast quarter.\n`);
 put(`${ROOT}/Ideas.md`, `- Pin a note to the top of a folder\n`);
 
@@ -52,9 +48,6 @@ const lower = (p: string) => p.toLowerCase();
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirName = (p: string) => p.slice(0, p.lastIndexOf("/"));
 const isMd = (p: string) => /\.(md|markdown|mdown|mkd)$/i.test(p);
-const htmlOf = (md: string) => md.replace(/\.(md|markdown|mdown|mkd)$/i, ".html");
-const isHtml = (p: string) => /\.html$/i.test(p);
-const mdOf = (html: string) => html.replace(/\.html$/i, ".md");
 const revOf = (f: File) => f.rev as unknown as Rev;
 
 // A name is taken whatever its case, as on a Mac's disk.
@@ -82,31 +75,26 @@ const treeOf = (dir: string): TreeNode & { kind: "dir" } => {
       board = true;
       continue;
     }
-    if (path.endsWith(".html") && [...files.keys()].some((p) => isMd(p) && htmlOf(p) === path)) continue;
-    children.push({ kind: "file", name: baseName(path), path, paired: isMd(path) && files.has(htmlOf(path)) });
+    children.push({ kind: "file", name: baseName(path), path });
   }
   return { kind: "dir", name: baseName(dir), path: dir, children, ...(board ? { board } : {}) };
 };
 
-// Every path a move takes along: a document's html and nothing else beside
-// it (no sidecars here), a folder's whole inside.
+// Every path a move takes along: a document alone (no sidecars or views
+// here), a folder's whole inside.
 const movePairs = (from: string, to: string, kind: "file" | "dir"): [string, string][] => {
   if (kind === "dir") {
     return [...files.keys()]
       .filter((p) => p.startsWith(`${from}/`))
       .map((p): [string, string] => [p, to + p.slice(from.length)]);
   }
-  const pairs: [string, string][] = [[from, to]];
-  if (isMd(from) && files.has(htmlOf(from))) pairs.push([htmlOf(from), htmlOf(to)]);
-  return pairs;
+  return [[from, to]];
 };
 
 const documents: Documents = {
   async open(path) {
     const f = need(path);
-    const rendition = isMd(path) && files.has(htmlOf(path)) ? htmlOf(path) : null;
-    const note = isHtml(path) && files.has(mdOf(path)) ? mdOf(path) : null;
-    return { text: f.text, rev: revOf(f), meta: f.meta, view: null, rendition, note };
+    return { text: f.text, rev: revOf(f), meta: f.meta, view: null };
   },
   async read(path) {
     const f = need(path);

@@ -34,14 +34,14 @@ fn a_deep_listing_follows_the_cursor_and_a_shared_document_is_a_row_of_its_own()
     let shallow = json!({
         "dir": "My files/plans",
         "folders": [],
-        "documents": [{ "path": "My files/plans/budget", "md": { "rev": 1 } }, { "path": "My files/plans/Forecast", "shared": true }]
+        "documents": [{ "path": "My files/plans/budget", "rev": 1 }, { "path": "My files/plans/Forecast", "shared": true }]
     });
     let (home, worker) = logged_in(
         "ls",
         vec![
             (200, "", shallow.to_string()),
-            (200, "", json!({ "dir": "", "folders": ["Library", "My files"], "documents": [{ "path": "My files/plans/Forecast", "md": { "rev": 3 } }], "next": 9 }).to_string()),
-            (200, "", json!({ "dir": "", "folders": ["Library", "My files"], "documents": [{ "path": "Library/Home", "md": { "rev": 1 } }] }).to_string()),
+            (200, "", json!({ "dir": "", "folders": ["Library", "My files"], "documents": [{ "path": "My files/plans/Forecast", "rev": 3 }], "next": 9 }).to_string()),
+            (200, "", json!({ "dir": "", "folders": ["Library", "My files"], "documents": [{ "path": "Library/Home", "rev": 1 }] }).to_string()),
         ],
     );
 
@@ -54,7 +54,7 @@ fn a_deep_listing_follows_the_cursor_and_a_shared_document_is_a_row_of_its_own()
         json!({
             "dir": "",
             "folders": ["Library", "My files"],
-            "documents": [{ "path": "Library/Home", "md": { "rev": 1 } }, { "path": "My files/plans/Forecast", "md": { "rev": 3 } }]
+            "documents": [{ "path": "Library/Home", "rev": 1 }, { "path": "My files/plans/Forecast", "rev": 3 }]
         })
     );
     assert_eq!(asked(&worker), ["get /api/agent/tree?dir=my%20files%2fplans", "get /api/agent/tree?dir=&deep=1", "get /api/agent/tree?dir=&deep=1&after=9"]);
@@ -63,7 +63,7 @@ fn a_deep_listing_follows_the_cursor_and_a_shared_document_is_a_row_of_its_own()
 
 #[test]
 fn a_search_waits_for_the_index_on_any_page_and_adds_the_pages_up() {
-    let hit = |path: &str| json!({ "path": path, "version": "md", "matches": [{ "line": 1, "text": "The regatta." }] });
+    let hit = |path: &str| json!({ "path": path, "matches": [{ "line": 1, "text": "The regatta." }] });
     let (home, worker) = logged_in(
         "search",
         vec![

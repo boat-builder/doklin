@@ -112,12 +112,6 @@ struct RecentRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline) {
-                    if item.isPage {
-                        Image(systemName: "doc.richtext")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.text2)
-                            .accessibilityLabel("Page")
-                    }
                     Text(item.name)
                         .font(.body.weight(item.unread ? .semibold : .medium))
                         .foregroundStyle(Theme.text1)

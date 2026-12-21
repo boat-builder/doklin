@@ -75,7 +75,7 @@ import WorkspaceHistory from "./WorkspaceHistory";
 import VersionsSettings from "./VersionsSettings";
 import RecentlyDeleted, { deletedDocuments, type DeletedIn } from "./RecentlyDeleted";
 import { dragWindowFromGap } from "./windowDrag";
-import { keys, type AppShortcut } from "./keys";
+import { keys } from "./keys";
 import Editor, { type EditorHandle } from "./Editor";
 import DocTitle, { type DocTitleHandle } from "./DocTitle";
 import { noteHeadSlots } from "./noteHead";
@@ -147,16 +147,10 @@ import {
 } from "./theme";
 import { useUpdateCheck, RELEASES_PAGE, type UpdateController } from "./updater";
 import UpdateRequired from "./UpdateRequired";
-import HtmlView, { type HtmlViewHandle } from "./HtmlView";
-import { mergeHtmlThreads, type HtmlThread } from "./htmlComments";
 import { sanitizeAuthor, sanitizeBody } from "./criticMarkup";
 import {
   MD_EXT_RE,
-  HTML_EXT_RE,
-  isHtmlPath,
-  htmlSiblingOf,
-  mdSiblingOf,
-  stemOf,
+  mergeThreads,
   isDocumentPart,
   parseEntityMeta,
   serializeEntityMeta,
@@ -253,12 +247,8 @@ const dirname = (p: string) => {
   return i > 0 ? p.slice(0, i) : p;
 };
 
-// A markdown file and the html file beside it are ONE document (see
-// metaFile.ts): the pair opens as one tab keyed on the markdown path, with an
-// in-editor MD/HTML view toggle.
-
 // What a document's parts are called when one could not follow it.
-const PART_LABEL: Record<DocumentPart, string> = { rendition: "HTML version", meta: "comments", view: "custom view" };
+const PART_LABEL: Record<DocumentPart, string> = { meta: "comments", view: "custom view" };
 
 // A sidecar's text as the records it holds; null (the document has none yet)
 // is no records.
@@ -306,26 +296,8 @@ const metaOf = (text: string | null): { meta: EntityMeta; metaExists: boolean } 
     ? { meta: emptyMeta(), metaExists: false }
     : { meta: parseEntityMeta(text), metaExists: true };
 
-// Three-way merge for markdown thread bodies (externally-changed meta vs the
-// open editor's marks): reuses the html merge — which carries the deletion-
-// sticks and entry-dedup semantics — under a placeholder anchor.
-const MD_MERGE_ANCHOR = { path: "", tag: "", text: "" };
-const mergeMdThreads = (
-  base: MdThread[],
-  mine: MdThread[],
-  theirs: MdThread[],
-): MdThread[] =>
-  mergeHtmlThreads(
-    base.map((t) => ({ id: t.id, anchor: MD_MERGE_ANCHOR, comments: t.comments })),
-    mine.map((t) => ({ id: t.id, anchor: MD_MERGE_ANCHOR, comments: t.comments })),
-    theirs.map((t) => ({ id: t.id, anchor: MD_MERGE_ANCHOR, comments: t.comments })),
-  ).map(({ id, comments }) => ({ id, comments }));
-
 // Pick a collision-free paste target inside `destDir`: "name.md", then
-// "name copy.md", then "name copy 2.md" (VS Code's convention). Document
-// files also keep their sibling stem free — pasting "notes.md" where only
-// "notes.html" exists would otherwise fold two unrelated documents into one
-// paired tree row.
+// "name copy.md", then "name copy 2.md" (VS Code's convention).
 const uniquePastePath = async (
   destDir: string,
   name: string,
@@ -334,17 +306,10 @@ const uniquePastePath = async (
   const dot = kind === "file" ? name.lastIndexOf(".") : -1;
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : "";
-  const isDoc = kind === "file" && (MD_EXT_RE.test(name) || HTML_EXT_RE.test(name));
-  const taken = async (p: string): Promise<boolean> => {
-    if (await backend.documents.exists(p)) return true;
-    if (!isDoc) return false;
-    const sibling = HTML_EXT_RE.test(p) ? mdSiblingOf(p) : htmlSiblingOf(p);
-    return backend.documents.exists(sibling);
-  };
   for (let n = 0; ; n++) {
     const candidate = n === 0 ? name : n === 1 ? `${stem} copy${ext}` : `${stem} copy ${n}${ext}`;
     const full = `${destDir}/${candidate}`;
-    if (!(await taken(full))) return full;
+    if (!(await backend.documents.exists(full))) return full;
   }
 };
 
@@ -358,12 +323,10 @@ const broughtInNotice = (documents: number, leftOut: string[]): string | null =>
   const parts = more > 0 ? [...shown, `${more} more`] : shown;
   const names = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
   if (documents === 0) {
-    return `Nothing added. Doklin opens only Markdown and HTML files${leftOut.length > 0 ? `, so it left out ${names}` : ""}.`;
+    return `Nothing added. Doklin opens only Markdown files${leftOut.length > 0 ? `, so it left out ${names}` : ""}.`;
   }
   return `Added ${count(documents, "document")}. Left out ${count(leftOut.length, "file")} Doklin doesn’t open: ${names}.`;
 };
-
-type DocView = "md" | "html";
 
 /* ---------- Split view ----------
    The editor area can split into two side-by-side panes. The app's whole
@@ -372,13 +335,10 @@ type DocView = "md" | "html";
    `SplitPane` describes the other pane:
 
    - Same-document split (`doc === null`): the active document open in both
-     panes, each with its own MD/HTML pick (VS Code-style "same file
-     twice"). Everything is the active document's own state, so html panes
-     stay fully live (comment layer included). When exactly one pane shows
-     markdown, THAT pane is the live editor (the machinery normalizes sides
-     to keep it focused); when both show markdown, the non-focused pane is a
-     read-only MIRROR that refreshes from each autosave — two Milkdown
-     instances of one document must never both accept edits.
+     panes (VS Code-style "same file twice"). The focused pane is the live
+     editor; the other is a read-only MIRROR that refreshes from each
+     autosave — two Milkdown instances of one document must never both
+     accept edits.
    - Two-document split (`doc` loaded): the other pane shows a second
      document read-only, kept fresh by the shared file watcher. Interacting
      with it (click, comment) promotes it to the focused document — a pure
@@ -404,10 +364,6 @@ type CompanionDoc = {
   missing: boolean;
   contents: string;
   snapshot: Rev | null;
-  htmlPath: string | null;
-  hasHtml: boolean;
-  htmlContent: string | null;
-  threads: HtmlThread[];
   sidecarExists: boolean;
   // The entity meta's markdown-side sections ride the stash too, so a swap
   // never has a window where a meta write could drop them (see metaFile.ts).
@@ -429,7 +385,6 @@ type CompanionDoc = {
 type SplitPane = {
   side: PaneSide; // which side this (non-focused) pane renders on
   tabId: string;
-  view: DocView;
   doc: CompanionDoc | null; // null = same-document split
 };
 
@@ -523,11 +478,9 @@ function applyFullWidth(on: boolean) {
 }
 
 /* ---------- Document zoom (⌘+ / ⌘- / ⌘0) ----------
-   One factor scales BOTH versions of a document, so switching MD↔HTML never
-   changes the reading size: the markdown editor's typography derives from
-   --doc-zoom on <html> (App.css), and the html rendition is zoomed inside its
-   sandboxed frame by the comment bridge (htmlBridge.ts). App chrome doesn't
-   scale — this is a reading control, not a window zoom.
+   One factor scales the note: the editor's typography derives from
+   --doc-zoom on <html> (App.css). App chrome doesn't scale — this is a
+   reading control, not a window zoom.
 
    The setting is per app, not per document, and persists across launches —
    font size is about the reader's eyes, not about the file. Discrete rungs
@@ -580,7 +533,7 @@ const openTabDoc = async (tab: StoredTab): Promise<LoadedDoc> => {
   try {
     return await backend.documents.open(tab.path);
   } catch (e) {
-    if (tab.kind === "untitled") return { text: "", rev: null, meta: null, view: null, rendition: null, note: null };
+    if (tab.kind === "untitled") return { text: "", rev: null, meta: null, view: null };
     throw e;
   }
 };
@@ -645,16 +598,15 @@ type DeletedRecord = {
   pages: { abs: string; page: PublicPage }[];
 };
 
-/** The pages a delete of `target` stops: a page lives as long as its
- *  document, so the document's own (either of its versions), or every one
- *  under a folder. The iPhone says the same (`pagesGoing`, EntryActions.swift
- *  — change both). */
+/** The pages a delete of `target` stops: a page lives as long as its note,
+ *  so the note's own, or every one under a folder. The iPhone says the same
+ *  (`Publishing.pagesGoing` — change both). */
 function pagesGoing(cloud: CloudStatus | null, target: string, kind: "file" | "dir"): { abs: string; page: PublicPage }[] {
   if (!cloud) return [];
-  const stem = documentStem(target).toLowerCase();
+  const lower = target.toLowerCase();
   return cloud.public
     .map((page) => ({ abs: `${cloud.root}/${page.path}`, page }))
-    .filter(({ abs }) => (kind === "dir" ? abs.startsWith(`${target}/`) : documentStem(abs).toLowerCase() === stem));
+    .filter(({ abs }) => (kind === "dir" ? abs.startsWith(`${target}/`) : abs.toLowerCase() === lower));
 }
 
 /** What a delete says of the pages it stops, as a sentence: before it, when
@@ -707,7 +659,7 @@ function writeStoredSidebarOpen(open: boolean) {
 // reopening A brings A's tabs back. Tabs opened with no folder (a bare launch)
 // live under a sentinel key. `lastRoot` records which workspace to restore on a
 // bare launch, where the command line names no folder.
-type StoredSplit = { tabId: string; view: DocView; side: PaneSide };
+type StoredSplit = { tabId: string; side: PaneSide };
 type SessionEntry = { tabs: StoredTab[]; activeId: string | null; split?: StoredSplit | null };
 type StoredSessions = { lastRoot: string | null; sessions: Record<string, SessionEntry> };
 const NO_WORKSPACE_KEY = "<no-workspace>";
@@ -715,12 +667,7 @@ const sessionKeyFor = (root: string | null) => root ?? NO_WORKSPACE_KEY;
 
 function sanitizeSplit(raw: unknown): StoredSplit | null {
   const s = raw as StoredSplit | null | undefined;
-  return s &&
-    typeof s.tabId === "string" &&
-    (s.view === "md" || s.view === "html") &&
-    (s.side === "left" || s.side === "right")
-    ? { tabId: s.tabId, view: s.view, side: s.side }
-    : null;
+  return s && typeof s.tabId === "string" && (s.side === "left" || s.side === "right") ? { tabId: s.tabId, side: s.side } : null;
 }
 
 function sanitizeTabs(raw: unknown): StoredTab[] {
@@ -948,7 +895,7 @@ export default function App() {
   // afresh: after the stored paths have moved under it (moveIntoLibrary).
   const [treeViewEpoch, setTreeViewEpoch] = useState(0);
   // Undo stack for trashed entries. `files` is everything one delete moved to
-  // the Trash (a markdown file's html rendition rides along); `openPaths` are
+  // the Trash (a note's sidecar and view ride along); `openPaths` are
   // the file tabs the delete closed (the entry itself for a file, everything
   // under it for a folder) so ⌘Z can reopen them after restoring.
   const deletedStackRef = useRef<DeletedRecord[]>([]);
@@ -996,28 +943,10 @@ export default function App() {
   const [fullWidth, setFullWidth] = useState<boolean>(() => readStoredFullWidth());
   const [docZoom, setDocZoom] = useState<number>(() => readStoredDocZoom());
 
-  // md/html rendition state for the ACTIVE document. `hasHtml` = an html
-  // rendition exists on disk; `docView` = which version the editor area shows;
-  // `htmlContent` = the rendition's markup (fed to a sandboxed iframe).
-  // htmlPathRef mirrors the rendition path for async readers (watcher events,
-  // debounced writes). The markdown editor stays mounted (hidden) in html view so
-  // toggling back keeps cursor, undo history, and unsaved state.
-  const [docView, setDocViewState] = useState<DocView>("md");
-  const docViewRef = useRef<DocView>("md");
-  const [hasHtml, setHasHtml] = useState(false);
-  const [htmlContent, setHtmlContent] = useState<string | null>(null);
-  // Mirror for stash-time readers (the split view's focus swap packs the
-  // whole active-doc state into a CompanionDoc synchronously).
-  const htmlContentRef = useRef<string | null>(null);
-  const htmlPathRef = useRef<string | null>(null);
-  // Comment threads on the ACTIVE document's html rendition, mirrored from
-  // the entity META file (see metaFile.ts). The ref
-  // mirrors state for async readers (watcher events, debounced writes) —
-  // same pattern as pathRef. `htmlSidecarExistsRef` remembers whether the
-  // meta file is on disk: an empty thread list never CREATES a file.
-  const [htmlThreads, setHtmlThreads] = useState<HtmlThread[]>([]);
-  const htmlThreadsRef = useRef<HtmlThread[]>([]);
-  const htmlSidecarExistsRef = useRef(false);
+  // Whether the ACTIVE document's meta file (see metaFile.ts) is on disk: a
+  // sidecar with nothing in it is never CREATED, only one already there is
+  // emptied.
+  const sidecarExistsRef = useRef(false);
   const sidecarWriteTimerRef = useRef<number | null>(null);
   // The rest of the ACTIVE entity's meta file: markdown thread bodies (live =
   // rooted by a marker in the doc; orphans = marker gone, kept + railed),
@@ -1092,15 +1021,6 @@ export default function App() {
     setFrontmatter(fm.head);
     return fm;
   }, []);
-  // Remembered view per document path (session-scoped): a tab you left on HTML
-  // comes back on HTML; an html file opened explicitly starts on HTML.
-  const viewPrefsRef = useRef<Map<string, DocView>>(new Map());
-
-  const applyDocView = useCallback((v: DocView) => {
-    docViewRef.current = v;
-    setDocViewState(v);
-  }, []);
-
   /* ---------- Split view state ---------- */
 
   // The non-focused pane (see the SplitPane comment above). All mutations go
@@ -1158,25 +1078,11 @@ export default function App() {
   // reset to no document, a focus swap) takes a ticket, and a load that
   // wakes from an await to find a newer one stops where it is.
   const loadTicketRef = useRef(0);
-  // The two panes' scroll containers and (when a pane shows html) their
-  // HtmlView handles, by side — the scroll-sync plumbing.
+  // The two panes' scroll containers, by side — the scroll-sync plumbing.
   const wrapElsRef = useRef<Record<PaneSide, HTMLElement | null>>({
     left: null,
     right: null,
   });
-  const htmlHandlesRef = useRef<Record<PaneSide, HtmlViewHandle | null>>({
-    left: null,
-    right: null,
-  });
-  // Where an html pane docks its own controls (Comment):
-  // the tab bar when a single pane is open, that pane's header when split —
-  // the same rule the MD/HTML switcher follows. HtmlView portals its button
-  // row into the node, so these are STATE, not refs: the portal has to
-  // re-render once the node exists. Until then HtmlView renders no row at
-  // all rather than flashing one over the document (see controlsSlot).
-  const [barToolSlot, setBarToolSlot] = useState<HTMLDivElement | null>(null);
-  const [leftToolSlot, setLeftToolSlot] = useState<HTMLDivElement | null>(null);
-  const [rightToolSlot, setRightToolSlot] = useState<HTMLDivElement | null>(null);
   // Where an old version's banner stands in each pane: above the pane's
   // scroller, with the pane's other banners.
   const [leftBannerSlot, setLeftBannerSlot] = useState<HTMLDivElement | null>(null);
@@ -1185,9 +1091,8 @@ export default function App() {
   // hovered pane broadcasts its scrolls; the other only follows, so the two
   // can never feed back.
   const hoverSideRef = useRef<PaneSide | null>(null);
-  // Echo suppression for programmatic wrap scrolls (html panes suppress
-  // bridge-side): a pane whose scrollTop we just set ignores its own scroll
-  // events for a beat.
+  // Echo suppression for programmatic wrap scrolls: a pane whose scrollTop
+  // we just set ignores its own scroll events for a beat.
   const scrollMuteRef = useRef<Record<PaneSide, number>>({ left: 0, right: 0 });
   const editorAreaRef = useRef<HTMLDivElement | null>(null);
   // Live tab-drag drop target (dragging a tab out of the bar over the editor
@@ -1227,18 +1132,18 @@ export default function App() {
     }
     splitRef.current = next;
     setSplit(next);
-    sessionSplit = next ? { tabId: next.tabId, view: next.view, side: next.side } : null;
+    sessionSplit = next ? { tabId: next.tabId, side: next.side } : null;
     writeStoredSession(tabsRef.current, activeIdRef.current);
   }, [adoptSheetShown]);
 
   // Re-seed the same-doc mirror pane from `content` (autosave commits,
-  // reloads, view flips): capture where the reader was, remount at the new
+  // reloads): capture where the reader was, remount at the new
   // content, land back at the same offset via the editor's onReady. Lives up
   // here (state-block dependencies only) so writeToDisk can depend on it.
   const refreshMirror = useCallback((content: string) => {
     if (mirrorRef.current.content === content) return;
     const s = splitRef.current;
-    if (s && !s.doc && s.view === "md") {
+    if (s && !s.doc) {
       const wrap = wrapElsRef.current[s.side];
       if (wrap) keepScroll(companionScrollKey(s), wrap);
     }
@@ -1265,15 +1170,8 @@ export default function App() {
   const swapFocusRef = useRef<(toFocusSide?: PaneSide) => Promise<void>>(
     () => Promise.resolve(),
   );
-  const splitSameDocRef = useRef<(side?: PaneSide, view?: DocView) => Promise<void>>(
-    () => Promise.resolve(),
-  );
-  const openInPaneRef = useRef<(tabId: string, side: PaneSide, view?: DocView) => Promise<void>>(
-    () => Promise.resolve(),
-  );
-  // A page's tab becoming its note's (`takeNote`, below the tab operations it
-  // uses): the loaders above them find a page that has a note now.
-  const takeNoteRef = useRef<(tabId: string, note: string) => Promise<void>>(() => Promise.resolve());
+  const splitSameDocRef = useRef<(side?: PaneSide) => Promise<void>>(() => Promise.resolve());
+  const openInPaneRef = useRef<(tabId: string, side: PaneSide) => Promise<void>>(() => Promise.resolve());
 
   useEffect(() => {
     try {
@@ -1594,7 +1492,7 @@ export default function App() {
   // active one (a background flush after a focus swap, a web-edit pull), so
   // that it goes in the same save as the text: its own meta as the disk has
   // it, with this save's thread bodies, keeping the sections this save
-  // doesn't own — html threads, table widths, foreign records — and any
+  // doesn't own — table widths, foreign records — and any
   // orphaned bodies whose marker is still missing from the given hybrid
   // markdown. Its text's link records are this save's (`links`, from the
   // editor), and so are its text's person records (`people`), each beside
@@ -1612,9 +1510,8 @@ export default function App() {
       const rooted = new Set(mthreads.map((t) => t.id));
       const ids = markerIds(hybridMd);
       const kept = [...mthreads, ...base.mthreads.filter((t) => !rooted.has(t.id) && !ids.has(t.id))];
-      const bodies = bodiesOf(base.hthreads, kept);
+      const bodies = bodiesOf(kept);
       const out: EntityMeta = {
-        hthreads: base.hthreads,
         mthreads: kept,
         tcols: base.tcols,
         links: sidecarLinks(links, bodies, base.links, target),
@@ -1717,10 +1614,6 @@ export default function App() {
   }, [conflict]);
 
   useEffect(() => {
-    htmlContentRef.current = htmlContent;
-  }, [htmlContent]);
-
-  useEffect(() => {
     applyTheme(theme);
     // Native chrome (context menus, dialogs, tooltips) follows the window's
     // appearance, so it matches the theme rather than the OS. A chosen theme
@@ -1749,9 +1642,7 @@ export default function App() {
     }
   }, [fullWidth]);
 
-  // The markdown editor reads the factor straight off <html> (App.css); the
-  // html rendition gets it as a prop, since only the bridge can reach inside
-  // the sandboxed frame.
+  // The editor reads the factor straight off <html> (App.css).
   useEffect(() => {
     document.documentElement.style.setProperty("--doc-zoom", String(docZoom));
     try {
@@ -1774,7 +1665,7 @@ export default function App() {
   }, [commentsVisible]);
 
   // The count belongs to the mounted document; zero it on each editor remount
-  // so a tab with no editor (HTML doc, welcome screen) can't keep showing the
+  // so a tab with no editor (the welcome screen) can't keep showing the
   // previous doc's toggle.
   useEffect(() => {
     setCommentCount(0);
@@ -1782,14 +1673,12 @@ export default function App() {
 
   // Tell the backend which documents are on screen: the active one and the
   // split pane's. It answers with `onChange` when one of them, its sidecar
-  // or the other half of its pair is written, comes or goes somewhere else,
-  // and the change handler routes that by document. Told again whenever the
-  // set changes.
+  // or its view is written, comes or goes somewhere else, and the change
+  // handler routes that by document. Told again whenever the set changes.
   const refreshWatchSet = useCallback(async () => {
     const docs: string[] = [];
     const active = tabsRef.current.find((t) => t.id === activeIdRef.current);
-    // An html-only document's html is its text.
-    const activePath = pathRef.current ?? htmlPathRef.current;
+    const activePath = pathRef.current;
     if (active?.kind === "file" && !active.missing && activePath) docs.push(activePath);
     const sd = splitRef.current?.doc;
     if (sd && sd.kind === "file" && !sd.missing && !isUnsupportedTab(sd)) docs.push(sd.path);
@@ -1801,22 +1690,20 @@ export default function App() {
   }, []);
 
   // Compose the ACTIVE entity's full meta from the app refs. Every meta
-  // write goes through this one composer — the html rail and the markdown
-  // save path both mutate sections of the same file, and independent writers
+  // write goes through this one composer — the rail and the markdown save
+  // path both mutate sections of the same file, and independent writers
   // would clobber each other's records.
   // Its link and person records: every one there is while the document has
   // text (which only a save of the text reads), with the ones its comments
-  // and its person tags use, and for a page with no markdown, the ones its
-  // comments use.
+  // and its person tags use.
   const composeActiveMeta = useCallback((): EntityMeta => {
     const mthreads = [...mdThreadsRef.current, ...mdOrphansRef.current];
-    const bodies = bodiesOf(htmlThreadsRef.current, mthreads);
+    const bodies = bodiesOf(mthreads);
     const named = pathRef.current ? personTagMentions(frontmatterRef.current, tagListRef.current) : [];
     return {
-      hthreads: htmlThreadsRef.current,
       mthreads,
       tcols: tableWidthsRef.current,
-      links: sidecarLinks(pathRef.current ? null : [], bodies, metaLinksRef.current, pathRef.current ?? htmlPathRef.current),
+      links: sidecarLinks(pathRef.current ? null : [], bodies, metaLinksRef.current, pathRef.current),
       people: peopleForSidecar(pathRef.current ? null : [], [...bodies, ...named], metaPeopleRef.current, peopleRef.current),
       foreign: metaForeignRef.current,
     };
@@ -1866,11 +1753,11 @@ export default function App() {
     try {
       if (isActive) {
         const kept = [...mthreads, ...mdOrphansRef.current.filter(stillOrphan)];
-        const bodies = bodiesOf(htmlThreadsRef.current, kept);
+        const bodies = bodiesOf(kept);
         links = sidecarLinks(textLinks, bodies, metaLinksRef.current, target);
         people = peopleForSidecar(said, [...bodies, ...personTagMentions(head, tagListRef.current)], metaPeopleRef.current, peopleRef.current);
         const next: EntityMeta = { ...composeActiveMeta(), mthreads: kept, links, people };
-        if (!metaIsEmpty(next) || htmlSidecarExistsRef.current) meta = serializeEntityMeta(next);
+        if (!metaIsEmpty(next) || sidecarExistsRef.current) meta = serializeEntityMeta(next);
         // Until this save is down, a meta-only write keeps the records of
         // both texts: whichever is on disk then has its own.
         metaLinksRef.current = unionRecords(metaLinksRef.current, links);
@@ -1930,15 +1817,13 @@ export default function App() {
         mdOrphansRef.current = remaining;
         setMdOrphans(remaining);
       }
-      if (meta !== undefined && saved) htmlSidecarExistsRef.current = true;
+      if (meta !== undefined && saved) sidecarExistsRef.current = true;
       if (currentMarkdownRef.current === contents) setDirty(false);
       // A same-document mirror pane tracks the live editor through its
       // autosaves — the cheapest safe point to sync two Milkdown instances.
       {
         const s = splitRef.current;
-        if (s && !s.doc && s.tabId === activeIdRef.current && s.view === "md") {
-          followMirror(contents);
-        }
+        if (s && !s.doc && s.tabId === activeIdRef.current) followMirror(contents);
       }
     } catch (e) {
       if ((pathRef.current) !== target) {
@@ -1995,19 +1880,13 @@ export default function App() {
     return savingRef.current;
   }, [catchUpWithEditor, writeToDisk]);
 
-  /* ---------- HTML rendition comments: meta load/save ----------
-     The rendition's threads live in the entity meta file beside the document
-     (hthread records — see htmlComments.ts and metaFile.ts) and follow the
-     autosave pattern: HtmlView hands the app a new thread list, the app
-     debounces a write. Writes are unconditional (last write wins) — the meta
-     is append-mostly and low-stakes, and the watcher covers concurrent
-     external edits by reloading whenever the file changes under us with no
-     local write pending. */
-
-  const applyHtmlThreads = useCallback((threads: HtmlThread[]) => {
-    htmlThreadsRef.current = threads;
-    setHtmlThreads(threads);
-  }, []);
+  /* ---------- The entity meta: load/save ----------
+     What lives in the sidecar beside the document (metaFile.ts) besides
+     what a save of the text carries follows the autosave pattern: the rail
+     changes a thread, the app debounces a write. Writes are unconditional
+     (last write wins) — the meta is append-mostly and low-stakes, and the
+     watcher covers concurrent external edits by reloading whenever the file
+     changes under us with no local write pending. */
 
   // Adopt a width set as the active document's. The state half only matters
   // at the next editor MOUNT (the prop is read once); the ref half is what
@@ -2038,16 +1917,14 @@ export default function App() {
     [],
   );
 
-  // Install a meta as the ACTIVE entity's, into the app refs. The
-  // markdown-side split into live threads vs orphans needs the markdown text
-  // — callers that have it pass it; an html-only document parks every mthread
-  // record as a hidden orphan (unreachable without a markdown side, but never
-  // dropped). Synchronous, so a caller can check it is still the one loading
-  // between reading the meta and installing it.
+  // Install a meta as the ACTIVE entity's, into the app refs. The split into
+  // live threads vs orphans needs the markdown text — callers that have it
+  // pass it; with none (no document) every thread record is parked as a
+  // hidden orphan, never dropped. Synchronous, so a caller can check it is
+  // still the one loading between reading the meta and installing it.
   const adoptEntityMeta = useCallback(
     (meta: EntityMeta, metaExists: boolean, md: string | null) => {
-      htmlSidecarExistsRef.current = metaExists;
-      applyHtmlThreads(meta.hthreads);
+      sidecarExistsRef.current = metaExists;
       adoptTableWidths(meta.tcols);
       adoptLinkRecords(meta.links);
       adoptPersonRecords(meta.people);
@@ -2064,7 +1941,7 @@ export default function App() {
         setMdOrphans([]);
       }
     },
-    [applyHtmlThreads, adoptTableWidths, adoptLinkRecords, adoptPersonRecords],
+    [adoptTableWidths, adoptLinkRecords, adoptPersonRecords],
   );
 
   // Read an entity's meta and install it as the active one's (no document =
@@ -2083,16 +1960,16 @@ export default function App() {
   );
 
   const writeSidecarNow = useCallback(async () => {
-    const docPath = pathRef.current ?? htmlPathRef.current;
+    const docPath = pathRef.current;
     if (!docPath) return;
     const meta = composeActiveMeta();
     // Deleting the last thread empties the file rather than deleting it (the
     // only remover the app has is the Trash — too loud for a sidecar); a doc
     // that never had comments never gets one.
-    if (metaIsEmpty(meta) && !htmlSidecarExistsRef.current) return;
+    if (metaIsEmpty(meta) && !sidecarExistsRef.current) return;
     try {
       await backend.documents.save(docPath, { meta: serializeEntityMeta(meta) }, null);
-      htmlSidecarExistsRef.current = true;
+      sidecarExistsRef.current = true;
     } catch (e) {
       console.error("comment save failed", e);
     }
@@ -2108,8 +1985,8 @@ export default function App() {
     }, 400);
   }, [writeSidecarNow]);
 
-  // Land a pending sidecar write before anything that retargets
-  // htmlPathRef (tab switch, close, quit) — mirrors flushPendingAutosave.
+  // Land a pending sidecar write before anything that retargets pathRef
+  // (tab switch, close, quit) — mirrors flushPendingAutosave.
   const flushSidecarWrite = useCallback((): Promise<void> => {
     if (sidecarWriteTimerRef.current == null) return Promise.resolve();
     window.clearTimeout(sidecarWriteTimerRef.current);
@@ -2117,16 +1994,6 @@ export default function App() {
     return writeSidecarNow();
   }, [writeSidecarNow]);
 
-
-
-  // HtmlView reports every thread mutation here; disk follows.
-  const onHtmlThreadsChange = useCallback(
-    (next: HtmlThread[]) => {
-      applyHtmlThreads(next);
-      scheduleSidecarWrite();
-    },
-    [applyHtmlThreads, scheduleSidecarWrite],
-  );
 
   // Orphaned markdown threads (meta records whose marker left the document)
   // live outside the editor; the rail's mutations on them land here and go
@@ -2190,12 +2057,10 @@ export default function App() {
     s ? otherSide(s.side) : "left";
 
   // Snapshot the active tab's scroll offset — call this synchronously BEFORE
-  // anything that remounts the editor (tab switch, external reload). In html
-  // view the editor is hidden and the wrap doesn't scroll (the iframe scrolls
-  // internally) — capturing would clobber the saved markdown offset with 0.
+  // anything that remounts the editor (tab switch, external reload).
   const captureActiveScroll = useCallback(() => {
     const id = activeIdRef.current;
-    if (!id || docViewRef.current === "html") return;
+    if (!id) return;
     const wrap = wrapElsRef.current[focusedSideOf(splitRef.current)];
     if (wrap) keepScroll(id, wrap);
   }, [keepScroll]);
@@ -2210,11 +2075,10 @@ export default function App() {
   }, [putScroll]);
 
   // Same pair for the companion pane (its editor remounts on external
-  // reloads, view flips, and mirror refreshes); offsets live under
-  // companionScrollKey.
+  // reloads and mirror refreshes); offsets live under companionScrollKey.
   const captureCompanionScroll = useCallback(() => {
     const s = splitRef.current;
-    if (!s || s.view !== "md") return;
+    if (!s) return;
     const wrap = wrapElsRef.current[s.side];
     if (wrap) keepScroll(companionScrollKey(s), wrap);
   }, [keepScroll]);
@@ -2268,11 +2132,7 @@ export default function App() {
       missing: tab?.missing === true,
       contents: currentMarkdownRef.current,
       snapshot: snapshotRef.current,
-      htmlPath: htmlPathRef.current,
-      hasHtml: htmlPathRef.current != null,
-      htmlContent: htmlContentRef.current,
-      threads: htmlThreadsRef.current,
-      sidecarExists: htmlSidecarExistsRef.current,
+      sidecarExists: sidecarExistsRef.current,
       mdThreads: mdThreadsRef.current,
       mdOrphans: mdOrphansRef.current,
       tcols: tableWidthsRef.current,
@@ -2288,37 +2148,26 @@ export default function App() {
   // Read a document from disk into a CompanionDoc for the split pane. A
   // failed read yields a missing record (the pane shows the ghost state and
   // retry re-runs this).
-  // `note`: the tab is a page whose note came beside it while it was not on
-  // screen, which the caller hands to `takeNote` once the pane shows it.
   const loadCompanionDoc = useCallback(
-    async (tab: Tab, viewPref?: DocView): Promise<{ doc: CompanionDoc; view: DocView; note: string | null }> => {
-      const htmlOnly = tab.kind === "file" && isHtmlPath(tab.path);
+    async (tab: Tab): Promise<CompanionDoc> => {
       // No document in this pane: the file is gone (the ghost state), or it
       // is not a document and is never read (see isUnsupportedTab).
-      const noDocument = (missing: boolean): { doc: CompanionDoc; view: DocView; note: null } => ({
-        doc: {
-          path: tab.path,
-          kind: tab.kind,
-          missing,
-          contents: "",
-          snapshot: null,
-          htmlPath: null,
-          hasHtml: false,
-          htmlContent: null,
-          threads: [],
-          sidecarExists: false,
-          mdThreads: [],
-          mdOrphans: [],
-          tcols: [],
-          metaLinks: [],
-          metaPeople: [],
-          metaForeign: [],
-          head: "",
-          conflict: null,
-          dirty: false,
-        },
-        view: "md",
-        note: null,
+      const noDocument = (missing: boolean): CompanionDoc => ({
+        path: tab.path,
+        kind: tab.kind,
+        missing,
+        contents: "",
+        snapshot: null,
+        sidecarExists: false,
+        mdThreads: [],
+        mdOrphans: [],
+        tcols: [],
+        metaLinks: [],
+        metaPeople: [],
+        metaForeign: [],
+        head: "",
+        conflict: null,
+        dirty: false,
       });
       if (holdsNoDocument(tab)) {
         return noDocument(!(await backend.documents.exists(tab.path).catch(() => false)));
@@ -2331,60 +2180,29 @@ export default function App() {
         return noDocument(true);
       }
       rememberView(tab.path, opened.view);
-      const contents = opened.text;
-      const snapshot = opened.rev;
-      const htmlPath = htmlOnly ? tab.path : tab.kind === "file" ? opened.rendition : null;
-      const view: DocView =
-        htmlOnly ||
-        (htmlPath != null &&
-          (viewPref === "html" ||
-            (viewPref === undefined && viewPrefsRef.current.get(tab.path) === "html")))
-          ? "html"
-          : "md";
-      let htmlContentValue: string | null = null;
-      if (view === "html" && htmlPath) {
-        htmlContentValue = htmlOnly
-          ? contents
-          : await backend.documents
-              .read(htmlPath)
-              .then((r) => r.text)
-              .catch(() => null);
-      }
-      // The pane's threads and thread bodies come from the entity meta; the
-      // pane editor gets EXPANDED markdown — same read boundary as the
-      // active document.
+      // The pane's thread bodies come from the entity meta; the pane editor
+      // gets EXPANDED markdown — same read boundary as the active document.
       const { meta, metaExists } = metaOf(opened.meta);
       // The frontmatter boundary again: this pane's editor is handed the body,
       // and the block rides along in the record.
-      const fm = splitFrontmatter(htmlOnly ? "" : contents);
-      const full = htmlOnly ? "" : expandMarkdown(fm.body, meta.mthreads).md;
-      const ids = htmlOnly ? new Set<string>() : markerIds(fm.body);
+      const fm = splitFrontmatter(opened.text);
+      const ids = markerIds(fm.body);
       return {
-        doc: {
-          path: tab.path,
-          kind: tab.kind,
-          missing: false,
-          contents: full,
-          snapshot: htmlOnly ? null : snapshot,
-          htmlPath,
-          hasHtml: htmlPath != null,
-          htmlContent: view === "html" ? htmlContentValue : null,
-          threads: meta.hthreads,
-          sidecarExists: metaExists,
-          mdThreads: meta.mthreads.filter((t) => ids.has(t.id)),
-          mdOrphans: htmlOnly
-            ? meta.mthreads
-            : meta.mthreads.filter((t) => !ids.has(t.id)),
-          tcols: meta.tcols,
-          metaLinks: meta.links,
-          metaPeople: meta.people,
-          metaForeign: meta.foreign,
-          head: htmlOnly ? "" : fm.head,
-          conflict: null,
-          dirty: false,
-        },
-        view: view === "html" && htmlContentValue === null && !htmlOnly ? "md" : view,
-        note: opened.note,
+        path: tab.path,
+        kind: tab.kind,
+        missing: false,
+        contents: expandMarkdown(fm.body, meta.mthreads).md,
+        snapshot: opened.rev,
+        sidecarExists: metaExists,
+        mdThreads: meta.mthreads.filter((t) => ids.has(t.id)),
+        mdOrphans: meta.mthreads.filter((t) => !ids.has(t.id)),
+        tcols: meta.tcols,
+        metaLinks: meta.links,
+        metaPeople: meta.people,
+        metaForeign: meta.foreign,
+        head: fm.head,
+        conflict: null,
+        dirty: false,
       };
     },
     [rememberView],
@@ -2392,19 +2210,17 @@ export default function App() {
 
   // A same-document split whose focused side is moving to ANOTHER tab: the
   // remaining pane keeps showing the outgoing document, so it needs its own
-  // record from here on (a two-document companion). A markdown pane keeps
-  // its place: its offset moves onto the tab key the companion editor
-  // restores from.
+  // record from here on (a two-document companion). The pane keeps its
+  // place: its offset moves onto the tab key the companion editor restores
+  // from.
   const materializeSameDocSplit = useCallback(() => {
     const s = splitRef.current;
     if (!s || s.doc || s.tabId !== activeIdRef.current) return;
-    if (s.view === "md") {
-      // What the pane showed, it goes on showing: the note, or the sheet of
-      // it that the second view was on.
-      adoptSheetShown(withShown(sheetShownRef.current, s.tabId, sheetShownRef.current[mirrorKey(s.tabId)] ?? null));
-      const wrap = wrapElsRef.current[s.side];
-      if (wrap) keepScroll(s.tabId, wrap);
-    }
+    // What the pane showed, it goes on showing: the note, or the sheet of
+    // it that the second view was on.
+    adoptSheetShown(withShown(sheetShownRef.current, s.tabId, sheetShownRef.current[mirrorKey(s.tabId)] ?? null));
+    const wrap = wrapElsRef.current[s.side];
+    if (wrap) keepScroll(s.tabId, wrap);
     setSplitState({ ...s, doc: stashActiveDoc() });
     companionMdRef.current = {
       md: currentMarkdownRef.current,
@@ -2426,12 +2242,9 @@ export default function App() {
       autosaveTimerRef.current = null;
     }
     // A pending comment write still targets the PREVIOUS document's sidecar
-    // (htmlPathRef switches below) — land it first.
+    // (pathRef switches below) — land it first.
     await flushSidecarWrite();
     if (superseded()) return;
-    // An html-only document: rendered read-only, never loaded into the
-    // markdown editor and never an autosave target (pathRef stays null).
-    const htmlOnly = tab.kind === "file" && isHtmlPath(tab.path);
     // A file that is not a document is never read: its tab only says so
     // (or, once it is gone, is a ghost like any other).
     const unsupported = holdsNoDocument(tab);
@@ -2451,12 +2264,6 @@ export default function App() {
     // Everything is read; from here to the editor's key the document is
     // installed in one go — unless a newer load has started meanwhile.
     if (superseded()) return;
-    // A page whose note came beside it while the tab was not on screen: the
-    // tab is the note's now, and loads it.
-    if (opened?.note) {
-      await takeNoteRef.current(tab.id, opened.note);
-      return;
-    }
     if (opened === null) {
       // No document: pathRef stays null so autosave can't write (or recreate)
       // the file, and nothing is watched. The editor is not rendered — the
@@ -2472,11 +2279,7 @@ export default function App() {
       setInitialMarkdown("");
       setDirty(false);
       setConflict(null);
-      htmlPathRef.current = null;
-      setHtmlContent(null);
-      setHasHtml(false);
       adoptEntityMeta(emptyMeta(), false, null);
-      applyDocView("md");
       await refreshWatchSet(); // nothing active to watch (a split pane may remain)
       return;
     }
@@ -2485,69 +2288,39 @@ export default function App() {
 
     const contents = opened.text;
     const snapshot = opened.rev;
-    // The document's html rendition: the MD/HTML toggle and the watch set
-    // both need it.
-    const htmlPath = htmlOnly ? tab.path : tab.kind === "file" ? opened.rendition : null;
     const { meta, metaExists } = metaOf(opened.meta);
     // The frontmatter boundary: split the leading block off the top and keep
     // it in the refs. Everything below — the meta layer, the editor, the disk
     // baseline — works on the BODY alone, so prose edits can never rewrite
     // properties and property edits never touch the prose.
-    const body = adoptFrontmatter(htmlOnly ? "" : contents).body;
-    adoptEntityMeta(meta, metaExists, htmlOnly ? null : body);
+    const body = adoptFrontmatter(contents).body;
+    adoptEntityMeta(meta, metaExists, body);
     // The editor speaks full CriticMarkup; the disk keeps the hybrid form
     // (markers only). Expand thread bodies from the meta records here, at the
     // read boundary — see metaFile.ts.
-    const full = htmlOnly ? "" : expandMarkdown(body, meta.mthreads).md;
+    const full = expandMarkdown(body, meta.mthreads).md;
     baselineCapturedRef.current = false;
-    pathRef.current = htmlOnly ? null : tab.path;
+    pathRef.current = tab.path;
     currentMarkdownRef.current = full;
     lastSavedRef.current = full;
-    snapshotRef.current = htmlOnly ? null : snapshot;
+    snapshotRef.current = snapshot;
     lastDiskMdRef.current = body;
     setInitialMarkdown(full);
     setDirty(false);
     setConflict(null);
-    htmlPathRef.current = htmlPath;
-    setHasHtml(htmlPath != null);
-    const view: DocView =
-      htmlOnly || (htmlPath != null && viewPrefsRef.current.get(tab.path) === "html")
-        ? "html"
-        : "md";
-    applyDocView(view);
-    if (view === "html" && htmlPath) {
-      if (htmlOnly) {
-        setHtmlContent(contents);
-      } else {
-        const rendition = await backend.documents.read(htmlPath).then(
-          (r) => r.text,
-          (e) => {
-            console.error("read failed", htmlPath, e);
-            return null;
-          },
-        );
-        if (superseded()) return;
-        setHtmlContent(rendition);
-        if (rendition === null) applyDocView("md");
-      }
-    } else {
-      setHtmlContent(null);
-    }
     bumpEditorSeq(tab.id); // remount the focused pane's editor with the fresh content
     loadedIdRef.current = tab.id; // …and that instance is the one to listen to
     setLoadKey((k) => k + 1);
 
     // Watch the document set: the markdown for the edit/conflict flow, the
-    // rendition so external regeneration re-renders live, the entity meta so
-    // threads delivered from outside pop in — plus the
-    // split pane's set. An untitled note's buffer has no other writer, so it
+    // entity meta so threads delivered from outside pop in, the view so a
+    // new look is drawn — plus the split pane's set. An untitled note's buffer has no other writer, so it
     // isn't watched.
     await refreshWatchSet();
   }, [
     rememberView,
     setTabMissing,
     adoptFrontmatter,
-    applyDocView,
     flushSidecarWrite,
     adoptEntityMeta,
     refreshWatchSet,
@@ -2598,13 +2371,9 @@ export default function App() {
     setInitialMarkdown("");
     setDirty(false);
     setConflict(null);
-    htmlPathRef.current = null;
-    setHtmlContent(null);
-    setHasHtml(false);
     adoptEntityMeta(emptyMeta(), false, null);
-    applyDocView("md");
     await refreshWatchSet(); // drops the active set; keeps a split pane's watch alive
-  }, [adoptFrontmatter, applyDocView, flushSidecarWrite, adoptEntityMeta, refreshWatchSet]);
+  }, [adoptFrontmatter, flushSidecarWrite, adoptEntityMeta, refreshWatchSet]);
 
   const switchTab = useCallback(
     async (id: string) => {
@@ -2641,9 +2410,6 @@ export default function App() {
   // The editor to bring its selection into view once its pane is back on
   // its note: one left for the table its sheet showed.
   const revealKeyRef = useRef<string | null>(null);
-  // selectDocView is further down; reached through a ref (as swapFocus is).
-  const selectDocViewRef = useRef<(v: DocView) => Promise<void>>(() => Promise.resolve());
-
   const editorOfKey = useCallback(
     (noteKey: string): EditorHandle | null =>
       noteKey === activeIdRef.current
@@ -2661,10 +2427,7 @@ export default function App() {
   const showSheetAt = useCallback(
     (noteKey: string, sheetId: string | null) => {
       if ((sheetShownRef.current[noteKey] ?? null) === sheetId) return;
-      const s = splitRef.current;
-      // A pane on the note's page is not scrolled as its note or sheet is.
-      const onMarkdown = noteKey === activeIdRef.current ? docViewRef.current === "md" : s?.view === "md";
-      const wrap = onMarkdown ? wrapOfKey(noteKey) : null;
+      const wrap = wrapOfKey(noteKey);
       if (wrap) keepScroll(noteKey, wrap);
       adoptSheetShown(withShown(sheetShownRef.current, noteKey, sheetId));
     },
@@ -2701,7 +2464,7 @@ export default function App() {
 
   // A sheet's tab, clicked or reached by a key: its note comes to the
   // front, showing it. A sheet is the note's markdown, so the pane leaves
-  // the note's page and any old version for it.
+  // any old version for it.
   const switchToSheet = useCallback(
     async (sheetId: string) => {
       const sheet = sheetsRef.current.find((o) => o.id === sheetId);
@@ -2710,7 +2473,6 @@ export default function App() {
       if (sheet.tabId !== activeIdRef.current) await switchTab(sheet.tabId);
       if (activeIdRef.current !== sheet.tabId) return;
       setVersionPreview(null);
-      if (docViewRef.current === "html") await selectDocViewRef.current("md");
     },
     [showSheetAt, switchTab],
   );
@@ -2808,22 +2570,10 @@ export default function App() {
     [captureActiveScroll, flushPendingAutosave, loadActiveContent, materializeSameDocSplit],
   );
 
-  // The path a file's tab goes by. An html file whose markdown sibling
-  // exists is a rendition of THAT document — the pair is one tab keyed on
-  // the markdown path, starting on the view the user actually asked for.
-  const tabPathOf = useCallback(async (p: string): Promise<string> => {
-    if (!isHtmlPath(p)) return p;
-    const md = mdSiblingOf(p);
-    if (!(await backend.documents.exists(md).catch(() => false))) return p;
-    viewPrefsRef.current.set(md, "html");
-    return md;
-  }, []);
-
   // Open a file in a tab (dedupe by path): from the picker, the sidebar, a
   // link in an untitled note, the CLI.
   const openTab = useCallback(
-    async (path: string) => {
-      const p = await tabPathOf(path);
+    async (p: string) => {
       const existing = tabsRef.current.find((t) => t.path === p);
       if (existing) {
         // The note was asked for, not a table of it open as a sheet.
@@ -2839,7 +2589,7 @@ export default function App() {
       }
       await appendAndActivate({ id: uuid(), kind: "file", path: p });
     },
-    [tabPathOf, switchTab, appendAndActivate, loadActiveContent, showSheetAt],
+    [switchTab, appendAndActivate, loadActiveContent, showSheetAt],
   );
 
   // ⌘N: a new untitled note, in a new tab. Nothing is written for it until
@@ -3109,11 +2859,8 @@ export default function App() {
       // Reinstate the incoming folder's split, if its tabs survived.
       const sp = session.split ?? null;
       if (sp && restored.some((t) => t.id === sp.tabId)) {
-        if (sp.tabId === activeId) {
-          await splitSameDocRef.current(sp.side, sp.view);
-        } else {
-          await openInPaneRef.current(sp.tabId, sp.side, sp.view);
-        }
+        if (sp.tabId === activeId) await splitSameDocRef.current(sp.side);
+        else await openInPaneRef.current(sp.tabId, sp.side);
       }
     },
     [
@@ -3274,7 +3021,7 @@ export default function App() {
 
   /* ---------- Following links ----------
      A link to a document clicked in a pane (linkOpen.ts says which clicks
-     are one; an html document's come through its bridge) goes there in that
+     are one) goes there in that
      pane's own tab, as a browser goes to a page; ⌘-click opens it in a new
      tab beside it instead, and nothing here moves. A web address goes to
      the browser or mail client, and a link that leads nowhere does nothing
@@ -3308,19 +3055,18 @@ export default function App() {
       const tab = tabsRef.current[at];
       if (!s || s.doc || s.tabId !== id || !tab) return;
       const stays = otherSide(clicked);
-      const view = stays === s.side ? s.view : docViewRef.current;
       const kept: DocTab = { id: uuid(), kind: "file", path: tab.path };
       // The note's sheets go where the note goes, and the pane that keeps
       // it goes on showing what it showed.
-      const staysOn = view === "md" ? (sheetShownRef.current[stays === s.side ? mirrorKey(tab.id) : tab.id] ?? null) : null;
+      const staysOn = sheetShownRef.current[stays === s.side ? mirrorKey(tab.id) : tab.id] ?? null;
       adoptSheets(sheetsRef.current.map((sheet) => (sheet.tabId === tab.id ? { ...sheet, tabId: kept.id } : sheet)));
       adoptSheetShown(withShown(sheetShownRef.current, kept.id, staysOn));
       const wrap = wrapElsRef.current[stays];
-      if (wrap && view === "md") keepScroll(kept.id, wrap);
+      if (wrap) keepScroll(kept.id, wrap);
       const list = [...tabsRef.current.slice(0, at + 1), kept, ...tabsRef.current.slice(at + 1)];
       tabsRef.current = list;
       setTabs(list);
-      setSplitState({ side: stays, tabId: kept.id, view, doc: stashActiveDoc() });
+      setSplitState({ side: stays, tabId: kept.id, doc: stashActiveDoc() });
       companionMdRef.current = {
         md: currentMarkdownRef.current,
         baseline: lastSavedRef.current,
@@ -3419,14 +3165,14 @@ export default function App() {
           setTreeRefreshToken((t) => t + 1);
           return;
         }
-        if (newTab) openBeside(await tabPathOf(path), activeIdRef.current);
+        if (newTab) openBeside(path, activeIdRef.current);
         else {
           setMainMode("documents");
           await openTab(path);
         }
       })();
     },
-    [workspaceRoot, driveUsePath, pushToast, openBeside, tabPathOf, openTab, setMainMode],
+    [workspaceRoot, driveUsePath, pushToast, openBeside, openTab, setMainMode],
   );
   // A file dragged out of the Drive rested on a tab: the documents show.
   const showDocuments = useCallback(() => setMainMode("documents"), [setMainMode]);
@@ -3460,8 +3206,7 @@ export default function App() {
   // The document at `target`, opened as following a link to it from `from`
   // does: in that tab, or with ⌘ (`newTab`) in a new one beside it.
   const followTo = useCallback(
-    async (target: string, from: ReturnType<typeof followFrom>, side: PaneSide, newTab: boolean) => {
-      const path = await tabPathOf(target);
+    async (path: string, from: ReturnType<typeof followFrom>, side: PaneSide, newTab: boolean) => {
       if (newTab) {
         openBeside(path, from.id);
         return;
@@ -3478,7 +3223,7 @@ export default function App() {
       if (activeIdRef.current !== from.id) return;
       if (await goTo({ path, place: START }, "follow", side)) backend.browserHistory?.took();
     },
-    [tabPathOf, openBeside, openTab, goTo],
+    [openBeside, openTab, goTo],
   );
 
   // A link clicked in the pane on `side`, with ⌘ (`newTab`) or without.
@@ -3519,7 +3264,7 @@ export default function App() {
           target = page;
         } else {
           target = linkTargetPath(url, from?.path ?? null);
-          if (!target || !(MD_EXT_RE.test(target) || HTML_EXT_RE.test(target))) return;
+          if (!target || !MD_EXT_RE.test(target)) return;
           if (!(await backend.documents.exists(target).catch(() => false))) return;
         }
         await followTo(target, origin, side, newTab);
@@ -3616,9 +3361,7 @@ export default function App() {
       // A same-document mirror shows the same file — follow the reload.
       {
         const s = splitRef.current;
-        if (s && !s.doc && s.tabId === activeIdRef.current && s.view === "md") {
-          refreshMirror(full);
-        }
+        if (s && !s.doc && s.tabId === activeIdRef.current) refreshMirror(full);
       }
     } catch (e) {
       console.error("reload failed", e);
@@ -3922,109 +3665,6 @@ export default function App() {
   }, [scheduleAutosave]);
 
 
-  // The MD/HTML view toggle for the active document. Switching to HTML
-  // re-reads the rendition (freshest copy) and hides — not unmounts — the
-  // markdown editor, so switching back is instant and keeps cursor, undo
-  // history, and any unsaved state.
-  const selectDocView = useCallback(
-    async (v: DocView) => {
-      if (v === docViewRef.current) return;
-      // Same-document split, focused pane switching to html while the OTHER
-      // pane shows markdown: the live editor must stay with the markdown
-      // view (two editable Milkdown instances of one doc can't coexist), so
-      // the panes swap ROLES instead — the markdown pane becomes the
-      // focused/live side, this pane becomes the html split pane. Visually
-      // each pane keeps showing exactly what the user chose.
-      const sp = splitRef.current;
-      if (sp && !sp.doc && sp.tabId === activeIdRef.current && v === "html") {
-        if (sp.view === "md") {
-          const htmlPath = htmlPathRef.current;
-          if (!htmlPath) return;
-          // Awaited: the meta reload below re-reads the entity from disk,
-          // and a still-in-flight autosave (markdown + thread bodies) must
-          // land first or the reload adopts a stale thread set.
-          await flushPendingAutosave();
-          let contents: string;
-          try {
-            contents = (await backend.documents.read(htmlPath)).text;
-          } catch (e) {
-            console.error("read failed", htmlPath, e);
-            return;
-          }
-          await flushSidecarWrite();
-          await loadEntityMeta(
-            pathRef.current ?? htmlPath,
-            pathRef.current ? currentMarkdownRef.current : null,
-          );
-          setHtmlContent(contents);
-          // The surviving markdown pane keeps ITS reading position: the live
-          // editor remounts over there and restores from the tab key.
-          // What it showed too: the note, or the sheet it was on.
-          const mirrorWrap = wrapElsRef.current[sp.side];
-          const mirrorOn = sheetShownRef.current[mirrorKey(sp.tabId)] ?? null;
-          adoptSheetShown(withShown(withShown(sheetShownRef.current, sp.tabId, mirrorOn), mirrorKey(sp.tabId), null));
-          if (mirrorWrap) keepScroll(sp.tabId, mirrorWrap);
-          remountFocusedEditor();
-          setSplitState({
-            side: otherSide(sp.side),
-            tabId: sp.tabId,
-            view: "html",
-            doc: null,
-          });
-          return;
-        }
-        // Other pane already shows html → fall through to the normal html
-        // switch (both panes on html renders two live previews).
-      }
-      const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
-      if (!tab) return;
-      if (v === "html") {
-        const htmlPath = htmlPathRef.current;
-        if (!htmlPath) return; // no rendition — the toggle side is disabled
-        captureActiveScroll(); // remember the markdown offset before hiding it
-        // Awaited for the same reason as the pane-swap branch above: the
-        // meta reload must see this document's landed thread bodies.
-        await flushPendingAutosave();
-        setFindOpen(false);
-        setFindQuery(""); // find targets the markdown editor only
-        let contents: string;
-        try {
-          contents = (await backend.documents.read(htmlPath)).text;
-        } catch (e) {
-          console.error("read failed", htmlPath, e);
-          return; // the rendition is gone; stay on markdown
-        }
-        // Freshen the comment threads along with the rendition (same doc, so
-        // land any pending write first — the reload round-trips it).
-        await flushSidecarWrite();
-        await loadEntityMeta(
-          pathRef.current ?? htmlPath,
-          pathRef.current ? currentMarkdownRef.current : null,
-        );
-        setHtmlContent(contents);
-        applyDocView("html");
-        viewPrefsRef.current.set(tab.path, "html");
-      } else {
-        if (tab.kind === "file" && isHtmlPath(tab.path)) return; // html-only doc
-        applyDocView("md");
-        viewPrefsRef.current.set(tab.path, "md");
-        restoreActiveScroll(); // the wrap regained height; put the reader back
-      }
-    },
-    [
-      captureActiveScroll,
-      flushPendingAutosave,
-      applyDocView,
-      restoreActiveScroll,
-      flushSidecarWrite,
-      loadEntityMeta,
-      remountFocusedEditor,
-      setSplitState,
-      adoptSheetShown,
-      keepScroll,
-    ],
-  );
-  selectDocViewRef.current = selectDocView;
 
   /* ---------- Split view operations ---------- */
 
@@ -4040,7 +3680,6 @@ export default function App() {
       if (!s || !s.doc) return;
       const incoming = s.doc;
       const incomingTabId = s.tabId;
-      const incomingView = s.view;
       const incomingMd = companionMdRef.current;
       // Outgoing flushes read their targets synchronously; the writes land
       // later and commit into the stashed record (see writeToDisk).
@@ -4051,27 +3690,18 @@ export default function App() {
       // Stash the outgoing document, hydrate the machinery from the incoming.
       const outgoing = stashActiveDoc();
       const outgoingTabId = activeIdRef.current;
-      const outgoingView = docViewRef.current;
       companionMdRef.current = {
         md: currentMarkdownRef.current,
         baseline: lastSavedRef.current,
         baselined: baselineCapturedRef.current,
       };
-      const incomingHtmlOnly = incoming.kind === "file" && isHtmlPath(incoming.path);
-      pathRef.current =
-        incoming.missing || incomingHtmlOnly || holdsNoDocument(incoming) ? null : incoming.path;
+      pathRef.current = incoming.missing || holdsNoDocument(incoming) ? null : incoming.path;
       snapshotRef.current = incoming.snapshot;
       currentMarkdownRef.current = incomingMd.baselined ? incomingMd.md : incoming.contents;
       lastSavedRef.current = incomingMd.baselined ? incomingMd.baseline : incoming.contents;
       baselineCapturedRef.current = incomingMd.baselined;
       setInitialMarkdown(incoming.contents);
-      htmlPathRef.current = incoming.htmlPath;
-      setHasHtml(incoming.hasHtml);
-      setHtmlContent(incoming.htmlContent);
-      htmlContentRef.current = incoming.htmlContent;
-      htmlThreadsRef.current = incoming.threads;
-      setHtmlThreads(incoming.threads);
-      htmlSidecarExistsRef.current = incoming.sidecarExists;
+      sidecarExistsRef.current = incoming.sidecarExists;
       mdThreadsRef.current = incoming.mdThreads;
       mdOrphansRef.current = incoming.mdOrphans;
       setMdOrphans(incoming.mdOrphans);
@@ -4089,7 +3719,6 @@ export default function App() {
       adoptPersonRecords(incoming.metaPeople);
       metaForeignRef.current = incoming.metaForeign;
       setConflict(incoming.conflict);
-      applyDocView(incomingView);
       setCommentCount(0); // the promoted editor re-reports on its readOnly flip
       const dirtyNow = currentMarkdownRef.current !== lastSavedRef.current;
       setDirty(dirtyNow && !incoming.missing);
@@ -4097,7 +3726,6 @@ export default function App() {
       setSplitState({
         side: toFocusSide ? otherSide(toFocusSide) : otherSide(s.side),
         tabId: outgoingTabId ?? "",
-        view: outgoingView,
         doc: outgoing,
       });
       activeIdRef.current = incomingTabId;
@@ -4115,7 +3743,6 @@ export default function App() {
       adoptTableWidths,
       adoptLinkRecords,
       adoptPersonRecords,
-      applyDocView,
       scheduleAutosave,
       setSplitState,
     ],
@@ -4123,61 +3750,31 @@ export default function App() {
   swapFocusRef.current = swapFocus;
 
   // Open the ACTIVE document in the other pane too (VS Code's "split
-  // editor"): the new pane duplicates the current view by default — the
-  // user then picks MD/HTML per pane from the headers. A duplicated
-  // markdown view makes the new pane a read-only mirror; a rendition view
-  // makes it a second live preview. `view` overrides for session restore.
+  // editor"): the new pane is a read-only mirror of the live editor.
   const splitSameDoc = useCallback(
-    async (side: PaneSide = "right", view?: DocView) => {
+    async (side: PaneSide = "right") => {
       const id = activeIdRef.current;
       if (!id) return;
       const tab = tabsRef.current.find((t) => t.id === id);
       if (!tab || tab.missing || holdsNoDocument(tab)) return;
-      const htmlOnly = tab.kind === "file" && isHtmlPath(tab.path);
-      let v: DocView = view ?? docViewRef.current;
-      if (htmlOnly) v = "html";
-      if (v === "html" && !htmlPathRef.current) v = "md"; // no rendition on disk
-      if (v === "html" && htmlContentRef.current == null) {
-        // Restoring an md|html arrangement: the rendition isn't loaded yet.
-        const htmlPath = htmlPathRef.current!;
-        try {
-          const r = await backend.documents.read(htmlPath);
-          setHtmlContent(r.text);
-          htmlContentRef.current = r.text;
-        } catch (e) {
-          console.error("read failed", htmlPath, e);
-          v = "md"; // rendition vanished; fall back to a markdown mirror
-        }
-      }
-      if (v === "md") {
-        if (docViewRef.current === "html") {
-          // Normalize: a markdown pane is always the live side. Bring the
-          // hidden editor forward here; the new pane shows the rendition.
-          applyDocView("md");
-          restoreActiveScroll();
-          v = "html";
-          if (htmlContentRef.current == null) return; // nothing loaded to show
-        } else {
-          setMirror((m) => ({ content: currentMarkdownRef.current, seq: m.seq + 1 }));
-        }
-      }
-      setSplitState({ side, tabId: id, view: v, doc: null });
+      setMirror((m) => ({ content: currentMarkdownRef.current, seq: m.seq + 1 }));
+      setSplitState({ side, tabId: id, doc: null });
     },
-    [applyDocView, restoreActiveScroll, setSplitState],
+    [setSplitState],
   );
   splitSameDocRef.current = splitSameDoc;
 
   // Open a tab in the split pane (two-document split), or re-side an
   // existing one. Opening the ACTIVE tab routes to the same-document split.
   const openInPane = useCallback(
-    async (tabId: string, side: PaneSide, view?: DocView) => {
+    async (tabId: string, side: PaneSide) => {
       const s = splitRef.current;
       if (tabId === activeIdRef.current) {
         if (s && !s.doc) {
           if (s.side !== side) setSplitState({ ...s, side });
           return;
         }
-        await splitSameDoc(side, view);
+        await splitSameDoc(side);
         return;
       }
       if (s && s.tabId === tabId && s.doc) {
@@ -4186,12 +3783,11 @@ export default function App() {
       }
       const tab = tabsRef.current.find((t) => t.id === tabId);
       if (!tab) return;
-      const { doc, view: resolvedView, note } = await loadCompanionDoc(tab, view);
+      const doc = await loadCompanionDoc(tab);
       companionMdRef.current = { md: "", baseline: "", baselined: false };
       bumpEditorSeq(tabId);
-      setSplitState({ side, tabId, view: resolvedView, doc });
+      setSplitState({ side, tabId, doc });
       await refreshWatchSet();
-      if (note) await takeNoteRef.current(tabId, note);
     },
     [splitSameDoc, loadCompanionDoc, setSplitState, refreshWatchSet, bumpEditorSeq],
   );
@@ -4204,18 +3800,12 @@ export default function App() {
     if (!s || !s.doc) return;
     const tab = tabsRef.current.find((t) => t.id === s.tabId);
     if (!tab) return;
-    const { doc, view, note } = await loadCompanionDoc(tab, s.view);
+    const doc = await loadCompanionDoc(tab);
     companionMdRef.current = { md: "", baseline: "", baselined: false };
     bumpEditorSeq(s.tabId);
-    setSplitState({ ...s, view, doc });
+    setSplitState({ ...s, doc });
     await refreshWatchSet();
-    if (note) await takeNoteRef.current(s.tabId, note);
   }, [loadCompanionDoc, bumpEditorSeq, setSplitState, refreshWatchSet]);
-
-  // The unfocused pane's HtmlView gets an inert threads sink (its comment
-  // layer is disabled; mutations only flow once promoted). The mirror
-  // editor is asked for no markdown at all (nothing of it is tracked).
-  const noopThreadsChange = useCallback(() => {}, []);
 
   // Close the split (the focused document takes the whole area again; the
   // other pane's tab stays open in the strip).
@@ -4228,7 +3818,8 @@ export default function App() {
 
   // A pane header's ✕. Closing the FOCUSED pane of a two-document split
   // promotes the other document first (VS Code group semantics); closing the
-  // focused pane of a same-document split keeps the surviving pane's view.
+  // focused pane of a same-document split closes the mirror into the live
+  // editor, which takes over where the mirror was.
   const closePane = useCallback(
     async (side: PaneSide) => {
       const s = splitRef.current;
@@ -4242,99 +3833,15 @@ export default function App() {
         await swapFocus();
         await closeSplit();
       } else {
-        if (s.view === "md") {
-          // The pane that stays showed the note or one of its sheets, at
-          // its own place: the note's one editor takes both over.
-          const wrap = wrapElsRef.current[s.side];
-          adoptSheetShown(withShown(sheetShownRef.current, s.tabId, sheetShownRef.current[mirrorKey(s.tabId)] ?? null));
-          if (wrap) keepScroll(s.tabId, wrap);
-        }
+        // The pane that stays showed the note or one of its sheets, at its
+        // own place: the note's one editor takes both over.
+        const wrap = wrapElsRef.current[s.side];
+        adoptSheetShown(withShown(sheetShownRef.current, s.tabId, sheetShownRef.current[mirrorKey(s.tabId)] ?? null));
+        if (wrap) keepScroll(s.tabId, wrap);
         setSplitState(null);
-        if (s.view === "html" && docViewRef.current !== "html") {
-          await selectDocView("html"); // keep showing what the user kept
-        }
-        // Both-markdown: the mirror pane closes into the live editor —
-        // nothing to switch.
       }
     },
-    [closeSplit, swapFocus, setSplitState, selectDocView, adoptSheetShown, keepScroll],
-  );
-
-  // The split pane's MD/HTML toggle.
-  const setCompanionView = useCallback(
-    async (v: DocView) => {
-      const s = splitRef.current;
-      if (!s || v === s.view) return;
-      if (!s.doc) {
-        // Same-document split pane.
-        const tab = tabsRef.current.find((t) => t.id === s.tabId);
-        if (!tab) return;
-        if (v === "html") {
-          // Mirror → rendition (the classic md | html arrangement).
-          const htmlPath = htmlPathRef.current;
-          if (!htmlPath) return;
-          if (htmlContentRef.current == null) {
-            try {
-              const r = await backend.documents.read(htmlPath);
-              setHtmlContent(r.text);
-              htmlContentRef.current = r.text;
-            } catch (e) {
-              console.error("read failed", htmlPath, e);
-              return;
-            }
-          }
-          captureCompanionScroll(); // the mirror is about to unmount
-          setSplitState({ ...s, view: "html" });
-        } else if (!(tab.kind === "file" && isHtmlPath(tab.path))) {
-          if (docViewRef.current === "md") {
-            // Both panes on markdown: this one becomes the read-only mirror.
-            setMirror((m) => ({ content: currentMarkdownRef.current, seq: m.seq + 1 }));
-            setSplitState({ ...s, view: "md" });
-          } else {
-            // Focused pane shows html; the user wants markdown HERE. The
-            // live editor follows the markdown view: this pane becomes the
-            // focused side, the html preview keeps the other pane.
-            flushPendingAutosave();
-            remountFocusedEditor();
-            applyDocView("md");
-            setSplitState({
-              side: otherSide(s.side),
-              tabId: s.tabId,
-              view: "html",
-              doc: null,
-            });
-          }
-        }
-        return;
-      }
-      if (v === "html") {
-        if (!s.doc.htmlPath) return;
-        let contents = s.doc.htmlContent;
-        if (contents == null) {
-          try {
-            contents = (await backend.documents.read(s.doc.htmlPath)).text;
-          } catch (e) {
-            console.error("read failed", s.doc.htmlPath, e);
-            return;
-          }
-        }
-        captureCompanionScroll(); // the markdown pane is about to unmount
-        viewPrefsRef.current.set(s.doc.path, "html");
-        setSplitState({ ...s, view: "html", doc: { ...s.doc, htmlContent: contents } });
-      } else {
-        if (s.doc.kind === "file" && isHtmlPath(s.doc.path)) return; // html-only doc
-        viewPrefsRef.current.set(s.doc.path, "md");
-        companionMdRef.current = { md: "", baseline: "", baselined: false };
-        setSplitState({ ...s, view: "md" });
-      }
-    },
-    [
-      captureCompanionScroll,
-      setSplitState,
-      flushPendingAutosave,
-      remountFocusedEditor,
-      applyDocView,
-    ],
+    [closeSplit, swapFocus, setSplitState, adoptSheetShown, keepScroll],
   );
 
   // The split pane's markdown editor reports every serialization here. It is
@@ -4365,9 +3872,8 @@ export default function App() {
     void swapFocusRef.current();
   }, []);
 
-  // Promote the split pane to focused. Fired by pointerdown on the pane (and
-  // by the bridge's gesture report for html panes — the iframe swallows
-  // clicks). Same-document splits have nothing to promote.
+  // Promote the split pane to focused. Fired by pointerdown on the pane.
+  // Same-document splits have nothing to promote.
   const promotePane = useCallback((side: PaneSide) => {
     const s = splitRef.current;
     if (!s || s.side !== side || !s.doc) return;
@@ -4377,15 +3883,9 @@ export default function App() {
   /* ---------- Split scroll sync ---------- */
 
   // Proportional sync: the hovered pane publishes its scroll fraction, the
-  // other follows. Programmatic follows are muted (wrap scrolls: a
-  // timestamp; iframe scrolls: bridge-side), so the panes can never feed
-  // back into each other.
+  // other follows. Programmatic follows are muted by a timestamp, so the
+  // panes can never feed back into each other.
   const applyRatioToSide = useCallback((side: PaneSide, ratio: number) => {
-    const html = htmlHandlesRef.current[side];
-    if (html) {
-      html.scrollToRatio(ratio);
-      return;
-    }
     const wrap = wrapElsRef.current[side];
     if (!wrap) return;
     const range = wrap.scrollHeight - wrap.clientHeight;
@@ -4452,7 +3952,7 @@ export default function App() {
             flushPendingAutosave();
             captureActiveScroll();
             captureCompanionScroll(); // the other pane's editor re-parents too
-            if (docViewRef.current === "md") remountFocusedEditor();
+            remountFocusedEditor();
             setSplitState({ ...s, side: otherSide(side) });
           }
         } else {
@@ -4506,14 +4006,14 @@ export default function App() {
         await commitTabDrop(sheet.tabId, side);
         return;
       }
-      const beside = !s ? docViewRef.current === "md" : s.side === side && s.view === "md";
+      const beside = !s || s.side === side;
       if (!beside) {
         await switchToSheet(sheet.id);
         return;
       }
       showSheetAt(mirrorKey(sheet.tabId), sheet.id);
       if (sheetShownRef.current[sheet.tabId] === sheet.id) showSheetAt(sheet.tabId, null);
-      if (!s) await splitSameDoc(side, "md");
+      if (!s) await splitSameDoc(side);
     },
     [showSheetAt, commitTabDrop, splitSameDoc, switchToSheet],
   );
@@ -4548,23 +4048,12 @@ export default function App() {
       const side = dropSideForPointer(x, y);
       if (!side) return;
       void (async () => {
-        // An html file whose markdown sibling exists opens as that document
-        // (same pairing rule as openTab).
-        let target = path;
-        if (isHtmlPath(target)) {
-          const md = mdSiblingOf(target);
-          const paired = await backend.documents.exists(md).catch(() => false);
-          if (paired) {
-            viewPrefsRef.current.set(md, "html");
-            target = md;
-          }
-        }
-        const existing = tabsRef.current.find((t) => t.path === target);
+        const existing = tabsRef.current.find((t) => t.path === path);
         if (existing) {
           await commitTabDrop(existing.id, side);
           return;
         }
-        const tab: Tab = { id: uuid(), kind: "file", path: target };
+        const tab: Tab = { id: uuid(), kind: "file", path };
         if (side === focusedSideOf(splitRef.current)) {
           // Focused half (or no split yet, left half): a normal open.
           await appendAndActivate(tab);
@@ -4582,8 +4071,7 @@ export default function App() {
   );
 
   // The tab-bar split button / ⌘⇧\: open the active document in a second
-  // pane (VS Code's split-editor semantics — pick per-pane views from the
-  // headers afterwards); toggle off when already split.
+  // pane (VS Code's split-editor semantics); toggle off when already split.
   const toggleSplit = useCallback(async () => {
     if (splitRef.current) {
       await closeSplit();
@@ -4614,10 +4102,6 @@ export default function App() {
       }
       const contents = currentMarkdownRef.current;
       const hybrid = extractMarkdown(splitLinkRecords(contents).md).md;
-      // The rendition beside the chosen name, if one is already there — probed
-      // before the write, because its meta is adopted below.
-      const sibling = htmlSiblingOf(chosen);
-      const siblingExists = await backend.documents.exists(sibling).catch(() => false);
       // The file first, and on its own: if it cannot be written, nothing has
       // changed, and the note is still an untitled note with all of its text.
       let snapshot: Rev | null;
@@ -4632,8 +4116,8 @@ export default function App() {
         if (currentMarkdownRef.current !== lastSavedRef.current) scheduleAutosave();
         return false;
       }
-      // From here the document IS the file. The chosen stem may already have
-      // an entity meta (an existing rendition with comments): adopt it before
+      // From here the document IS the file. The chosen name may already have
+      // an entity meta (the comments of the note saved over): adopt it before
       // composing ours — writeToDisk builds the meta from the app refs, and
       // the note's own would clobber it. The note's unanchored bodies and its
       // table widths ride along; where both have a record, the file's wins.
@@ -4669,9 +4153,6 @@ export default function App() {
       tabsRef.current = nextTabs;
       setTabs(nextTabs);
       writeStoredSession(nextTabs, activeIdRef.current);
-      // The rendition enables the view toggle and joins the watch set.
-      htmlPathRef.current = siblingExists ? sibling : null;
-      setHasHtml(siblingExists);
       await refreshWatchSet();
       setTreeRefreshToken((t) => t + 1); // the new file may have landed in the workspace tree
       return true;
@@ -4885,45 +4366,6 @@ export default function App() {
     ],
   );
 
-  // A markdown note came beside a page that was html alone (an agent wrote
-  // it, sync brought it): the page is that note's from now on, and the tab
-  // that showed the page is the note's, still on the page, with the note a
-  // click away. Where the note is open in another tab already, that tab is
-  // the document's, and this one closes.
-  const takeNote = useCallback(
-    async (tabId: string, note: string) => {
-      const tab = tabsRef.current.find((t) => t.id === tabId);
-      if (!tab || tab.kind !== "file" || tab.path === note) return;
-      viewPrefsRef.current.set(note, "html");
-      const holder = tabsRef.current.find((t) => t.path === note);
-      if (holder) {
-        if (tabId === activeIdRef.current) await switchTab(holder.id);
-        await closeTab(tabId);
-        return;
-      }
-      const next: Tab = { ...tab, path: note };
-      const nextTabs = tabsRef.current.map((t) => (t.id === tabId ? next : t));
-      tabsRef.current = nextTabs;
-      setTabs(nextTabs);
-      writeStoredSession(nextTabs, activeIdRef.current);
-      if (tabId === activeIdRef.current) {
-        await loadActiveContent(next);
-        return;
-      }
-      if (splitRef.current?.doc && splitRef.current.tabId === tabId) {
-        const { doc, view } = await loadCompanionDoc(next, "html");
-        const s = splitRef.current;
-        if (!s?.doc || s.tabId !== tabId) return;
-        companionMdRef.current = { md: "", baseline: "", baselined: false };
-        bumpEditorSeq(tabId);
-        setSplitState({ ...s, view, doc });
-        await refreshWatchSet();
-      }
-    },
-    [switchTab, closeTab, loadActiveContent, loadCompanionDoc, bumpEditorSeq, setSplitState, refreshWatchSet],
-  );
-  takeNoteRef.current = takeNote;
-
   // Close several tabs (a tab's menu: Close other tabs, to the right, all).
   // The active tab closes last, or `keep` comes to the front first, so no
   // tab that is about to close is loaded on the way. A note's Cancel stops
@@ -4964,7 +4406,7 @@ export default function App() {
         alert(`Could not delete ${target}\n${e}`);
         return;
       }
-      // A document's html rendition and comments go with it; one that could
+      // A document's comments and custom view go with it; one that could
       // not is said, the document itself being gone already.
       for (const left of removed.left) {
         console.error("delete failed", left.error);
@@ -5043,40 +4485,18 @@ export default function App() {
         const np = remap(pathRef.current);
         if (np !== pathRef.current) {
           pathRef.current = np;
-          // The rendition rode along (moved above) — follow it.
-          if (htmlPathRef.current) htmlPathRef.current = htmlSiblingOf(np);
-          rewatch = true;
-        }
-      } else if (htmlPathRef.current) {
-        // Active html-only document: keep the rendition path current.
-        const np = remap(htmlPathRef.current);
-        if (np !== htmlPathRef.current) {
-          htmlPathRef.current = np;
           rewatch = true;
         }
       }
 
       // The split pane's document moved: follow it the same way (its tab
-      // path was remapped with the tab list above; the rendition rode along
-      // with the file move, so re-derive its path from the new stem).
+      // path was remapped with the tab list above).
       {
         const s = splitRef.current;
         if (s?.doc) {
           const np = remap(s.doc.path);
           if (np !== s.doc.path) {
-            setSplitState({
-              ...s,
-              doc: {
-                ...s.doc,
-                path: np,
-                htmlPath:
-                  s.doc.htmlPath === null
-                    ? null
-                    : isHtmlPath(np)
-                      ? np
-                      : htmlSiblingOf(np),
-              },
-            });
+            setSplitState({ ...s, doc: { ...s.doc, path: np } });
             rewatch = true;
           }
         }
@@ -5150,7 +4570,7 @@ export default function App() {
   // arrives there with no rank, at the end of its column.
   const followCard = useCallback(
     async (from: string, to: string) => {
-      if (dirname(from) !== dirname(to) || !/\.(md|markdown|mdown|mkd|html)$/i.test(from)) return;
+      if (dirname(from) !== dirname(to) || !MD_EXT_RE.test(from)) return;
       const dir = dirname(from);
       const found = await backend.boards.read(dir).catch(() => null);
       const read = found ? parseBoards(found.text) : null;
@@ -5166,10 +4586,10 @@ export default function App() {
   // things are now (`Documents.relink`). Not waited for: the move is done,
   // and every link opens its document by its record meanwhile.
   const relinkAfter = useCallback(
-    (from: string, to: string, kind: "file" | "dir") => {
+    (from: string, to: string) => {
       const root = sessionWorkspaceRoot;
       if (!root || !from.startsWith(`${root}/`) || !to.startsWith(`${root}/`)) return;
-      void backend.documents.relink(root, from, to, kind).then(
+      void backend.documents.relink(root, from, to).then(
         (failed) => {
           if (failed.length === 0) return;
           const where = failed.length === 1 ? basename(failed[0]) : `${failed.length} notes`;
@@ -5196,11 +4616,11 @@ export default function App() {
       // path it just left; if it links to what moves, its links are written
       // on disk (`relinkAfter`), over what the editor last saved.
       await flushPendingAutosave();
-      // Same for a pending comment write: land it before its sidecar (or the
-      // rendition it belongs to) moves out from under it.
+      // Same for a pending comment write: land it before its sidecar moves
+      // out from under it.
       await flushSidecarWrite();
-      // A document's html rendition and comments move with it: the three
-      // are one document, and leaving one behind would silently split it.
+      // A document's comments and custom view move with it: the three are
+      // one document, and leaving one behind would silently split it.
       let left: LeftBehind[];
       try {
         left = await backend.documents.move(from, to, kind);
@@ -5212,7 +4632,7 @@ export default function App() {
       }
       await repointMoved(from, to, kind);
       if (kind === "file") await followCard(from, to);
-      relinkAfter(from, to, kind);
+      relinkAfter(from, to);
       return null;
     },
     [flushPendingAutosave, flushSidecarWrite, repointMoved, followCard, relinkAfter],
@@ -5253,13 +4673,10 @@ export default function App() {
       const from = tab.path;
       const to = `${dirname(from)}/${title}${from.match(MD_EXT_RE)?.[0] ?? ".md"}`;
       if (to === from) return null;
-      // A document is its markdown or its html: a name either has is taken.
       // A change of case alone is this document's own name.
       if (to.toLowerCase() !== from.toLowerCase()) {
-        const taken = await Promise.all(
-          [to, htmlSiblingOf(to)].map((p) => backend.documents.exists(p).catch(() => false)),
-        );
-        if (taken.some(Boolean)) return `There’s already a document called “${title}” here.`;
+        const taken = await backend.documents.exists(to).catch(() => false);
+        if (taken) return `There’s already a document called “${title}” here.`;
       }
       const problem = await movePath(from, to, "file");
       if (problem) return problem;
@@ -5308,18 +4725,17 @@ export default function App() {
         openBeside(path, boardId);
         return;
       }
-      const p = await tabPathOf(path);
-      const existing = tabsRef.current.find((t) => t.kind === "file" && t.path === p);
+      const existing = tabsRef.current.find((t) => t.kind === "file" && t.path === path);
       if (existing) {
         await switchTab(existing.id);
       } else {
-        const tab: DocTab = { id: uuid(), kind: "file", path: p };
+        const tab: DocTab = { id: uuid(), kind: "file", path };
         openerRef.current.set(tab.id, boardId);
         await appendAndActivate(tab, boardId);
       }
-      if (titled) setTitleFocus(p);
+      if (titled) setTitleFocus(path);
     },
-    [openBeside, tabPathOf, switchTab, appendAndActivate],
+    [openBeside, switchTab, appendAndActivate],
   );
 
   // *Show as Folder*: the file goes (the folder's history keeps it), and so
@@ -5363,7 +4779,7 @@ export default function App() {
       if (!cloud || toRel === null || entries.length === 0) return true;
       const one = entries.length === 1;
       const label = (en: SidebarSelection) =>
-        en.kind === "file" ? basename(en.path).replace(/\.(md|markdown|mdown|mkd|html)$/i, "") : basename(en.path);
+        en.kind === "file" ? basename(en.path).replace(MD_EXT_RE, "") : basename(en.path);
       const what = one ? `“${label(entries[0])}”` : `${entries.length} items`;
       const to = placeOf(cloud, toRel);
       const from = (en: SidebarSelection) => {
@@ -5433,13 +4849,8 @@ export default function App() {
       try {
         let to = "";
         for (let n = 1; !to; n++) {
-          const candidate = `${dir}/${n === 1 ? stem : `${stem} ${n}`}`;
-          const taken = await Promise.all(
-            (kind === "dir" ? [candidate] : [`${candidate}.md`, `${candidate}.html`]).map((p) =>
-              backend.documents.exists(p).catch(() => false),
-            ),
-          );
-          if (!taken.some(Boolean)) to = `${candidate}${ext}`;
+          const candidate = `${dir}/${n === 1 ? stem : `${stem} ${n}`}${ext}`;
+          if (!(await backend.documents.exists(candidate).catch(() => false))) to = candidate;
         }
         await backend.documents.copy(path, to, kind);
         setTreeRefreshToken((t) => t + 1);
@@ -5503,9 +4914,6 @@ export default function App() {
       if (cloud && relPathIn(cloud.root, destDir)?.toLowerCase() === SHARED_DIR.toLowerCase()) {
         destDir = libraryDirOf(cloud.root);
       }
-      // Markdown chosen with its html beside it: the html is its rendition,
-      // and comes with it.
-      const markdownStems = new Set(items.filter((i) => i.kind === "file" && MD_EXT_RE.test(i.path)).map((i) => stemOf(i.path)));
       const pasted: SidebarSelection[] = [];
       const leftOut: string[] = [];
       let documents = 0;
@@ -5534,11 +4942,10 @@ export default function App() {
         }
         // A document's comments and its view come with it; alone they are nobody's.
         if (isDocumentPart(name)) continue;
-        if (!MD_EXT_RE.test(name) && !HTML_EXT_RE.test(name)) {
+        if (!MD_EXT_RE.test(name)) {
           leftOut.push(name);
           continue;
         }
-        if (HTML_EXT_RE.test(name) && markdownStems.has(stemOf(item.path))) continue;
         const to = await uniquePastePath(destDir, name, "file");
         let left: LeftBehind[];
         try {
@@ -5605,8 +5012,8 @@ export default function App() {
           pasted.push({ path: to, kind: item.kind });
         } else {
           const to = await uniquePastePath(destDir, name, item.kind);
-          // The document's html rendition and comments are copied with it,
-          // as delete and move take them along.
+          // The document's comments and custom view are copied with it, as
+          // delete and move take them along.
           let left: LeftBehind[];
           try {
             left = await backend.documents.copy(item.path, to, item.kind);
@@ -5781,7 +5188,7 @@ export default function App() {
       if (!backend.documents.removeUndoes) {
         const [first] = outer;
         const one = outer.length === 1;
-        const name = first.kind === "file" ? basename(first.path).replace(/\.(md|markdown|mdown|mkd|html)$/i, "") : basename(first.path);
+        const name = first.kind === "file" ? basename(first.path).replace(MD_EXT_RE, "") : basename(first.path);
         const going = outer.flatMap((en) => pagesGoing(cloud, en.path, en.kind));
         const pagesLine = pagesGoingLine(cloud, going, false, !one);
         const sure = await askUser({
@@ -5902,9 +5309,9 @@ export default function App() {
         const sp = session.split ?? null;
         if (sp && restored.some((t) => t.id === sp.tabId)) {
           if (sp.tabId === activeId) {
-            await splitSameDocRef.current(sp.side, sp.view);
+            await splitSameDocRef.current(sp.side);
           } else {
-            await openInPaneRef.current(sp.tabId, sp.side, sp.view);
+            await openInPaneRef.current(sp.tabId, sp.side);
           }
         }
       }
@@ -5962,10 +5369,7 @@ export default function App() {
       // and falls through to the active branches below).
       const sd = splitRef.current?.doc;
       if (sd && path === sd.path) {
-        if (change.part === "note") {
-          const tabId = splitRef.current?.tabId;
-          if (tabId) void takeNoteRef.current(tabId, change.note);
-        } else if (part === "text") {
+        if (part === "text") {
           void (async () => {
             try {
               const r = await backend.documents.read(sd.path);
@@ -5974,21 +5378,18 @@ export default function App() {
               captureCompanionScroll(); // the pane's editor remounts on new content
               companionMdRef.current = { md: "", baseline: "", baselined: false };
               bumpEditorSeq(cur.tabId);
-              const htmlOnly = cur.doc.kind === "file" && isHtmlPath(cur.doc.path);
               const { meta } = await readEntityMeta(sd.path);
-              const fm = splitFrontmatter(htmlOnly ? "" : r.text);
-              const full = htmlOnly ? "" : expandMarkdown(fm.body, meta.mthreads).md;
+              const fm = splitFrontmatter(r.text);
               setSplitState({
                 ...cur,
                 doc: {
                   ...cur.doc,
                   missing: false,
-                  head: htmlOnly ? cur.doc.head : fm.head,
-                  contents: full,
+                  head: fm.head,
+                  contents: expandMarkdown(fm.body, meta.mthreads).md,
                   metaLinks: meta.links,
                   metaPeople: meta.people,
-                  snapshot: htmlOnly ? null : r.rev,
-                  htmlContent: htmlOnly ? r.text : cur.doc.htmlContent,
+                  snapshot: r.rev,
                   dirty: false,
                   conflict: null,
                 },
@@ -5996,37 +5397,6 @@ export default function App() {
             } catch {
               // mid-rewrite; the next change covers it
             }
-          })();
-        } else if (change.part === "rendition") {
-          // The pane's note's page was written, came or went: its toggle
-          // follows, and a pane on the page that went shows the note.
-          const rendition = change.rendition;
-          void (async () => {
-            let html: string | null = null;
-            if (rendition !== null && splitRef.current?.view === "html") {
-              try {
-                html = (await backend.documents.read(rendition)).text;
-              } catch {
-                return; // mid-rewrite; the next change covers it
-              }
-            }
-            const cur = splitRef.current;
-            if (!cur?.doc || cur.doc.path !== sd.path) return;
-            const toNote = rendition === null && cur.view === "html";
-            if (toNote) {
-              viewPrefsRef.current.set(cur.doc.path, "md");
-              companionMdRef.current = { md: "", baseline: "", baselined: false };
-            }
-            setSplitState({
-              ...cur,
-              view: toNote ? "md" : cur.view,
-              doc: {
-                ...cur.doc,
-                htmlPath: rendition,
-                hasHtml: rendition !== null,
-                htmlContent: toNote || cur.view !== "html" ? null : (html ?? cur.doc.htmlContent),
-              },
-            });
           })();
         } else {
           // The pane entity's META changed (sync delivered a teammate's
@@ -6037,26 +5407,20 @@ export default function App() {
               const { meta, metaExists } = await readEntityMeta(sd.path);
               const cur = splitRef.current;
               if (!cur?.doc || cur.doc.path !== sd.path) return;
-              const htmlOnly = cur.doc.kind === "file" && isHtmlPath(cur.doc.path);
-              let contents = cur.doc.contents;
-              let ids = new Set<string>();
-              if (!htmlOnly) {
-                const r = await backend.documents.read(sd.path);
-                const body = splitFrontmatter(r.text).body;
-                ids = markerIds(body);
-                contents = expandMarkdown(body, meta.mthreads).md;
-                if (contents !== cur.doc.contents) {
-                  captureCompanionScroll();
-                  companionMdRef.current = { md: "", baseline: "", baselined: false };
-                  bumpEditorSeq(cur.tabId);
-                }
+              const r = await backend.documents.read(sd.path);
+              const body = splitFrontmatter(r.text).body;
+              const ids = markerIds(body);
+              const contents = expandMarkdown(body, meta.mthreads).md;
+              if (contents !== cur.doc.contents) {
+                captureCompanionScroll();
+                companionMdRef.current = { md: "", baseline: "", baselined: false };
+                bumpEditorSeq(cur.tabId);
               }
               setSplitState({
                 ...cur,
                 doc: {
                   ...cur.doc,
                   contents,
-                  threads: meta.hthreads,
                   sidecarExists: metaExists,
                   mdThreads: meta.mthreads.filter((t) => ids.has(t.id)),
                   mdOrphans: meta.mthreads.filter((t) => !ids.has(t.id)),
@@ -6072,21 +5436,14 @@ export default function App() {
         }
         return;
       }
-      const activeDocPath = pathRef.current ?? htmlPathRef.current;
+      const activeDocPath = pathRef.current;
       if (activeDocPath === null || path !== activeDocPath) return;
-      // A note came beside the page on screen: the tab is the note's now.
-      if (change.part === "note") {
-        const tabId = activeIdRef.current;
-        if (tabId) void takeNoteRef.current(tabId, change.note);
-        return;
-      }
       // The active entity's META changed (cloud sync delivered a teammate's
       // thread, another window wrote): fold it in — unless a local write is
       // pending, which would clobber a comment mid-typing; that write lands
-      // in a moment and last-write-wins. Html threads land on the rail;
-      // markdown thread bodies land IN PLACE on the open editor's marks
-      // (three-way against the last saved state, so a reply typed here while
-      // the change was in flight survives).
+      // in a moment and last-write-wins. Thread bodies land IN PLACE on the
+      // open editor's marks (three-way against the last saved state, so a
+      // reply typed here while the change was in flight survives).
       if (part === "meta") {
         if (sidecarWriteTimerRef.current != null) return;
         void (async () => {
@@ -6094,8 +5451,7 @@ export default function App() {
             const text = await backend.documents.meta(activeDocPath);
             if (text === null) return; // mid-rewrite; the next change covers it
             const meta = parseEntityMeta(text);
-            htmlSidecarExistsRef.current = true;
-            applyHtmlThreads(meta.hthreads);
+            sidecarExistsRef.current = true;
             // Table widths adopt the incoming set for the NEXT open, but the
             // mounted editor is left alone: re-laying out a table under the
             // reader (possibly mid-drag) to match another device is worse
@@ -6106,70 +5462,17 @@ export default function App() {
             adoptLinkRecords(meta.links);
             adoptPersonRecords(meta.people);
             metaForeignRef.current = meta.foreign;
-            if (pathRef.current) {
-              const ids = markerIds(currentMarkdownRef.current);
-              const theirs = meta.mthreads.filter((t) => ids.has(t.id));
-              const mine = extractMarkdown(splitLinkRecords(currentMarkdownRef.current).md).mthreads;
-              const mergedLive = mergeMdThreads(mdThreadsRef.current, mine, theirs);
-              mdThreadsRef.current = mergedLive;
-              editorRef.current?.refreshThreadBodies(
-                new Map(mergedLive.map((t) => [t.id, t.comments])),
-              );
-              const orphans = meta.mthreads.filter((t) => !ids.has(t.id));
-              mdOrphansRef.current = orphans;
-              setMdOrphans(orphans);
-            } else {
-              mdOrphansRef.current = meta.mthreads;
-              setMdOrphans([]);
-            }
-          } catch {
-            // mid-rewrite; the next change covers it
-          }
-        })();
-        return;
-      }
-      // The note's page was written (regenerated by an AI tool, say), came,
-      // or went. The toggle follows it; what shows the page shows it anew,
-      // or, once it went, the note. The markdown editor — and its
-      // dirty/conflict flow — is untouched.
-      if (change.part === "rendition") {
-        const rendition = change.rendition;
-        htmlPathRef.current = rendition;
-        setHasHtml(rendition !== null);
-        if (rendition === null) {
-          setHtmlContent(null);
-          const sp = splitRef.current;
-          if (sp && !sp.doc && sp.tabId === activeIdRef.current && sp.view === "html") {
-            // The other pane showed the page: it mirrors the note instead.
-            setMirror((m) => ({ content: currentMarkdownRef.current, seq: m.seq + 1 }));
-            setSplitState({ ...sp, view: "md" });
-          }
-          if (docViewRef.current === "html") {
-            const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
-            if (tab) viewPrefsRef.current.set(tab.path, "md");
-            applyDocView("md");
-            restoreActiveScroll();
-          }
-          return;
-        }
-        void (async () => {
-          try {
-            const r = await backend.documents.read(rendition);
-            if (htmlPathRef.current === rendition) setHtmlContent(r.text);
-          } catch {
-            // mid-rewrite; the next change covers it
-          }
-        })();
-        return;
-      }
-      // The text of a document that is html alone: re-render it.
-      if (pathRef.current === null) {
-        const htmlPath = htmlPathRef.current;
-        if (!htmlPath) return;
-        void (async () => {
-          try {
-            const r = await backend.documents.read(htmlPath);
-            setHtmlContent(r.text);
+            const ids = markerIds(currentMarkdownRef.current);
+            const theirs = meta.mthreads.filter((t) => ids.has(t.id));
+            const mine = extractMarkdown(splitLinkRecords(currentMarkdownRef.current).md).mthreads;
+            const mergedLive = mergeThreads(mdThreadsRef.current, mine, theirs);
+            mdThreadsRef.current = mergedLive;
+            editorRef.current?.refreshThreadBodies(
+              new Map(mergedLive.map((t) => [t.id, t.comments])),
+            );
+            const orphans = meta.mthreads.filter((t) => !ids.has(t.id));
+            mdOrphansRef.current = orphans;
+            setMdOrphans(orphans);
           } catch {
             // mid-rewrite; the next change covers it
           }
@@ -6234,7 +5537,6 @@ export default function App() {
     rememberView,
     reloadFromDisk,
     scheduleAutosave,
-    applyHtmlThreads,
     adoptTableWidths,
     adoptLinkRecords,
     adoptPersonRecords,
@@ -6243,8 +5545,6 @@ export default function App() {
     setSplitState,
     readEntityMeta,
     adoptFrontmatter,
-    applyDocView,
-    restoreActiveScroll,
   ]);
 
 
@@ -6460,18 +5760,35 @@ export default function App() {
         await openTab(p);
         return;
       }
-      viewPrefsRef.current.set(p, "md"); // the match lives in the markdown
       await openTab(p);
-      if (docViewRef.current === "html") await selectDocView("md");
       setFindCase(wsCase);
       setFindQuery(query);
     },
-    [openTab, selectDocView, wsCase],
+    [openTab, wsCase],
   );
 
-  // The shortcuts that work wherever focus is (APP_SHORTCUTS): the window key
-  // handlers below and an html view's frame, which keys stop at and which
-  // passes these out by name (see HtmlView), both land here.
+  // The shortcuts that work wherever focus is, by name: the window's key
+  // handlers below run them.
+  type AppShortcut =
+    | "back"
+    | "forward"
+    | "zoom-in"
+    | "zoom-out"
+    | "zoom-reset"
+    | "close-tab"
+    | "new-tab"
+    | "search"
+    | "open-file"
+    | "open-folder"
+    | "open-file-window"
+    | "open-folder-window"
+    | "next-tab"
+    | "previous-tab"
+    | "next-window"
+    | "previous-window"
+    | "split"
+    | "sidebar"
+    | "history";
   const runShortcut = useCallback(
     (shortcut: AppShortcut) => {
       switch (shortcut) {
@@ -6572,27 +5889,24 @@ export default function App() {
       }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
-      // ⌘⌥M: comment on the selected words. In a note it is the selection
-      // toolbar's Comment; an html page hears the key itself (HtmlView), and
-      // its frame takes it before the shortcuts below, as this does.
+      // ⌘⌥M: comment on the selected words, as the selection toolbar's
+      // Comment does.
       if (e.altKey && e.code === "KeyM") {
-        if (docViewRef.current === "md" && editorRef.current?.commentSelection()) e.preventDefault();
+        if (editorRef.current?.commentSelection()) e.preventDefault();
         return;
       }
       // ⇧⌘C: copy the selected words as Markdown (clipboard.ts). A note's
       // alone, and wherever focus is in it, a code block included; a text
-      // field keeps the key, and so does an html page.
+      // field keeps the key.
       if (e.shiftKey && !e.altKey && e.code === "KeyC") {
         const t = e.target as HTMLElement | null;
         if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-        if (docViewRef.current === "md" && editorRef.current) {
+        if (editorRef.current) {
           e.preventDefault();
           editorRef.current.copyAsMarkdown();
         }
         return;
       }
-      // An html view's frame matches these as this does, branch for branch
-      // and in this order (appShortcut, htmlBridge.ts) — change both.
       const k = e.key.toLowerCase();
       if (k === "f" && e.shiftKey) {
         e.preventDefault();
@@ -6600,9 +5914,8 @@ export default function App() {
       } else if (k === "f" && !e.shiftKey) {
         e.preventDefault();
         const active = tabsRef.current.find((t) => t.id === activeIdRef.current);
-        // Find drives the markdown editor; there's nothing to search in the
-        // rendered html view.
-        if (active && !active.missing && !holdsNoDocument(active) && docViewRef.current === "md") {
+        // Find drives the note's editor.
+        if (active && !active.missing && !holdsNoDocument(active)) {
           setFindOpen(true);
           setFindFocusToken((t) => t + 1);
         }
@@ -6759,12 +6072,6 @@ export default function App() {
   const setRightWrapEl = useCallback((el: HTMLElement | null) => {
     wrapElsRef.current.right = el;
   }, []);
-  const setLeftHtmlHandle = useCallback((h: HtmlViewHandle | null) => {
-    htmlHandlesRef.current.left = h;
-  }, []);
-  const setRightHtmlHandle = useCallback((h: HtmlViewHandle | null) => {
-    htmlHandlesRef.current.right = h;
-  }, []);
   const hoverLeft = useCallback(() => {
     hoverSideRef.current = "left";
   }, []);
@@ -6776,16 +6083,6 @@ export default function App() {
   }, []);
   const scrollLeftWrap = useCallback(() => handleWrapScroll("left"), [handleWrapScroll]);
   const scrollRightWrap = useCallback(() => handleWrapScroll("right"), [handleWrapScroll]);
-  const htmlRatioLeft = useCallback(
-    (r: number) => publishPaneScroll("left", r),
-    [publishPaneScroll],
-  );
-  const htmlRatioRight = useCallback(
-    (r: number) => publishPaneScroll("right", r),
-    [publishPaneScroll],
-  );
-  const promoteLeft = useCallback(() => promotePane("left"), [promotePane]);
-  const promoteRight = useCallback(() => promotePane("right"), [promotePane]);
   // Pane-level pointerdown (capture): promote the unfocused pane — except
   // for header interactions, whose controls target the pane BY SIDE and must
   // act on the un-promoted wiring (promoting first would retarget their
@@ -6861,27 +6158,20 @@ export default function App() {
     const forAgent =
       doc && !tab.missing && cloudForRoot && rel !== null ? agentPath(cloudForRoot, rel, false) : null;
     // A prompt for a view, for a note shown in a pane, whose view is known:
-    // to make one, or to change the one it has. A document that still has
-    // an html version from before views is handed its move to one instead
-    // (the html that is left: docs/custom-views-plan.md).
+    // to make one, or to change the one it has.
     const shownHere = tab.id === activeId || tab.id === split?.tabId;
     const viewText = viewTexts.get(tab.path);
-    const withHtml =
-      isHtmlPath(tab.path) || (shownHere && (tab.id === split?.tabId && split.doc ? split.doc.hasHtml : hasHtml));
-    const prompt: ContextMenuItem | null = !forAgent
-      ? null
-      : shownHere && viewText !== undefined
-        ? { label: viewWords.COPY_CHANGE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("change", tabLabel(tab), forAgent)) }
-        : withHtml
-          ? { label: viewWords.COPY_MOVE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("move", tabLabel(tab), forAgent)) }
-          : shownHere
-            ? { label: viewWords.COPY_MAKE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("make", tabLabel(tab), forAgent)) }
-            : null;
     const copy: ContextMenuItem[] = forAgent
       ? [
           { label: "Copy link", onClick: () => void copyPageLink(tab.path) },
           { label: "Copy path", onClick: () => copyAgentPath(forAgent) },
-          ...(prompt ? [prompt] : []),
+          ...(shownHere
+            ? [
+                viewText === undefined
+                  ? { label: viewWords.COPY_MAKE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("make", tabLabel(tab), forAgent)) }
+                  : { label: viewWords.COPY_CHANGE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("change", tabLabel(tab), forAgent)) },
+              ]
+            : []),
         ]
       : [];
     const more: ContextMenuItem[] = [];
@@ -7166,10 +6456,6 @@ export default function App() {
   const hereNow = [
     ...new Set((cloudForRoot?.presence ?? []).filter((p) => p.path === activeRel).map((p) => p.name)),
   ];
-  // html-only documents render in the iframe alone; there is no markdown
-  // version to edit, so the editor never mounts and the MD side is disabled.
-  const activeIsHtmlDoc = activeTab?.kind === "file" && isHtmlPath(activeTab.path);
-  const showHtmlView = docView === "html" && !activeNoDoc;
   // Split-view render model. `effectiveSplit` guards against a transient
   // record whose tab is mid-close (the janitor effect prunes it right after).
   const splitTab = split ? tabs.find((t) => t.id === split.tabId) ?? null : null;
@@ -7187,13 +6473,12 @@ export default function App() {
       : effectiveSplit && side === effectiveSplit.side
         ? companionScrollKey(effectiveSplit)
         : null;
-  // A sheet is the note's markdown: a pane on the note's page, or on an old
-  // version of the note, shows no sheet until it is back.
+  // A sheet is the note's markdown: a pane on an old version of the note
+  // shows no sheet until it is back.
   const paneCovered = (side: PaneSide): boolean =>
-    side === focusedSide
-      ? docView !== "md" ||
-        (versionPreview != null && (versionPreview.docPath === activeTab?.path || versionPreview.detached === true))
-      : effectiveSplit?.view !== "md";
+    side === focusedSide &&
+    versionPreview != null &&
+    (versionPreview.docPath === activeTab?.path || versionPreview.detached === true);
   const paneSheet = (side: PaneSide): Sheet | null => {
     const key = paneKey(side);
     return key && !paneCovered(side) ? sheetShownAt(sheets, sheetShown, key) : null;
@@ -7497,7 +6782,7 @@ export default function App() {
           const tagged = personTagMentions(head, tagListRef.current);
           const touched = tagged.join("\n") !== personTagMentions(diskHeadRef.current, tagListRef.current).join("\n");
           const next = touched ? composeActiveMeta() : null;
-          const meta = next && (!metaIsEmpty(next) || htmlSidecarExistsRef.current) ? serializeEntityMeta(next) : undefined;
+          const meta = next && (!metaIsEmpty(next) || sidecarExistsRef.current) ? serializeEntityMeta(next) : undefined;
           savingRef.current = (async () => {
             try {
               const saved = await backend.documents.save(path, { text: head + lastDiskMdRef.current, meta }, snapshotRef.current);
@@ -7505,7 +6790,7 @@ export default function App() {
                 snapshotRef.current = saved.rev;
                 diskHeadRef.current = head;
                 if (next) adoptPersonRecords(next.people);
-                if (meta !== undefined) htmlSidecarExistsRef.current = true;
+                if (meta !== undefined) sidecarExistsRef.current = true;
               }
             } catch (e) {
               if (pathRef.current !== path) return;
@@ -7668,7 +6953,7 @@ export default function App() {
   useEffect(
     () =>
       backend.windows?.onCopyAsMarkdown(() => {
-        if (docViewRef.current === "md") editorRef.current?.copyAsMarkdown();
+        editorRef.current?.copyAsMarkdown();
       }),
     [],
   );
@@ -7857,36 +7142,32 @@ export default function App() {
   const activeStamp = dirty ? 1 : initialMarkdown;
 
   // One editor pane (either side, either role). BOTH roles render the same
-  // slot structure — header?, [FindBar?, Editor?, HtmlView?, Missing?,
-  // Scratch?, Hud?] — so a focus swap only changes props: the editors are
-  // keyed per document and never remount across a swap.
+  // slot structure — header?, [FindBar?, Editor?, Missing?, Scratch?, Hud?]
+  // — so a focus swap only changes props: the editors are keyed per document
+  // and never remount across a swap.
   const renderPane = (side: PaneSide) => {
     if (!effectiveSplit && side === "right") return null;
     const focused = side === focusedSide;
     const s = effectiveSplit;
     const doc = s?.doc ?? null;
     const paneTab = focused ? activeTab : splitTab;
-    const paneView: DocView = focused ? docView : s!.view;
     const paneMissing = focused ? activeMissing : doc ? doc.missing : activeMissing;
-    // A file that is not a document: no editor, no rendition — the pane says so.
+    // A file that is not a document: no editor — the pane says so.
     const paneUnsupported = paneTab != null && isUnsupportedTab(paneTab);
     // A folder shown as a board: the board, and nothing of a document's.
     const paneBoard = paneTab?.kind === "board" ? paneTab : null;
 
-    // A same-document split pane on markdown is a read-only MIRROR of the
-    // live editor (see the SplitPane comment).
-    const isMirror = !focused && s != null && !s.doc && s.view === "md";
+    // A same-document split pane is a read-only MIRROR of the live editor
+    // (see the SplitPane comment).
+    const isMirror = !focused && s != null && !s.doc;
     const showEditorHere =
       !paneUnsupported &&
       !paneBoard &&
       (focused
-        ? activeTab != null && !activeMissing && !activeIsHtmlDoc
+        ? activeTab != null && !activeMissing
         : isMirror
           ? !activeMissing
-          : doc != null &&
-            s!.view === "md" &&
-            !doc.missing &&
-            !(doc.kind === "file" && isHtmlPath(doc.path)));
+          : doc != null && !doc.missing);
     const editorKey = focused
       ? `${activeTab?.id}:${editorSeqRef.current.get(activeTab?.id ?? "") ?? 0}`
       : isMirror
@@ -7898,18 +7179,6 @@ export default function App() {
     // when the read lands, and making an editor for a long note takes long.
     const editorHere = showEditorHere && (!focused || loadedIdRef.current === activeTab?.id);
 
-    const paneHtmlContent = focused
-      ? showHtmlView
-        ? htmlContent
-        : null
-      : doc
-        ? s!.view === "html"
-          ? doc.htmlContent
-          : null
-        : htmlContent; // same-document split: the active doc's rendition
-    const showHtmlHere =
-      paneTab != null && !paneMissing && paneView === "html" && paneHtmlContent != null;
-
     // *Linked from* is said of a document of the workspace, where it is
     // shown: nothing outside the workspace's folder is linked to by path.
     // It ends a note's text, so it comes with the editor, not ahead of it.
@@ -7917,13 +7186,7 @@ export default function App() {
       paneTab?.kind === "file" &&
       workspaceRoot != null &&
       paneTab.path.startsWith(`${workspaceRoot}/`) &&
-      (editorHere || showHtmlHere);
-
-    // Header facts (split mode only): which toggle sides exist.
-    const paneIsHtmlOnlyDoc = focused
-      ? activeIsHtmlDoc
-      : doc != null ? doc.kind === "file" && isHtmlPath(doc.path) : activeIsHtmlDoc;
-    const paneHasHtml = focused ? hasHtml : doc ? doc.hasHtml : hasHtml;
+      editorHere;
 
     // An old version shows in the document area itself, read-only, with the
     // live editor hidden behind it — so nothing typed here can ever be
@@ -7943,9 +7206,6 @@ export default function App() {
     const paneReadOnly = !focused || leasedHere;
     // The note's custom view, drawn unless this device shows it plain.
     const panePath = paneTab?.kind === "file" ? paneTab.path : null;
-    // The pane's document as `doklin` names it, where an agent can reach it.
-    const paneRel = panePath !== null && workspaceRoot ? relPathIn(workspaceRoot, panePath) : null;
-    const paneAgentPath = cloudForRoot && paneRel !== null ? agentPath(cloudForRoot, paneRel, false) : null;
     const paneViewText = panePath !== null ? viewTexts.get(panePath) : undefined;
     const paneDrawn =
       panePath !== null && paneViewText !== undefined ? { text: paneViewText, shown: !shownPlain.has(panePath) } : null;
@@ -7958,11 +7218,7 @@ export default function App() {
             : null
         : null;
 
-    const wrapClass = `${
-      focused
-        ? `editor-wrap ${showHtmlView ? "is-html-view" : ""} ${previewHere ? "is-version-preview" : ""}`
-        : `editor-wrap ${paneView === "html" ? "is-html-view" : ""}`
-    } ${sheetHere ? "is-sheet" : ""}`;
+    const wrapClass = `editor-wrap ${previewHere ? "is-version-preview" : ""} ${sheetHere ? "is-sheet" : ""}`;
 
     // What stands over the document: the question a change on disk asks,
     // and who else holds the note. They stand above the pane's scroller,
@@ -7975,26 +7231,8 @@ export default function App() {
           // question sits over the document it is about.
           <ConflictBanner onReload={() => void reloadFromDisk()} onKeep={keepMyVersion} />
         )}
-        {leasedHere && activeLease && showEditorHere && paneView === "md" && !previewHere && (
+        {leasedHere && activeLease && showEditorHere && !previewHere && (
           <LeaseBanner lease={activeLease.lease} onTakeOver={takeOverActive} />
-        )}
-        {showHtmlHere && paneAgentPath && mayOn(cloudForRoot, "work") && (
-          // A page from before custom views, where the person can have it
-          // moved: what became of such pages, and a prompt for their agent
-          // (the html that is left: docs/custom-views-plan.md).
-          <div className="version-banner html-leaving" data-testid="html-leaving" role="note">
-            <span className="version-banner-text">{viewWords.HTML_LEAVING}</span>
-            <span className="version-banner-actions">
-              <button
-                className="version-banner-btn"
-                data-testid="html-leaving-copy"
-                title={viewWords.COPY_MOVE_PROMPT}
-                onClick={() => copyViewPrompt(viewWords.viewPrompt("move", tabLabel(paneTab!), paneAgentPath))}
-              >
-                {viewWords.COPY_MOVE_SHORT}
-              </button>
-            </span>
-          </div>
         )}
       </>
     );
@@ -8026,14 +7264,7 @@ export default function App() {
             title={tabLabel(paneTab)}
             focused={focused}
             missing={paneMissing}
-            view={paneView}
-            hasMd={!paneIsHtmlOnlyDoc}
-            hasHtml={paneHasHtml}
-            toolSlotRef={side === "left" ? setLeftToolSlot : setRightToolSlot}
             viewSwitch={paneViewSwitch}
-            onSelectView={(v) =>
-              focused ? void selectDocView(v) : void setCompanionView(v)
-            }
             onClose={() => void closePane(side)}
           />
         )}
@@ -8061,7 +7292,7 @@ export default function App() {
           ref={side === "left" ? setLeftWrapEl : setRightWrapEl}
           onScroll={side === "left" ? scrollLeftWrap : scrollRightWrap}
         >
-          {focused && findOpen && activeTab && !activeNoDoc && docView === "md" && (
+          {focused && findOpen && activeTab && !activeNoDoc && (
             <FindBar
               query={findQuery}
               onQueryChange={setFindQuery}
@@ -8083,7 +7314,6 @@ export default function App() {
             // Only the focused pane's is written; the other pane's shows it.
             // Drawn in the note's editor, first in the note.
             <DocTitle
-              // Its own key: the html view beside it is keyed by the tab.
               key={`title:${paneTab.id}`}
               ref={focused ? docTitleRef : undefined}
               name={focused ? docName(paneTab) : tabLabel(paneTab)}
@@ -8210,61 +7440,17 @@ export default function App() {
               tagList={tagList}
             />
           )}
-          {showHtmlHere && (
-            // The sandboxed rendition preview plus its comment layer — see
-            // HtmlView. Keyed on the tab so switching documents resets
-            // transient comment UI state, while an external regeneration of
-            // the SAME rendition just reloads the frame in place. The
-            // unfocused pane of a two-document split disables the comment
-            // layer; promoting the pane enables it (same-document splits are
-            // the active document everywhere, so both panes stay fully live).
-            <HtmlView
-              key={`${paneTab!.id}`}
-              ref={side === "left" ? setLeftHtmlHandle : setRightHtmlHandle}
-              htmlContent={paneHtmlContent!}
-              threads={focused || !doc ? htmlThreads : doc.threads}
-              onThreadsChange={focused || !doc ? onHtmlThreadsChange : noopThreadsChange}
-              commentAuthor={commentAuthor}
-              railPeople={focused || !doc ? activeRailPeople : companionRailPeople}
-              railLinks={focused || !doc ? activeRailLinks : companionRailLinks}
-              commentsEnabled={focused || !doc}
-              commentsVisible={commentsVisible}
-              onRequestShowComments={showComments}
-              onToggleComments={toggleComments}
-              keysActive={focused}
-              controlsSlot={
-                effectiveSplit
-                  ? side === "left"
-                    ? leftToolSlot
-                    : rightToolSlot
-                  : barToolSlot
-              }
-              zoom={docZoom}
-              onShortcut={runShortcut}
-              onFollowLink={(href, newTab) => followLink(href, side, newTab)}
-              onOpenCommentLink={(href, link) => openLink(href, side, link)}
-              onScrollRatio={side === "left" ? htmlRatioLeft : htmlRatioRight}
-              onGesture={
-                side === effectiveSplit?.side && !focused
-                  ? side === "left"
-                    ? promoteLeft
-                    : promoteRight
-                  : undefined
-              }
-            />
-          )}
           {linkedFromHere && !sheetHere && (
-            // The notes that link to this document, at its end: after a
-            // note's text, and along the foot of an html page. It comes
-            // after both in the pane's column (App.css, .editor-wrap), which
-            // is what puts it there. A sheet is the note's table alone.
+            // The notes that link to this document, at its end, after the
+            // note's text: it comes after the editor in the pane's column
+            // (App.css, .editor-wrap), which is what puts it there. A sheet
+            // is the note's table alone.
             <LinkedFrom
               root={workspaceRoot!}
               path={paneTab!.path}
               sections={syncsHere}
               inSection={inSection}
               refreshToken={treeRefreshToken}
-              bar={showHtmlHere}
               onOpen={(path, newTab) => followLinker(path, side, newTab)}
             />
           )}
@@ -8443,33 +7629,20 @@ export default function App() {
                   onOpenPublished={() => openCloud("pages")}
                 />
               )}
-              {/* One switch for a note's comments and a page's: shown only
-                  when the document on screen has some to hide. A sheet of
-                  the note shows the note's, so it has the switch too. */}
-              {(docView === "md" ? commentCount : htmlThreads.length) > 0 && (
+              {/* The note's comments switch: shown only when the note has
+                  some to hide. A sheet of the note shows the note's, so it
+                  has the switch too. */}
+              {commentCount > 0 && (
                 <CommentsToggle
-                  count={docView === "md" ? commentCount : htmlThreads.length}
+                  count={commentCount}
                   visible={commentsVisible}
                   onToggle={toggleComments}
                 />
               )}
-              {/* The unsplit html view's controls dock here; split mode moves
-                  them into each pane's header, like the MD/HTML switcher. */}
-              {!effectiveSplit && <div className="html-tool-slot" ref={setBarToolSlot} />}
               {/* The note's custom view, and plain one tap away; in each
                   pane's header in a split. */}
-              {!effectiveSplit && !frontSheet && activeTab.kind === "file" && !activeIsHtmlDoc &&
+              {!effectiveSplit && !frontSheet && activeTab.kind === "file" &&
                 noteViewSwitch(activeTab.path, tabLabel(activeTab), activeMarkdown, activeStamp, !leased)}
-              {/* Split mode moves the MD/HTML switcher into each pane's
-                  header; the bar keeps the split-wide controls. */}
-              {!effectiveSplit && !frontSheet && (
-                <ViewToggle
-                  view={docView}
-                  hasMd={!activeIsHtmlDoc}
-                  hasHtml={hasHtml}
-                  onSelect={(v) => void selectDocView(v)}
-                />
-              )}
               {effectiveSplit && (
                 <SyncScrollToggle
                   on={syncScroll}
@@ -8644,7 +7817,7 @@ export default function App() {
       )}
       {infoFor && (
         <InfoDialog
-          name={infoFor.path.slice(infoFor.path.lastIndexOf("/") + 1).replace(/\.(md|markdown|mdown|mkd|html)$/i, "")}
+          name={infoFor.path.slice(infoFor.path.lastIndexOf("/") + 1).replace(MD_EXT_RE, "")}
           facts={infoFor.facts}
           nameOf={nameOfMember}
           onClose={() => setInfoFor(null)}
@@ -9017,73 +8190,21 @@ function TrashIcon() {
   );
 }
 
-// The MD/HTML segmented toggle (right end of the tab bar, and each pane
-// header in split mode), for a document that has an html version from
-// before custom views: a note with none has no switch (the html that is
-// left: docs/custom-views-plan.md). A page with no note shows its markdown
-// side disabled.
-function ViewToggle({
-  view,
-  hasMd,
-  hasHtml,
-  onSelect,
-}: {
-  view: DocView;
-  hasMd: boolean;
-  hasHtml: boolean;
-  onSelect: (v: DocView) => void;
-}) {
-  if (!hasHtml) return null;
-  return (
-    <div className="view-toggle" role="tablist" aria-label="Document view">
-      <button
-        role="tab"
-        aria-selected={view === "md"}
-        className={`view-toggle-seg ${view === "md" ? "is-active" : ""}`}
-        disabled={!hasMd}
-        title={hasMd ? "Markdown" : "No markdown version"}
-        onClick={() => onSelect("md")}
-      >
-        MD
-      </button>
-      <button
-        role="tab"
-        aria-selected={view === "html"}
-        className={`view-toggle-seg ${view === "html" ? "is-active" : ""}`}
-        title="HTML, from before custom views"
-        onClick={() => onSelect("html")}
-      >
-        HTML
-      </button>
-    </div>
-  );
-}
-
-// Slim header atop each pane in split mode: the document name, its MD/HTML
-// switcher where it has an html version, and a close-pane ✕. The focused pane is tinted — that's where
+// Slim header atop each pane in split mode: the document name, its note's
+// view switch, and a close-pane ✕. The focused pane is tinted — that's where
 // typing and find act.
 function PaneHeader({
   title,
   focused,
   missing,
-  view,
-  hasMd,
-  hasHtml,
-  toolSlotRef,
   viewSwitch,
-  onSelectView,
   onClose,
 }: {
   title: string;
   focused: boolean;
   missing: boolean;
-  view: DocView;
-  hasMd: boolean;
-  hasHtml: boolean;
-  toolSlotRef?: (el: HTMLDivElement | null) => void;
   // The pane's note's custom view switch, when it has a view.
   viewSwitch?: React.ReactNode;
-  onSelectView: (v: DocView) => void;
   onClose: () => void;
 }) {
   return (
@@ -9091,15 +8212,7 @@ function PaneHeader({
       <span className={`pane-header-title ${missing ? "is-missing" : ""}`} title={title}>
         {title}
       </span>
-      {/* An html pane's own controls land here (empty otherwise). */}
-      <div className="html-tool-slot" ref={toolSlotRef} />
       {viewSwitch}
-      <ViewToggle
-        view={view}
-        hasMd={hasMd}
-        hasHtml={hasHtml}
-        onSelect={onSelectView}
-      />
       <button
         className="pane-header-close"
         aria-label="Close pane"
@@ -9126,8 +8239,7 @@ function PaneHeader({
 }
 
 // Tab-bar button that opens/closes the split view: the active document
-// opens in a second pane (each pane then picks its own MD/HTML view from
-// its header) — VS Code's split-editor semantics.
+// opens in a second pane — VS Code's split-editor semantics.
 function SplitToggle({
   active,
   disabled,
@@ -9524,7 +8636,7 @@ function UnsupportedFileState({
         <div className="missing-file-title">Unsupported file format</div>
         <div className="missing-file-path">{path}</div>
         <div className="missing-file-hint">
-          Doklin opens markdown and HTML files. You can still rename, move or delete this one.
+          Doklin opens Markdown files. You can still rename, move or delete this one.
         </div>
         <div className="missing-file-actions">
           <button className="missing-file-btn" onClick={onReveal}>

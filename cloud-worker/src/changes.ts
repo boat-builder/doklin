@@ -3,8 +3,8 @@
 // An agent's routes (agentDocs.ts) and a person's in a browser (webDocs.ts)
 // take different requests, allow different things and word their answers for
 // different readers. What then happens to the list is one thing, and it
-// is here, once: removing a document or one of its versions, moving a
-// document or a folder — inside a section, or from one to another — and
+// is here, once: removing a document or its view, moving a document or a
+// folder — inside a section, or from one to another — and
 // what each does to the pages of what it touches.
 //
 // Everything here goes through `commit` (commit.ts), so a document's files
@@ -19,13 +19,13 @@
 // folder is in both places.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { VERSION_WORD, basename, docExists, filesOf, locate, nameOf, pathProblem, without, type Doc, type Entry, type Index, type Named, type Version } from "./documents";
+import { basename, docExists, filesOf, locate, nameOf, pathProblem, without, type Doc, type Entry, type Index, type Named } from "./documents";
 import { blobKey, contentTypeOf } from "./layout";
 import type { PublicEntry } from "./manifest";
 import { mirrorAfter, type Known } from "./search";
 import type { Where } from "./spaces";
 import { openWorkspace } from "./workspace";
-import { META_SUFFIX, VIEW_SUFFIX, metaIsEmpty, parseEntityMeta, partSuffixOf, serializeEntityMeta } from "../../src/metaFile";
+import { META_SUFFIX, VIEW_SUFFIX, partSuffixOf } from "../../src/metaFile";
 
 /** Who is making a change that is more than one write. */
 export type Mover = {
@@ -41,17 +41,6 @@ const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 
 /* ---------- The pages of what changes ---------- */
 
-/** Point every page that shows `from` at `to` instead — a document's page
- *  belongs to its markdown when it has one, and to its html when it has not. */
-export async function repointPages(tx: Tx, from: string, to: Entry): Promise<void> {
-  const pages = await tx.pages();
-  for (const [slug, entry] of Object.entries(pages)) {
-    if (entry.file !== from) continue;
-    pages[slug] = { ...entry, file: to.fid };
-    tx.touch();
-  }
-}
-
 /** The addresses a change stopped by removing what they showed, said in an
  *  answer only when there are some (`Tx.unpublished`, commit.ts). */
 export const unpublishedBy = (tx: Tx, origin: string): { unpublished?: string[] } =>
@@ -59,12 +48,11 @@ export const unpublishedBy = (tx: Tx, origin: string): { unpublished?: string[] 
 
 /* ---------- Writing ---------- */
 
-/** The path a version of a document is at, or would be created at — or why
+/** The path a document's markdown is at, or would be created at — or why
  *  nothing can be created there. */
-export async function versionPath(index: Index, at: Named, version: Version): Promise<string | Refusal> {
-  const current = version === "md" ? at.doc.md : at.doc.html;
-  if (current) return current.file.path;
-  const target = await index.spelled(version === "md" ? at.mdPath : at.htmlPath);
+export async function notePath(index: Index, at: Named): Promise<string | Refusal> {
+  if (at.doc.md) return at.doc.md.file.path;
+  const target = await index.spelled(at.mdPath);
   const place = await index.placeProblem(target);
   if (place) return new Refusal(409, place);
   const inTheWay = await index.at(target);
@@ -81,41 +69,35 @@ export const AGAIN_MS = 10 * 60 * 1000;
 /** A request its client sends again because Cloudflare cut the one before it
  *  off (`x-doklin-again: 1`, cli/src/http.rs ⇄ src/web/http.ts): only such a
  *  request is answered by what the one before may have done. The same thing
- *  asked anew is answered as things stand: a version removed a minute ago is
+ *  asked anew is answered as things stand: a document removed a minute ago is
  *  not there. */
 export const sentAgain = (request: Request): boolean => request.headers.get("x-doklin-again") === "1";
 
 /**
  * A removal asked again, when it finds nothing to remove: what the asker
- * removed there a moment ago — the versions of the document at `stem` whose
- * files it laid tombstones for (`version` alone, when one was named), or the
- * files under the folder `folder` — answered as the removal was. Null when
- * it removed nothing there.
+ * removed there a moment ago — the document at `stem`, whose markdown it laid
+ * a tombstone for, or the files under the folder `folder` — answered as the
+ * removal was. Null when it removed nothing there.
  */
-export async function removedAgain(tx: Tx, at: { stem: string; version: Version | null } | { folder: string }): Promise<Record<string, unknown> | null> {
+export async function removedAgain(tx: Tx, at: { stem: string } | { folder: string }): Promise<Record<string, unknown> | null> {
   const there = (await tx.laidSince(tx.now - AGAIN_MS)).filter((t) =>
       "folder" in at
         ? t.path.toLowerCase().startsWith(`${at.folder.toLowerCase()}/`)
-        : sameName(nameOf(t.path).stem, at.stem) && (at.version === null || nameOf(t.path).version === at.version),
+        : nameOf(t.path).md && sameName(nameOf(t.path).stem, at.stem),
     );
   // A removal lays its tombstones at one moment: the latest one there is it.
   const latest = Math.max(...there.map((t) => t.ts ?? 0));
   const removed = there.filter((t) => (t.ts ?? 0) === latest);
   if (removed.length === 0) return null;
-  if ("folder" in at) return { kind: "folder", path: at.folder, files: removed.length };
-  const versions = new Set(removed.map((t) => nameOf(t.path).version));
-  const named = (["md", "html"] as const).filter((v) => versions.has(v));
-  return named.length > 0 ? { kind: "document", path: at.stem, versions: named } : null;
+  return "folder" in at ? { kind: "folder", path: at.folder, files: removed.length } : { kind: "document", path: at.stem };
 }
 
-/** Remove a document whole: both versions, its comments and its view. */
+/** Remove a document whole: its markdown, its comments and its view. */
 export async function removeDocument(tx: Tx, doc: Doc, origin: string): Promise<Record<string, unknown>> {
-  const parts = filesOf(doc);
-  for (const part of parts) await tx.remove(part.fid);
+  for (const part of filesOf(doc)) await tx.remove(part.fid);
   return {
     kind: "document",
     path: doc.stem,
-    versions: [...(doc.md ? ["md"] : []), ...(doc.html ? ["html"] : [])],
     // Its pages went with it.
     ...unpublishedBy(tx, origin),
   };
@@ -131,41 +113,6 @@ export async function removeView(tx: Tx, doc: Doc, again: boolean): Promise<Reco
   }
   if (again && (await tx.laidSince(tx.now - AGAIN_MS)).some((t) => sameName(t.path, `${doc.stem}${VIEW_SUFFIX}`))) return answer;
   return new Refusal(404, `${basename(doc.stem)} has no custom view`);
-}
-
-/** Remove one version of a document that has both. */
-export async function removeVersion(tx: Tx, doc: Doc, version: Version): Promise<Record<string, unknown> | Refusal> {
-  const entry = version === "md" ? doc.md : doc.html;
-  const other = version === "md" ? doc.html : doc.md;
-  if (!entry) return new Refusal(404, `${doc.stem} has no ${VERSION_WORD[version]} version`);
-  if (!other) {
-    return new Refusal(409, `that is the only version of ${doc.stem} — remove the document itself`, {
-      code: "last_version",
-    });
-  }
-  // The threads anchored in the version go with it: a markdown thread's
-  // anchor is a marker in the markdown, an html thread's an element of the page.
-  let threads = 0;
-  if (doc.meta) {
-    const meta = parseEntityMeta((await tx.readText(doc.meta.fid)) ?? "");
-    if (version === "md") {
-      threads = meta.mthreads.length;
-      meta.mthreads = [];
-      meta.tcols = [];
-    } else {
-      threads = meta.hthreads.length;
-      meta.hthreads = [];
-    }
-    if (metaIsEmpty(meta)) await tx.remove(doc.meta.fid);
-    else await tx.write(doc.meta.fid, doc.meta.file.path, new TextEncoder().encode(serializeEntityMeta(meta)), contentTypeOf(doc.meta.file.path));
-  }
-  // A page that showed this file shows the document's other version now —
-  // the markdown's page becoming the html's is the usual case, and a page a
-  // Mac left on the html while the document had both is the other. Before
-  // the file goes, or its page would go with it.
-  await repointPages(tx, entry.fid, other);
-  await tx.remove(entry.fid);
-  return { kind: "document", path: doc.stem, versions: [version], ...(threads > 0 ? { threadsRemoved: threads } : {}) };
 }
 
 /* ---------- Moving ---------- */
@@ -206,11 +153,11 @@ type Picked = {
   doc: Doc | null;
 };
 
-/** What a path names, as something that moves: a document whole — both
- *  versions and its comments — whatever extension it was named by, or a
+/** What a path names, as something that moves: a document whole — its
+ *  markdown, its comments and its view — whatever it was named by, or a
  *  folder: every file under it, its `boards.json` as much as its documents. */
 async function pick(index: Index, from: string, what: MoveAsk["what"]): Promise<Picked | Refusal> {
-  const at = what === "folder" ? null : await locate(index, from, null);
+  const at = what === "folder" ? null : await locate(index, from);
   if (at instanceof Refusal) return at;
   if (at && docExists(at.doc)) {
     const doc = at.doc;
@@ -247,7 +194,6 @@ async function route(there: Index, picked: Picked, to: string, into: boolean): P
   if (doc) {
     const stem = await there.spelled(into ? `${to}/${basename(doc.stem)}` : nameOf(to).stem);
     if (doc.md) plan.push({ fid: doc.md.fid, to: `${stem}${doc.md.file.path.slice(doc.stem.length)}` });
-    if (doc.html) plan.push({ fid: doc.html.fid, to: `${stem}.html` });
     if (doc.meta) plan.push({ fid: doc.meta.fid, to: `${stem}${META_SUFFIX}` });
     if (doc.view) plan.push({ fid: doc.view.fid, to: `${stem}${VIEW_SUFFIX}` });
     label = { from: doc.stem, to: stem };
@@ -335,7 +281,7 @@ export async function moveWithin(tx: Tx, ask: MoveAsk): Promise<Record<string, u
 type Lifted = { picked: Picked; contents: Map<string, Uint8Array>; remaining: number };
 
 /** As much of a folder as one request carries, in whole documents: a note
- *  never arrives ahead of its comments, or its html ahead of the note. By
+ *  never arrives ahead of its comments or its view. By
  *  path, so every request that asks takes the same ones first. */
 function firstPart(moving: readonly Entry[]): Entry[] {
   const documents = new Map<string, Entry[]>();

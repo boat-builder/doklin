@@ -2,8 +2,8 @@
 // Rust commands in src-tauri/src/, and each event one the Rust side emits.
 // The only file under src/ that imports `@tauri-apps/*`.
 //
-// Here a document is files on a disk: `notes.md`, the `notes.html` rendition
-// beside it and the `notes.meta.jsonl` sidecar (src/metaFile.ts). What it
+// Here a document is files on a disk: `notes.md`, the `notes.meta.jsonl`
+// sidecar (src/metaFile.ts) and the `notes.view` custom view. What it
 // was read at is the file's modified time and size, and a deleted one is in
 // the Trash.
 
@@ -82,17 +82,7 @@ import {
 import { isoDay, todayHere } from "../docDates";
 import { changeOf, filesOfDocument } from "../docFiles";
 import { documentsOf, type WorkspaceDocument } from "../docLinks";
-import {
-  HTML_EXT_RE,
-  MD_EXT_RE,
-  htmlSiblingOf,
-  mdSiblingOf,
-  metaFileOf,
-  parseEntityMeta,
-  serializeEntityMeta,
-  sidecarWhileWriting,
-  viewFileOf,
-} from "../metaFile";
+import { MD_EXT_RE, metaFileOf, sidecarWhileWriting, viewFileOf } from "../metaFile";
 import type { DocFacts } from "../tags";
 import type { DeletedFile, FileHistory, SnapshotMeta, StoreInfo, VersionsStatus } from "../versions";
 
@@ -174,10 +164,8 @@ async function write(path: string, contents: string, over: Rev | null): Promise<
 }
 
 /** Take a document's other files through what just happened to it: the
- *  rendition, the sidecar and the view beside a markdown file, the sidecar
- *  and the view alone beside an html file that is a document of its own. A
- *  rendition of a pair leaves them with its markdown. Best-effort: the
- *  document itself has already gone through. */
+ *  sidecar and the view beside its markdown. Best-effort: the document
+ *  itself has already gone through. */
 async function carryParts(
   from: string,
   to: string,
@@ -195,10 +183,6 @@ async function carryParts(
   };
   if (kind !== "file") return left;
   if (MD_EXT_RE.test(from) && MD_EXT_RE.test(to)) {
-    await part(htmlSiblingOf(from), htmlSiblingOf(to), "rendition");
-    await part(metaFileOf(from), metaFileOf(to), "meta");
-    await part(viewFileOf(from), viewFileOf(to), "view");
-  } else if (HTML_EXT_RE.test(from) && HTML_EXT_RE.test(to) && !(await present(mdSiblingOf(from)))) {
     await part(metaFileOf(from), metaFileOf(to), "meta");
     await part(viewFileOf(from), viewFileOf(to), "view");
   }
@@ -231,10 +215,8 @@ const boards: Boards = {
 // how it becomes a document and a part of it.
 let watched: string[] = [];
 
-/** What `file` changing is to each document on screen: `present` when it is
- *  there now, as opposed to gone. */
-const changesAt = (file: string, present: boolean): DocumentChange[] =>
-  watched.flatMap((path) => changeOf(path, file, present) ?? []);
+/** What `file` changing is to each document on screen. */
+const changesAt = (file: string): DocumentChange[] => watched.flatMap((path) => changeOf(path, file) ?? []);
 
 /** Who is told that a document on screen changed (`Documents.onChange`). */
 const changed = new Set<(change: DocumentChange) => void>();
@@ -251,15 +233,7 @@ const wrote = (path: string) => {
 const documents: Documents = {
   async open(path) {
     const doc = await read(path);
-    const sibling = MD_EXT_RE.test(path) ? htmlSiblingOf(path) : HTML_EXT_RE.test(path) ? mdSiblingOf(path) : null;
-    const paired = sibling !== null && (await present(sibling));
-    return {
-      ...doc,
-      meta: await readMeta(path),
-      view: await readView(path),
-      rendition: paired && MD_EXT_RE.test(path) ? sibling : null,
-      note: paired && HTML_EXT_RE.test(path) ? sibling : null,
-    };
+    return { ...doc, meta: await readMeta(path), view: await readView(path) };
   },
   read,
   meta: readMeta,
@@ -328,14 +302,8 @@ const documents: Documents = {
     return carryParts(from, to, kind, (a, b) => invoke("move_path", { from: a, to: b }));
   },
 
-  async relink(root, from, to, kind) {
+  async relink(root, from, to) {
     const moves = [{ from, to }];
-    // A note's html version went with it (`carryParts`): a move of its own.
-    if (kind === "file" && MD_EXT_RE.test(from) && MD_EXT_RE.test(to)) {
-      const [was, is] = [htmlSiblingOf(from), htmlSiblingOf(to)];
-      const sameFile = is.toLowerCase() === was.toLowerCase();
-      if (is !== was && (await present(is)) && (sameFile || !(await present(was)))) moves.push({ from: was, to: is });
-    }
     const did = await invoke<{ written: string[]; failed: string[] } | null>("cloud_links_moved", { root, moves });
     // The watcher may not have been looking at a note yet when it was
     // written: what is on screen hears of it here, and a second time is the
@@ -343,7 +311,7 @@ const documents: Documents = {
     for (const rel of did?.written ?? []) {
       const path = `${root}/${rel}`;
       for (const file of [path, metaFileOf(path)]) {
-        for (const change of changesAt(file, true)) for (const cb of changed) cb(change);
+        for (const change of changesAt(file)) for (const cb of changed) cb(change);
       }
       wrote(path);
     }
@@ -368,31 +336,8 @@ const documents: Documents = {
       }
     };
     if (kind === "file" && MD_EXT_RE.test(path)) {
-      await part(htmlSiblingOf(path), "rendition");
       await part(metaFileOf(path), "meta");
       await part(viewFileOf(path), "view");
-    } else if (kind === "file" && HTML_EXT_RE.test(path)) {
-      // An html document of its own owns the sidecar and the view; a
-      // rendition of a pair does not: only its own threads go with it, and
-      // the markdown's stay.
-      if (!(await present(mdSiblingOf(path)))) {
-        await part(metaFileOf(path), "meta");
-        await part(viewFileOf(path), "view");
-      } else {
-        try {
-          const r = await invoke<ReadFileResult>("read_file", { path: metaFileOf(path) });
-          const meta = parseEntityMeta(r.contents);
-          if (meta.hthreads.length > 0) {
-            await invoke("write_file", {
-              path: metaFileOf(path),
-              contents: serializeEntityMeta({ ...meta, hthreads: [] }),
-              expected: r.snapshot,
-            });
-          }
-        } catch {
-          // no sidecar, or it moved underneath: nothing to take out
-        }
-      }
     }
     return {
       left,
@@ -423,7 +368,7 @@ const documents: Documents = {
   onChange: (cb) => {
     changed.add(cb);
     const un = on<{ path: string; snapshot: unknown }>("file-externally-changed", (e) => {
-      for (const change of changesAt(e.path, e.snapshot !== null)) cb(change);
+      for (const change of changesAt(e.path)) cb(change);
     });
     return () => {
       changed.delete(cb);
@@ -689,7 +634,7 @@ const localFiles: LocalFiles = {
     picked(
       await openDialog({
         multiple: false,
-        filters: [{ name: "Documents", extensions: ["md", "markdown", "mdown", "mkd", "html"] }],
+        filters: [{ name: "Documents", extensions: ["md", "markdown", "mdown", "mkd"] }],
       }),
     ),
   pickSaveAs: (defaultPath) =>

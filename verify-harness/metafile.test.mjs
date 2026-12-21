@@ -39,9 +39,8 @@ const entry = (author, at, body, extra = {}) => ({ author, at, body, ...extra })
 
 /* ---------- naming ---------- */
 assert.equal(stemOf("/a/notes.md"), "/a/notes");
-assert.equal(stemOf("/a/notes.html"), "/a/notes");
+assert.equal(stemOf("/a/notes.html"), "/a/notes.html", "only a note has a stem");
 assert.equal(metaFileOf("/a/notes.md"), "/a/notes.meta.jsonl");
-assert.equal(metaFileOf("/a/notes.html"), "/a/notes.meta.jsonl");
 assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
 
 /* ---------- extract: full inline → hybrid + records ---------- */
@@ -126,12 +125,10 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
 
 /* ---------- parse/serialize: tolerant, deterministic, foreign preserved ---------- */
 {
-  const anc = { path: "p", tag: "h2", text: "lead" };
   const lines = [
     `{"doklin":"meta","v":1}`,
     `{"t":"mthread","id":"m1","comments":[{"author":"A","at":1,"body":"x"}]}`,
     `not json at all`,
-    `{"t":"hthread","id":"h1","anchor":${JSON.stringify(anc)},"comments":[]}`,
     `{"t":"prop","id":"color","value":"blue"}`, // a future record type
     `{"t":"mthread","id":"m1","comments":[{"author":"B","at":2,"body":"dup"}]}`, // dup: first wins
     `{"t":"mthread","comments":[]}`, // no id: invalid
@@ -147,7 +144,6 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
   const meta = parseEntityMeta(lines);
   assert.equal(meta.mthreads.length, 1);
   assert.equal(meta.mthreads[0].comments[0].author, "A");
-  assert.equal(meta.hthreads.length, 1);
   assert.equal(meta.foreign.length, 1);
   assert.equal(meta.foreign[0].t, "prop");
   assert.equal(meta.tcols.length, 2);
@@ -163,7 +159,6 @@ assert.equal(metaFileOf("/a/n.markdown"), "/a/n.meta.jsonl");
   // Shuffled input state serializes to identical bytes.
   const shuffled = {
     mthreads: [...meta.mthreads].reverse(),
-    hthreads: [...meta.hthreads].reverse(),
     tcols: [...meta.tcols].reverse(),
     links: [...meta.links].reverse(),
     people: [...meta.people].reverse(),

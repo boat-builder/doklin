@@ -13,7 +13,7 @@
 // list; `name:value` in search finds notes by tag; Settings' *Tags* lists
 // the tags and what their values mean, makes and changes one; a deleted
 // tag's lines stay as plain frontmatter; a change from elsewhere to the
-// open note's block shows without a reload; an html document has no tags;
+// open note's block shows without a reload;
 // a tag that takes a day, and one that takes a person, picked from the
 // workspace's people and found by whom it means; the four automatic tags,
 // off until Settings shows them, in Info and in search; and a folder that
@@ -404,15 +404,6 @@ await poll(async () => (await chips().count()) === 2);
     "a change from elsewhere to the open note's tags shows at once, and the editor isn't reloaded",
     marker === "yes" && (await editor().evaluate((el) => el.dataset.same)) === "yes",
   );
-}
-
-/* 13 — an html document has no tags. */
-{
-  if ((await row(`${ROOT}/Projects/Pricing.html`).count()) === 0) await row(`${ROOT}/Projects`).click();
-  await row(`${ROOT}/Projects/Pricing.html`).click();
-  await poll(async () => (await activeLabel()) === "Pricing");
-  await settle();
-  step("an html document has no tags row", (await page.locator(".editor-pane.is-focused .doc-tags").count()) === 0);
 }
 
 /* 14 — a date tag: made in Settings' Tags as one that takes a day; a note

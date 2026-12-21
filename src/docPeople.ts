@@ -343,8 +343,7 @@ function spanEnd(text: string, from: number, length: number): number | null {
 
 /**
  * How many times a document mentions each person, by member id: over its
- * markdown outside code (`md`, null for a document that has none: an html
- * page's own text holds no mentions) and over every comment on it
+ * markdown outside code (`md`, null where none is stored yet) and over every comment on it
  * (`bodies`). Only a name the document's records hold is counted, which is
  * every mention once a save has written it.
  */
@@ -364,8 +363,8 @@ export function mentionCounts(md: string | null, bodies: readonly string[], reco
 
 /** The count of a document as its files hold it: its markdown (null: it has
  *  none) and its sidecar's records and comments. */
-export function countsOf(md: string | null, meta: Pick<EntityMeta, "people" | "mthreads" | "hthreads">): Map<string, number> {
-  const bodies = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+export function countsOf(md: string | null, meta: Pick<EntityMeta, "people" | "mthreads">): Map<string, number> {
+  const bodies = meta.mthreads.flatMap((t) => t.comments.map((c) => c.body));
   return mentionCounts(md, bodies, meta.people);
 }
 

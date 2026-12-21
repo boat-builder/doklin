@@ -14,9 +14,8 @@ public final class DocumentModel {
     public struct ChangedElsewhere: Error {}
 
     public let workspace: Workspace
-    /// The file it opened as: a note's markdown, a page's html, or any file.
-    /// A new title moves it (`rename`), and a page a note came beside is that
-    /// note's (`load`).
+    /// The file it opened as: a note's markdown, or any file. A new title
+    /// moves it (`rename`).
     public private(set) var path: String
     /// What it is, by its file.
     public var kind: FileKind { FileKind.of(path) }
@@ -34,8 +33,6 @@ public final class DocumentModel {
     /// (`TableWidths.saved`).
     private var tables: [TableCols] = []
     public private(set) var tableWidths: [Int: [Double]] = [:]
-    /// The html: a page's own, or a note's rendition beside it.
-    public private(set) var html: String?
     /// The note's custom view (docs/views.md): its `<stem>.view` file, as it
     /// is on disk; nil when it has none. The editor's page draws it
     /// (src/ios-editor/), and says whether it reads and fits.
@@ -71,12 +68,6 @@ public final class DocumentModel {
     /// Its name, which is its title: the file's, without the extension.
     public var title: String { DocLinks.stem(of: DocLinks.name(of: path)) }
     public var isNote: Bool { kind == .markdown }
-    /// A note with an html rendition beside it.
-    public var htmlPath: String? {
-        guard isNote else { return nil }
-        let rendition = DocLinks.directory(of: path).isEmpty ? "\(title).html" : "\(DocLinks.directory(of: path))/\(title).html"
-        return workspace.files.exists(rendition) ? rendition : nil
-    }
 
     /// Who may change it here: this person's role allows work, and no other
     /// device holds it (`lease`).
@@ -153,43 +144,26 @@ public final class DocumentModel {
     }
 
     /// Whether a change of the workspace's files is this document's: one of
-    /// its files (its sidecar and its view among them), a folder it is in,
-    /// or the other half of its pair, there or not — a page that came beside
-    /// the note or went, a note that came beside the page.
+    /// its files (its sidecar and its view among them), or a folder it is in.
     public func isAffected(by changed: Set<String>) -> Bool {
         let lower = path.lowercased()
         let mine = [lower, DocLinks.metaFile(of: path).lowercased(), DocLinks.viewFile(of: path).lowercased()]
-        return changed.contains { mine.contains($0) || lower.hasPrefix($0 + "/") || isOtherHalf($0) }
-    }
-
-    /// Whether `file`, lower-cased as changes are, is the other half of this
-    /// document's pair: a page of its stem beside a note, a note of its stem
-    /// beside a page.
-    private func isOtherHalf(_ file: String) -> Bool {
-        guard isNote || kind == .html, FileKind.of(file) == (isNote ? FileKind.html : FileKind.markdown) else { return false }
-        return DocLinks.directory(of: file) == DocLinks.directory(of: path).lowercased()
-            && DocLinks.stem(of: DocLinks.name(of: file)) == title.lowercased()
+        return changed.contains { mine.contains($0) || lower.hasPrefix($0 + "/") }
     }
 
     /// Whether the note is still on this iPhone.
     public var exists: Bool { workspace.files.exists(path) }
 
-    /// Read it off the disk. A page a note came beside is that note's page:
-    /// from then on the document is the note, and reads as one.
+    /// Read it off the disk.
     public func load() {
-        if kind == .html, let note = workspace.files.note(of: path) { path = note }
         do {
-            switch kind {
-            case .markdown:
+            if isNote {
                 let source = try workspace.files.text(path)
                 text = source
                 readRecords()
                 show(reading(source))
-                html = try htmlPath.map { try workspace.files.text($0) }
                 readView()
-            case .html:
-                html = try workspace.files.text(path)
-            default:
+            } else {
                 data = try workspace.files.read(path)
             }
             phase = .loaded
@@ -198,13 +172,6 @@ public final class DocumentModel {
         } catch {
             phase = .failed(error.localizedDescription)
         }
-    }
-
-    /// Read the note's page again, and only that: it came, went or was
-    /// written while the note is edited, when nothing else is read.
-    public func readPage() {
-        guard isNote else { return }
-        html = htmlPath.flatMap { try? workspace.files.text($0) }
     }
 
     /// Read the note's view again, and only that: it came, went or was
@@ -266,10 +233,10 @@ public final class DocumentModel {
     /* ---------- Linked from ---------- */
 
     /// Ask the engine which notes link to this document, in every section
-    /// on this iPhone (`cloud_linkers`): a link to a note's page is a link
-    /// to the note. What was listed stays when the engine can't say.
+    /// on this iPhone (`cloud_linkers`). What was listed stays when the
+    /// engine can't say.
     public func loadLinkedFrom() async {
-        guard isNote || kind == .html else { return }
+        guard isNote else { return }
         linkersAsked += 1
         let asked = linkersAsked
         guard let paths: [String] = try? await Engine.shared.call(
@@ -286,7 +253,7 @@ public final class DocumentModel {
     /// Ask the engine when it was made and last changed, and by whom
     /// (`Workspace.facts`). What was said stays when the engine can't say.
     public func loadFacts() async {
-        guard isNote || kind == .html else { return }
+        guard isNote else { return }
         factsAsked += 1
         let asked = factsAsked
         let all = await workspace.facts()
@@ -412,10 +379,10 @@ public final class DocumentModel {
         }
     }
 
-    /// Make `title` the note's name: its file, with its rendition and its
-    /// sidecar, renamed in its folder. A name another document there has —
-    /// its markdown or its html, whatever its case — is refused in words, as
-    /// is one a file can't have; a change of case alone is a rename.
+    /// Make `title` the note's name: its file, with its comments and its
+    /// view, renamed in its folder. A name another document there has,
+    /// whatever its case, is refused in words, as is one a file can't have;
+    /// a change of case alone is a rename.
     public func rename(to title: String) async throws {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isNote, name != self.title else { return }
@@ -424,7 +391,7 @@ public final class DocumentModel {
         if name.lowercased() != self.title.lowercased(), workspace.files.stemTaken(name, in: dir) {
             throw DoklinError("There’s already a document called “\(name)” here.")
         }
-        let row = DocumentRow(path: path, html: htmlPath, modified: nil)
+        let row = DocumentRow(path: path, modified: nil)
         let (to, moved) = try workspace.files.rename(.document(row), to: name)
         // Where it is before anyone hears it moved: a save that lands now
         // writes to the new name.

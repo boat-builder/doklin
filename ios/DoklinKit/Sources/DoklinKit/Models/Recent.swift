@@ -58,12 +58,10 @@ public enum WhoWords {
 
 /* ---------- One row ---------- */
 
-/// A document as Recent lists it: its note and its page, together.
+/// A document as Recent lists it.
 public struct RecentItem: Identifiable, Hashable, Sendable {
-    /// What opens: the note, or the page when there is no note.
+    /// Its markdown file, which opens.
     public let path: String
-    /// Its page beside the note.
-    public let html: String?
     /// When its content last changed, ms.
     public let changed: Int
     /// Who changed it last: a member id, or an agent's.
@@ -78,21 +76,15 @@ public struct RecentItem: Identifiable, Hashable, Sendable {
     public let unread: Bool
     /// Read here before, and changed since.
     public let changedSinceRead: Bool
-    /// The last change was to its page, not its note.
-    public let pageChanged: Bool
-    /// The files it is, as the engine listed them.
-    public let parts: [RecentFile]
+    /// Its file, as the engine listed it.
+    public let file: RecentFile
 
     public var id: String { path.lowercased() }
     public var name: String { DocLinks.stem(of: DocLinks.name(of: path)) }
     public var folder: String { DocLinks.directory(of: path) }
-    public var isPage: Bool { FileKind.of(path) == .html }
 
-    /// "created", "edited", "edited the page".
-    public var verb: String {
-        if created { return "created" }
-        return pageChanged && !isPage ? "edited the page" : "edited"
-    }
+    /// "created" or "edited".
+    public var verb: String { created ? "created" : "edited" }
 }
 
 /// Which changes Recent shows.
@@ -119,56 +111,37 @@ public enum RecentFilter: String, CaseIterable, Sendable {
 }
 
 extension RecentItem {
-    /// The engine's files as documents: a note and its page are one row,
-    /// as a folder lists them, newest first.
+    /// The engine's files as documents, newest first: each markdown file a
+    /// row.
     public static func items(
         _ recent: RecentFiles, seen: SeenStore?, wsId: String, workspace: String
     ) -> [RecentItem] {
-        var groups: [String: [RecentFile]] = [:]
-        var order: [String] = []
-        for file in recent.files {
-            let kind = FileKind.of(file.path)
-            guard kind == .markdown || kind == .html else { continue }
-            let key = (DocLinks.directory(of: file.path) + "/" + DocLinks.stem(of: DocLinks.name(of: file.path))).lowercased()
-            if groups[key] == nil { order.append(key) }
-            groups[key, default: []].append(file)
-        }
         let since = seen?.since ?? 0
-        return order.compactMap { key -> RecentItem? in
-            guard let parts = groups[key], let newest = parts.max(by: { $0.mtime < $1.mtime }) else { return nil }
-            let notes = parts.filter { FileKind.of($0.path) == .markdown }
-                .sorted { a, b in
-                    let (aMd, bMd) = (a.path.lowercased().hasSuffix(".md"), b.path.lowercased().hasSuffix(".md"))
-                    return aMd != bMd ? aMd : a.path < b.path
-                }
-            let page = parts.first { FileKind.of($0.path) == .html }
-            let opens = notes.first?.path ?? page?.path ?? newest.path
-            let byMe = newest.by.isEmpty || newest.by == recent.me
+        return recent.files.compactMap { file -> RecentItem? in
+            guard FileKind.of(file.path) == .markdown else { return nil }
+            let byMe = file.by.isEmpty || file.by == recent.me
             var unread = false
             var readBefore = false
-            for part in parts {
-                guard let hash = part.hash, part.by != recent.me else { continue }
-                let shown = seen?.hash(wsId, SeenStore.key(fileId: part.fileId, path: part.path))
+            if let hash = file.hash, file.by != recent.me {
+                let shown = seen?.hash(wsId, SeenStore.key(fileId: file.fileId, path: file.path))
                 if let shown {
                     readBefore = true
-                    if shown != hash { unread = true }
-                } else if part.mtime > since {
-                    unread = true
+                    unread = shown != hash
+                } else {
+                    unread = file.mtime > since
                 }
             }
             return RecentItem(
-                path: opens,
-                html: notes.isEmpty ? nil : page?.path,
-                changed: newest.mtime,
-                by: newest.by,
-                who: WhoWords.name(newest.by, me: recent.me, people: recent.people, workspace: workspace),
-                byAgent: WhoWords.isAgent(newest.by),
+                path: file.path,
+                changed: file.mtime,
+                by: file.by,
+                who: WhoWords.name(file.by, me: recent.me, people: recent.people, workspace: workspace),
+                byAgent: WhoWords.isAgent(file.by),
                 byMe: byMe,
-                created: (newest.rev == 1 && newest.hash != nil) || newest.fileId == nil,
+                created: (file.rev == 1 && file.hash != nil) || file.fileId == nil,
                 unread: unread && !byMe,
                 changedSinceRead: unread && readBefore && !byMe,
-                pageChanged: FileKind.of(newest.path) == .html,
-                parts: parts
+                file: file
             )
         }
         .sorted { $0.changed != $1.changed ? $0.changed > $1.changed : $0.path < $1.path }
@@ -212,39 +185,6 @@ public enum RecentWords {
             return nil
         }
         return first(document.blocks).map { cut($0, limit) }
-    }
-
-    /// The first words of a page: its first paragraph's text.
-    public static func excerpt(ofPage html: String, limit: Int = 160) -> String? {
-        let head = String(html.prefix(20_000))
-        var rest = head[...]
-        if let body = head.range(of: "<body", options: .caseInsensitive) { rest = head[body.lowerBound...] }
-        while let open = rest.range(of: "<p", options: .caseInsensitive) {
-            let after = rest[open.upperBound...]
-            guard let next = after.first, next == ">" || next == " " || next == "\t" || next == "\n",
-                  let start = after.firstIndex(of: ">"),
-                  let close = after.range(of: "</p>", options: .caseInsensitive)
-            else {
-                rest = after
-                continue
-            }
-            let inner = String(after[after.index(after: start)..<close.lowerBound])
-            let text = plain(inner)
-            if !text.isEmpty { return cut(text, limit) }
-            rest = after[close.upperBound...]
-        }
-        return nil
-    }
-
-    private static func plain(_ html: String) -> String {
-        var out = ""
-        var inTag = false
-        for character in html {
-            if character == "<" { inTag = true } else if character == ">" { inTag = false } else if !inTag { out.append(character) }
-        }
-        let entities = ["&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&nbsp;": " ", "&rsquo;": "’", "&lsquo;": "‘", "&mdash;": "—", "&ndash;": "–", "&hellip;": "…"]
-        for (entity, character) in entities { out = out.replacingOccurrences(of: entity, with: character) }
-        return out.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private static func cut(_ text: String, _ limit: Int) -> String {
@@ -315,13 +255,7 @@ public final class RecentModel {
         for item in all.prefix(80) {
             let key = "\(item.path)\u{0}\(item.changed)"
             guard excerpts[key] == nil else { continue }
-            let words: String?
-            if item.isPage {
-                words = (try? files.text(item.path)).flatMap { RecentWords.excerpt(ofPage: $0) }
-            } else {
-                words = (try? files.text(item.path)).flatMap { RecentWords.excerpt(ofNote: $0) }
-            }
-            excerpts[key] = words ?? ""
+            excerpts[key] = (try? files.text(item.path)).flatMap { RecentWords.excerpt(ofNote: $0) } ?? ""
         }
     }
 

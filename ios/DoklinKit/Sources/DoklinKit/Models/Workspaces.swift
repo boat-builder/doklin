@@ -941,10 +941,10 @@ public final class Workspace: Identifiable {
         return RecentItem.items(recent, seen: device?.seen, wsId: status?.wsId ?? root, workspace: name)
     }
 
-    /// The row of the document at `path` (its note or its page).
+    /// The row of the document at `path`.
     public func recentItem(_ path: String) -> RecentItem? {
         let key = path.lowercased()
-        return recentItems.first { $0.id == key || $0.html?.lowercased() == key }
+        return recentItems.first { $0.id == key }
     }
 
     /// What this person last read of the file at `path` here — its content
@@ -959,12 +959,8 @@ public final class Workspace: Identifiable {
     /// this person has read. Asks the engine first, so it is what is here.
     public func markRead(_ path: String) async {
         try? await loadRecent()
-        guard let item = recentItem(path) else { return }
-        let entries = item.parts.compactMap { part in
-            part.hash.map { (key: SeenStore.key(fileId: part.fileId, path: part.path), hash: $0) }
-        }
-        guard !entries.isEmpty else { return }
-        device?.seen?.saw(status?.wsId ?? root, entries)
+        guard let file = recentItem(path)?.file, let hash = file.hash else { return }
+        device?.seen?.saw(status?.wsId ?? root, [(key: SeenStore.key(fileId: file.fileId, path: file.path), hash: hash)])
         reads += 1
     }
 

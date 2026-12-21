@@ -321,8 +321,7 @@ pub struct RecentFile {
 
 /// `cloud_documents`: a document of the workspace on this device, in any
 /// section: what a link to a document is resolved against, and what the
-/// editor's `@` list picks from. A markdown note's html rendition is part of
-/// the note, not a document of its own. Mirrored in src/docLinks.ts and
+/// editor's `@` list picks from. Mirrored in src/docLinks.ts and
 /// ios/DoklinKit (`Payloads.swift`), both `WorkspaceDocument`: change all
 /// three.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -337,58 +336,26 @@ pub struct WorkspaceDocument {
     pub section: Option<String>,
 }
 
-/// Which of `files` are documents: markdown, and html that is not a markdown
-/// note's rendition (`<stem>.html` beside `<stem>.md`), sorted by path. The
+/// Which of `files` are documents (`is_document`), sorted by path. The
 /// app's rule (`documentsOf`, src/docLinks.ts): change both.
 pub fn documents_of(files: impl IntoIterator<Item = WorkspaceDocument>) -> Vec<WorkspaceDocument> {
-    const MARKDOWN: [&str; 4] = [".md", ".markdown", ".mdown", ".mkd"];
-    let stem = |path: &str, ext: &str| path[..path.len() - ext.len()].to_lowercase();
-    let files: Vec<WorkspaceDocument> = files.into_iter().collect();
-    let notes: std::collections::HashSet<String> = files
-        .iter()
-        .filter_map(|f| {
-            let lower = f.path.to_lowercase();
-            MARKDOWN.iter().find(|ext| lower.ends_with(*ext)).map(|ext| stem(&f.path, ext))
-        })
-        .collect();
-    let mut out: Vec<WorkspaceDocument> = files
-        .into_iter()
-        .filter(|f| {
-            let lower = f.path.to_lowercase();
-            MARKDOWN.iter().any(|ext| lower.ends_with(ext))
-                || (lower.ends_with(".html") && !notes.contains(&stem(&f.path, ".html")))
-        })
-        .collect();
+    let mut out: Vec<WorkspaceDocument> = files.into_iter().filter(|f| crate::is_document(&f.path)).collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out
 }
 
 /// `cloud_facts`: each document's automatic tags as this device holds
-/// them (`facts_of`, tags.rs), under the path of every file it is made of
-/// — a note's markdown and its html rendition are one document, made when
-/// the first was and changed when the last was. A browser groups its own
+/// them (`facts_of`, tags.rs), under its path. A browser makes its own
 /// (`facts`, src/web/workspace.ts — change both).
 pub fn facts_by_file(files: impl IntoIterator<Item = RecentFile>) -> BTreeMap<String, DocFacts> {
-    const EXTENSIONS: [&str; 5] = [".md", ".markdown", ".mdown", ".mkd", ".html"];
-    let mut documents: BTreeMap<String, Vec<RecentFile>> = BTreeMap::new();
-    for f in files {
-        let lower = f.path.to_lowercase();
-        let Some(ext) = EXTENSIONS.iter().find(|ext| lower.ends_with(*ext)) else { continue };
-        documents.entry(lower[..lower.len() - ext.len()].to_string()).or_default().push(f);
-    }
-    let mut out = BTreeMap::new();
-    for files in documents.into_values() {
-        let facts = facts_of(
-            &files
-                .iter()
-                .map(|f| FileFacts { made: f.made, made_by: f.made_by.clone(), mtime: Some(f.mtime), by: Some(f.by.clone()) })
-                .collect::<Vec<_>>(),
-        );
-        for f in files {
-            out.insert(f.path, facts.clone());
-        }
-    }
-    out
+    files
+        .into_iter()
+        .filter(|f| crate::is_document(&f.path))
+        .map(|f| {
+            let facts = facts_of(&FileFacts { made: f.made, made_by: f.made_by.clone(), mtime: Some(f.mtime), by: Some(f.by.clone()) });
+            (f.path, facts)
+        })
+        .collect()
 }
 
 /// `cloud_link_target`: which workspace a link to a page is in, and where

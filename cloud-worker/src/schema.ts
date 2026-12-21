@@ -218,7 +218,7 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS agent_tokens_by_agent ON agent_tokens(agent_id)`,
       `CREATE TABLE IF NOT EXISTS search_text (
          space_id TEXT NOT NULL,                -- '' the shared workspace
-         fid      TEXT NOT NULL,                -- the document's markdown file, or its html when it has no markdown
+         fid      TEXT NOT NULL,                -- the document's markdown file
          folded   TEXT,                         -- lower-cased text, then comment bodies; NULL when too large to hold
          PRIMARY KEY (space_id, fid)
        )`,
@@ -555,7 +555,7 @@ const STEPS: readonly Step[] = [
       `CREATE TABLE IF NOT EXISTS pages (
          slug     TEXT PRIMARY KEY,
          space_id TEXT NOT NULL,
-         fid      TEXT NOT NULL,                -- the file it shows: its document's markdown, else its html
+         fid      TEXT NOT NULL,                -- the file it shows: its document's markdown
          title    TEXT,
          desc     TEXT,
          root     INTEGER NOT NULL DEFAULT 0,   -- 1 for the page at / (Library's, one at most)

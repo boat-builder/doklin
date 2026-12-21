@@ -1,6 +1,6 @@
-// Unit test for the comment-thread three-way merge (src/htmlComments.ts
-// mergeHtmlThreads) — how the live rail and a meta file changed from outside
-// (another device's edit landing) fold together — exercised here against the
+// Unit test for the comment-thread three-way merge (src/metaFile.ts
+// mergeThreads) — how the open note's threads and a meta file changed from
+// outside (another device's edit landing) fold together — exercised here against the
 // interleavings that make it subtle: deletions must stick (not resurrect),
 // and additions on either side land on both. Run:
 //
@@ -20,16 +20,15 @@ const out = await build({
   build: {
     write: false,
     target: "es2022",
-    lib: { entry: path.join(repoRoot, "src", "htmlComments.ts"), formats: ["es"], fileName: "hc" },
+    lib: { entry: path.join(repoRoot, "src", "metaFile.ts"), formats: ["es"], fileName: "mf" },
   },
 });
 const chunk = (Array.isArray(out) ? out[0] : out).output.find((o) => o.type === "chunk");
 const mod = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
-const { mergeHtmlThreads } = mod;
+const { mergeThreads } = mod;
 
-const anc = { path: "p", tag: "p", text: "x" };
 const e = (author, at, body) => ({ author, at, body });
-const t = (id, comments) => ({ id, anchor: anc, comments });
+const t = (id, comments) => ({ id, comments });
 
 let n = 0;
 const ok = (name) => {
@@ -42,7 +41,7 @@ const ok = (name) => {
   const base = [t("a", [e("Me", 1, "hi")])];
   const local = [t("a", [e("Me", 1, "hi")])];
   const theirs = [t("a", [e("Me", 1, "hi")]), t("b", [e("They", 2, "new")])];
-  const m = mergeHtmlThreads(base, local, theirs);
+  const m = mergeThreads(base, local, theirs);
   assert.deepEqual(m.map((x) => x.id), ["a", "b"]);
   ok("their addition lands locally");
 }
@@ -52,7 +51,7 @@ const ok = (name) => {
   const base = [t("a", [e("Me", 1, "hi")]), t("b", [e("W", 2, "x")])];
   const local = [t("a", [e("Me", 1, "hi")])];
   const theirs = [t("a", [e("Me", 1, "hi")]), t("b", [e("W", 2, "x")])];
-  const m = mergeHtmlThreads(base, local, theirs);
+  const m = mergeThreads(base, local, theirs);
   assert.deepEqual(m.map((x) => x.id), ["a"], "b stays deleted, not resurrected");
   ok("local deletion sticks against an unchanged other side");
 }
@@ -62,7 +61,7 @@ const ok = (name) => {
   const base = [t("a", [e("Me", 1, "op"), e("W", 2, "reply")])];
   const local = [t("a", [e("Me", 1, "op"), e("W", 2, "reply")])];
   const theirs = [t("a", [e("Me", 1, "op")])];
-  const m = mergeHtmlThreads(base, local, theirs);
+  const m = mergeThreads(base, local, theirs);
   assert.equal(m[0].comments.length, 1, "their deleted reply removed");
   ok("their entry deletion sticks");
 }
@@ -72,7 +71,7 @@ const ok = (name) => {
   const base = [t("a", [e("Me", 1, "op")])];
   const local = [t("a", [e("Me", 1, "op"), e("Me", 2, "mine")])];
   const theirs = [t("a", [e("Me", 1, "op"), e("W", 3, "theirs")])];
-  const m = mergeHtmlThreads(base, local, theirs);
+  const m = mergeThreads(base, local, theirs);
   assert.equal(m[0].comments.length, 3, "both concurrent replies kept");
   ok("concurrent replies both survive");
 }
@@ -82,7 +81,7 @@ const ok = (name) => {
   const base = [t("a", [e("Me", 1, "old")])];
   const local = [t("a", [e("Me", 1, "edited")])];
   const theirs = [t("a", [e("Me", 1, "old")])];
-  const m = mergeHtmlThreads(base, local, theirs);
+  const m = mergeThreads(base, local, theirs);
   assert.equal(m[0].comments[0].body, "edited");
   ok("local body edit wins over an unchanged other side");
 }

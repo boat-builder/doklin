@@ -25,9 +25,6 @@ const MD_EXTENSIONS = ["md", "markdown", "mdown", "mkd"] as const;
 export const isMarkdownPath = (p: string): boolean => MD_EXT_RE.test(p);
 /** A note's stem: its path without the markdown extension. */
 export const stemOf = (p: string): string => p.replace(MD_EXT_RE, "");
-/** The html rendition beside a note: `<stem>.html` (App.tsx's htmlSiblingOf). */
-export const htmlSiblingOf = (p: string): string => `${stemOf(p)}.html`;
-export const isHtmlPath = (p: string): boolean => /\.html$/i.test(p);
 export const basename = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 export const dirOf = (p: string): string => {
   const i = p.lastIndexOf("/");

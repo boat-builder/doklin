@@ -35,7 +35,7 @@
 //                                      `mentions`: the member ids of the people the save newly
 //                                      mentions, who are told once it has landed
 //                                      (notifications.ts, `tellMentioned`)
-//   DELETE /api/web/doc?space=&path=[&v=md|html]   the document, or one version of two
+//   DELETE /api/web/doc?space=&path=               the document
 //   DELETE /api/web/view?space=&path=              a note's custom view (docs/views.md): its
 //                                      file goes, the note stays. 404 when it has none
 //   DELETE /api/web/folder?space=&path=            everything under a folder

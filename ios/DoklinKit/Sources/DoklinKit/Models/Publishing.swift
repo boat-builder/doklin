@@ -101,13 +101,13 @@ public enum Publishing {
         return DocLinks.stem(of: DocLinks.name(of: page.path))
     }
 
-    /// The pages a delete of `path` stops: a page lives as long as its
-    /// document, so the document's own (either of its versions), or every
-    /// one under a folder — src/App.tsx `pagesGoing`, change both.
+    /// The pages a delete of `path` stops: a page lives as long as its note,
+    /// so the note's own, or every one under a folder — src/App.tsx
+    /// `pagesGoing`, change both.
     public static func pagesGoing(_ path: String, folder: Bool, in status: CloudStatus) -> [PublicPage] {
-        let stem = DocLinks.stem(of: path).lowercased()
+        let lower = path.lowercased()
         return status.public.filter { page in
-            folder ? page.path.utf16.starts(with: (path + "/").utf16) : DocLinks.stem(of: page.path).lowercased() == stem
+            folder ? page.path.utf16.starts(with: (path + "/").utf16) : page.path.lowercased() == lower
         }
     }
 
@@ -148,7 +148,7 @@ public enum Publishing {
     /// for — `app` is the browser version's: the rule src/cloud.ts, the
     /// engine (manifest.rs) and the worker (layout.ts) check — change all four.
     private static let slugGrammar = try! NSRegularExpression(pattern: "\\A[a-z0-9][a-z0-9-]{2,63}\\z")
-    static let reservedSlugs: Set<String> = ["api", "__web", "raw", "og.png", "robots.txt", "favicon.ico", "apple-touch-icon.png", "join", "app"]
+    static let reservedSlugs: Set<String> = ["api", "__web", "og.png", "robots.txt", "favicon.ico", "apple-touch-icon.png", "join", "app"]
 
     /// Why a typed address cannot be one, in a sentence; nil when it can.
     /// The engine refuses the same, in its own words.

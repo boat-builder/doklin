@@ -471,15 +471,12 @@ impl<R: Remote> Unit<R> {
     }
 
     /// A shared document's own file on this device, as the workspace spells
-    /// it: its markdown, else its html. None for a folder's unit, and for a
-    /// document that has not arrived.
+    /// it. None for a folder's unit, and for a document that has not
+    /// arrived.
     pub(crate) fn document_file(&self) -> Option<String> {
         self.reach.only.as_ref()?;
-        let mut files: Vec<&str> =
-            self.state.files.values().map(|f| f.path.as_str()).filter(|path| crate::is_document(path)).collect();
-        // An html file beside a markdown one is that note's rendition.
-        files.sort_by_key(|path| path.to_ascii_lowercase().ends_with(".html"));
-        files.into_iter().find(|path| self.abs(path).is_file()).map(|path| self.ws_rel(path))
+        let mut files = self.state.files.values().map(|f| f.path.as_str()).filter(|path| crate::is_document(path));
+        files.find(|path| self.abs(path).is_file()).map(|path| self.ws_rel(path))
     }
 
     /// A workspace-relative path as this unit spells it, when it is this
@@ -739,7 +736,7 @@ impl<R: Remote> Unit<R> {
             //     overlaid).
             let mut next = remote_manifest.clone();
             self.build_manifest(&mut next, &staged, ctx);
-            let mut folded = self.fold_public(&mut next, &remote_manifest, ctx);
+            let mut folded = self.fold_public(&mut next, ctx);
             for slug in &refused {
                 next.public.remove(slug);
             }
@@ -1716,11 +1713,8 @@ impl<R: Remote> Unit<R> {
             if let Some(f) = next.files.get_mut(fid) {
                 // `mtime` and `by` stay: they say when the content last
                 // changed and who changed it, and a move is not an edit — a
-                // document's Edited and Edited by. The document API reads
-                // `mtime` to tell an html version that has fallen behind its
-                // markdown (cloud-worker/src/documents.ts, `htmlBehind`), and
-                // a rename that restamped both would hide exactly that. The
-                // worker's own move keeps them too (commit.ts). Change both.
+                // document's Edited and Edited by. The worker's own move
+                // keeps them too (commit.ts). Change both.
                 f.path = to.clone();
                 f.rev += 1;
             }
@@ -1769,11 +1763,10 @@ impl<R: Remote> Unit<R> {
 
     /// Fold this device's public-map bookkeeping into the list about to
     /// be published. Two passes, in order:
-    ///   1. a page lives as long as its file. One whose file this write
-    ///      leaves out shows its document's other version when one is left —
-    ///      the markdown's page becoming the html's — and else goes with it, as
-    ///      the worker's removals do (`Tx.remove`, cloud-worker/src/commit.ts).
-    ///      A page is by file id, so a rename or a move carries it.
+    ///   1. a page lives as long as its file: one whose file this write
+    ///      leaves out goes with it, as the worker's removals do
+    ///      (`Tx.remove`, cloud-worker/src/commit.ts). A page is by file id,
+    ///      so a rename or a move carries it.
     ///   2. pending ops — the user's publish/unpublish/root edits, keyed by
     ///      slug; one whose address another section here still has to give
     ///      up waits (`Ctx::releasing`), and one of a document that went
@@ -1783,28 +1776,12 @@ impl<R: Remote> Unit<R> {
     ///      doubling it.
     /// Returns the ops that made it in; the caller clears them only once the
     /// change carrying them is taken.
-    fn fold_public(&self, next: &mut Manifest, remote: &Manifest, ctx: &Ctx<'_>) -> Folded {
+    fn fold_public(&self, next: &mut Manifest, ctx: &Ctx<'_>) -> Folded {
         let mut folded = Folded::default();
 
         // 1. The pages of files that are gone.
-        let orphaned: Vec<(String, String)> = next
-            .public
-            .iter()
-            .filter(|(_, e)| !next.files.get(&e.file).is_some_and(|f| crate::is_document(&f.path)))
-            .map(|(slug, e)| (slug.clone(), e.file.clone()))
-            .collect();
-        for (slug, fid) in orphaned {
-            match remote.files.get(&fid).and_then(|f| other_version(next, &f.path)) {
-                Some(other) => {
-                    if let Some(e) = next.public.get_mut(&slug) {
-                        e.file = other;
-                    }
-                }
-                None => {
-                    next.public.remove(&slug);
-                }
-            }
-        }
+        let files = &next.files;
+        next.public.retain(|_, e| files.get(&e.file).is_some_and(|f| crate::is_document(&f.path)));
 
         // 2. Pending ops.
         let mut renamed: HashMap<String, String> = HashMap::new();
@@ -1918,10 +1895,9 @@ impl<R: Remote> Unit<R> {
         #[derive(Default)]
         struct Doc<'a> {
             md: Option<&'a str>,
-            html: Option<&'a str>,
             sidecar: Option<&'a str>,
         }
-        // By sidecar, which a document's versions share.
+        // By sidecar, which a document and its comments share.
         let key = |path: &str| if is_sidecar(path) { Some(path.to_string()) } else { crate::is_document(path).then(|| sidecar_of(path)) };
         let mut docs: BTreeMap<String, Doc> = BTreeMap::new();
         let mut moved: HashSet<String> = HashSet::new();
@@ -1940,8 +1916,6 @@ impl<R: Remote> Unit<R> {
             let Some(doc) = key(&file.path).and_then(|key| docs.get_mut(&key)) else { continue };
             if is_sidecar(&file.path) {
                 doc.sidecar = Some(fid);
-            } else if file.path.to_ascii_lowercase().ends_with(".html") {
-                doc.html = Some(fid);
             } else {
                 doc.md.get_or_insert(fid);
             }
@@ -1958,7 +1932,7 @@ impl<R: Remote> Unit<R> {
         };
         let mut out = Vec::new();
         for doc in docs.values() {
-            let Some(opened) = doc.md.or(doc.html) else { continue };
+            let Some(opened) = doc.md else { continue };
             let (Ok(md_was), Ok(sidecar_was)) = (synced(doc.md), synced(doc.sidecar)) else { continue };
             let md_now = doc.md.and_then(pushed).or_else(|| md_was.clone());
             let sidecar_now = doc.sidecar.and_then(pushed).or_else(|| sidecar_was.clone());
@@ -2120,15 +2094,16 @@ impl<R: Remote> Unit<R> {
             })
     }
 
-    /// The ids of the files of the document at `rel`: its markdown's and its
-    /// html's, as far as a list carries them. What a link to the
-    /// document can name (`links::same_document`).
+    /// The ids the document's file at `rel` has, in any spelling of its
+    /// path, as far as a list carries them: what a link to the document
+    /// can name.
     pub(crate) fn document_ids(&self, rel: &str) -> Vec<String> {
+        let rel = rel.to_lowercase();
         let synced = self.state.files.iter().map(|(fid, file)| (fid, &file.path));
         let listed = self.state.manifest.files.iter().map(|(fid, file)| (fid, &file.path));
         let mut ids: Vec<String> = synced
             .chain(listed)
-            .filter(|(_, path)| crate::links::same_document(path, rel))
+            .filter(|(_, path)| path.to_lowercase() == rel)
             .map(|(fid, _)| fid.clone())
             .collect();
         ids.sort();
@@ -2154,7 +2129,7 @@ impl<R: Remote> Unit<R> {
             return Err("that path can't be published".into());
         }
         if !crate::is_document(&rel) {
-            return Err("Only markdown and html documents can be published.".into());
+            return Err("Only a document can be published.".into());
         }
         let file = self.file_id_at(&rel);
         let effective = self.effective_public();
@@ -2311,19 +2286,6 @@ fn merged(p: &PendingPublic, prev: Option<Kept>) -> Kept {
     }
 }
 
-/// The file of `next` that is the other version of the document `path` was
-/// one of — its markdown, else its html — or none when it was the only one.
-/// Two files are one document when they share a sidecar (`sidecar_of`), in
-/// any case.
-fn other_version(next: &Manifest, path: &str) -> Option<String> {
-    let key = sidecar_of(path).to_lowercase();
-    next.files
-        .iter()
-        .filter(|(_, f)| f.path != path && crate::is_document(&f.path) && sidecar_of(&f.path).to_lowercase() == key)
-        .min_by_key(|(_, f)| f.path.to_ascii_lowercase().ends_with(".html"))
-        .map(|(fid, _)| fid.clone())
-}
-
 /// A lock that a panic elsewhere has not made useless: the pacer holds
 /// counts, and a count is still a count.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -2331,8 +2293,8 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Forget every file a unit's state holds that does not sync — its record
-/// and its merge base; the file on disk is never touched. What a device kept
-/// before the md + html rule leaves its state this way, before any list
+/// and its merge base; the file on disk is never touched. A file the state
+/// kept before what syncs narrowed leaves it this way, before any list
 /// leaves it: a file absent from a list with no tombstone is a deletion
 /// (`apply_remote`), so the state must let go first. True when it changed.
 fn forget_out_of_scope(state: &mut WorkspaceState, state_dir: &Path) -> bool {

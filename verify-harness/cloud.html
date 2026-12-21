@@ -127,7 +127,7 @@
       };
       // What is shared at a workspace-relative path: a folder there, or a
       // document by any of its files.
-      const stemOf = (rel) => rel.replace(/\.(md|html)$/i, "").replace(/\.meta\.jsonl$/i, "");
+      const stemOf = (rel) => rel.replace(/\.md$/i, "").replace(/\.(meta\.jsonl|view)$/i, "");
       const spacesOf = (root) => window.__cloud.statuses.find((st) => st.root === root)?.spaces ?? [];
       const shareAt = (root, rel, dir) =>
         spacesOf(root).find((sp) => sp.kind === (dir ? "folder" : "document") && sp.path !== "" && sp.path === (dir ? rel : stemOf(rel)));
@@ -1586,7 +1586,7 @@
               if (args.path === s.root) return Promise.reject("the workspace's folder is in no section, so it has nothing to publish");
               const rel = args.path.slice(s.root.length + 1);
               // Only a document has a page, as the engine says (queue_publish, unit.rs).
-              if (window.__dirs.has(args.path)) return Promise.reject("Only markdown and html documents can be published.");
+              if (window.__dirs.has(args.path)) return Promise.reject("Only a document can be published.");
               const existing = s.public.find((p) => p.path === rel) ?? null;
               const slug = args.slug ? args.slug.trim().toLowerCase() : (existing?.slug ?? randomSlug());
               if (args.slug && !/^[a-z0-9][a-z0-9-]{2,63}$/.test(slug)) {

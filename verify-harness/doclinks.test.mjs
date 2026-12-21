@@ -301,7 +301,8 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   assert.equal(linkKey("../GTM/launch-plan.md#friday"), "../GTM/launch-plan.md", "a fragment is not the document");
   assert.equal(linkKey("my%20notes/a.md"), "my notes/a.md", "decoded");
   assert.equal(linkKey("my notes/a.md"), "my notes/a.md", "as the parser hands over <my notes/a.md>");
-  assert.equal(linkKey(" page.HTML "), "page.HTML");
+  assert.equal(linkKey(" page.MD "), "page.MD");
+  assert.equal(linkKey("page.html"), null, "a file that is not Markdown is no document");
   for (const href of [
     "https://example.com/a.md",
     "https://doklin.cc/open#w=x&f=f-1",
@@ -343,7 +344,8 @@ const NOTE = "/Users/me/notes/projects/plan.md";
   assert.equal(hrefOf("naïve 😀 (a)&b+c.md"), "naïve 😀 (a)&b+c.md");
   assert.equal(markdownDestination(hrefOf("Brief #5.md")), "<Brief %235.md>");
   assert.equal(documentName("Library/GTM/launch-plan.md"), "launch-plan");
-  assert.equal(documentName("page.html"), "page");
+  assert.equal(documentName("Notes/page.markdown"), "page");
+  assert.equal(documentName("node.js.md"), "node.js", "a name ending like a file's is the name");
   assert.equal(linkWords("Q1 [draft]"), "Q1 \\[draft\\]");
 }
 

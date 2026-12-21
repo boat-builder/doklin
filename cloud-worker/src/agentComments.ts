@@ -1,7 +1,7 @@
 // Comments, as threads.
 //
 //   GET    /api/agent/comments?path=
-//   POST   /api/agent/comments           {path, on, body, v?, dryRun?}   start a thread
+//   POST   /api/agent/comments           {path, on, body, dryRun?}       start a thread
 //                                        {path, thread, body, dryRun?}   answer one
 //   DELETE /api/agent/comments?path=&thread=[&dry=1]
 //
@@ -9,13 +9,12 @@
 // mention, `@` and a person's name (agentPeople.ts), and a link to a
 // document, written as a note writes one (agentLinks.ts).
 //
-// Nothing about where comments live changes for an agent: a markdown thread
-// is still a marker in the text (`{==words==}{>>#id<<}`) with its conversation
-// in the sidecar, and an html thread is still wholly in the sidecar, on words
-// of the page or on a part of it (src/metaFile.ts, src/htmlComments.ts). What changes is that
-// the agent never sees either half. It names a document and some words, and
-// the worker writes the marker and the record in one write of the file list — so a
-// thread can never be half-made.
+// Nothing about where comments live changes for an agent: a thread is still a
+// marker in the text (`{==words==}{>>#id<<}`) with its conversation in the
+// sidecar (src/metaFile.ts). What changes is that the agent never sees
+// either half. It names a document and some words, and the worker writes the
+// marker and the record in one write of the file list — so a thread can
+// never be half-made.
 
 import { change, notBound, openTree, refuse, type Call } from "./agentCall";
 import { documentAt } from "./agentDocs";
@@ -23,10 +22,8 @@ import { PersonDocs, commentLinks, commentLinksWritten, sectionOfCall, type From
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { AGAIN_MS, sentAgain } from "./changes";
 import { Refusal, newFileId, type Tx } from "./commit";
-import { askedVersion, versionFlag, type Doc, type Version } from "./documents";
+import type { Doc } from "./documents";
 import { json, readJsonObject } from "./http";
-import { ANCHOR_TEXT_LEN } from "../../src/htmlComments";
-import { elementsStartingWith, elementsWithId, idsAround, normalizeText, placeOf, readPage, type HtmlElement } from "./htmlText";
 import { blobKey, contentTypeOf } from "./layout";
 import { listDirectory } from "./members";
 import { tellAfter } from "./notifications";
@@ -57,14 +54,11 @@ import {
 
 export type Thread = {
   id: string;
-  version: Version;
-  /** The text it is on: the marked words; on a page, its words, or the start of the part it is on. */
+  /** The words it is on: the marked words. */
   on: string;
-  /** Markdown only: the line its marker is on, 1-based. */
+  /** The line its marker is on, 1-based. */
   line?: number;
-  /** Html only: the part it is on, or the part its words are in. */
-  tag?: string;
-  /** Its place is gone — the marker was removed, or the page's file has neither its words nor its part. */
+  /** Its place is gone: the marker was removed. */
   orphaned?: true;
   /** Each comment as it was written; `links`, where it links documents:
    *  what each opens now (`commentLinks`, agentLinks.ts). */
@@ -105,13 +99,12 @@ function blocksOf(md: string): { index: number; end: number; anchor: string; spa
 }
 
 /**
- * Every thread on a document, both versions. Pure: the texts in, the threads
- * out. `md` and `html` are null when the document has no such version — a
- * thread recorded for a version that is gone reads as orphaned. The iPhone
- * lists a document's threads the same way (Threads.swift,
+ * Every thread on a document. Pure: the text in, the threads out. `md` is
+ * null when the text cannot be read — every thread then reads as orphaned.
+ * The iPhone lists a document's threads the same way (Threads.swift,
  * `DocumentComments.threads`) — change both.
  */
-export function threadsOf(md: string | null, html: string | null, meta: EntityMeta): Thread[] {
+export function threadsOf(md: string | null, meta: EntityMeta): Thread[] {
   const out: Thread[] = [];
 
   if (md !== null) {
@@ -127,7 +120,6 @@ export function threadsOf(md: string | null, html: string | null, meta: EntityMe
       seen.add(id);
       out.push({
         id,
-        version: "md",
         on: block.anchor,
         ...(raw.length === bare.length ? { line: lineAt(md, raw[i].index) } : {}),
         comments: entries(bodies.get(id) ?? []),
@@ -135,25 +127,10 @@ export function threadsOf(md: string | null, html: string | null, meta: EntityMe
     });
     const marked = markerIds(stored.md);
     for (const t of meta.mthreads) {
-      if (!marked.has(t.id)) out.push({ id: t.id, version: "md", on: "", orphaned: true, comments: entries(t.comments) });
+      if (!marked.has(t.id)) out.push({ id: t.id, on: "", orphaned: true, comments: entries(t.comments) });
     }
   } else {
-    for (const t of meta.mthreads) out.push({ id: t.id, version: "md", on: "", orphaned: true, comments: entries(t.comments) });
-  }
-
-  // A thread is gone when the file has neither its words nor its part, and
-  // the file can say so (`placeOf`): what a page's script builds is not in it.
-  const page = html !== null && meta.hthreads.length > 0 ? readPage(html) : null;
-  for (const t of meta.hthreads) {
-    const place = page ? placeOf(page, t.anchor) : { level: 0, known: true };
-    out.push({
-      id: t.id,
-      version: "html",
-      on: t.anchor.quote ?? t.anchor.text,
-      tag: t.anchor.tag,
-      ...(place.level === 0 && place.known ? { orphaned: true as const } : {}),
-      comments: entries(t.comments),
-    });
+    for (const t of meta.mthreads) out.push({ id: t.id, on: "", orphaned: true, comments: entries(t.comments) });
   }
   return out;
 }
@@ -172,9 +149,9 @@ export async function getComments(c: Call): Promise<Response> {
     const obj = await env.DATA.get(blobKey(e.fid, e.file.hash));
     return obj ? obj.text() : null;
   };
-  const meta = doc.meta ? parseEntityMeta((await text(doc.meta)) ?? "") : emptyMeta();
-  const [md, html] = await Promise.all([text(doc.md), meta.hthreads.length > 0 ? text(doc.html) : Promise.resolve(null)]);
-  const threads = threadsOf(md, html, meta);
+  const [md, raw] = await Promise.all([text(doc.md), text(doc.meta)]);
+  const meta = raw !== null ? parseEntityMeta(raw) : emptyMeta();
+  const threads = threadsOf(md, meta);
   // A comment's words are as it was written; what its links open now is
   // said beside them.
   const said = threads.flatMap((t) => t.comments);
@@ -186,8 +163,8 @@ export async function getComments(c: Call): Promise<Response> {
 }
 
 /** Where a document is, as its person names it: what the links of its
- *  comments start from. Its two versions are in one folder. */
-const placeOfDoc = (doc: Doc): string => (doc.md ?? doc.html)?.file.path ?? doc.stem;
+ *  comments start from. */
+const placeOfDoc = (doc: Doc): string => doc.md?.file.path ?? doc.stem;
 
 /* ---------- Where a new markdown thread may sit ----------
    The iPhone places a person's comment by the same rule
@@ -312,7 +289,7 @@ async function saveThreads(tx: Tx, doc: Doc, md: string | null, meta: EntityMeta
 
 /** An id no thread on this document has. */
 function freshThreadId(md: string | null, meta: EntityMeta): string {
-  const taken = new Set([...meta.mthreads.map((t) => t.id), ...meta.hthreads.map((t) => t.id)]);
+  const taken = new Set(meta.mthreads.map((t) => t.id));
   for (;;) {
     const id = newThreadId();
     if (!taken.has(id) && !(md ?? "").includes(`#${id}`)) return id;
@@ -329,12 +306,6 @@ export async function postComment(c: Call): Promise<Response> {
   const thread = typeof body.thread === "string" ? body.thread.replace(/^#/, "").trim() : "";
   const on = typeof body.on === "string" ? body.on.trim() : "";
   if (!thread && !on) return json({ error: "say which words the comment is on, or which thread it answers" }, 400);
-  const flag = versionFlag(body.v);
-  if (flag instanceof Refusal) return refuse(flag);
-  // A new thread is on one version: the one the flag names, or the one the
-  // path was typed with — `plan.html` means the page, as it does to a read.
-  const asked = thread ? null : askedVersion(path, flag);
-  if (asked instanceof Refusal) return refuse(asked);
 
   // Read once for every attempt, and only for a comment with an `@` in it.
   let everyone: Promise<DirectoryEntry[] | null> | undefined;
@@ -358,9 +329,9 @@ export async function postComment(c: Call): Promise<Response> {
     // document would rewrite the sidecar to say so.
     const entry: CommentEntry = { author: sanitizeAuthor(who.name), at: Math.floor(tx.now / 1000) * 1000, body: said };
     // The same comment sent again is not said twice.
-    const again = sentAgain(c.request) ? saidAgain(doc, open, thread ? { thread } : { on, version: asked ?? (doc.md ? "md" : "html") }, entry) : null;
+    const again = sentAgain(c.request) ? saidAgain(doc, open, thread ? { thread } : { on }, entry) : null;
     if (again) return { answer: again, told: null };
-    const value = thread ? reply(doc, open, thread, entry) : await start(tx, doc, open, on, asked, entry);
+    const value = thread ? reply(doc, open, thread, entry) : start(doc, open, on, entry);
     if (value instanceof Refusal) return value;
     // The people the comment mentions (agentPeople.ts), told of its document.
     const people = await peopleWritten(directory, before, { md: value.md, meta: open.meta }, said, list);
@@ -369,7 +340,7 @@ export async function postComment(c: Call): Promise<Response> {
     const linked = await commentLinksWritten(person.own(tx.index), { path: placeOfDoc(doc), section: sectionOfCall(c) }, open.meta, said);
     open.meta.links = linked.records;
     await saveThreads(tx, doc, value.md, open.meta);
-    const file = doc.md?.fid ?? doc.html?.fid;
+    const file = doc.md?.fid;
     return {
       answer: { ...value.answer, ...people.answer, ...(linked.links.length > 0 ? { links: linked.links } : {}) },
       told: file !== undefined && people.told.length > 0 ? { file, people: people.told, tagged: people.tagged } : null,
@@ -394,105 +365,41 @@ type Changed = { md: string | null; answer: Record<string, unknown> };
 function saidAgain(
   doc: Doc,
   open: { md: string | null; meta: EntityMeta },
-  at: { thread: string } | { on: string; version: Version },
+  at: { thread: string } | { on: string },
   entry: CommentEntry,
 ): Record<string, unknown> | null {
   const same = (c: CommentEntry | undefined): boolean =>
     c !== undefined && c.author === entry.author && c.body === entry.body && c.at >= entry.at - AGAIN_MS;
   if ("thread" in at) {
-    const md = open.meta.mthreads.find((t) => t.id === at.thread);
-    const found = md ?? open.meta.hthreads.find((t) => t.id === at.thread);
-    return found && same(found.comments.at(-1))
-      ? { path: doc.stem, thread: at.thread, version: md ? "md" : "html", comments: found.comments.length }
-      : null;
+    const found = open.meta.mthreads.find((t) => t.id === at.thread);
+    return found && same(found.comments.at(-1)) ? { path: doc.stem, thread: at.thread, comments: found.comments.length } : null;
   }
-  const alone = (t: { comments: readonly CommentEntry[] }): boolean => t.comments.length === 1 && same(t.comments[0]);
-  if (at.version === "md") {
-    if (open.md === null) return null;
-    for (const m of open.md.matchAll(new RegExp(CRITIC_BLOCK_RE.source, "g"))) {
-      const id = parseSpans(m[2]).id;
-      const t = id === null || m[1] !== at.on ? undefined : open.meta.mthreads.find((t) => t.id === id);
-      if (t && alone(t)) return { path: doc.stem, thread: t.id, version: "md", on: at.on, line: lineAt(open.md, m.index) };
-    }
-    return null;
+  if (open.md === null) return null;
+  for (const m of open.md.matchAll(new RegExp(CRITIC_BLOCK_RE.source, "g"))) {
+    const id = parseSpans(m[2]).id;
+    const t = id === null || m[1] !== at.on ? undefined : open.meta.mthreads.find((t) => t.id === id);
+    if (t && t.comments.length === 1 && same(t.comments[0])) return { path: doc.stem, thread: t.id, on: at.on, line: lineAt(open.md, m.index) };
   }
-  const byId = /^#(\S+)$/.exec(at.on.trim());
-  const words = normalizeText(at.on);
-  const t = open.meta.hthreads.find(
-    (t) => alone(t) && (byId ? (t.anchor.ids ?? []).includes(byId[1]) : normalizeText(t.anchor.text).startsWith(words)),
-  );
-  return t ? { path: doc.stem, thread: t.id, version: "html", on: t.anchor.text, tag: t.anchor.tag } : null;
+  return null;
 }
 
 function reply(doc: Doc, open: { md: string | null; meta: EntityMeta }, id: string, entry: CommentEntry): Changed | Refusal {
-  const md = open.meta.mthreads.find((t) => t.id === id);
-  const html = md ? undefined : open.meta.hthreads.find((t) => t.id === id);
-  const found = md ?? html;
+  const found = open.meta.mthreads.find((t) => t.id === id);
   if (!found) return new Refusal(404, `${doc.stem} has no thread #${id}`);
   found.comments = [...found.comments, entry];
-  return { md: open.md, answer: { path: doc.stem, thread: id, version: md ? "md" : "html", comments: found.comments.length } };
+  return { md: open.md, answer: { path: doc.stem, thread: id, comments: found.comments.length } };
 }
 
-async function start(
-  tx: Tx,
-  doc: Doc,
-  open: { md: string | null; meta: EntityMeta },
-  on: string,
-  asked: Version | null,
-  entry: CommentEntry,
-): Promise<Changed | Refusal> {
-  const version: Version = asked ?? (doc.md ? "md" : "html");
+function start(doc: Doc, open: { md: string | null; meta: EntityMeta }, on: string, entry: CommentEntry): Changed | Refusal {
+  if (open.md === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
+  const problem = anchorProblem(on);
+  if (problem) return new Refusal(400, problem);
+  const at = placeForMarker(open.md, on, doc.stem);
+  if (at instanceof Refusal) return at;
   const id = freshThreadId(open.md, open.meta);
-
-  if (version === "md") {
-    if (!doc.md || open.md === null) return new Refusal(404, `${doc.stem} has no markdown version — comment on its html with --html`);
-    const problem = anchorProblem(on);
-    if (problem) return new Refusal(400, problem);
-    const at = placeForMarker(open.md, on, doc.stem);
-    if (at instanceof Refusal) return at;
-    const md = `${open.md.slice(0, at)}{==${on}==}{>>#${id}<<}${open.md.slice(at + on.length)}`;
-    open.meta.mthreads = [...open.meta.mthreads, { id, comments: [entry] }];
-    return { md, answer: { path: doc.stem, thread: id, version, on, line: lineAt(open.md, at) } };
-  }
-
-  if (!doc.html) return new Refusal(404, `${doc.stem} has no html version`);
-  const html = await tx.readText(doc.html.fid);
-  if (html === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
-  // An html thread an agent starts sits on an element: the one whose text
-  // begins with the words, or the one with an id (`#name`) — the handle for
-  // a picture or a drawing, which has no words to begin with.
-  const page = readPage(html);
-  const byId = /^#(\S+)$/.exec(on.trim());
-  let hits: HtmlElement[];
-  if (byId) {
-    hits = elementsWithId(page.elements, byId[1]);
-    if (hits.length !== 1) {
-      return new Refusal(
-        hits.length === 0 ? 404 : 409,
-        hits.length === 0
-          ? `nothing on the html page of ${doc.stem} has the id "${byId[1]}" — give an element's id after the #, or its opening words`
-          : `${hits.length} elements on the html page of ${doc.stem} have the id "${byId[1]}" — give the opening words of the one you mean`,
-        { code: "anchor", candidates: hits.slice(0, 20).map((el) => ({ tag: el.tag, text: el.text })) },
-      );
-    }
-  } else {
-    hits = elementsStartingWith(page.elements, on);
-    if (hits.length !== 1) {
-      const candidates = hits.slice(0, 20).map((el) => ({ tag: el.tag, text: el.text }));
-      return new Refusal(
-        hits.length === 0 ? 404 : 409,
-        hits.length === 0
-          ? `nothing on the html page of ${doc.stem} begins with "${normalizeText(on).slice(0, ANCHOR_TEXT_LEN)}" — give the opening words of a heading, a paragraph or a list item, or an element's id as #id`
-          : `${hits.length} elements on the html page of ${doc.stem} begin with those words — give more of them`,
-        { code: "anchor", candidates },
-      );
-    }
-  }
-  const el = hits[0];
-  const ids = idsAround(page.elements, el);
-  const anchor = { path: "", tag: el.tag, text: el.text, ...(ids.length > 0 ? { ids } : {}) };
-  open.meta.hthreads = [...open.meta.hthreads, { id, anchor, comments: [entry] }];
-  return { md: open.md, answer: { path: doc.stem, thread: id, version, on: el.text, tag: el.tag } };
+  const md = `${open.md.slice(0, at)}{==${on}==}{>>#${id}<<}${open.md.slice(at + on.length)}`;
+  open.meta.mthreads = [...open.meta.mthreads, { id, comments: [entry] }];
+  return { md, answer: { path: doc.stem, thread: id, on, line: lineAt(open.md, at) } };
 }
 
 export async function deleteComment(c: Call): Promise<Response> {
@@ -507,25 +414,17 @@ export async function deleteComment(c: Call): Promise<Response> {
     const open = await openThreads(tx, doc);
     if (open instanceof Refusal) return open;
     const { meta } = open;
-    let md = open.md;
-    let version: Version;
-    if (meta.mthreads.some((t) => t.id === id)) {
-      version = "md";
-      meta.mthreads = meta.mthreads.filter((t) => t.id !== id);
-      // The marker goes with the thread: the words it wrapped stay.
-      if (md !== null) {
-        md = md.replace(new RegExp(CRITIC_BLOCK_RE.source, "g"), (whole, anchor: string, spans: string) =>
-          parseSpans(spans).id === id ? anchor : whole,
-        );
-      }
-    } else if (meta.hthreads.some((t) => t.id === id)) {
-      version = "html";
-      meta.hthreads = meta.hthreads.filter((t) => t.id !== id);
-    } else {
-      return new Refusal(404, `${doc.stem} has no thread #${id}`);
-    }
+    if (!meta.mthreads.some((t) => t.id === id)) return new Refusal(404, `${doc.stem} has no thread #${id}`);
+    meta.mthreads = meta.mthreads.filter((t) => t.id !== id);
+    // The marker goes with the thread: the words it wrapped stay.
+    const md =
+      open.md === null
+        ? null
+        : open.md.replace(new RegExp(CRITIC_BLOCK_RE.source, "g"), (whole, anchor: string, spans: string) =>
+            parseSpans(spans).id === id ? anchor : whole,
+          );
     await saveThreads(tx, doc, md, meta);
-    return { path: doc.stem, thread: id, version };
+    return { path: doc.stem, thread: id };
   }, url.searchParams.get("dry") === "1");
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);

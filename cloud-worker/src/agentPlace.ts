@@ -61,7 +61,7 @@ import { ensurePrivate, listOpenSpaces, sharedEnv, spaceEnv, type Where } from "
 import { sharedWith } from "./driveShares";
 import { readTagList } from "./tagList";
 import type { DriveShare, Space } from "./wire";
-import { dbOf, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
+import { dbOf, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 
 /** Where a share's item is, as its person names paths. */
 export type Shared = {
@@ -123,7 +123,7 @@ export type Taken = { folders: Set<string>; documents: Set<string> };
 /** What a section's own files take in the folder `dir` of it ("" its top),
  *  of the names that start the way one of `names` does — the only names a
  *  share called one of them is ever held against (`shownNames`). A
- *  document's name is taken by its markdown or its html, never by a sidecar
+ *  document's name is taken by its markdown, never by a sidecar, a view
  *  or a board's `boards.json` (`name_taken`, engine/src/cloud/space.rs —
  *  change both). */
 export async function takenIn(list: FileList, dir: string, names: readonly string[]): Promise<Taken> {
@@ -135,7 +135,7 @@ export async function takenIn(list: FileList, dir: string, names: readonly strin
       const rest = f.path.toLowerCase().slice(prefix.length);
       const slash = rest.indexOf("/");
       if (slash >= 0) taken.folders.add(rest.slice(0, slash));
-      else if (isMarkdownPath(rest) || isHtmlPath(rest)) taken.documents.add(splitName(rest)[0]);
+      else if (isMarkdownPath(rest)) taken.documents.add(splitName(rest)[0]);
     }
   }
   return taken;

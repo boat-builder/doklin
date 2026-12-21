@@ -1874,10 +1874,10 @@ pub struct Moved {
 }
 
 /// The app moved documents or folders within the folder open at `root`
-/// (`moves`, in the order it moved them: a document's html version is a
-/// move of its own): write the links that the moves left stale, in the notes
-/// that link to what moved and in the notes that moved, each as a save
-/// writes it (`links/moved.rs`). Off the notes and sidecars on this device,
+/// (`moves`, in the order it moved them): write the links that the moves
+/// left stale, in the notes that link to what moved and in the notes that
+/// moved, each as a save writes it (`links/moved.rs`). Off the notes and
+/// sidecars on this device,
 /// in every section, so it works offline and in a folder that doesn't
 /// sync; the notes it writes sync and keep history as any edit does. It
 /// answers the notes it wrote and the ones it could not write, by their

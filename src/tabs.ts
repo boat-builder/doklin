@@ -16,6 +16,7 @@
 //             watched or autosaved for it.
 
 import type { PanePlace } from "./panePlace";
+import { MD_EXT_RE } from "./metaFile";
 
 export type TabKind = "file" | "untitled" | "board";
 
@@ -102,7 +103,7 @@ export function remapSteps(steps: Steps | undefined, remap: (path: string) => st
 }
 
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
-const DOC_EXT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
+const DOC_EXT_RE = MD_EXT_RE;
 
 /** Whether a file tab holds a file that is not a document — opened from the
  *  tree, where every file can be clicked. Its tab says so instead of showing

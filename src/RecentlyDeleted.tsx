@@ -24,7 +24,7 @@ import { useCallback, useMemo, useState } from "react";
 import { timeAgo, type CloudSpace, type CloudUnowned } from "./cloud";
 import { type DeletedFile } from "./versions";
 import { backend, type Versions } from "./backend";
-import { HTML_EXT_RE, MD_EXT_RE, partSuffixOf, stemOf } from "./metaFile";
+import { MD_EXT_RE, partSuffixOf, stemOf } from "./metaFile";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
@@ -32,25 +32,21 @@ const dirname = (p: string) => {
   const i = p.lastIndexOf("/");
   return i > 0 ? p.slice(0, i) : "";
 };
-const stripDocExt = (name: string) => name.replace(MD_EXT_RE, "").replace(HTML_EXT_RE, "");
+const stripDocExt = (name: string) => name.replace(MD_EXT_RE, "");
 
-/** A deleted document, as one row: the file it opens as (its markdown, else
- *  its html) and every file of it, its sidecar and its view too. It comes
+/** A deleted document, as one row: the file it opens as (its markdown, where
+ *  that was deleted too) and every file of it, its sidecar and its view. It comes
  *  back whole: a note never returns without its comments, its links' records
  *  or its look. Grouped
  *  as the iPhone groups them (`DeletedDocument.group`,
  *  ios/DoklinKit/Sources/DoklinKit/Models/HistoryWords.swift): change both. */
 export type DeletedDocument = { primary: DeletedFile; files: DeletedFile[] };
 
-/** The folder and stem a note, its page, its sidecar and its view are one
- *  document by; null for a file that is no document's. */
+/** The folder and stem a note, its sidecar and its view are one document
+ *  by; null for a file that is no document's. */
 function documentKey(path: string): string | null {
   const part = partSuffixOf(path);
-  const stem = part
-    ? path.slice(0, -part.length)
-    : MD_EXT_RE.test(path) || HTML_EXT_RE.test(path)
-      ? stemOf(path)
-      : null;
+  const stem = part ? path.slice(0, -part.length) : MD_EXT_RE.test(path) ? stemOf(path) : null;
   return stem === null ? null : stem.toLowerCase();
 }
 
@@ -62,7 +58,7 @@ export function deletedDocuments(files: DeletedFile[]): DeletedDocument[] {
     const key = documentKey(file.path) ?? `file\0${file.path}`;
     byKey.set(key, [...(byKey.get(key) ?? []), file]);
   }
-  const rank = (f: DeletedFile) => (MD_EXT_RE.test(f.path) ? 0 : HTML_EXT_RE.test(f.path) ? 1 : 2);
+  const rank = (f: DeletedFile) => (MD_EXT_RE.test(f.path) ? 0 : 1);
   const seen = (d: DeletedDocument) => Math.max(...d.files.map((f) => f.lastSeenMs));
   return [...byKey.values()]
     .map((members) => {

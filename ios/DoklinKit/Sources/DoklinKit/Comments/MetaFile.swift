@@ -1,9 +1,8 @@
-// A document's meta file, `<stem>.meta.jsonl`, beside its markdown and its
-// html: a header line, then one record per line —
+// A document's meta file, `<stem>.meta.jsonl`, beside its markdown: a header
+// line, then one record per line —
 //
-//   {"t":"mthread","id",…,"comments"}            a markdown thread's entries;
-//                                                its marker is in the markdown
-//   {"t":"hthread","id","anchor","comments"}     an html thread, wholly here
+//   {"t":"mthread","id",…,"comments"}            a thread's entries; its
+//                                                marker is in the markdown
 //   {"t":"tcols","id","cols"}                    a table's column widths
 //   {"t":"link","id","file"}                     the file a link to another
 //                                                document means, by the
@@ -22,30 +21,6 @@ import Foundation
 
 public struct MdThread: Equatable, Sendable {
     public var id: JSString
-    public var comments: [CommentEntry]
-}
-
-/// Where an html thread is (`HtmlAnchor`, src/htmlComments.ts). `path`,
-/// `tag` and `text` are its part: a path of selectors from the top (a hint
-/// only), the part's tag, and the start of what it says — a picture's alt
-/// text, else its file name.
-public struct HtmlAnchor: Equatable, Sendable {
-    public var path: JSString
-    public var tag: JSString
-    public var text: JSString
-    /// The ids of the part and of everything around it, nearest first.
-    public var ids: [JSString] = []
-    /// A thread on words has them here, and its part is then the smallest
-    /// one holding all of them. Empty is a thread on the part.
-    public var quote: JSString = ""
-    /// The text either side of the words.
-    public var prefix: JSString = ""
-    public var suffix: JSString = ""
-}
-
-public struct HtmlThread: Equatable, Sendable {
-    public var id: JSString
-    public var anchor: HtmlAnchor
     public var comments: [CommentEntry]
 }
 
@@ -95,7 +70,6 @@ struct ForeignRecord: Equatable, Sendable {
 
 public struct EntityMeta: Equatable, Sendable {
     public var mthreads: [MdThread] = []
-    public var hthreads: [HtmlThread] = []
     public var tcols: [TableCols] = []
     public var links: [LinkRecord] = []
     public var people: [PersonRecord] = []
@@ -103,16 +77,15 @@ public struct EntityMeta: Equatable, Sendable {
 
     public init() {}
 
-    /// What every comment on the document says, a markdown thread's first:
-    /// where its mentions and its links are read (`Mentions.forSidecar`,
-    /// `DocLinks.forSidecar`).
+    /// What every comment on the document says: where its mentions and its
+    /// links are read (`Mentions.forSidecar`, `DocLinks.forSidecar`).
     public var bodies: [String] {
-        (mthreads.flatMap(\.comments) + hthreads.flatMap(\.comments)).map(\.body.string)
+        mthreads.flatMap(\.comments).map(\.body.string)
     }
 
     /// Nothing worth a file.
     public var isEmpty: Bool {
-        mthreads.isEmpty && hthreads.isEmpty && tcols.isEmpty && links.isEmpty && people.isEmpty && foreign.isEmpty
+        mthreads.isEmpty && tcols.isEmpty && links.isEmpty && people.isEmpty && foreign.isEmpty
     }
 }
 
@@ -120,16 +93,11 @@ public enum MetaFile {
     static let header = "{\"doklin\":\"meta\",\"v\":1}"
 
     private static let markdownExtension = try! NSRegularExpression(pattern: "\\.(md|markdown|mdown|mkd)\\z", options: .caseInsensitive)
-    private static let htmlExtension = try! NSRegularExpression(pattern: "\\.html\\z", options: .caseInsensitive)
 
-    /// A document's path without its markdown extension, then without its
-    /// html one: the stem its files share, and its meta file's name
-    /// (`DocLinks.metaFile`).
+    /// A document's path without its markdown extension: the stem its files
+    /// share, and its meta file's name (`DocLinks.metaFile`).
     static func stem(of path: String) -> String {
-        func strip(_ pattern: NSRegularExpression, _ text: String) -> String {
-            pattern.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
-        }
-        return strip(htmlExtension, strip(markdownExtension, path))
+        markdownExtension.stringByReplacingMatches(in: path, range: NSRange(location: 0, length: (path as NSString).length), withTemplate: "")
     }
 
     /* ---------- Reading and writing ---------- */
@@ -144,29 +112,6 @@ public enum MetaFile {
         guard let items = value?.array else { return nil }
         let read = items.compactMap(entry)
         return read.count == items.count ? read : nil
-    }
-
-    /// An anchor as it is stored, from anything that claims to be one: `ids`
-    /// only when it is a list of strings with some in it, the words only
-    /// when there are some, and then the text either side or nothing. Nil
-    /// for what is no anchor at all. A port of `storedAnchor`
-    /// (src/htmlComments.ts); the engine reads one the same way
-    /// (engine/src/sidecar.rs `anchor`) — change all three.
-    static func anchor(_ value: JSValue?) -> HtmlAnchor? {
-        guard let value, case .object = value,
-              let path = value["path"]?.string, let tag = value["tag"]?.string, let text = value["text"]?.string
-        else { return nil }
-        var out = HtmlAnchor(path: path, tag: tag, text: text)
-        if let items = value["ids"]?.array {
-            let ids = items.compactMap(\.string)
-            if ids.count == items.count { out.ids = ids }
-        }
-        if let quote = value["quote"]?.string, !quote.isEmpty {
-            out.quote = quote
-            out.prefix = value["prefix"]?.string ?? ""
-            out.suffix = value["suffix"]?.string ?? ""
-        }
-        return out
     }
 
     /// Every record the file holds. A line that is not one — a conflict
@@ -188,10 +133,6 @@ public enum MetaFile {
                 guard !id.isEmpty, let comments = entries(value["comments"]) else { continue }
                 seen.insert(key)
                 meta.mthreads.append(MdThread(id: id, comments: comments))
-            case "hthread":
-                guard !id.isEmpty, let anchor = anchor(value["anchor"]), let comments = entries(value["comments"]) else { continue }
-                seen.insert(key)
-                meta.hthreads.append(HtmlThread(id: id, anchor: anchor, comments: comments))
             case "tcols":
                 guard !id.isEmpty, let items = value["cols"]?.array, !items.isEmpty else { continue }
                 let cols = items.compactMap(\.number).filter { $0.isFinite && $0 >= 0 }
@@ -218,27 +159,10 @@ public enum MetaFile {
         .object([("author", .string(entry.author)), ("at", .number(entry.at)), ("body", .string(entry.body))])
     }
 
-    /// An anchor's keys in the order every device writes them: `ids` only
-    /// when there are some, and the words only when there are some.
-    private static func json(_ anchor: HtmlAnchor) -> JSValue {
-        var fields: [(JSString, JSValue)] = [("path", .string(anchor.path)), ("tag", .string(anchor.tag)), ("text", .string(anchor.text))]
-        if !anchor.ids.isEmpty { fields.append(("ids", .array(anchor.ids.map(JSValue.string)))) }
-        if !anchor.quote.isEmpty {
-            fields += [("quote", .string(anchor.quote)), ("prefix", .string(anchor.prefix)), ("suffix", .string(anchor.suffix))]
-        }
-        return .object(fields)
-    }
-
     /// The file's bytes for these records: the same records, in any order,
     /// always the same bytes.
     public static func serialize(_ meta: EntityMeta) -> String {
         var rows: [(key: JSString, line: String)] = []
-        for thread in meta.hthreads {
-            let line = JSValue.object([
-                ("t", .string("hthread")), ("id", .string(thread.id)), ("anchor", json(thread.anchor)), ("comments", .array(thread.comments.map(json))),
-            ]).json
-            rows.append(("hthread " + thread.id, line))
-        }
         for thread in meta.mthreads {
             let line = JSValue.object([("t", .string("mthread")), ("id", .string(thread.id)), ("comments", .array(thread.comments.map(json)))]).json
             rows.append(("mthread " + thread.id, line))
@@ -362,8 +286,16 @@ public enum MetaFile {
     /// A document's files as the Mac's opening (`expand`) and saving
     /// (`extract`) leave them: bare markers in the markdown, every entry in
     /// a record, and the records whose markers are gone kept. Running it
-    /// again changes nothing. `md` nil is a page with no markdown, whose
-    /// records are left alone.
+    /// again changes nothing.
+    static func roundTrip(md: JSString, meta: EntityMeta) -> (md: JSString, meta: EntityMeta) {
+        let expanded = expand(md, meta.mthreads)
+        let extracted = extract(expanded.md)
+        let orphans = Set(expanded.orphanIds)
+        var out = meta
+        out.mthreads = extracted.mthreads + meta.mthreads.filter { orphans.contains($0.id) }
+        return (extracted.md, out)
+    }
+
     /// What a save that changes a note's links and its mentions writes to
     /// its sidecar, as it is on disk (`onDisk`, nil: it has none): first
     /// what it holds while the text is written (the new records and the old
@@ -424,16 +356,6 @@ public enum MetaFile {
         if onDisk == nil, meta.people.isEmpty { return nil }
         let after = serialize(meta)
         return after == onDisk ? nil : after
-    }
-
-    static func roundTrip(md: JSString?, meta: EntityMeta) -> (md: JSString?, meta: EntityMeta) {
-        guard let md else { return (nil, meta) }
-        let expanded = expand(md, meta.mthreads)
-        let extracted = extract(expanded.md)
-        let orphans = Set(expanded.orphanIds)
-        var out = meta
-        out.mthreads = extracted.mthreads + meta.mthreads.filter { orphans.contains($0.id) }
-        return (extracted.md, out)
     }
 }
 

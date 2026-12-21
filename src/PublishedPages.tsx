@@ -20,10 +20,11 @@ import {
   type PublicPage,
 } from "./cloud";
 import { backend } from "./backend";
+import { MD_EXT_RE } from "./metaFile";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
-const stemOf = (p: string) => basename(p).replace(/\.(md|markdown|mdown|mkd|html)$/i, "");
+const stemOf = (p: string) => basename(p).replace(MD_EXT_RE, "");
 
 function PageIcon() {
   return (

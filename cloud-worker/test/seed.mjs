@@ -5,7 +5,7 @@
 //
 //   Home.md                          the root page; links to public, unpublished and external
 //                                    targets, and pictures, which are their alt text
-//   Projects/plan.md + plan.html     a note with an html rendition (the MD/HTML pill)
+//   Projects/plan.md                 a note a folder down, linking up and across
 //   Projects/status.md               a note inside the published folder that links out of it
 //   Projects/Roadmap/…               notes a folder deeper — one opens with a frontmatter
 //                                    block, one with a plain rule
@@ -80,7 +80,6 @@ Welcome. Read [the plan](./Projects/plan.md), the [status](./Projects/status.md)
 
 Ship it by June. See the [status](./status.md) and the [ideas](../Ideas.md).
 `,
-  "Projects/plan.html": `<!doctype html><html><head><meta charset="utf-8"><title>The plan</title></head><body><h1>The plan</h1><p id="rendered">Rendered by hand.</p><script>document.body.dataset.ran = "yes";</script></body></html>`,
   "Projects/status.md": `# Status
 
 Where things stand. See [the plan](./plan.md) and [home](../Home.md).
@@ -269,7 +268,7 @@ export const VIEW_SEED_PUBLIC = {
 };
 
 const contentTypeOf = (path) =>
-  path.endsWith(".html") ? "text/html" : path.endsWith(".jsonl") ? "application/jsonl" : path.endsWith(".view") ? "text/plain" : "text/markdown";
+  path.endsWith(".jsonl") ? "application/jsonl" : path.endsWith(".view") ? "text/plain" : "text/markdown";
 
 /** The list's files, by id, plus the blobs to upload for them. */
 export function seedManifestFiles(files = SEED_FILES) {
