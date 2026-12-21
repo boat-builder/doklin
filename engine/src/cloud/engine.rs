@@ -2803,7 +2803,7 @@ impl<R: Remote> Engine<R> {
     fn follow_document_rename(&mut self, unit: &mut Unit<R>) {
         let Some(name) = unit.reach.only.clone() else { return };
         let Some(now) = unit.document_name() else { return };
-        let applied = unit.state.manifest.files.values().find(|f| !crate::sidecar::is_sidecar(&f.path)).map(|f| split_name(&f.path).0.to_string());
+        let applied = unit.state.manifest.files.values().find(|f| crate::is_document(&f.path)).map(|f| split_name(&f.path).0.to_string());
         if now == name.stored || applied.as_deref() == Some(now.as_str()) {
             return;
         }
@@ -2856,7 +2856,7 @@ impl<R: Remote> Engine<R> {
                     .state
                     .files
                     .values()
-                    .filter(|st| !crate::sidecar::is_sidecar(&st.path))
+                    .filter(|st| crate::is_document(&st.path))
                     .filter(|st| std::fs::symlink_metadata(u.abs(&now(&st.path))).is_err() && !said(&st.path))
                     .cloned()
                     .collect();
@@ -2899,7 +2899,7 @@ impl<R: Remote> Engine<R> {
         let Some(was) = unit.reach.only.clone() else { return };
         let old_root = unit.root.clone();
         let item_was = Self::item_at(unit);
-        // Its html and its comments, still where they were.
+        // Its html, its comments and its view, still where they were.
         for other in space::document_files(&old_root, &was.local) {
             let ext = other.file_name().map(|n| split_name(&n.to_string_lossy()).1.to_string()).unwrap_or_default();
             let to = dir.join(format!("{}{}", local, ext));

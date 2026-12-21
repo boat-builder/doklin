@@ -116,13 +116,15 @@ const documents: Documents = {
     const f = need(path);
     const rendition = isMd(path) && files.has(htmlOf(path)) ? htmlOf(path) : null;
     const note = isHtml(path) && files.has(mdOf(path)) ? mdOf(path) : null;
-    return { text: f.text, rev: revOf(f), meta: f.meta, rendition, note };
+    return { text: f.text, rev: revOf(f), meta: f.meta, view: null, rendition, note };
   },
   async read(path) {
     const f = need(path);
     return { text: f.text, rev: revOf(f) };
   },
   meta: async (path) => files.get(path)?.meta ?? null,
+  view: async () => null,
+  removeView: async () => {},
   async save(path, parts, over) {
     let f = files.get(path);
     if (parts.text !== undefined) {

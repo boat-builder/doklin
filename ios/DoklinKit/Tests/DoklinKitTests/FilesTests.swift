@@ -28,6 +28,7 @@ final class FilesTests: XCTestCase {
         try put("plan.md")
         try put("plan.html", "<h1>Plan</h1>")
         try put("plan.meta.jsonl", "{\"doklin\":\"meta\",\"v\":1}\n")
+        try put("plan.view", "<view v=\"1\"></view>\n")
         try put("Page.html")
         try put("pic.png")
         try put(".hidden.md")
@@ -119,10 +120,11 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(try files.text("Notes/call notes.md"), "Typed after.\n", "what is typed next is saved under the new name")
     }
 
-    func testRenamingADocumentTakesItsPageAndCommentsAlong() throws {
+    func testRenamingADocumentTakesItsPageCommentsAndViewAlong() throws {
         try put("Projects/plan.md", "# Plan\n")
         try put("Projects/plan.html")
         try put("Projects/plan.meta.jsonl")
+        try put("Projects/plan.view")
         let entry = try XCTUnwrap(try files.list("Projects").first)
         let (path, moved) = try files.rename(entry, to: "Roadmap")
         XCTAssertEqual(path, "Projects/Roadmap.md")
@@ -130,9 +132,11 @@ final class FilesTests: XCTestCase {
             "Projects/plan.md → Projects/Roadmap.md",
             "Projects/plan.html → Projects/Roadmap.html",
             "Projects/plan.meta.jsonl → Projects/Roadmap.meta.jsonl",
+            "Projects/plan.view → Projects/Roadmap.view",
         ])
         XCTAssertEqual(try files.list("Projects").map(\.path), ["Projects/Roadmap.md"])
         XCTAssertTrue(files.exists("Projects/Roadmap.meta.jsonl"))
+        XCTAssertTrue(files.exists("Projects/Roadmap.view"))
 
         // A change of case alone is a rename too.
         let renamed = try XCTUnwrap(try files.list("Projects").first)
@@ -205,9 +209,10 @@ final class FilesTests: XCTestCase {
         try put("plan.md")
         try put("plan.html")
         try put("plan.meta.jsonl")
+        try put("plan.view")
         try put("other.md")
         let plan = try XCTUnwrap(try files.list("").first { $0.path == "plan.md" })
-        XCTAssertEqual(Set(try files.remove(plan)), ["plan.md", "plan.html", "plan.meta.jsonl"])
+        XCTAssertEqual(Set(try files.remove(plan)), ["plan.md", "plan.html", "plan.meta.jsonl", "plan.view"])
         XCTAssertEqual(try files.list("").map(\.path), ["other.md"])
     }
 
@@ -245,6 +250,11 @@ final class FilesTests: XCTestCase {
     func testANotesCommentFileIsBesideItUnderItsStem() {
         XCTAssertEqual(DocLinks.metaFile(of: "Projects/plan.md"), "Projects/plan.meta.jsonl")
         XCTAssertEqual(DocLinks.metaFile(of: "page.html"), "page.meta.jsonl")
+        XCTAssertEqual(DocLinks.viewFile(of: "Projects/plan.MD"), "Projects/plan.view")
+        XCTAssertEqual(DocLinks.partSuffix(of: "a/Plan.VIEW"), ".view")
+        XCTAssertEqual(DocLinks.partSuffix(of: "a/Plan.meta.jsonl"), ".meta.jsonl")
+        XCTAssertNil(DocLinks.partSuffix(of: "a/.view"))
+        XCTAssertNil(DocLinks.partSuffix(of: "a/plan.viewer"))
         XCTAssertEqual(DocLinks.stem(of: "notes.MARKDOWN"), "notes")
         XCTAssertEqual(DocLinks.stem(of: "photo.png"), "photo.png")
         XCTAssertEqual(DocLinks.stem(of: ".md"), ".md")

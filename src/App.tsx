@@ -152,7 +152,7 @@ import {
   htmlSiblingOf,
   mdSiblingOf,
   stemOf,
-  META_SUFFIX,
+  isDocumentPart,
   parseEntityMeta,
   serializeEntityMeta,
   metaIsEmpty,
@@ -253,7 +253,7 @@ const dirname = (p: string) => {
 // in-editor MD/HTML view toggle.
 
 // What a document's parts are called when one could not follow it.
-const PART_LABEL: Record<DocumentPart, string> = { rendition: "HTML version", meta: "comments" };
+const PART_LABEL: Record<DocumentPart, string> = { rendition: "HTML version", meta: "comments", view: "custom view" };
 
 // A sidecar's text as the records it holds; null (the document has none yet)
 // is no records.
@@ -575,7 +575,7 @@ const openTabDoc = async (tab: StoredTab): Promise<LoadedDoc> => {
   try {
     return await backend.documents.open(tab.path);
   } catch (e) {
-    if (tab.kind === "untitled") return { text: "", rev: null, meta: null, rendition: null, note: null };
+    if (tab.kind === "untitled") return { text: "", rev: null, meta: null, view: null, rendition: null, note: null };
     throw e;
   }
 };
@@ -5471,8 +5471,8 @@ export default function App() {
           if (brought.documents > 0) pasted.push({ path: to, kind: "dir" });
           continue;
         }
-        // A document's comments come with it; alone they are nobody's.
-        if (name.toLowerCase().endsWith(META_SUFFIX)) continue;
+        // A document's comments and its view come with it; alone they are nobody's.
+        if (isDocumentPart(name)) continue;
         if (!MD_EXT_RE.test(name) && !HTML_EXT_RE.test(name)) {
           leftOut.push(name);
           continue;
@@ -5887,6 +5887,8 @@ export default function App() {
   useEffect(() => {
     return backend.documents.onChange((change: DocumentChange) => {
       const { path, part } = change;
+      // A note's view changing changes neither its text nor its comments.
+      if (part === "view") return;
       // The split pane's document changed somewhere else: refresh that pane.
       // It is never the active document (a same-document split has no record
       // and falls through to the active branches below).

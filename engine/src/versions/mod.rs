@@ -492,6 +492,18 @@ impl Versioner {
                 paths.push(sidecar.to_string_lossy().to_string());
             }
         }
+        // A note's view from the same snapshot goes down too, where it had
+        // one: the view was written for the text as it was then. One it had
+        // none of leaves the view as it is; the one replaced is in the
+        // pre-restore capture.
+        let view = hash.as_deref().zip(from_ts).filter(|_| local).and_then(|(hash, ts)| self.view_then(&rel, ts, hash));
+        if let Some(then) = view {
+            let file = path.with_file_name(crate::view::view_of(&path.file_name().unwrap_or_default().to_string_lossy()));
+            if std::fs::read_to_string(&file).ok().as_deref() != Some(then.as_str()) {
+                write(&file, &then)?;
+                paths.push(file.to_string_lossy().to_string());
+            }
+        }
         write(path, &contents)?;
 
         let made = self.capture(Reason::Restore, from_ts);
@@ -522,6 +534,21 @@ impl Versioner {
             return None;
         }
         let entry = snap.files.get(&crate::sidecar::sidecar_of(rel))?;
+        history::read_version(&self.store, &entry.h).ok()
+    }
+
+    /// The view of the note at `rel` in the snapshot taken at `ts`, when
+    /// that snapshot holds the note at `hash` and a view beside it. None for
+    /// a file that is no note.
+    fn view_then(&self, rel: &str, ts: u64, hash: &str) -> Option<String> {
+        if !crate::links::rule::is_markdown(rel) {
+            return None;
+        }
+        let snap = self.store.read_snapshot(ts)?;
+        if snap.files.get(rel)?.h != hash {
+            return None;
+        }
+        let entry = snap.files.get(&crate::view::view_of(rel))?;
         history::read_version(&self.store, &entry.h).ok()
     }
 

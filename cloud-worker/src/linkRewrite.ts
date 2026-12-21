@@ -56,7 +56,7 @@
 // until a reading asks for nothing it lacks. A note's text is parsed once.
 
 import { Refusal, commit, newFileId, type Committed, type Tx } from "./commit";
-import { ChangedIndex, MD_EXTENSIONS, docExists, nameOf, type Entry, type Index } from "./documents";
+import { ChangedIndex, MD_EXTENSIONS, docExists, filesOf, nameOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { blobKey, contentTypeOf } from "./layout";
 import { afterMove, isStandIn, standIn, type NotePlace } from "./movedLinks";
@@ -125,8 +125,7 @@ function swapped(path: string, a: string, b: string): string {
 /** The files of the document or the folder at `at`. */
 async function partsAt(index: Index, kind: Moved["kind"], at: string): Promise<Entry[]> {
   if (kind === "folder") return at === "" ? index.all() : index.under(at);
-  const doc = await index.doc(at);
-  return [doc.md, doc.html, doc.meta].filter((e): e is Entry => e !== null);
+  return filesOf(await index.doc(at));
 }
 
 /**

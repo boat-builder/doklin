@@ -109,7 +109,7 @@ const isAuthor = (v: unknown): boolean => typeof v === "string" && (MEMBER_ID_RE
 /** What a shared document's manifest is told when it would hold anything else. */
 export const ONE_DOCUMENT_SENTENCE = "a shared document's section holds that document and nothing else";
 
-/** A document's files share a name: `plan.md`, `plan.html`, `plan.meta.jsonl`. */
+/** A document's files share a name: `plan.md`, `plan.html`, `plan.meta.jsonl`, `plan.view`. */
 function documentStem(path: string): string {
   const lower = path.toLowerCase();
   if (lower.endsWith(".meta.jsonl")) return lower.slice(0, -".meta.jsonl".length);

@@ -2857,6 +2857,75 @@ async fn a_notes_conflict_copy_gets_its_sidecar() {
     assert_eq!(a.read(&sidecar).as_deref(), Some(THREAD), "and it syncs like any sidecar");
 }
 
+/// A note's view syncs like its text, merged as text. Changed on two
+/// devices at once so the two cannot merge, the other side's view lands as a
+/// conflict copy with a copy of its note and the note's sidecar: a note that
+/// opens in that view, beside the one that keeps this side's.
+#[tokio::test]
+async fn a_views_conflict_copy_comes_with_a_copy_of_its_note() {
+    const VIEW: &str = "<view v=\"1\">\n<style>.note { color: red }</style>\n</view>\n";
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    let mut b = device("Bob", &be);
+    a.write("doc.md", "shared {==line==}{>>#c7k2x9<<}\n");
+    a.write("doc.meta.jsonl", THREAD);
+    a.write("doc.view", VIEW);
+    a.cycle().await;
+    b.cycle().await;
+    assert_eq!(b.read("doc.view").as_deref(), Some(VIEW), "a view syncs");
+
+    a.write("doc.view", &VIEW.replace("red", "blue"));
+    a.cycle().await;
+    b.write("doc.view", &VIEW.replace("red", "green"));
+    b.cycle().await;
+
+    assert_eq!(b.read("doc.view").as_deref(), Some(VIEW.replace("red", "green").as_str()), "this side's stays");
+    let view = b.files().into_iter().find(|p| p.contains("(conflict — Ada") && p.ends_with(".view")).expect("a copy");
+    assert_eq!(b.read(&view).as_deref(), Some(VIEW.replace("red", "blue").as_str()));
+    let note = view.replace(".view", ".md");
+    assert_eq!(b.read(&note).as_deref(), Some("shared {==line==}{>>#c7k2x9<<}\n"), "the note it draws, as it is");
+    assert_eq!(b.read(&view.replace(".view", ".meta.jsonl")).as_deref(), Some(THREAD), "with its comments");
+    assert_eq!(b.events.of(EV_CONFLICT)[0]["path"], "Library/doc.view");
+    b.cycle().await;
+    a.cycle().await;
+    for file in [&view, &note] {
+        assert!(a.read(file).is_some(), "{file} syncs like any note");
+    }
+}
+
+/// A view is one of its note's files: shared with it, at the share's top;
+/// renamed with it, in the app or in Finder, as one document.
+#[tokio::test]
+async fn a_view_is_shared_and_renamed_with_its_note() {
+    const VIEW: &str = "<view v=\"1\"></view>\n";
+    let be = fake_worker();
+    let mut alice = person(&be, "Alice").await;
+    let mut bob = person(&be, "Bob").await;
+    alice.sync().await;
+    alice.write("My files/Plan.md", "the plan\n");
+    alice.write("My files/Plan.view", VIEW);
+    alice.write("My files/Planning.view", VIEW);
+    alice.sync().await;
+    let plan = share(&mut alice, "My files/Plan.md", &[&bob]).await.id;
+    alice.cycle().await;
+    assert_eq!(paths(&manifest_in(&be, &plan)), ["Plan.md", "Plan.view"]);
+    assert_eq!(paths(&manifest_in(&be, &private_of(&alice))), ["Planning.view"], "another name's view is not its");
+    bob.sync().await;
+    assert_eq!(bob.read("Shared with me/Plan.view").as_deref(), Some(VIEW));
+
+    bob.move_in_app("Shared with me/Plan.md", "Shared with me/Budget.md");
+    bob.move_in_app("Shared with me/Plan.view", "Shared with me/Budget.view");
+    bob.cycle().await;
+    assert_eq!(paths(&manifest_in(&be, &plan)), ["Budget.md", "Budget.view"]);
+    be.lock().unwrap().spaces.get_mut(&plan).unwrap().name = "Budget".into();
+    alice.sync().await;
+    assert_eq!(alice.read("My files/Budget.view").as_deref(), Some(VIEW), "renamed where she keeps it");
+
+    alice.rename("My files/Budget.md", "My files/Costs.md");
+    alice.cycle().await;
+    assert_eq!(paths(&manifest_in(&be, &plan)), ["Costs.md", "Costs.view"], "in Finder, its view went with it");
+}
+
 /// A folder's `boards.json` as the apps write it (src/boards.ts): `cards`
 /// given in code-point order of their names.
 fn board(tag: &str, cards: &[(&str, &str)]) -> String {

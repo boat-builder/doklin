@@ -19,6 +19,26 @@ and the fit check say, the scoped stylesheet, and the outline of whole
 notes. Whatever draws a note in a view (the editor, the worker's page) draws
 the outline those cases pin; change both.
 
+## The file beside its note
+
+`<stem>.view` is named as the sidecar is (`viewFileOf`, `src/metaFile.ts` ⇄
+`view_of`, `engine/src/view.rs` ⇄ `DocLinks.viewFile`, **change all
+three**) and is one of its document's files everywhere a document is:
+
+- It syncs (`syncs`), and goes wherever its note goes: a rename, a move, a
+  copy, a share, a delete, Recently Deleted. It is never a row, a search
+  hit, a link or a document of the agents' API; nothing comments on it.
+- It merges as text. Two sides that cannot merge keep this side's view and
+  land the other's as a conflict copy beside a copy of the note and its
+  sidecar: a note that opens in that view.
+- A note restored from history brings its view as it was then, where it
+  had one.
+- The apps read it through `Documents` (`src/backend.ts`): `open` answers
+  it as `view` (its text, unread; null when there is none), `view` reads it
+  alone, `onChange` says `view` when it is written, made or removed
+  (`changeOf`), and `removeView` takes it away (a browser:
+  `DELETE /api/web/view`). No app writes a view: an agent does.
+
 ## The structure a view sees
 
 Every app draws a note in a view with one structure, so one stylesheet holds

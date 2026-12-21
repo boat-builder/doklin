@@ -59,7 +59,7 @@ const documents: Documents = {
   async open(path) {
     const doc = need(path);
     // Every document here is a note: none is a page a note could come beside.
-    return { text: doc.text, rev: revOf(doc), meta: doc.meta, rendition: doc.html === null ? null : renditionOf(path), note: null };
+    return { text: doc.text, rev: revOf(doc), meta: doc.meta, view: null, rendition: doc.html === null ? null : renditionOf(path), note: null };
   },
   async read(path) {
     const html = path.endsWith(".html") ? ownerOf(path) : undefined;
@@ -68,6 +68,9 @@ const documents: Documents = {
     return { text: doc.text, rev: revOf(doc) };
   },
   meta: async (path) => docs.get(path)?.meta ?? null,
+  // No note here has a view.
+  view: async () => null,
+  removeView: async () => {},
   async save(path, parts, over) {
     saves.push({
       path,

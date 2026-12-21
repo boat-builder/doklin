@@ -1,7 +1,8 @@
 # Custom views — the build plan (not built)
 
-Not built past the format. Read only to build what is left; each pull
-request removes its part from this file, and the last one deletes it. The
+Not built past the format and the view in sync. Read only to build what is
+left; each pull request removes its part from this file, and the last one
+deletes it. The
 format is in `views.md`. The approved design (with Sherin's decisions, the
 safety table and the migration list) is the plan document Sherin reviews;
 this file holds what building takes.
@@ -45,15 +46,6 @@ found, and each later pull request must keep:
   document position and `scrollIntoView`. Install a page listener in an
   awaited `evaluate` before `keyboard.type`. On a Mac, End does not move the
   caret (Meta+ArrowRight).
-
-## Pull request 2: the view file in sync
-
-`<stem>.view` joins the files a note carries, in the engine (`sidecar.rs`'s
-naming, `DOCUMENT_SUFFIXES` neighbours, rename/move/delete), the worker and
-`src/docFiles.ts` (`filesOfDocument`, `changeOf`: a `view` part). It moves
-with its note on rename, move, share and delete, and is snapshotted in
-version history as the sidecar is. It is never searched, linked or
-commented on. iPhone: `DoklinKit` carries it the same way.
 
 ## Pull request 3: agents
 

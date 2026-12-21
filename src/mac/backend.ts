@@ -91,6 +91,7 @@ import {
   parseEntityMeta,
   serializeEntityMeta,
   sidecarWhileWriting,
+  viewFileOf,
 } from "../metaFile";
 import type { DocFacts } from "../tags";
 import type { DeletedFile, FileHistory, SnapshotMeta, StoreInfo, VersionsStatus } from "../versions";
@@ -153,11 +154,14 @@ async function read(path: string) {
   return { text: r.contents, rev: revOf(r.snapshot) };
 }
 
-const readMeta = (path: string): Promise<string | null> =>
-  invoke<ReadFileResult>("read_file", { path: metaFileOf(path) }).then(
+/** A file beside a document, or null when it is not there to read. */
+const readBeside = (file: string): Promise<string | null> =>
+  invoke<ReadFileResult>("read_file", { path: file }).then(
     (r) => r.contents,
     () => null,
   );
+const readMeta = (path: string) => readBeside(metaFileOf(path));
+const readView = (path: string) => readBeside(viewFileOf(path));
 
 async function write(path: string, contents: string, over: Rev | null): Promise<Rev> {
   try {
@@ -170,10 +174,10 @@ async function write(path: string, contents: string, over: Rev | null): Promise<
 }
 
 /** Take a document's other files through what just happened to it: the
- *  rendition and the sidecar beside a markdown file, the sidecar alone beside
- *  an html file that is a document of its own. A rendition of a pair leaves
- *  the sidecar with its markdown. Best-effort: the document itself has
- *  already gone through. */
+ *  rendition, the sidecar and the view beside a markdown file, the sidecar
+ *  and the view alone beside an html file that is a document of its own. A
+ *  rendition of a pair leaves them with its markdown. Best-effort: the
+ *  document itself has already gone through. */
 async function carryParts(
   from: string,
   to: string,
@@ -193,8 +197,10 @@ async function carryParts(
   if (MD_EXT_RE.test(from) && MD_EXT_RE.test(to)) {
     await part(htmlSiblingOf(from), htmlSiblingOf(to), "rendition");
     await part(metaFileOf(from), metaFileOf(to), "meta");
-  } else if (HTML_EXT_RE.test(from) && HTML_EXT_RE.test(to)) {
-    if (!(await present(mdSiblingOf(from)))) await part(metaFileOf(from), metaFileOf(to), "meta");
+    await part(viewFileOf(from), viewFileOf(to), "view");
+  } else if (HTML_EXT_RE.test(from) && HTML_EXT_RE.test(to) && !(await present(mdSiblingOf(from)))) {
+    await part(metaFileOf(from), metaFileOf(to), "meta");
+    await part(viewFileOf(from), viewFileOf(to), "view");
   }
   return left;
 }
@@ -250,12 +256,18 @@ const documents: Documents = {
     return {
       ...doc,
       meta: await readMeta(path),
+      view: await readView(path),
       rendition: paired && MD_EXT_RE.test(path) ? sibling : null,
       note: paired && HTML_EXT_RE.test(path) ? sibling : null,
     };
   },
   read,
   meta: readMeta,
+  view: readView,
+  async removeView(path) {
+    const file = viewFileOf(path);
+    if (await present(file)) await trash(file);
+  },
 
   // The sidecar first, then the text, and a save fails whole: a sidecar
   // that can't be written leaves the text unwritten too. While the text is
@@ -358,11 +370,14 @@ const documents: Documents = {
     if (kind === "file" && MD_EXT_RE.test(path)) {
       await part(htmlSiblingOf(path), "rendition");
       await part(metaFileOf(path), "meta");
+      await part(viewFileOf(path), "view");
     } else if (kind === "file" && HTML_EXT_RE.test(path)) {
-      // An html document of its own owns the sidecar; a rendition of a pair
-      // does not: only its own threads go with it, and the markdown's stay.
+      // An html document of its own owns the sidecar and the view; a
+      // rendition of a pair does not: only its own threads go with it, and
+      // the markdown's stay.
       if (!(await present(mdSiblingOf(path)))) {
         await part(metaFileOf(path), "meta");
+        await part(viewFileOf(path), "view");
       } else {
         try {
           const r = await invoke<ReadFileResult>("read_file", { path: metaFileOf(path) });

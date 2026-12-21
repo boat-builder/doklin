@@ -614,7 +614,7 @@ document and no folder → `400 {error: "Doklin syncs markdown and html
 documents only — …"}`, on every route (a version flag makes it a stem:
 `node.js` + `v=md` is `node.js.md`). Any other dot is the name's own:
 `Push test 17.06`, `v1.2`.
-Also `400`: hidden, ignored, temp-suffix or sidecar paths. `409`:
+Also `400`: hidden, ignored, temp-suffix, sidecar or view (`.view`) paths. `409`:
 case-insensitive collision.
 
 ## Browser version (`src/web.ts`; a browser's sign-in only)
@@ -676,6 +676,8 @@ PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [
        (*Notifications*); not a list of strings → 400
 DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409); as the
        document API's, unpublished? the addresses of the pages that went with it
+DELETE view?space=&path=  a note's custom view (`<stem>.view`, docs/views.md): its file goes, the note
+       stays → {kind: "view", path}; 404 when it has none (asked again: as answered)
 DELETE folder?space=&path=  every file under it, its board's too → {kind: "folder", path, files, unpublished?}; 404 none
 POST   move  {from: {space?, path}, to: {space?, path}, kind: "document"|"folder", wait?} →
        {kind, from, to, files, links?}; with `wait`, 202 {indexing, pending} and nothing moved
@@ -947,7 +949,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
 - Only documents, and boards: every row names a path `syncs` takes
   (`src/layout.ts` ⇄ `engine/src/lib.rs`, **change both**): the last
   segment, ASCII-lowercased, longer than and ending in `.md` `.markdown`
-  `.mdown` `.mkd` `.html` or `.meta.jsonl`, or exactly `boards.json`.
+  `.mdown` `.mkd` `.html`, `.meta.jsonl` or `.view`, or exactly `boards.json`.
   Anything else → `400` with a sentence.
 - `tags` is the workspace's tag list, in order, Library's alone (another
   section's with any → `400`), held to the app's rules (`listProblem`,

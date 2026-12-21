@@ -6,7 +6,7 @@
 // change all three.
 
 import { COMPATIBILITY_DATE, LIBRARIES_FROM, WORKER_VERSION } from "virtual:cloud-worker-version";
-import { HTML_EXT_RE, META_SUFFIX } from "./metaFile";
+import { HTML_EXT_RE, isDocumentPart, partSuffixOf } from "./metaFile";
 import type { TagDef } from "./tags";
 
 /** The worker version this app was built for — parsed out of the worker's
@@ -731,25 +731,23 @@ export const SHARED_DIR = "Shared with me";
 const SECTION_DIRS = [LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR];
 const SECTION_TOP = new Set(SECTION_DIRS.map((s) => s.toLowerCase()));
 
-/** A document's path without its extension: its markdown, its html and its
- *  comments are one document, under one name (`split_name`,
+/** A document's path without its extension: its markdown, its html, its
+ *  comments and its view are one document, under one name (`split_name`,
  *  engine/src/cloud/space.rs; `splitName`, cloud-worker/src/mount.ts;
  *  `Sections.documentStem`, ios/DoklinKit — change all four). */
 export function documentStem(path: string): string {
   const slash = path.lastIndexOf("/");
   const name = path.slice(slash + 1);
-  if (name.toLowerCase().endsWith(META_SUFFIX) && name.length > META_SUFFIX.length) {
-    return path.slice(0, path.length - META_SUFFIX.length);
-  }
+  const part = partSuffixOf(name);
+  if (part) return path.slice(0, path.length - part.length);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? path.slice(0, slash + 1 + dot) : path;
 }
 
-/** Whether `path` names one of a document's files: its markdown, its html
- *  or its comments. Anything else that only begins like a document — a
- *  picture beside it, a folder called `Plan.1` — is not that document. */
-const isDocumentFile = (path: string): boolean =>
-  MD_EXT_RE.test(path) || HTML_EXT_RE.test(path) || path.toLowerCase().endsWith(META_SUFFIX);
+/** Whether `path` names one of a document's files: its markdown, its html,
+ *  its comments or its view. Anything else that only begins like a document
+ *  — a picture beside it, a folder called `Plan.1` — is not that document. */
+const isDocumentFile = (path: string): boolean => MD_EXT_RE.test(path) || HTML_EXT_RE.test(path) || isDocumentPart(path);
 
 /** The share whose own item is at `rel` (workspace-relative): a shared
  *  folder at that folder, a shared document at any of its files. The iPhone

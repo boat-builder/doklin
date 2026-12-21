@@ -199,6 +199,8 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
     open: (path) => saving.open(path),
     read: (path) => saving.read(path),
     meta: (path) => saving.meta(path),
+    view: (path) => saving.view(path),
+    removeView: said((path) => saving.removeView(path)),
     save: (path, parts, over) => saving.save(path, parts, over),
     exists: async (path) => saving.exists(path),
     // A file list names documents and nothing else, so every file is the same list.

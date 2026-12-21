@@ -274,6 +274,7 @@ final class PeopleTests: XCTestCase {
 
         XCTAssertEqual(Sections.documentStem("a/b/Plan.md"), "a/b/Plan")
         XCTAssertEqual(Sections.documentStem("a/Plan.meta.jsonl"), "a/Plan")
+        XCTAssertEqual(Sections.documentStem("a/Plan.view"), "a/Plan")
         XCTAssertEqual(Sections.documentStem("a.b/Plan"), "a.b/Plan")
         XCTAssertEqual(Sections.documentStem("a/.hidden"), "a/.hidden")
     }

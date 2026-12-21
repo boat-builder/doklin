@@ -51,7 +51,7 @@ import {
   type Rev,
   type Saved,
 } from "../backend";
-import { MD_EXT_RE, htmlSiblingOf, metaFileOf, parseEntityMeta } from "../metaFile";
+import { MD_EXT_RE, htmlSiblingOf, metaFileOf, parseEntityMeta, viewFileOf } from "../metaFile";
 import { KEEPALIVE_BYTES, Refused, Unreachable, ask, askJson, send } from "./http";
 import { conflictCopyNames, mergeMeta, mergeText } from "./merge";
 import type { StoredFile, Workspace } from "./workspace";
@@ -219,9 +219,9 @@ async function inHand<T>(p: Promise<T>, otherwise: T): Promise<T> {
   return value;
 }
 
-/** A document's own files: its text, its sidecar, and the rendition beside a
- *  markdown one. */
-const filesOf = (path: string): string[] => [path, metaFileOf(path), ...(MD_EXT_RE.test(path) ? [htmlSiblingOf(path)] : [])];
+/** A document's own files: its text, its sidecar, its view, and the
+ *  rendition beside a markdown one. */
+const filesOf = (path: string): string[] => [path, metaFileOf(path), viewFileOf(path), ...(MD_EXT_RE.test(path) ? [htmlSiblingOf(path)] : [])];
 
 export class Saving {
   private marks = 0;
@@ -350,9 +350,31 @@ export class Saving {
     return at ? this.ws.textOf({ space: at.space, fid: at.fid, hash: at.file.hash }) : null;
   }
 
+  /** A note's view, as its section's list has it; null when it has none.
+   *  Only an agent or another device writes one: nothing of it waits here. */
+  async view(path: string): Promise<string | null> {
+    const at = this.ws.stored(viewFileOf(path));
+    return at ? this.ws.textOf({ space: at.space, fid: at.fid, hash: at.file.hash }) : null;
+  }
+
   async open(path: string): Promise<OpenedDocument> {
     const doc = await this.read(path);
-    return { ...doc, meta: await this.meta(path), rendition: this.ws.renditionOf(path), note: this.ws.noteOf(path) };
+    return {
+      ...doc,
+      meta: await this.meta(path),
+      view: await this.view(path),
+      rendition: this.ws.renditionOf(path),
+      note: this.ws.noteOf(path),
+    };
+  }
+
+  /** Take a note's view away (`DELETE /api/web/view`): its file goes, in its
+   *  section's list. */
+  async removeView(path: string): Promise<void> {
+    if (!this.ws.stored(viewFileOf(path))) return;
+    const place = this.placed(path);
+    await ask("DELETE", `/api/web/view?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`, { again: true });
+    await this.ws.reread([place.space]);
   }
 
   exists(path: string): boolean {

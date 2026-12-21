@@ -26,6 +26,7 @@ import {
   moveWithin,
   removeDocument,
   removeVersion,
+  removeView,
   removedAgain,
   repointPages,
   sentAgain,
@@ -189,6 +190,22 @@ export async function deleteDoc(c: WebCall): Promise<Response> {
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
+  return answered(made);
+}
+
+/** A note's view: the note is shown plain from then on. */
+export async function deleteView(c: WebCall): Promise<Response> {
+  const q = c.url.searchParams;
+  const where = await sectionOf(c, q.get("space"));
+  if (where instanceof Refusal) return refuse(where);
+  const path = q.get("path") ?? "";
+  const made = await change(c, where, async (tx) => {
+    const at = await locate(tx.index, path, null);
+    if (at instanceof Refusal) return at;
+    if (!docExists(at.doc)) return new Refusal(404, `there is no document at "${path}"`);
+    return removeView(tx, at.doc, sentAgain(c.request));
+  });
+  if (made instanceof Refusal) return refuse(made);
   return answered(made);
 }
 

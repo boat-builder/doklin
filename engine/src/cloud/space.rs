@@ -196,8 +196,8 @@ impl Reach {
 }
 
 /// A file's name as the name its document goes by, and the rest: `plan.md`,
-/// `plan.html` and `plan.meta.jsonl` are one document, `plan` (`splitName`,
-/// cloud-worker/src/mount.ts — change both).
+/// `plan.html`, `plan.meta.jsonl` and `plan.view` are one document, `plan`
+/// (`splitName`, cloud-worker/src/mount.ts — change both).
 pub fn split_name(name: &str) -> (&str, &str) {
     const META: &str = ".meta.jsonl";
     if name.len() > META.len() && name[name.len() - META.len()..].eq_ignore_ascii_case(META) {
@@ -210,10 +210,10 @@ pub fn split_name(name: &str) -> (&str, &str) {
 }
 
 /// Whether the file called `name` is one of a document's: the document
-/// itself, markdown or html, or its sidecar. A folder's `boards.json` is
-/// the folder's, whatever a document beside it is called.
+/// itself, markdown or html, its sidecar or its view. A folder's
+/// `boards.json` is the folder's, whatever a document beside it is called.
 fn of_a_document(name: &str) -> bool {
-    crate::is_document(name) || crate::sidecar::is_sidecar(name)
+    crate::is_document(name) || crate::sidecar::is_sidecar(name) || crate::view::is_view(name)
 }
 
 /// Whether the file called `name` is one of the document called `stem`'s.
@@ -483,7 +483,7 @@ pub fn name_taken(dir: &Path, name: &str, document: bool) -> bool {
 }
 
 /// The files of the document called `stem` in `dir`: its markdown, its
-/// html and its sidecar.
+/// html, its sidecar and its view.
 pub fn document_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<PathBuf> = entries
