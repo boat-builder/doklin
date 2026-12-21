@@ -1209,7 +1209,6 @@ fn what_was_shared_from_inside_a_section_is_not_deleted_from_it() {
     f.write("a.md", "one\n");
     f.write("Work/Finance/q1.md", "quarter 1\n");
     f.write("Work/Plan.md", "the plan\n");
-    f.write("Work/Plan.html", "<p>plan</p>\n");
     f.write("Work/other.md", "other\n");
     f.capture(Reason::Seed);
     // Finance and Plan are shared: this section's walk leaves them out.

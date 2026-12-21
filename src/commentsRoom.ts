@@ -9,8 +9,7 @@
 // There the cards lie over the document instead: each thread is a marker in
 // a lane at the pane's edge (`--comments-lane`), the text keeps the column it
 // has with no comments, and the thread that is open shows its card over the
-// text, under its marker (`CommentsRail`'s `over`). A note (Editor.tsx) and an
-// html page (HtmlView.tsx) go by this one rule.
+// text, under its marker (`CommentsRail`'s `over`), in a note (Editor.tsx).
 //
 // Only the pane's width and the zoom move the answer, so it is asked again
 // when the pane changes size and when the zoom changes (on `<html>`,

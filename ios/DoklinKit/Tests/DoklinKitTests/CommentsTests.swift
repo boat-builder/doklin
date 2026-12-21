@@ -129,46 +129,15 @@ final class CommentsTests: XCTestCase {
     func testThreads() {
         for c in cases("threads") {
             let about = text(c["about"]) ?? ""
-            let threads = DocumentComments(md: text(c["md"]), meta: text(c["meta"]), html: text(c["html"])).threads
+            let threads = DocumentComments(md: text(c["md"])!, meta: text(c["meta"])).threads
             let want = c["threads"]?.array ?? []
             XCTAssertEqual(threads.map(\.id), want.compactMap { text($0["id"]) }, about)
             for (got, expected) in zip(threads, want) {
-                XCTAssertEqual(got.version.rawValue, text(expected["version"]), about)
                 XCTAssertEqual(got.on, text(expected["on"]), about)
                 XCTAssertEqual(got.line, expected["line"]?.number.map { Int($0) }, "\(about): line of \(got.id)")
-                XCTAssertEqual(got.tag, text(expected["tag"]), about)
                 XCTAssertEqual(got.orphaned, expected["orphaned"] == .bool(true), "\(about): \(got.id) orphaned")
                 assertEntries(got.comments, expected["comments"], about)
             }
-        }
-    }
-
-    /* ---------- A page, read from its file ---------- */
-
-    func testAPageAsItsFileHasIt() {
-        for c in cases("pages") {
-            let about = text(c["about"]) ?? ""
-            let page = HtmlText.page(text(c["html"])!)
-            XCTAssertEqual(page.text, js(c["text"]), about)
-            XCTAssertEqual(page.runsScript, c["runsScript"] == .bool(true), "\(about): runs script")
-            let want = (c["elements"]?.array ?? []).map { $0.array?.compactMap(\.string) ?? [] }
-            XCTAssertEqual(page.elements.map { [JSString($0.tag), $0.id, $0.text] }, want, about)
-        }
-    }
-
-    /// How much of a thread's place a file has, and whether a file that has
-    /// none of it can say the thread is gone. A case's `state` is the Mac's
-    /// answer, in the page as drawn.
-    func testAThreadsPlaceInAPage() {
-        for c in cases("places") {
-            let about = text(c["about"]) ?? ""
-            guard let anchor = MetaFile.anchor(c["anchor"]) else {
-                XCTFail("\(about): not an anchor")
-                continue
-            }
-            let place = HtmlText.place(of: anchor, in: HtmlText.page(text(c["html"])!))
-            XCTAssertEqual(place.level, c["level"]?.number.map { Int($0) }, "\(about): level")
-            XCTAssertEqual(place.known, c["known"] == .bool(true), "\(about): known")
         }
     }
 
@@ -183,7 +152,6 @@ final class CommentsTests: XCTestCase {
         case .inside(_, let why): return .object([("kind", .string("inside")), ("why", .string(JSString(why.rawValue)))])
         case .many(_, let count): return .object([("kind", .string("many")), ("count", .number(Double(count)))])
         case .nothingSaid: return .object([("kind", .string("nothingSaid"))])
-        case .noMarkdown: return .object([("kind", .string("noMarkdown"))])
         case .gone: return .object([("kind", .string("gone"))])
         }
     }
@@ -192,7 +160,7 @@ final class CommentsTests: XCTestCase {
         for c in cases("operations") {
             let about = text(c["about"]) ?? ""
             let raw = text(c["meta"])
-            var document = DocumentComments(md: text(c["md"]), meta: raw, html: nil)
+            var document = DocumentComments(md: text(c["md"])!, meta: raw)
             let op = c["do"]!
             do {
                 if let start = op["start"] {
@@ -235,8 +203,8 @@ final class CommentsTests: XCTestCase {
         let first = CriticMarkup.newThreadId(using: &probe)
         let second = CriticMarkup.newThreadId(using: &probe)
         // The first draw is named in the text; the second is a thread already.
-        let meta = "{\"t\":\"hthread\",\"id\":\"\(second)\",\"anchor\":{\"path\":\"\",\"tag\":\"p\",\"text\":\"x\"},\"comments\":[]}\n"
-        let document = DocumentComments(md: "see #\(first) here\n", meta: meta, html: nil)
+        let meta = "{\"t\":\"mthread\",\"id\":\"\(second)\",\"comments\":[]}\n"
+        let document = DocumentComments(md: "see #\(first) here\n", meta: meta)
         var random = Seeded(state: 7)
         let id = document.freshId(using: &random)
         XCTAssertFalse([first, second].contains(id))
@@ -258,7 +226,7 @@ final class CommentsTests: XCTestCase {
 
     func testEveryRefusalIsASentence() {
         let all: [CommentRefusal] = [
-            .noWords, .oneLine, .formatting, .missing("x"), .many("x", 2), .nothingSaid, .noMarkdown, .gone,
+            .noWords, .oneLine, .formatting, .missing("x"), .many("x", 2), .nothingSaid, .gone,
         ] + [CommentRefusal.Closed.frontmatter, .codeBlock, .code, .link, .htmlTag, .comment, .mark].map { .inside("x", $0) }
         for refusal in all {
             XCTAssertTrue(refusal.message.first?.isUppercase == true || refusal.message.hasPrefix("“"), refusal.message)

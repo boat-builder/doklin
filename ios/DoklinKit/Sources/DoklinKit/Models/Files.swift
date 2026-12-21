@@ -3,10 +3,9 @@
 // — by the rules the Mac's sidebar keeps, so both show one folder the same.
 //
 // Paths in and out are workspace-relative (`Projects/plan.md`). A document
-// is a stem: its markdown file, its html rendition, or both, and the
-// `<stem>.meta.jsonl` beside them (its comment threads) goes wherever they
-// go. Nothing here talks to the engine; `Workspace.wrote` tells it what
-// changed.
+// is a markdown file, and the `<stem>.meta.jsonl` (its comment threads) and
+// `<stem>.view` (its custom view) beside it go wherever it goes. Nothing here
+// talks to the engine; `Workspace.wrote` tells it what changed.
 
 import Foundation
 
@@ -19,13 +18,12 @@ public func isHiddenOrIgnored(_ name: String) -> Bool {
 
 /// What kind of file a name is, by its extension.
 public enum FileKind: Equatable, Sendable {
-    case markdown, html, image, pdf, text, other
+    case markdown, image, pdf, text, other
 
     public static func of(_ path: String) -> FileKind {
         let ext = (path as NSString).pathExtension.lowercased()
         switch ext {
         case "md", "markdown", "mdown", "mkd": return .markdown
-        case "html": return .html
         case "png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "avif": return .image
         case "pdf": return .pdf
         case "txt", "json", "jsonl", "csv", "yaml", "yml", "toml", "xml", "log", "css", "js", "ts", "py", "rs", "sh", "swift": return .text
@@ -34,15 +32,15 @@ public enum FileKind: Equatable, Sendable {
     }
 }
 
-/// A note or a page: the files that are one document.
+/// A note: its markdown file, which its comments and its view go with.
 public struct DocumentRow: Hashable, Sendable {
-    /// The file it opens as: its markdown, or its html when it has none.
     public let path: String
-    /// Its html rendition, beside the markdown.
-    public let html: String?
     public let modified: Date?
 
-    public var isHTML: Bool { FileKind.of(path) == .html }
+    public init(path: String, modified: Date?) {
+        self.path = path
+        self.modified = modified
+    }
 }
 
 public struct FileRow: Hashable, Sendable {
@@ -133,22 +131,6 @@ public struct WorkspaceFiles: Sendable {
         FileManager.default.fileExists(atPath: absolute(path))
     }
 
-    /// The note a page is the rendition of: a markdown file of its stem in
-    /// its folder, `.md` first, as a folder's rows pair them (`list`). A page
-    /// with one is that note's.
-    public func note(of page: String) -> String? {
-        guard FileKind.of(page) == .html else { return nil }
-        let dir = DocLinks.directory(of: page)
-        let stem = DocLinks.stem(of: DocLinks.name(of: page))
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: absolute(dir))) ?? []
-        let notes = names.filter { FileKind.of($0) == .markdown && DocLinks.stem(of: $0) == stem }
-        let first = notes.sorted { a, b in
-            let (aMd, bMd) = (a.lowercased().hasSuffix(".md"), b.lowercased().hasSuffix(".md"))
-            return aMd != bMd ? aMd : a.localizedStandardCompare(b) == .orderedAscending
-        }.first
-        return first.map { join(dir, $0) }
-    }
-
     public func read(_ path: String) throws -> Data {
         do {
             return try Data(contentsOf: url(path))
@@ -166,9 +148,9 @@ public struct WorkspaceFiles: Sendable {
     }
 
     /// What a folder holds: folders, then documents, then other files, each
-    /// in name order. Hidden names, comment files and the folder's
-    /// `boards.json` (how it is shown: Board.swift) are left out, and an
-    /// html file beside its markdown is that document's, not a row.
+    /// in name order. Hidden names, a document's comments and view files and
+    /// the folder's `boards.json` (how it is shown: Board.swift) are left
+    /// out.
     public func list(_ dir: String) throws -> [FolderEntry] {
         let fm = FileManager.default
         let names: [String]
@@ -179,7 +161,6 @@ public struct WorkspaceFiles: Sendable {
         }
         var folders: [String] = []
         var markdown: [String] = []
-        var html: [String: String] = [:]
         var others: [String] = []
         for name in names where !isHiddenOrIgnored(name) && DocLinks.partSuffix(of: name) == nil {
             let path = join(dir, name)
@@ -187,33 +168,14 @@ public struct WorkspaceFiles: Sendable {
             if kind == .typeDirectory {
                 folders.append(path)
             } else if kind == .typeRegular, !Boards.isFile(name) {
-                switch FileKind.of(name) {
-                case .markdown: markdown.append(path)
-                case .html: html[DocLinks.stem(of: name)] = path
-                default: others.append(path)
-                }
+                if FileKind.of(name) == .markdown { markdown.append(path) } else { others.append(path) }
             }
         }
         let byName = { (a: String, b: String) in
             DocLinks.name(of: a).localizedStandardCompare(DocLinks.name(of: b)) == .orderedAscending
         }
-        // Every markdown file is a row. A page pairs with the one note of its
-        // stem — `.md` first, as the Mac pairs them — and is a row of its own
-        // when no note has its stem.
-        let stemOf = { (path: String) in DocLinks.stem(of: DocLinks.name(of: path)) }
-        let notes = markdown.sorted { a, b in
-            let (aMd, bMd) = (a.lowercased().hasSuffix(".md"), b.lowercased().hasSuffix(".md"))
-            return aMd != bMd ? aMd : byName(a, b)
-        }
-        var paired = Set<String>()
-        var documents: [DocumentRow] = notes.map { path in
-            let rendition = paired.insert(stemOf(path)).inserted ? html[stemOf(path)] : nil
-            return DocumentRow(path: path, html: rendition, modified: modified(path))
-        }
-        documents += html.filter { !paired.contains($0.key) }.map { DocumentRow(path: $0.value, html: nil, modified: modified($0.value)) }
-        documents.sort { byName($0.path, $1.path) }
         return folders.sorted(by: byName).map(FolderEntry.folder)
-            + documents.map(FolderEntry.document)
+            + markdown.sorted(by: byName).map { FolderEntry.document(DocumentRow(path: $0, modified: modified($0))) }
             + others.sorted(by: byName).map { FolderEntry.file(FileRow(path: $0, size: size($0), modified: modified($0))) }
     }
 
@@ -267,13 +229,10 @@ public struct WorkspaceFiles: Sendable {
         return nil
     }
 
-    /// Whether any file of a document called `stem` is already in `dir`.
+    /// Whether a document called `stem` is already in `dir`.
     func stemTaken(_ stem: String, in dir: String) -> Bool {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: absolute(dir))) ?? []
-        return names.contains { name in
-            let kind = FileKind.of(name)
-            return (kind == .markdown || kind == .html) && DocLinks.stem(of: name).lowercased() == stem.lowercased()
-        }
+        return names.contains { FileKind.of($0) == .markdown && DocLinks.stem(of: $0).lowercased() == stem.lowercased() }
     }
 
     /// Make a note in `dir`, with nothing in it, and answer its path. It is
@@ -308,7 +267,6 @@ public struct WorkspaceFiles: Sendable {
         case .document(let row):
             let ext = (row.path as NSString).pathExtension
             var pairs = [(row.path, join(dir, "\(name).\(ext)"))]
-            if let html = row.html { pairs.append((html, join(dir, "\(name).html"))) }
             let meta = DocLinks.metaFile(of: row.path)
             if exists(meta) { pairs.append((meta, DocLinks.metaFile(of: pairs[0].1))) }
             let view = DocLinks.viewFile(of: row.path)
@@ -345,12 +303,12 @@ public struct WorkspaceFiles: Sendable {
         return moved
     }
 
-    /// Rename in place. A document keeps its rendition, its comments and its view; a
-    /// file keeps the extension typed. Answers the new path and what went where.
+    /// Rename in place. A document keeps its comments and its view; a file
+    /// keeps the extension typed. Answers the new path and what went where.
     public func rename(_ entry: FolderEntry, to name: String) throws -> (path: String, moved: Moved) {
         if let problem = Self.nameProblem(name) { throw DoklinError(problem) }
         var newName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if case .document = entry, FileKind.of(newName) == .markdown || FileKind.of(newName) == .html {
+        if case .document = entry, FileKind.of(newName) == .markdown {
             newName = DocLinks.stem(of: newName)
         }
         let pairs = moves(entry, to: DocLinks.directory(of: entry.path), named: newName)
@@ -368,8 +326,8 @@ public struct WorkspaceFiles: Sendable {
         return (pairs[0].1, try relocate(pairs))
     }
 
-    /// Copy into `dir` as a thing of its own — a document with its page and
-    /// its comments, a folder with all it holds — under the first of its
+    /// Copy into `dir` as a thing of its own — a document with its comments
+    /// and its view, a folder with all it holds — under the first of its
     /// names that is free there: "Budget", "Budget 2". What says a folder is
     /// shared stays with that folder (`.doklin`: `MARKER_DIR`,
     /// engine/src/cloud/config.rs; the Mac's `copy_recursive`,
@@ -414,7 +372,6 @@ public struct WorkspaceFiles: Sendable {
     public func remove(_ entry: FolderEntry) throws -> [String] {
         var gone = [entry.path]
         if case .document(let row) = entry {
-            if let html = row.html { gone.append(html) }
             for part in [DocLinks.metaFile(of: row.path), DocLinks.viewFile(of: row.path)] where exists(part) { gone.append(part) }
         }
         for path in gone {
@@ -446,9 +403,8 @@ public struct WorkspaceFiles: Sendable {
 
     /// Every document under `folders` called something holding `query`, or
     /// whose text holds it, ignoring case — the ones named for it first:
-    /// each line it is on, trimmed. A note is read for its text; a page is
-    /// found by its name alone (the Mac's `search_workspace` and the worker's
-    /// search match the same name). Not other files. `tags` narrows it to
+    /// each line it is on, trimmed (the Mac's `search_workspace` and the
+    /// worker's search match the same name). Not other files. `tags` narrows it to
     /// the documents that have every one (Tags.swift), a person tag's by
     /// whom the note's sidecar files its name as, an automatic one's by the
     /// document's `facts` (by the path of any of its files); with tags and
@@ -476,13 +432,11 @@ public struct WorkspaceFiles: Sendable {
         let byPerson = tags.contains { $0.person != nil }
         for row in documents.prefix(limit) {
             var hits: [SearchHit] = []
-            let text = row.isHTML ? nil : try? text(row.path)
+            let text = try? text(row.path)
             let known = facts[row.path]
-            // Only a note has a frontmatter block, and so lines; a page has
-            // the automatic tags alone.
             if !tags.isEmpty {
-                let lines = row.isHTML ? "" : text
-                let records = byPerson && !row.isHTML ? people(of: row.path) : []
+                let lines = text
+                let records = byPerson ? people(of: row.path) : []
                 guard let lines, Tags.matches(lines, tags, records: records, facts: known) else { continue }
             }
             if !wanted.isEmpty, let text {

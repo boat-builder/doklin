@@ -70,13 +70,12 @@ import { Refusal, type Changes, type Committed } from "./commit";
 import { MD_EXTENSIONS, byName, nameOf, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { PAGE_ROWS, changedSince, keyOf, type FileList, type Row } from "./files";
-import { textOf } from "./htmlText";
 import { LIBRARY_FOLDER, MY_FILES_FOLDER, SEARCH_LIMIT_MAX, SHARED_FOLDER, blobKey } from "./layout";
 import { shownPath } from "./mount";
 import { linksIn, mayLinkToDocuments, pathTarget } from "./noteLinks";
 import { ensureSchema, withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
-import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
+import { basename, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
 import { documentName, linkKey, linksInWords } from "../../src/docLinks";
 import { foldName } from "../../src/docPeople";
@@ -128,39 +127,32 @@ const DOCUMENT_ROW = "substr(fid, 1, 2) <> 'd-'";
 export type Known = ReadonlyMap<string, string>;
 const NOTHING_KNOWN: Known = new Map();
 
-/** One document as search sees it: keyed by its markdown file, or by its
- *  html when it has no markdown. A note's view is read only to say whether
+/** One document as search sees it: keyed by its markdown file. A note's
+ *  view is read only to say whether
  *  it fits, and is in the signature only where there is one, with the
  *  note's name (the title the view sees: a rename can change whether it
  *  fits). A note with none is read from what it was before views were. */
 type Searchable = { text: Entry; meta: Entry | null; view: Entry | null; signature: string };
 
-const isDocumentPath = (path: string): boolean => isMarkdownPath(path) || isHtmlPath(path);
-
 /**
  * The documents among `fids`, as search keys them, by file id. A file that
- * is none is not in the answer: a sidecar, a board's file, an html beside
- * its markdown — that document's other version, not a document of its own —
- * or one gone. Two questions to the section, however many files.
+ * is none is not in the answer: a sidecar, a view, a board's file, or one
+ * gone. Two questions to the section, however many files.
  */
 async function documentsAmong(index: Index, fids: Iterable<string>): Promise<Map<string, Searchable>> {
-  const entries = (await index.files([...new Set(fids)])).filter((e): e is Entry => e !== null && isDocumentPath(e.file.path));
+  const entries = (await index.files([...new Set(fids)])).filter((e): e is Entry => e !== null && isMarkdownPath(e.file.path));
   const asked = entries.flatMap((e) => {
     const { stem } = nameOf(e.file.path);
-    return [`${stem}${META_SUFFIX}`, ...(isMarkdownPath(e.file.path) ? [`${stem}${VIEW_SUFFIX}`] : MD_EXTENSIONS.map((ext) => `${stem}.${ext}`))];
+    return [`${stem}${META_SUFFIX}`, `${stem}${VIEW_SUFFIX}`];
   });
   const near = await index.atAll(asked);
   const out = new Map<string, Searchable>();
-  let at = 0;
-  for (const e of entries) {
-    const meta = near[at++];
-    let rendition = false;
-    let view: Entry | null = null;
-    if (isMarkdownPath(e.file.path)) view = near[at++];
-    else for (const _ of MD_EXTENSIONS) rendition = near[at++] !== null || rendition;
+  entries.forEach((e, i) => {
+    const meta = near[2 * i];
+    const view = near[2 * i + 1];
     const signature = `${READ_FOR}.${e.file.hash}.${meta?.file.hash ?? ""}${view ? `.${view.file.hash}.${documentName(e.file.path)}` : ""}`;
-    if (!rendition) out.set(e.fid, { text: e, meta, view, signature });
-  }
+    out.set(e.fid, { text: e, meta, view, signature });
+  });
   return out;
 }
 
@@ -171,7 +163,7 @@ async function documentsNear(index: Index, paths: readonly string[]): Promise<st
   const names = paths.flatMap((path) => {
     const part = partSuffixOf(path);
     const stem = part ? path.slice(0, -part.length) : nameOf(path).stem;
-    return [...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}.html`];
+    return MD_EXTENSIONS.map((ext) => `${stem}.${ext}`);
   });
   return (await index.atAll(names)).flatMap((e) => (e ? [e.fid] : []));
 }
@@ -179,7 +171,7 @@ async function documentsNear(index: Index, paths: readonly string[]): Promise<st
 /**
  * The documents a change may have changed for search, by file id: the ones
  * of every name its files had before it and have after — a note it wrote,
- * the html beside one it moved, a sidecar's note. Whatever else the mirror
+ * the note of a sidecar or a view it wrote or moved. Whatever else the mirror
  * holds the change did not touch.
  */
 async function touchedDocuments(changes: Changes): Promise<Set<string>> {
@@ -217,12 +209,11 @@ const blobText = async (env: Env, e: Entry): Promise<string | null> => {
 };
 
 /** What a document says, as search reads it: its text without comment
- *  markers (or an html page's visible text), then every comment body. */
-function folded(path: string, text: string, metaText: string | null): string {
-  const said = isMarkdownPath(path) ? stripComments(text) : textOf(text);
+ *  markers, then every comment body. */
+function folded(text: string, metaText: string | null): string {
   const meta = metaText === null ? null : parseEntityMeta(metaText);
-  const bodies = meta ? [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body)) : [];
-  return [said, ...bodies].join("\n").toLowerCase();
+  const bodies = meta ? meta.mthreads.flatMap((t) => t.comments.map((c) => c.body)) : [];
+  return [stripComments(text), ...bodies].join("\n").toLowerCase();
 }
 
 /* ---------- What a note links to ---------- */
@@ -268,7 +259,7 @@ type Named = { fids: string[]; own: string[]; library: string[] };
 function namedBy(space: string, top: boolean, path: string, text: string, metaText: string | null, workspace: string | null): Named {
   const meta = metaText === null ? null : parseEntityMeta(metaText);
   const records = meta?.links ?? [];
-  const said = meta ? [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body)) : [];
+  const said = meta ? meta.mthreads.flatMap((t) => t.comments.map((c) => c.body)) : [];
   const hrefs = [...(mayLinkToDocuments(text) ? linksIn(text) : []), ...said.flatMap(linksInWords)].map((link) => link.href);
   const mount = linkMount(space, top);
   const out: Named = { fids: [], own: [], library: [] };
@@ -506,14 +497,13 @@ async function mirrorRound(
     // stale, and the next catch-up reads it.
     if (text === null || (w.view && viewText === null)) return null;
     const path = w.text.file.path;
-    const md = isMarkdownPath(path);
     return {
       fid,
       w,
-      text: folded(path, text, metaText),
-      named: md ? namedBy(space, top, path, text, metaText, context.workspace) : null,
-      pairs: md ? pairsOf(text, metaText) : [],
-      misfit: md && viewText !== null ? (fitOf(viewText, text, documentName(path)).length > 0 ? 1 : 0) : null,
+      text: folded(text, metaText),
+      named: namedBy(space, top, path, text, metaText, context.workspace),
+      pairs: pairsOf(text, metaText),
+      misfit: viewText !== null ? (fitOf(viewText, text, documentName(path)).length > 0 ? 1 : 0) : null,
     };
   });
   const got = texts.filter((t): t is NonNullable<typeof t> => t !== null);
@@ -596,7 +586,7 @@ async function catchUp(
   for (let part = 0; at.walk !== null; part += 1) {
     if (part === WALK_PARTS || (part > 0 && reads >= maxReads)) return store(Math.max(1, head.files - at.walked));
     const rows = await section.walk(at.walk, WALK_ROWS);
-    const files = rows.filter((r) => isDocumentPath(r.path)).map((r) => r.fid);
+    const files = rows.filter((r) => isMarkdownPath(r.path)).map((r) => r.fid);
     const docs = await documentsAmong(index, files);
     const round = await mirrorRound(env, db, index, docs, files.filter((fid) => !docs.has(fid)), maxReads - reads, around, known);
     statements.push(...round.statements);
@@ -761,12 +751,11 @@ const AUTO_COLUMNS = { created: "made_at", createdBy: "made_by", edited: "mtime"
 
 /**
  * The documents of `spaces` a filter of an automatic tag may find, as the
- * files whose own row holds it: a document's made and changed are its first
- * and its last version's (`factsOf`), and that version holds the filter
- * whenever the document does. Each is its markdown when it has one. What the
- * document holds is `factsHold`'s to say. A walk of each section's names.
+ * files whose own row holds it: a document's made and changed are its
+ * markdown file's (`factsOf`). What the document holds is `factsHold`'s to
+ * say. A walk of each section's names.
  */
-async function madeIn(db: D1Database, index: Index, space: string, f: TagFilter): Promise<string[]> {
+async function madeIn(db: D1Database, space: string, f: TagFilter): Promise<string[]> {
   const kind = autoKindNamed(f.name)!;
   const column = AUTO_COLUMNS[kind];
   let holds: string;
@@ -793,33 +782,13 @@ async function madeIn(db: D1Database, index: Index, space: string, f: TagFilter)
     .prepare(`SELECT fid, path FROM files INDEXED BY files_path WHERE space_id = ?1 AND gone = 0 AND ${holds}`)
     .bind(space, ...params)
     .all<{ fid: string; path: string }>();
-  const docs = results.filter((r) => isDocumentPath(r.path));
-  // An html beside its markdown is that document's other version: the
-  // document is found by its markdown.
-  const pages = docs.filter((r) => isHtmlPath(r.path));
-  const asked = pages.flatMap((r) => MD_EXTENSIONS.map((ext) => `${nameOf(r.path).stem}.${ext}`));
-  const near = asked.length > 0 ? await index.atAll(asked) : [];
-  const fids = new Set(docs.filter((r) => !isHtmlPath(r.path)).map((r) => r.fid));
-  pages.forEach((r, i) => {
-    const md = near.slice(i * MD_EXTENSIONS.length, (i + 1) * MD_EXTENSIONS.length).find((e): e is Entry => e !== null);
-    fids.add(md ? md.fid : r.fid);
-  });
-  return [...fids];
+  return results.filter((r) => isMarkdownPath(r.path)).map((r) => r.fid);
 }
 
-/** The facts of the documents found, by their file ids: each from its file
- *  and, for a note, the html beside it, read in one question. */
-async function factsAmong(index: Index, docs: ReadonlyMap<string, Searchable>): Promise<Map<string, DocFacts>> {
-  const notes = [...docs].filter(([, d]) => isMarkdownPath(d.text.file.path));
-  const html = notes.length > 0 ? await index.atAll(notes.map(([, d]) => `${nameOf(d.text.file.path).stem}.html`)) : [];
-  const out = new Map<string, DocFacts>();
-  for (const [fid, d] of docs) out.set(fid, factsOf([d.text.file]));
-  notes.forEach(([fid, d], i) => {
-    const page = html[i];
-    if (page) out.set(fid, factsOf([d.text.file, page.file]));
-  });
-  return out;
-}
+/** The facts of the documents found, by their file ids: each from its
+ *  markdown file. */
+const factsAmong = (docs: ReadonlyMap<string, Searchable>): Map<string, DocFacts> =>
+  new Map([...docs].map(([fid, d]) => [fid, factsOf(d.text.file)]));
 
 /** The notes of `spaces` whose pairs hold every filter, keyed
  *  `<space>/<fid>`: a name lower-cased, and a value as `valueHolds` asks —
@@ -930,20 +899,18 @@ export async function misfitsIn(
   });
 }
 
-export type Match = { line?: number; text: string };
+export type Match = { line: number; text: string };
 
-/** The lines of a document that contain the needle. Markdown lines are
- *  numbered as the file numbers them; an html page's are its text, unnumbered. */
-function matchingLines(path: string, text: string, needle: string): { matches: Match[]; total: number } {
-  const md = isMarkdownPath(path);
-  const lines = (md ? text : textOf(text)).split("\n");
+/** The lines of a document that contain the needle, numbered as the file
+ *  numbers them. */
+function matchingLines(text: string, needle: string): { matches: Match[]; total: number } {
   const matches: Match[] = [];
   let total = 0;
-  lines.forEach((raw, i) => {
-    const line = md ? stripComments(raw) : raw;
+  text.split("\n").forEach((raw, i) => {
+    const line = stripComments(raw);
     if (!line.toLowerCase().includes(needle)) return;
     total += 1;
-    if (matches.length < MAX_LINES) matches.push({ ...(md ? { line: i + 1 } : {}), text: line.trim().slice(0, LINE_PREVIEW) });
+    if (matches.length < MAX_LINES) matches.push({ line: i + 1, text: line.trim().slice(0, LINE_PREVIEW) });
   });
   return { matches, total };
 }
@@ -981,8 +948,7 @@ export function limitOf(params: URLSearchParams): number {
 
 /** One document a search found. */
 export type Hit = {
-  /** The section it is in, and its file there: the markdown, or the html of
-   *  a document that has no markdown. */
+  /** The section it is in, and its markdown file there. */
   space: string;
   fid: string;
   /** That file's path, as the caller names paths. */
@@ -1047,8 +1013,8 @@ export async function searchIn(
       else if (auto.length > 0 && needle === "") {
         // Nothing else to find documents by: those whose files say so.
         tagged = new Set();
-        for (const { section, ws } of open) {
-          for (const fid of await madeIn(db, ws.index, section.space, auto[0])) tagged.add(`${section.space}/${fid}`);
+        for (const { section } of open) {
+          for (const fid of await madeIn(db, section.space, auto[0])) tagged.add(`${section.space}/${fid}`);
         }
       }
     }
@@ -1061,7 +1027,7 @@ export async function searchIn(
   const found = (section: Where, fid: string, doc: Searchable): Found => {
     const k = `${section.space}/${fid}`;
     let f = docs.get(k);
-    if (!f) docs.set(k, (f = { doc, section, path: shownPath(section, doc.text.file.path), named: false, row: null, tagged: false, facts: factsOf([doc.text.file]) }));
+    if (!f) docs.set(k, (f = { doc, section, path: shownPath(section, doc.text.file.path), named: false, row: null, tagged: false, facts: factsOf(doc.text.file) }));
     return f;
   };
   // The documents found, by section: by their names, read off the list —
@@ -1088,7 +1054,7 @@ export async function searchIn(
   }
   for (const { section, ws } of open) {
     const among = await documentsAmong(ws.index, asked.get(section.space)!);
-    const facts = await factsAmong(ws.index, among);
+    const facts = factsAmong(among);
     for (const [fid, doc] of among) {
       const key = `${section.space}/${fid}`;
       const f = found(section, fid, doc);
@@ -1120,7 +1086,7 @@ export async function searchIn(
 
   const hits = await mapLimited(shown, READ_CONCURRENCY, async ({ doc, section, path, named, row, facts }): Promise<Hit> => {
     const text = row === "text" ? await blobText(section.env, doc.text) : null;
-    const { matches, total } = text === null ? { matches: [], total: 0 } : matchingLines(path, text, needle);
+    const { matches, total } = text === null ? { matches: [], total: 0 } : matchingLines(text, needle);
     return {
       space: section.space,
       fid: doc.text.fid,

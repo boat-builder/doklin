@@ -68,7 +68,7 @@ public struct Board: Equatable, Sendable {
 }
 
 /// A note as a board sees it: its file name and its value for the board's
-/// tag (nil: none, or an html-only document, which has no tags).
+/// tag (nil: none).
 public struct BoardNote: Equatable, Sendable {
     public let name: String
     public let value: String?

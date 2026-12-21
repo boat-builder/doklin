@@ -24,18 +24,16 @@ import {
   copyTo,
   moveAcross,
   moveWithin,
+  notePath,
   removeDocument,
-  removeVersion,
   removeView,
   removedAgain,
-  repointPages,
   sentAgain,
   unpublishedBy,
-  versionPath,
   type MoveAsk,
 } from "./changes";
 import { Refusal, commit, contentHash, newFileId, storedAs, type Committed, type Tx } from "./commit";
-import { docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
+import { docExists, locate, nameOf, pathProblem, type Entry } from "./documents";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
 import { indexBeforeMove, linksAfterMove, movedAgain, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
@@ -122,29 +120,23 @@ export async function putDoc(c: WebCall): Promise<Response> {
 
   const made = await change(c, where, async (tx) => {
     const index = tx.index;
-    const at = await locate(index, path, null);
+    const at = await locate(index, path);
     if (at instanceof Refusal) return at;
     const { doc } = at;
 
     let text: Entry | null = null;
     if (md) {
-      // The text of a document is its markdown. An html page is made
-      // elsewhere and shown here.
-      if (at.asked === "html") return new Refusal(400, "an html page is not edited in a browser — name the note");
       const moved = await movedOn("md", md, doc.md);
       if (moved) return moved;
-      const target = await versionPath(index, at, "md");
+      const target = await notePath(index, at);
       if (target instanceof Refusal) return target;
       const fid = doc.md?.fid ?? newFileId();
       text = { fid, file: await tx.write(fid, target, md.bytes, contentTypeOf(target)) };
-      // An html-only document that gains its markdown: its page becomes the
-      // markdown's, which is what gives it the MD/HTML switch.
-      if (!doc.md && doc.html) await repointPages(tx, doc.html.fid, text);
     }
 
     let comments: Entry | null = null;
     if (meta) {
-      const whose = text ?? primaryOf(doc);
+      const whose = text ?? doc.md;
       if (!whose) return new Refusal(404, `there is no document at "${path}"`);
       const moved = await movedOn("meta", meta, doc.meta);
       if (moved) return moved;
@@ -152,7 +144,7 @@ export async function putDoc(c: WebCall): Promise<Response> {
       const fid = doc.meta?.fid ?? newFileId();
       comments = { fid, file: await tx.write(fid, target, meta.bytes, contentTypeOf(target)) };
     }
-    opened.fid = (text ?? primaryOf(doc))?.fid;
+    opened.fid = (text ?? doc.md)?.fid;
     return { text, comments };
   });
   if (made instanceof Refusal) return refuse(made);
@@ -174,19 +166,16 @@ export async function deleteDoc(c: WebCall): Promise<Response> {
   const where = await sectionOf(c, q.get("space"));
   if (where instanceof Refusal) return refuse(where);
   const path = q.get("path") ?? "";
-  const version = versionFlag(q.get("v"));
-  if (version instanceof Refusal) return refuse(version);
 
   const made = await change(c, where, async (tx) => {
-    const at = await locate(tx.index, path, version);
+    const at = await locate(tx.index, path);
     if (at instanceof Refusal) return at;
     const { doc } = at;
     // Sent again by whoever removed it a moment ago: answered as it was.
-    const again = async () => (sentAgain(c.request) ? await removedAgain(tx, { stem: doc.stem, version }) : null);
-    if (!docExists(doc)) return (await again()) ?? new Refusal(404, `there is no document at "${path}"`);
-    const gone = version && !(version === "md" ? doc.md : doc.html) ? await again() : null;
-    if (gone) return gone;
-    return version ? removeVersion(tx, doc, version) : removeDocument(tx, doc, c.url.origin);
+    if (!docExists(doc)) {
+      return (sentAgain(c.request) ? await removedAgain(tx, { stem: doc.stem }) : null) ?? new Refusal(404, `there is no document at "${path}"`);
+    }
+    return removeDocument(tx, doc, c.url.origin);
   });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
@@ -200,7 +189,7 @@ export async function deleteView(c: WebCall): Promise<Response> {
   if (where instanceof Refusal) return refuse(where);
   const path = q.get("path") ?? "";
   const made = await change(c, where, async (tx) => {
-    const at = await locate(tx.index, path, null);
+    const at = await locate(tx.index, path);
     if (at instanceof Refusal) return at;
     if (!docExists(at.doc)) return new Refusal(404, `there is no document at "${path}"`);
     return removeView(tx, at.doc, sentAgain(c.request));
@@ -503,10 +492,10 @@ export async function getLinks(c: WebCall): Promise<Response> {
   const path = q.get("path") ?? "";
   const ws = await openWorkspace(where.env);
   if (!ws) return json({ error: where.space === "" ? "this domain holds no workspace yet" : `there is no document at "${path}"` }, 404);
-  const at = await locate(ws.index, path, null);
+  const at = await locate(ws.index, path);
   if (at instanceof Refusal) return refuse(at);
-  if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
-  const targets = [at.doc.md?.fid, at.doc.html?.fid].filter((fid): fid is string => fid !== undefined);
+  if (!at.doc.md) return json({ error: `there is no document at "${path}"` }, 404);
+  const targets = [at.doc.md.fid];
 
   const from = await sectionsFrom(c);
   if (from === null) return json({ error: "this needs the domain's database, which isn't answering — try again in a moment" }, 503);

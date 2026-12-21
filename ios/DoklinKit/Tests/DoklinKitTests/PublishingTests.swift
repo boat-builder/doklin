@@ -18,7 +18,7 @@ final class PublishingTests: XCTestCase {
 
     private let pages = """
     [{"slug":"plan","path":"Library/Projects/plan.md","title":null,"desc":null,"by":"Ada","at":1000,"root":false},
-     {"slug":"roadmap","path":"Library/Projects/Roadmap/Ship.html","title":"Our roadmap","desc":null,"by":"Bo","at":1000,"root":true},
+     {"slug":"roadmap","path":"Library/Projects/Roadmap/Ship.md","title":"Our roadmap","desc":null,"by":"Bo","at":1000,"root":true},
      {"slug":"diary","path":"My files/diary.md","title":null,"desc":null,"by":"","at":1000,"root":false}]
     """
 
@@ -53,9 +53,8 @@ final class PublishingTests: XCTestCase {
         let s = try status(pages: pages)
         let plan = try XCTUnwrap(Publishing.page(for: "Library/Projects/plan.md", in: s))
         XCTAssertEqual(Publishing.url(of: plan, in: s), "https://notes.example.com/plan")
-        // A page lives as long as its document: either of its versions, or
-        // everything under a folder.
-        XCTAssertEqual(Publishing.pagesGoing("Library/Projects/plan.html", folder: false, in: s).map(\.slug), ["plan"])
+        // A page lives as long as its note, or everything under a folder.
+        XCTAssertEqual(Publishing.pagesGoing("Library/Projects/plan.html", folder: false, in: s).map(\.slug), [], "a file of its name that is no note")
         XCTAssertEqual(Publishing.pagesGoing("Library/Projects/PLAN.md", folder: false, in: s).map(\.slug), ["plan"])
         XCTAssertEqual(Publishing.pagesGoing("Library/Projects", folder: true, in: s).map(\.slug), ["plan", "roadmap"])
         XCTAssertEqual(Publishing.pagesGoing("Library/Project", folder: true, in: s).map(\.slug), [])
@@ -69,7 +68,7 @@ final class PublishingTests: XCTestCase {
     func testHowAPageIsSaid() throws {
         let s = try status(pages: pages)
         let plan = try XCTUnwrap(Publishing.page(for: "Library/Projects/plan.md", in: s))
-        let roadmap = try XCTUnwrap(Publishing.page(for: "Library/Projects/Roadmap/Ship.html", in: s))
+        let roadmap = try XCTUnwrap(Publishing.page(for: "Library/Projects/Roadmap/Ship.md", in: s))
         let diary = try XCTUnwrap(Publishing.page(for: "My files/diary.md", in: s))
         XCTAssertEqual(Publishing.name(of: plan), "plan")
         XCTAssertEqual(Publishing.name(of: roadmap), "Our roadmap")

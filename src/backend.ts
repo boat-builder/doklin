@@ -6,8 +6,8 @@
 // Three rules shape it:
 //
 //   A document is asked for as a document. A note is its text, its sidecar
-//   (comment threads, table widths) and, beside a markdown note, an html
-//   rendition: one thing to open, save, move, copy and delete. Which files
+//   (comment threads, table widths) and its custom view: one thing to open,
+//   save, move, copy and delete. Which files
 //   that is, in what order they are written and where a deleted one goes are
 //   the backend's to know. A path names a document; it is never taken apart
 //   here to find the files beside it.
@@ -121,7 +121,7 @@ export type Rev = { readonly [revBrand]: true };
 
 export type EntryKind = "file" | "dir";
 
-/** A document's own text: markdown, or html for a document that is html alone. */
+/** A document's own text: its markdown. */
 export type DocumentText = { text: string; rev: Rev };
 
 export type OpenedDocument = DocumentText & {
@@ -130,13 +130,6 @@ export type OpenedDocument = DocumentText & {
   /** The note's custom view (`<stem>.view`, docs/views.md), as its file's
    *  text, unread; null when it has none. */
   view: string | null;
-  /** The html rendition beside a markdown document, by its path; null when
-   *  there is none. Read like any document's text. */
-  rendition: string | null;
-  /** Beside an html document, the markdown note it is the rendition of, by
-   *  its path; null when the html is a document of its own. The document is
-   *  that note's: what shows it shows the note, on its page. */
-  note: string | null;
 };
 
 /** The text moved on since it was read: `current` is what it is at now.
@@ -154,7 +147,7 @@ export type Saved = {
 };
 
 /** The parts of a document that travel with it. */
-export type DocumentPart = "rendition" | "meta" | "view";
+export type DocumentPart = "meta" | "view";
 
 /** A part that did not follow its document through a move, a copy or a
  *  delete, and why. The document itself went through. */
@@ -172,32 +165,19 @@ export type Removed = {
   undo: (() => Promise<Restored>) | null;
 };
 
-/** A watched document changed somewhere else: its text, its sidecar, its
- *  view (`view`: written, made or removed), or the other half of a pair,
- *  written, come or gone.
- *  `rendition`: the html beside a markdown note; `rendition` is the one
- *  there now, null once it went. Never said of a document that is html
- *  alone: there the html is its text.
- *  `note`: a markdown note came beside a document that was html alone. The
- *  html is that note's rendition from now on, and the document is the note,
- *  at `note`. */
-export type DocumentChange =
-  | { path: string; part: "text" | "meta" | "view" }
-  | { path: string; part: "rendition"; rendition: string | null }
-  | { path: string; part: "note"; note: string };
+/** A watched document changed somewhere else: its text, its sidecar or its
+ *  view (`view`: written, made or removed). */
+export type DocumentChange = { path: string; part: "text" | "meta" | "view" };
 
 /** The tree's rows.
- *  `paired`: a markdown row with an html rendition folded into it.
  *  `supported: false`: a file that is not a document, listed only when every
  *  file is asked for.
  *  `board`: the folder holds a `boards.json` (src/boards.ts). */
 export type TreeNode =
-  | { kind: "file"; name: string; path: string; paired?: boolean; supported?: boolean }
+  | { kind: "file"; name: string; path: string; supported?: boolean }
   | { kind: "dir"; name: string; path: string; children: TreeNode[]; board?: boolean };
 
-/** `line`: null in a document whose lines are not numbered (html, searched
- *  as the text it shows). */
-export type SearchMatch = { line: number | null; column: number; preview: string };
+export type SearchMatch = { line: number; column: number; preview: string };
 /** `named`: the document's name holds the query. `facts`: when the
  *  document was made and last changed, and by whom; none where the backend
  *  cannot say (a folder that doesn't sync). */
@@ -248,8 +228,7 @@ export interface Documents {
   documents(root: string): Promise<WorkspaceDocument[]>;
   /** The notes that link to the document at `path`, in every section of the
    *  workspace at `root`, by their workspace-relative paths as `documents`
-   *  lists them. A link to its html rendition is a link to it; a link of its
-   *  own is not one. Read where this backend keeps the notes: on a Mac its
+   *  lists them. A link of its own is not one. Read where this backend keeps the notes: on a Mac its
    *  disk (`cloud_linkers`, engine/src/links/), in a browser the worker's
    *  index (`getLinks`, cloud-worker/src/webDocs.ts), which holds nothing
    *  this page has yet to send. */
@@ -275,7 +254,7 @@ export interface Documents {
    *  src/linkMark.ts). A note somebody is editing on another device is left
    *  for that device's next save. Resolves to the notes that could not be
    *  written. */
-  relink(root: string, from: string, to: string, kind: EntryKind): Promise<string[]>;
+  relink(root: string, from: string, to: string): Promise<string[]>;
   /** Duplicate; a document's parts go with it. Rejects when nothing was copied. */
   copy(from: string, to: string, kind: EntryKind): Promise<LeftBehind[]>;
   /** Delete; a document's parts go with it. Rejects when nothing was deleted. */
@@ -1058,12 +1037,6 @@ export interface Backend {
   /** The one workspace this backend is for, by its root, where there is only
    *  one: the app opens it at start and offers no other. */
   readonly home?: string;
-  /** A page of the platform's own that arbitrary html is shown in, where the
-   *  app's page may not be handed markup that runs script: framed, it asks
-   *  for the markup (`{ doklin: "frame-ready" }`) and is posted it
-   *  (`{ doklin: "frame-html", html }`). Absent: the frame is given the
-   *  markup itself. */
-  readonly htmlFrame?: string;
   /** The sealed page a custom view's island is drawn in
    *  (public/island.html; docs/views.md, *Islands*): an address of the
    *  app's own, framed with its block's data posted in. Absent: islands

@@ -27,11 +27,11 @@
 // the ones the text uses, and one for each link in a comment, the one there
 // is or, where there is none, by its path as it led at that save.
 //
-// A document with no file id (in a folder that does not sync, a file no
-// file list carries yet, a note's html version, which has none of its own to
-// the apps: `documentsOf`) is given a stand-in by whoever walks the notes
-// (`standIn`), so that a link by its path follows it through the move. A
-// stand-in is the walk's own: no record is written with one.
+// A document with no file id on a device (in a folder that does not sync,
+// or a file no file list carries yet) is given a stand-in by the device's
+// walk (`stand_in`, engine/src/links/moved.rs), so that a link by its path
+// follows it through the move. A stand-in is the walk's own: no record is
+// written with one. The worker's files all have ids, so it makes none.
 
 import { linkKey, linksForSidecar, linksToSave, markdownDestination, type DocumentIndex, type NoteLink } from "../../src/docLinks";
 import type { LinkRecord } from "../../src/metaFile";
@@ -41,9 +41,7 @@ import { labelOf, linksIn, replaced, type WrittenLink } from "./noteLinks";
  *  (null: Library). */
 export type NotePlace = { path: string; section: string | null };
 
-/** The id a walk gives the document at `path` (where it was before the move)
- *  when it has none. */
-export const standIn = (path: string): string => `\u0000${path.toLowerCase()}`;
+/** Whether a file id is a walk's stand-in (`stand_in`, engine/src/links/moved.rs). */
 export const isStandIn = (file: string): boolean => file.startsWith("\u0000");
 
 /**

@@ -21,11 +21,6 @@ public enum ViewWords {
     public static let copyFixPrompt = "Copy a prompt to fix the view"
     public static let copyMakePrompt = "Copy a prompt for a view"
     public static let removeView = "Remove the view…"
-    /// Of a page from before custom views, which Doklin shows and no longer
-    /// writes (docs/custom-views-plan.md, "The html that is left"): said
-    /// above the prompt that hands its move to an agent.
-    public static let htmlLeaving = "A designed page is now a custom view of its note. Your agent can move this HTML page to one."
-    public static let copyMovePrompt = "Copy a prompt to move this page to a view"
     public static let promptCopied = "Prompt copied. Paste it into your agent’s chat, and add what you want."
 
     public static let removeViewTitle = "Remove this note’s view?"
@@ -40,13 +35,12 @@ public enum ViewWords {
 
     /// What a prompt asks an agent for.
     public enum Prompt: String, Sendable {
-        case make, change, fix, move
+        case make, change, fix
     }
 
-    /// A prompt for an agent: make the note's view, change it, fix what no
-    /// longer fits (`problems`), or move an html page from before views to
-    /// one. `path` is the note as `doklin` names it (`Sections.agentPath`),
-    /// `name` as the person knows it.
+    /// A prompt for an agent: make the note's view, change it, or fix what
+    /// no longer fits (`problems`). `path` is the note as `doklin` names it
+    /// (`Sections.agentPath`), `name` as the person knows it.
     public static func prompt(_ kind: Prompt, name: String, path: String, problems: [String] = []) -> String {
         let doc = "\"\(path)\""
         let read = "doklin read \(doc)"
@@ -81,15 +75,6 @@ public enum ViewWords {
                         "",
                     ]
             ).joined(separator: "\n")
-        case .move:
-            return [
-                "In my Doklin workspace, the page “\(name)” (\(path)) is an html version from before custom views. Move it to a custom view of its note.",
-                "",
-                "First run `doklin help html` and `doklin help views` and keep to them: the note says everything the page says, in plain Markdown, and the view gives it the page's look. Write the view with `doklin write \(doc) --view` until the write says it fits the note. Keep the html version until I have seen the note in its view and said it can go, then remove it with `doklin rm \(doc) --html`.",
-                "",
-                "If the page is no note's look (an app, a game, a file to hand out), say so before you change anything: it can be a file in the Drive instead.",
-                "",
-            ].joined(separator: "\n")
         }
     }
 }

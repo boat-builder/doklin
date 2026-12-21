@@ -161,7 +161,7 @@ async function slugsFor(tx: Tx, raw: string): Promise<string[] | Refusal> {
   const map = await tx.pages();
   const found = await pageTarget(tx.index, raw);
   if (!(found instanceof Refusal)) {
-    const own = Object.keys(map).filter((slug) => found.fids.includes(map[slug].file));
+    const own = Object.keys(map).filter((slug) => map[slug].file === found.entry.fid);
     if (own.length > 0) return own;
   } else if (found.status === 400) {
     return found;

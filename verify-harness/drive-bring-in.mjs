@@ -50,18 +50,15 @@ await page.addInitScript(() => {
   window.__bringReply = { documents: 2, leftOut: ["x.csv"] };
   window.__listeners = new Map();
   let nextId = 100;
-  const isDoc = (p) => /\.(md|markdown|mdown|mkd|html)$/i.test(p);
+  const isDoc = (p) => /\.(md|markdown|mdown|mkd)$/i.test(p);
   const parentOf = (p) => p.slice(0, p.lastIndexOf("/"));
   const nameOf = (p) => p.slice(p.lastIndexOf("/") + 1);
   const treeOf = (dir) => {
     const dirs = [...window.__dirs].filter((d) => parentOf(d) === dir).sort();
     const files = [...window.__fs.keys()].filter((f) => parentOf(f) === dir && isDoc(f)).sort();
-    const md = new Set(files.filter((f) => !/\.html$/i.test(f)).map((f) => f.replace(/\.[^.]+$/, "")));
     return [
       ...dirs.map((d) => ({ kind: "dir", name: nameOf(d), path: d, children: treeOf(d) })),
-      ...files
-        .filter((f) => !(/\.html$/i.test(f) && md.has(f.replace(/\.html$/i, ""))))
-        .map((f) => ({ kind: "file", name: nameOf(f), path: f, paired: window.__fs.has(f.replace(/\.[^.]+$/, ".html")) })),
+      ...files.map((f) => ({ kind: "file", name: nameOf(f), path: f })),
     ];
   };
   let real;
@@ -211,33 +208,41 @@ got = await calls();
 text = await toastText();
 step(
   "nothing to add says so, with a few names",
-  text === "Nothing added. Doklin opens only Markdown and HTML files, so it left out pic.png, a.jpg, b.jpg and 2 more.",
+  text === "Nothing added. Doklin opens only Markdown files, so it left out pic.png, a.jpg, b.jpg and 2 more.",
   String(text),
 );
 step("a folder with no documents is not selected", !(await rowSelected("/docs/Photos")));
 await clearToasts();
 
-/* ---------- A document and its html, copied together ---------- */
+/* ---------- A note and its view, copied together; an html file is left out ---------- */
 await page.evaluate(() => {
   window.__fs.set("/finder/p.md", "# P\n");
+  window.__fs.set("/finder/p.view", '<view v="1">\n\n</view>\n');
   window.__fs.set("/finder/p.html", "<p>P</p>");
 });
 await fromFinder([
   { path: "/finder/p.md", kind: "file" },
+  { path: "/finder/p.view", kind: "file" },
   { path: "/finder/p.html", kind: "file" },
 ]);
 await pasteKey();
 got = await calls();
 step(
-  "a markdown file brings its html, which is not copied twice",
+  "a note brings its view, which is not copied twice, and an html file is no document",
   JSON.stringify(got) ===
     JSON.stringify([
       ["copy_path", "/finder/p.md", "/docs/p.md"],
-      ["copy_path", "/finder/p.html", "/docs/p.html"],
+      ["copy_path", "/finder/p.view", "/docs/p.view"],
     ]),
   JSON.stringify(got),
 );
-step("no notice when everything came", (await page.locator(".toast").count()) === 0);
+const leftOutSaid = await page.locator(".toast").first().textContent({ timeout: 3000 }).catch(() => "");
+step(
+  "and the notice names what was left out",
+  /Added 1 document\. Left out 1 file Doklin doesn’t open: p\.html\./.test(leftOutSaid ?? ""),
+  leftOutSaid,
+);
+await clearToasts();
 
 /* ---------- Paste in the menu, read when the window comes forward ---------- */
 const pasteItemDisabled = async () => {

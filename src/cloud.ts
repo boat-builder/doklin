@@ -6,7 +6,7 @@
 // change all three.
 
 import { COMPATIBILITY_DATE, LIBRARIES_FROM, WORKER_VERSION } from "virtual:cloud-worker-version";
-import { HTML_EXT_RE, isDocumentPart, partSuffixOf } from "./metaFile";
+import { isDocumentPart, partSuffixOf } from "./metaFile";
 import type { TagDef } from "./tags";
 
 /** The worker version this app was built for — parsed out of the worker's
@@ -731,8 +731,8 @@ export const SHARED_DIR = "Shared with me";
 const SECTION_DIRS = [LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR];
 const SECTION_TOP = new Set(SECTION_DIRS.map((s) => s.toLowerCase()));
 
-/** A document's path without its extension: its markdown, its html, its
- *  comments and its view are one document, under one name (`split_name`,
+/** A document's path without its extension: its markdown, its comments
+ *  and its view are one document, under one name (`split_name`,
  *  engine/src/cloud/space.rs; `splitName`, cloud-worker/src/mount.ts;
  *  `Sections.documentStem`, ios/DoklinKit — change all four). */
 export function documentStem(path: string): string {
@@ -744,10 +744,10 @@ export function documentStem(path: string): string {
   return dot > 0 ? path.slice(0, slash + 1 + dot) : path;
 }
 
-/** Whether `path` names one of a document's files: its markdown, its html,
- *  its comments or its view. Anything else that only begins like a document
- *  — a picture beside it, a folder called `Plan.1` — is not that document. */
-const isDocumentFile = (path: string): boolean => MD_EXT_RE.test(path) || HTML_EXT_RE.test(path) || isDocumentPart(path);
+/** Whether `path` names one of a document's files: its markdown, its
+ *  comments or its view. Anything else that only begins like a document —
+ *  a picture beside it, a folder called `Plan.1` — is not that document. */
+const isDocumentFile = (path: string): boolean => MD_EXT_RE.test(path) || isDocumentPart(path);
 
 /** The share whose own item is at `rel` (workspace-relative): a shared
  *  folder at that folder, a shared document at any of its files. The iPhone
@@ -815,8 +815,8 @@ export function audienceLine(cloud: CloudStatus, place: Place): string {
 
 /** What *Copy path* puts on the clipboard: `rel` (workspace-relative) as
  *  `doklin` names it, for a person to hand an agent. Its section comes first,
- *  spelled the CLI's way; a folder ends in `/`; a document loses its
- *  extension, as its md and html versions are one document (`nameOf`,
+ *  spelled the CLI's way; a folder ends in `/`; a document goes by its name,
+ *  its markdown's without the extension (`nameOf`,
  *  cloud-worker/src/documents.ts): `Library/GTM/launch-plan`,
  *  `My files/Finance/Q3/`. A private library goes by its name
  *  (`Founders/Deals/terms`), whatever its folder is called on this device —
@@ -833,7 +833,7 @@ export function agentPath(cloud: CloudStatus, rel: string, isDir: boolean): stri
     !cloud.spaces.some((s) => s.kind === "team" && s.deletedAt === null && s.id !== library.id && s.name.toLowerCase() === library.name.toLowerCase());
   const section = alone ? library.name : (SECTION_DIRS.find((s) => s.toLowerCase() === top.toLowerCase()) ?? top);
   const path = [section, ...rest].join("/");
-  return isDir ? `${path}/` : path.replace(MD_EXT_RE, "").replace(/\.html$/i, "");
+  return isDir ? `${path}/` : path.replace(MD_EXT_RE, "");
 }
 
 /** Where a path inside a folder (`rel`, relative to it) is once connecting
@@ -1349,7 +1349,6 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "api",
   "__web",
-  "raw",
   "og.png",
   "robots.txt",
   "favicon.ico",

@@ -59,7 +59,7 @@
     },
     {
       "href": " page.HTML ",
-      "key": "page.HTML"
+      "key": null
     },
     {
       "href": "https://example.com/a.md",
@@ -1693,49 +1693,6 @@
       }
     },
     {
-      "about": "a note's html version has no id of its own: a link to it follows the note, and only the note's record is written",
-      "note": {
-        "path": "Library/Roadmap/q1.md",
-        "section": null
-      },
-      "md": "[the page](../GTM/launch-plan.html) and [launch-plan](../GTM/launch-plan.md)\n",
-      "records": [
-        {
-          "id": "../GTM/launch-plan.md",
-          "file": "f-launch"
-        }
-      ],
-      "docs": [
-        {
-          "fileId": "f-launch",
-          "section": null,
-          "path": "Library/GTM/launch-plan.md",
-          "to": {
-            "path": "Library/GTM/launch.md",
-            "section": null
-          }
-        },
-        {
-          "fileId": "\u0000library/gtm/launch-plan.html",
-          "section": null,
-          "path": "Library/GTM/launch-plan.html",
-          "to": {
-            "path": "Library/GTM/launch.html",
-            "section": null
-          }
-        }
-      ],
-      "to": {
-        "text": "[the page](../GTM/launch.html) and [launch](../GTM/launch.md)\n",
-        "records": [
-          {
-            "id": "../GTM/launch.md",
-            "file": "f-launch"
-          }
-        ]
-      }
-    },
-    {
       "about": "a stand-in alone is no reason to write a note",
       "note": {
         "path": "notes/todo.md",
@@ -2543,19 +2500,6 @@
       "record": {
         "id": "100%.md",
         "file": "f-pct"
-      }
-    },
-    {
-      "from": "Library/Roadmap/q1.md",
-      "doc": {
-        "path": "Library/Roadmap/page.html",
-        "fileId": "f-html",
-        "section": null
-      },
-      "link": "[page](page.html)",
-      "record": {
-        "id": "page.html",
-        "file": "f-html"
       }
     },
     {

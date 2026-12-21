@@ -33,7 +33,6 @@ struct DocumentView: View {
     @State private var turning = false
     /// The top-level block at the top of the screen, by id: where Edit starts.
     @State private var topBlock: Int?
-    @State private var showingPage = false
     @State private var scrollTarget: Int?
     /// The comments sheet, and what it opens on: a thread, or words for a new one.
     @State private var commentStart: CommentStart?
@@ -204,7 +203,7 @@ struct DocumentView: View {
                         follow(href)
                     }
                 case .thread(let id):
-                    commentStart = CommentStart(version: .md, thread: id)
+                    commentStart = CommentStart(thread: id)
                 case .edit:
                     startEditing(at: nil)
                 case .drive(let showing):
@@ -235,7 +234,7 @@ struct DocumentView: View {
     /// The note has a view that this device shows, and nothing asks for the
     /// plain note now (a search, whose words the reader marks).
     private var wantsView: Bool {
-        model.isNote && model.view != nil && !showsPlain && !showingPage && find == nil
+        model.isNote && model.view != nil && !showsPlain && find == nil
     }
 
     /// The page is still to say whether Doklin reads the note's view.
@@ -390,10 +389,7 @@ struct DocumentView: View {
                 markFound()
                 await model.shown()
             }
-            .onChange(of: model.path) { was, now in
-                // A page a note came beside is that note's now: it stays on
-                // the page, with the note a pick away.
-                if FileKind.of(was) == .html, FileKind.of(now) == .markdown { showingPage = true }
+            .onChange(of: model.path) {
                 // Renamed by its title, or moved by sync: its comments are
                 // its sidecar's, under the new name.
                 shell.follow(opened, to: model.path)
@@ -405,13 +401,8 @@ struct DocumentView: View {
                 // read, and edited, where it is now.
                 if let moved = workspace.relocated, model.follow(moved) { session?.relocated() }
                 if let session {
-                    // The note's page came, went or was written: the menu
-                    // offers it, or not, once editing is done. Its view is
-                    // drawn again as it is now.
-                    if model.isAffected(by: workspace.lastChanged) {
-                        model.readPage()
-                        model.readView()
-                    }
+                    // Its view is drawn again as it is now.
+                    if model.isAffected(by: workspace.lastChanged) { model.readView() }
                     Task {
                         if await session.heardChange() { close() }
                     }
@@ -431,11 +422,6 @@ struct DocumentView: View {
                 shell.documents = max(0, shell.documents - 1)
                 inFront = false
                 if let session { Task { await session.leave() } }
-            }
-            .onChange(of: model.html == nil) { _, gone in
-                // The page went (removed, or moved off on another device):
-                // what is shown, edited and outlined is the markdown again.
-                if gone { showingPage = false }
             }
     }
 
@@ -471,8 +457,6 @@ struct DocumentView: View {
         } else if model.phase != .loaded {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.kind == .html || (showingPage && model.html != nil) {
-            HTMLView(html: model.html ?? "")
         } else if let document = model.document {
             VStack(spacing: 0) {
                 if let session {
@@ -565,7 +549,7 @@ struct DocumentView: View {
         .environment(\.openURL, OpenURLAction { url in
             guard let tap = NoteLink.tap(url) else { return .systemAction }
             switch tap {
-            case .thread(let id): commentStart = CommentStart(version: .md, thread: id)
+            case .thread(let id): commentStart = CommentStart(thread: id)
             case .href(let href): follow(href)
             case .drive(let href): followDrive(href)
             case .closed:
@@ -626,7 +610,7 @@ struct DocumentView: View {
 
     /// Tags are changed here when the note is: no other device holds it,
     /// and the editor, which puts its own block back as it saves, is closed.
-    private var mayTag: Bool { model.canEdit && model.lease == nil && session == nil && !showingPage }
+    private var mayTag: Bool { model.canEdit && model.lease == nil && session == nil }
 
     private var tagActions: TagActions {
         TagActions(
@@ -742,7 +726,7 @@ struct DocumentView: View {
         if mayComment, model.isNote {
             actions.comment = { line in
                 let words = model.text.flatMap { MarkdownEditing.commentAnchor(in: $0, line: line) } ?? ""
-                commentStart = CommentStart(version: .md, words: words, composing: true)
+                commentStart = CommentStart(words: words, composing: true)
             }
         }
         return actions
@@ -891,9 +875,6 @@ struct DocumentView: View {
     /// holds the document.
     private var mayComment: Bool { workspace.may("work") && model.lease == nil }
 
-    /// The form being read, whose threads the comments sheet shows.
-    private var shownVersion: CommentVersion { model.kind == .html || showingPage ? .html : .md }
-
     /// The publish entry in words: the page's state and address, as the
     /// Mac's chip says them.
     private func publishWords(_ status: CloudStatus) -> String? {
@@ -1005,10 +986,10 @@ struct DocumentView: View {
 
     private var bar: some View {
         HStack(spacing: 10) {
-            if model.isNote || model.kind == .html {
-                let threads = comments.threads(on: shownVersion).count
+            if model.isNote {
+                let threads = comments.threads.count
                 Button {
-                    commentStart = CommentStart(version: shownVersion)
+                    commentStart = CommentStart()
                 } label: {
                     Label(threads == 0 ? "Comments" : "\(threads)", systemImage: threads == 0 ? "bubble.left" : "bubble.left.fill")
                         .labelStyle(.titleAndIcon)
@@ -1038,7 +1019,7 @@ struct DocumentView: View {
             .buttonStyle(.glass)
             .accessibilityIdentifier("more")
             .accessibilityValue(misfit == nil ? "" : ViewWords.viewMisfit)
-            if model.canEdit, !showingPage {
+            if model.canEdit {
                 Button {
                     startEditing(at: nil)
                 } label: {
@@ -1055,16 +1036,10 @@ struct DocumentView: View {
     }
 
     @ViewBuilder private var menu: some View {
-        if model.html != nil, model.isNote {
-            Picker("Show", selection: $showingPage) {
-                Text("Note").tag(false)
-                Text("Page").tag(true)
-            }
-        }
-        if model.isNote, model.view != nil, !showingPage {
+        if model.isNote, model.view != nil {
             viewItems
         }
-        if let headings = model.document?.headings, headings.count > 1, !showingPage {
+        if let headings = model.document?.headings, headings.count > 1 {
             Menu {
                 ForEach(headings) { heading in
                     Button(String(repeating: "  ", count: max(0, heading.level - 1)) + heading.title) {
@@ -1086,9 +1061,9 @@ struct DocumentView: View {
                 Label("Find in note", systemImage: "text.magnifyingglass")
             }
         }
-        // A page scrolls by itself and has no end the app draws: the notes
-        // that link to it are listed here.
-        if model.kind == .html || showingPage || inPage, !model.linkedFrom.isEmpty {
+        // A note read in the editor's page scrolls in it, with no end the
+        // app draws: the notes that link to it are listed here.
+        if inPage, !model.linkedFrom.isEmpty {
             Menu {
                 ForEach(model.linkedFrom) { note in
                     Button {
@@ -1117,33 +1092,17 @@ struct DocumentView: View {
                 Label("Share the text", systemImage: "square.and.arrow.up")
             }
         }
-        if model.isNote || model.kind == .html {
+        if model.isNote {
             CopyItems(workspace: workspace, path: model.path)
         }
-        // A note with no view: an agent is handed the making of one. A
-        // document that still has an html page from before custom views is
-        // handed its move to a view instead, under what became of such
-        // pages (the html that is left: docs/custom-views-plan.md).
-        if model.view == nil, let agentPath = workspace.agentPath(of: model.path, isFolder: false) {
-            if model.html != nil {
-                Section {
-                    Button {
-                        copyPrompt(.move, agentPath: agentPath)
-                    } label: {
-                        Label(ViewWords.copyMovePrompt, systemImage: "wand.and.stars")
-                    }
-                    .accessibilityIdentifier("copy-move-prompt")
-                } header: {
-                    Text(ViewWords.htmlLeaving)
-                }
-            } else if model.isNote {
-                Button {
-                    copyPrompt(.make, agentPath: agentPath)
-                } label: {
-                    Label(ViewWords.copyMakePrompt, systemImage: "wand.and.stars")
-                }
-                .accessibilityIdentifier("copy-make-prompt")
+        // A note with no view: an agent is handed the making of one.
+        if model.isNote, model.view == nil, let agentPath = workspace.agentPath(of: model.path, isFolder: false) {
+            Button {
+                copyPrompt(.make, agentPath: agentPath)
+            } label: {
+                Label(ViewWords.copyMakePrompt, systemImage: "wand.and.stars")
             }
+            .accessibilityIdentifier("copy-make-prompt")
         }
         if let shareTarget {
             Button {
@@ -1157,21 +1116,21 @@ struct DocumentView: View {
         } label: {
             Label("Show in Browse", systemImage: "folder")
         }
-        if [.markdown, .html, .text].contains(model.kind) {
+        if [.markdown, .text].contains(model.kind) {
             Button {
                 route.append(.history(.note(model.path)))
             } label: {
                 Label("Version history", systemImage: "clock.arrow.circlepath")
             }
         }
-        if model.isNote || model.kind == .html {
+        if model.isNote {
             Button {
                 showingInfo = true
             } label: {
                 Label("Info", systemImage: "info.circle")
             }
         }
-        if let status = workspace.status, model.isNote || model.kind == .html, let words = publishWords(status) {
+        if let status = workspace.status, model.isNote, let words = publishWords(status) {
             Section {
                 Button {
                     publishing = true

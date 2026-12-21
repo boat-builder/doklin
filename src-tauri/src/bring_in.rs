@@ -1,6 +1,6 @@
 //! Files from outside the app — copied in Finder, or dragged in from it —
 //! brought into a workspace. Only documents come: a folder brings its
-//! markdown and html with their comments, and leaves the rest out.
+//! markdown with its comments and views, and leaves the rest out.
 //!
 //! The sidebar's Paste reads the system pasteboard here (`pasteboard`) next
 //! to the app's own file clipboard (`FileClipboard` in lib.rs). A file comes
@@ -13,11 +13,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::{edits, is_document_part, is_hidden_or_ignored, is_html, is_markdown, meta_file_of, ClipboardItem};
+use crate::{edits, is_document_part, is_hidden_or_ignored, is_markdown, meta_file_of, ClipboardItem};
 
-/// What bringing a folder in did: the documents that came, counted as the
-/// tree lists them (a markdown file and its html rendition are one), and the
-/// names of the files left out for being no document. Hidden and ignored
+/// What bringing a folder in did: the documents that came, and the names of
+/// the files left out for being no document. Hidden and ignored
 /// names and symlinks are neither: the tree never shows them.
 #[derive(Serialize, Default, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -136,7 +135,7 @@ fn bring_dir(from: &Path, to: &Path, out: &mut BroughtIn) -> Result<(), String> 
             subdirs.push(name);
         } else if !ft.is_file() {
             // A symlink is not followed: it could lead back up the folder.
-        } else if is_markdown(&path) || is_html(&path) {
+        } else if is_markdown(&path) {
             docs.push(name);
         } else if is_document_part(&path) {
             parts.push(name);
@@ -159,20 +158,9 @@ fn bring_dir(from: &Path, to: &Path, out: &mut BroughtIn) -> Result<(), String> 
             .map(|_| ())
             .map_err(|e| format!("Could not copy \"{}\": {}.", name.to_string_lossy(), e))
     };
-    let md_stems: HashSet<OsString> = docs
-        .iter()
-        .filter(|n| is_markdown(Path::new(n)))
-        .filter_map(|n| Path::new(n).file_stem().map(|s| s.to_os_string()))
-        .collect();
     for name in &docs {
         copy(name)?;
-        let p = Path::new(name);
-        // An html file beside a markdown one of its stem is that document's
-        // rendition, not a document of its own.
-        let rendition = is_html(p) && p.file_stem().is_some_and(|s| md_stems.contains(s));
-        if !rendition {
-            out.documents += 1;
-        }
+        out.documents += 1;
     }
     // A document's comments and its view come with it; one whose document
     // isn't here is nobody's.
@@ -251,16 +239,14 @@ mod tests {
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         let brought = bring_folder_at(&from, &to).unwrap();
 
-        assert_eq!(brought.documents, 3, "plan (md + its html), page, idea");
-        assert_eq!(brought.left_out, vec!["logo.png", "data.csv", "a.png"]);
+        assert_eq!(brought.documents, 2, "plan, idea");
+        assert_eq!(brought.left_out, vec!["logo.png", "page.html", "plan.html", "data.csv", "a.png"]);
         assert_eq!(
             listing(&to),
             vec![
                 "notes/",
                 "notes/deep/",
                 "notes/deep/idea.markdown",
-                "page.html",
-                "plan.html",
                 "plan.md",
                 "plan.meta.jsonl",
                 "plan.view",

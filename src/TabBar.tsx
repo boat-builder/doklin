@@ -55,7 +55,7 @@ type Props = {
   // lead (the panel toggles) here so the tabs start after it.
   leading?: React.ReactNode;
   // Rendered at the bar's right edge, after the tab strip (the app puts the
-  // MD/HTML view toggle here).
+  // note's view switch here).
   trailing?: React.ReactNode;
   // Back (-1) and Forward (1) in the active tab, the arrows before the tabs;
   // `steps` says which way it can go.

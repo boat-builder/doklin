@@ -100,7 +100,7 @@ Not legacy, so not part of this plan:
 - **What an app does with a worker that is behind** (`MINIMUM_WORKER`,
   `worker-outdated`): a domain's admin decides when its worker updates, so an
   app meets one for as long as it is in use.
-- **Letting go of files the md + html rule took out of sync**
+- **Letting go of files a narrower sync rule took out of sync**
   (`forget_out_of_scope`, `engine/src/cloud/unit.rs`): a device's state has
   to let go of those files before a list it reads whole leaves them out, or
   they read as deletions.

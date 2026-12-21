@@ -26,6 +26,7 @@ import {
 } from "./cloud";
 import { useDismiss } from "./dismiss";
 import { backend } from "./backend";
+import { MD_EXT_RE } from "./metaFile";
 
 function CloseIcon() {
   return (
@@ -46,7 +47,7 @@ function CloseIcon() {
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
-const stemOf = (p: string) => basename(p).replace(/\.(md|markdown|mdown|mkd|html)$/i, "");
+const stemOf = (p: string) => basename(p).replace(MD_EXT_RE, "");
 
 const CHIP_LABEL: Record<PageState, string> = {
   publish: "Publish",

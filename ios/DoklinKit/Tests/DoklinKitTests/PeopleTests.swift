@@ -223,7 +223,7 @@ final class PeopleTests: XCTestCase {
     }
 
     private func note(_ path: String) -> FolderEntry {
-        .document(DocumentRow(path: path, html: nil, modified: nil))
+        .document(DocumentRow(path: path, modified: nil))
     }
 
     /// The same status, as a workspace's screens read it.
@@ -244,11 +244,11 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(place("My files/Work"), .mine(space("p-ada")), "a folder that holds something shared is not shared itself")
         XCTAssertEqual(place("My files/Work/Finance"), .share(space("s-fin")))
         XCTAssertEqual(place("my files/work/finance/Q1/q3.md"), .share(space("s-fin")))
-        for file in ["Plan.md", "plan.HTML", "Plan.meta.jsonl"] {
+        for file in ["Plan.md", "plan.MARKDOWN", "Plan.meta.jsonl", "Plan.view"] {
             XCTAssertEqual(place("My files/Work/Finance/\(file)"), .share(space("s-plan")), "a shared document before the folder it sits in: \(file)")
         }
         XCTAssertEqual(place("My files/Work/Finance/Planning.md"), .share(space("s-fin")))
-        for other in ["Plan.1", "Plan.png", "Plan.1/a.md"] {
+        for other in ["Plan.1", "Plan.png", "Plan.1/a.md", "plan.html"] {
             XCTAssertEqual(place("My files/Work/Finance/\(other)"), .share(space("s-fin")), "only begins like the document: \(other)")
         }
         XCTAssertEqual(place("Shared with me/Budget/x.md"), .share(space("s-bud")))
@@ -266,7 +266,7 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(Sections.place(of: "anything", in: nil), .library)
 
         XCTAssertEqual(Sections.share(at: "My files/Work/Finance", isFolder: true, in: status)?.id, "s-fin")
-        XCTAssertEqual(Sections.share(at: "my files/work/finance/plan.HTML", isFolder: false, in: status)?.id, "s-plan", "by any of its files")
+        XCTAssertEqual(Sections.share(at: "my files/work/finance/plan.VIEW", isFolder: false, in: status)?.id, "s-plan", "by any of its files")
         XCTAssertNil(Sections.share(at: "My files/Work/Finance/Plan", isFolder: true, in: status), "a document is no folder")
         XCTAssertNil(Sections.share(at: "My files/Work/Finance/Plan.png", isFolder: false, in: status), "a picture beside it is not the document")
         XCTAssertNil(Sections.share(at: "My files/Work/Finance/q3.md", isFolder: false, in: status), "in something shared is not itself shared")
@@ -580,7 +580,7 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(copied("Library/notes.md", false), "Library/notes")
         XCTAssertEqual(copied("My files/Work/Finance/q3.md", false), "My files/Work/Finance/q3")
         XCTAssertEqual(copied("My files/journal.MD", false), "My files/journal")
-        XCTAssertEqual(copied("Library/Projects/plan.html", false), "Library/Projects/plan")
+        XCTAssertEqual(copied("Library/Projects/plan.markdown", false), "Library/Projects/plan")
         XCTAssertEqual(copied("Library/Projects", true), "Library/Projects/")
         XCTAssertEqual(copied("My files/Work/Finance", true), "My files/Work/Finance/")
         XCTAssertEqual(copied("Shared with me/Budget", true), "Shared with me/Budget/")
@@ -894,7 +894,7 @@ final class PeopleTests: XCTestCase {
         let offered = { (path: String, isFolder: Bool) in workspace.shareable(ShareTarget(path: path, isFolder: isFolder)) }
         XCTAssertTrue(offered("My files/diary.md", false))
         XCTAssertTrue(offered("My files/Work", true))
-        XCTAssertTrue(offered("Shared with me/Budget/x.html", false), "anyone who can open a share shares what is in it")
+        XCTAssertTrue(offered("Shared with me/Budget/x.md", false), "anyone who can open a share shares what is in it")
         XCTAssertFalse(offered("Library/Projects", true), "nothing in Library is shared separately")
         XCTAssertFalse(offered("My files", true))
         XCTAssertFalse(offered("My files/pic.png", false), "only documents sync")

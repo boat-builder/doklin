@@ -412,8 +412,8 @@ struct EntryIcon: View {
         switch entry {
         case .folder:
             return synced ? (board ? "rectangle.split.3x1" : "folder") : "icloud.slash"
-        case .document(let row):
-            return row.isHTML ? "doc.richtext" : "doc.text"
+        case .document:
+            return "doc.text"
         case .file(let row):
             switch FileKind.of(row.path) {
             case .image: return "photo"

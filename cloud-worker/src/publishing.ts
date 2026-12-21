@@ -10,14 +10,13 @@
 // The rules an entry keeps are the engine's (`queue_publish` and
 // `fold_public`, engine/src/cloud/unit.rs): one page per document, a slug
 // that is free or already its own, the first publisher's name and date kept
-// when a page is republished. A document's page belongs to its markdown file
-// when it has one and to its html when it has not.
+// when a page is republished. A document's page belongs to its markdown file.
 //
 // An agent's routes (agentPages.ts) and a person's in a browser
 // (webPages.ts) both publish through here.
 
 import { Refusal, type Tx } from "./commit";
-import { Index, docExists, locate, nameOf, pathProblem, primaryOf, type Entry } from "./documents";
+import { Index, locate, nameOf, pathProblem, type Entry } from "./documents";
 import { RESERVED_SLUGS, SLUG_RE } from "./layout";
 import type { PublicEntry } from "./manifest";
 
@@ -32,13 +31,12 @@ function randomSlug(): string {
   return [...buf].map((b) => SLUG_ALPHABET[b % SLUG_ALPHABET.length]).join("");
 }
 
-/** The document a page shows — by its markdown, else its html — and the
- *  files a page of it may already point at. */
-export type Found = { entry: Entry; name: string; fids: string[] };
+/** The document a page shows: its markdown file, and its name. */
+export type Found = { entry: Entry; name: string };
 
 /** The address of the page `map` already has of what `found` names. */
 export const pageOf = (map: Readonly<Record<string, PublicEntry>>, found: Found): string | undefined =>
-  Object.keys(map).find((slug) => found.fids.includes(map[slug].file));
+  Object.keys(map).find((slug) => map[slug].file === found.entry.fid);
 
 /** A title or a description as an entry keeps one, or undefined for none. */
 export const cleanText = (raw: unknown, max: number): string | undefined => {
@@ -57,22 +55,18 @@ export const FOLDER_SENTENCE = (path: string): string =>
   `"${path}" is a folder, and only a document has a page — publish or stop the documents in it one at a time`;
 
 /**
- * The document a path names, to publish or to stop — by its markdown, else
- * its html. A picture or a PDF is refused by `locate`: nothing but documents
- * syncs, so there is nothing else to show. A folder, or a path that ends in a
- * slash, is told that it has no page.
+ * The document a path names, to publish or to stop. A path is a document's
+ * name, so nothing but a document is found; a folder, or a path that ends in
+ * a slash, is told that it has no page.
  */
 export async function pageTarget(index: Index, raw: string): Promise<Found | Refusal> {
   const path = raw.replace(/^\/+|\/+$/g, "");
   const problem = pathProblem(path);
   if (problem) return new Refusal(400, problem);
   if (!raw.endsWith("/")) {
-    const at = await locate(index, path, null);
+    const at = await locate(index, path);
     if (at instanceof Refusal) return at;
-    if (docExists(at.doc)) {
-      const fids = [at.doc.md?.fid, at.doc.html?.fid].filter((f): f is string => f !== undefined);
-      return { entry: primaryOf(at.doc)!, name: at.doc.stem, fids };
-    }
+    if (at.doc.md) return { entry: at.doc.md, name: at.doc.stem };
   }
   if (raw.endsWith("/") || (await index.isFolder(path))) return new Refusal(400, FOLDER_SENTENCE(path));
   return new Refusal(404, `there is no document at "${path}" to publish`);

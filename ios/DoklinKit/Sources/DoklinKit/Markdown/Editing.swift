@@ -153,16 +153,15 @@ public enum DocLinks {
     /// name is left as it is.
     public static func stem(of name: String) -> String {
         let lower = name.lowercased()
-        for ext in [".markdown", ".mdown", ".mkd", ".md", ".html"] where lower.hasSuffix(ext) && lower.count > ext.count {
+        for ext in [".markdown", ".mdown", ".mkd", ".md"] where lower.hasSuffix(ext) && lower.count > ext.count {
             return String(name.dropLast(ext.count))
         }
         return name
     }
 
     /// The file beside a document that holds its comment threads: its path
-    /// without the markdown extension, then without `.html`, and
-    /// `.meta.jsonl` — the rule the Mac writes it by (src/metaFile.ts,
-    /// `metaFileOf`).
+    /// without the markdown extension, and `.meta.jsonl` — the rule the Mac
+    /// writes it by (src/metaFile.ts, `metaFileOf`).
     public static func metaFile(of path: String) -> String {
         MetaFile.stem(of: path) + ".meta.jsonl"
     }

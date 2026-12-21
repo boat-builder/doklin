@@ -233,10 +233,11 @@ public extension DocLinks {
 }
 
 public extension DocLinks {
-    private static let documentExtensions = [".markdown", ".mdown", ".mkd", ".md", ".html"]
+    private static let documentExtensions = [".markdown", ".mdown", ".mkd", ".md"]
     private static let scheme = try! NSRegularExpression(pattern: "^[a-z][a-z0-9+.-]*:", options: .caseInsensitive)
 
-    /// Whether a path names a document: markdown or html.
+    /// Whether a path names a document: a markdown file (`isDocumentPath`,
+    /// src/docLinks.ts — change both).
     static func isDocument(_ path: String) -> Bool {
         let lower = path.lowercased()
         return documentExtensions.contains { lower.hasSuffix($0) }

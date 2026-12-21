@@ -32,7 +32,7 @@ import { driveFileFor, postDriveWords } from "./agentDrive";
 import type { Section } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
-import { MD_EXTENSIONS, docExists, locate, nameOf, pathProblem, type Doc, type Entry, type Index } from "./documents";
+import { locate, nameOf, pathProblem, type Doc, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, blobKey } from "./layout";
@@ -41,7 +41,7 @@ import { storedPath } from "./mount";
 import { driveLinkOf, labelOf, linksIn, mayLinkToDocuments, pathTarget, replaced, type WrittenLink } from "./noteLinks";
 import { linkersOf } from "./search";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf } from "./spaces";
-import { isHtmlPath, isMarkdownPath } from "./workspace";
+import { isMarkdownPath } from "./workspace";
 import {
   documentName,
   isNamedLink,
@@ -67,22 +67,13 @@ export const sectionOfCall = (c: Pick<Call, "env">): string | null => spaceOf(c.
 type SectionFiles = { index: Index; section: string | null };
 
 /** What one section answers for a set of ids and of paths: each document
- *  among them — a note, or an html page that is no note's rendition, the
- *  rule a list of them is made by (`documentsOf`, src/docLinks.ts). */
+ *  among them, its markdown file, the rule a list of them is made by
+ *  (`documentsOf`, src/docLinks.ts). */
 async function documentsIn(held: SectionFiles, ids: readonly string[], paths: readonly string[]): Promise<{ byPath: Map<string, WorkspaceDocument>; byId: Map<string, WorkspaceDocument> }> {
   const [at, files] = await Promise.all([held.index.atAll(paths), held.index.files(ids)]);
   const found = [...at, ...files].filter((e): e is Entry => e !== null);
-  // An html page is a document of its own only when no note has its name.
-  const pages = found.filter((e) => isHtmlPath(e.file.path));
-  const stems = pages.map((e) => nameOf(e.file.path).stem);
-  const notes = await held.index.atAll(stems.flatMap((stem) => MD_EXTENSIONS.map((ext) => `${stem}.${ext}`)));
-  const renditions = new Set(stems.filter((_, i) => notes.slice(i * MD_EXTENSIONS.length, (i + 1) * MD_EXTENSIONS.length).some((e) => e !== null)).map((s) => s.toLowerCase()));
-  const documentOf = (e: Entry | null): WorkspaceDocument | undefined => {
-    if (!e) return undefined;
-    const path = e.file.path;
-    if (!isMarkdownPath(path) && (!isHtmlPath(path) || renditions.has(nameOf(path).stem.toLowerCase()))) return undefined;
-    return { path, fileId: e.fid, section: held.section };
-  };
+  const documentOf = (e: Entry | null): WorkspaceDocument | undefined =>
+    e && isMarkdownPath(e.file.path) ? { path: e.file.path, fileId: e.fid, section: held.section } : undefined;
   const byPath = new Map<string, WorkspaceDocument>();
   paths.forEach((p, i) => {
     const doc = documentOf(at[i]);
@@ -372,7 +363,7 @@ async function linksFrom(c: Call, doc: Doc, files: Index): Promise<From[] | Refu
   if (text === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
   const meta = parseEntityMeta(metaText ?? "");
   const filed = new Map(meta.links.map((r) => [r.id, r.file]));
-  const said = [...meta.mthreads, ...meta.hthreads].flatMap((t) => t.comments.map((c) => c.body));
+  const said = meta.mthreads.flatMap((t) => t.comments.map((c) => c.body));
   const host = c.url.host.toLowerCase();
   let workspace: Promise<string | null> | undefined;
   const asks: Ask[] = [];
@@ -500,16 +491,16 @@ export async function getLinks(c: Call): Promise<Response> {
   const to = q.get("to") === "1";
   const tree = await openTree(c);
   if (!tree) return notBound();
-  const at = await locate(tree.index, path, null);
+  const at = await locate(tree.index, path);
   if (at instanceof Refusal) return refuse(at);
-  if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
   const doc = at.doc;
+  if (!doc.md) return json({ error: `there is no document at "${path}"` }, 404);
   const answer: Record<string, unknown> = { path: doc.stem };
 
   if (to || !from) {
     const all = await c.places.all();
     if (all === null) return json({ error: "this domain's database is not answering — try again in a moment" }, 503);
-    const targets = [doc.md?.fid, doc.html?.fid].filter((f): f is string => f !== undefined);
+    const targets = [doc.md.fid];
     const after = cursorOf(c.url);
     const sections = all.slice(after);
     const found = await linkersOf(c.env, sections, targets);

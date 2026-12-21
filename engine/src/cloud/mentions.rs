@@ -381,7 +381,7 @@ mod tests {
         let md = "Ask @Maya Chen.\n\n```\n@Maya Chen\n```\n";
         let sidecar = concat!(
             "{\"doklin\":\"meta\",\"v\":1}\n",
-            "{\"t\":\"hthread\",\"id\":\"h1\",\"anchor\":{\"path\":\"\",\"tag\":\"p\",\"text\":\"x\"},\"comments\":[{\"author\":\"Bo\",\"at\":1,\"body\":\"@Bo Li here\"}]}\n",
+            "{\"t\":\"mthread\",\"id\":\"efgh\",\"comments\":[{\"author\":\"Bo\",\"at\":1,\"body\":\"@Bo Li here\"}]}\n",
             "{\"t\":\"mthread\",\"id\":\"abcd\",\"comments\":[{\"author\":\"Bo\",\"at\":1,\"body\":\"@maya chen ?\"},{\"author\":\"Ada\",\"at\":2,\"body\":\"and @Bo Li\"}]}\n",
             "{\"t\":\"person\",\"id\":\"bo li\",\"member\":\"m-2\"}\n",
             "{\"t\":\"person\",\"id\":\"maya chen\",\"member\":\"m-1\"}\n",
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(counts, BTreeMap::from([("m-1".to_string(), 2), ("m-2".to_string(), 2)]));
         // With no sidecar nothing says whom a name means.
         assert!(counts_of(Some(md.as_bytes()), None).is_empty());
-        // An html page's own text holds no mentions: its comments do.
+        // With no markdown, its comments still name people.
         assert_eq!(counts_of(None, Some(sidecar.as_bytes())), BTreeMap::from([("m-1".to_string(), 1), ("m-2".to_string(), 2)]));
     }
 }

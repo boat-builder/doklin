@@ -4,8 +4,8 @@
 // a note's page, its tables (a column set as the note sets it, the header row
 // kept in view by the page's tables module, a wide one scrolled sideways on a
 // phone: these in WebKit too where it is installed, since the header's copy
-// is laid out by the page and engines differ there), the MD/HTML pill and
-// the sandboxed rendition, a note published with its own title and
+// is laid out by the page and engines differ there), a note's page as its
+// Markdown with nothing to switch, a note published with its own title and
 // description, a note whose frontmatter is left off its page, a flowchart drawn by the page's module (the same
 // picture in light and in dark, laid out for the column on a phone, its
 // source with scripts off) beside another kind of diagram left as its
@@ -258,22 +258,14 @@ try {
   console.log(`SKIP  webkit: not installed here (${String(e.message).split("\n")[0]})`);
 }
 
-/* 2 — the pill: the html rendition leads, framed and sandboxed; MD switches */
+/* 2 — a note's page is its Markdown, drawn: no frame, nothing to switch */
 await page.goto(`${BASE}/plan`);
-const frame = page.frameLocator("iframe.raw-frame");
-await poll(async () => (await frame.locator("#rendered").count()) === 1);
-const ran = await frame.locator("body").getAttribute("data-ran");
-await page.locator(".view-seg", { hasText: "MD" }).click();
 await poll(async () => (await page.locator("main.doc").count()) === 1);
-const mdUrl = page.url();
-await page.locator(".view-seg", { hasText: "HTML" }).click();
-await poll(async () => (await page.locator("iframe.raw-frame").count()) === 1);
 step(
-  "the pill: the rendition is framed (its script ran inside the sandbox), MD shows the markdown at ?v=md, HTML comes back",
-  ran === "yes" && mdUrl.endsWith("/plan?v=md") && page.url().endsWith("/plan"),
-  mdUrl,
+  "a note's page is its Markdown, with no second version to switch to",
+  (await page.locator("iframe").count()) === 0 && (await page.locator(".view-seg").count()) === 0,
 );
-await page.screenshot({ path: SHOTS + "public-02-rendition.png" });
+await page.screenshot({ path: SHOTS + "public-02-note.png" });
 
 /* 3 — a note published with its own title and description: what a tab and
    a link preview read */
@@ -572,14 +564,14 @@ step(
 
 /* 9 — the policy refuses nothing a page of the worker's own asks for */
 const asked = {};
-for (const path of ["/sizes", "/plan", "/plan?v=md", "/status", "/ship", "/home", "/", "/nope"]) {
+for (const path of ["/sizes", "/plan", "/status", "/ship", "/home", "/", "/nope"]) {
   await page.goto(`${BASE}${path}`);
   await page.evaluate(() => document.fonts.ready);
   const refused = await refusedOn(page);
   if (refused.length > 0) asked[path] = refused;
 }
 step(
-  "the policy refuses nothing of the worker's own: a note, a framed rendition, the root and the 404 load their styles, fonts, pictures and frame",
+  "the policy refuses nothing of the worker's own: a note, the root and the 404 load their styles, fonts and pictures",
   Object.keys(asked).length === 0,
   JSON.stringify(asked),
 );

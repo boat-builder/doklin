@@ -674,8 +674,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       }
       const wrapRect = wrap.getBoundingClientRect();
       const items: RailThread[] = [];
-      // Orphaned meta threads (marker gone) lead the rail, pinned to the top
-      // — same presentation as the html view's unresolvable anchors.
+      // Orphaned meta threads (marker gone) lead the rail, pinned to the top.
       const inDoc = collectThreads(view.state.doc);
       const docIds = new Set(inDoc.map((t) => t.id));
       for (const o of orphansRef.current?.threads ?? []) {

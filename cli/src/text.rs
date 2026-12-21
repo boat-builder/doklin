@@ -216,15 +216,6 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", n, if n == 1 { one } else { many })
 }
 
-/// The long word for a version.
-pub fn version_word(v: &str) -> &'static str {
-    if v == "html" {
-        "html"
-    } else {
-        "markdown"
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,33 +1,31 @@
 // A document, as the document API speaks of one.
 //
-// On disk, and in the file list, a document is up to four files that share a
-// stem: `plan.md`, its optional `plan.html` rendition, `plan.meta.jsonl`
-// holding its comment threads (src/metaFile.ts), and `plan.view`, the note's
-// custom view (docs/views.md). The app has always treated them as one thing.
-// Here that becomes the only view an agent gets: one name, up to two
-// *versions* — markdown and html — and never the sidecar; a note's view is
-// asked for by the note's name and `view=1`, never by its file's. Doklin
-// syncs one file more (`syncs`, layout.ts): a folder's `boards.json`
-// (src/boards.ts), which only the apps read. To an agent a board folder is
-// notes with tags: no listing names the file, and it has no document's name,
-// so `locate` refuses it to every route that reads or writes one.
+// On disk, and in the file list, a document is up to three files that share
+// a stem: `plan.md`, `plan.meta.jsonl` holding its comment threads
+// (src/metaFile.ts), and `plan.view`, the note's custom view
+// (docs/views.md). The app has always treated them as one thing. Here that
+// becomes the only view an agent gets: one name, and never the sidecar; a
+// note's view is asked for by the note's name on a route of its own, never
+// by its file's. A name is taken as it is: `node.js` is the document whose
+// file is `node.js.md`. Doklin syncs one file more (`syncs`, layout.ts): a
+// folder's `boards.json` (src/boards.ts), which only the apps read. To an
+// agent a board folder is notes with tags: no listing names the file, and
+// no path does: `boards.json` is the name of a document whose file would be
+// `boards.json.md`.
 //
 // Everything in this file is a reading of the section's file list (files.ts):
-// which files make up the document a path names, which version a request
-// means, what a folder holds. Nothing here reads a blob or writes anything.
+// which files make up the document a path names, and what a folder holds.
+// Nothing here reads a blob or writes anything.
 
 import { Refusal } from "./commit";
-import { UNSYNCED_SENTENCE, validPath } from "./layout";
+import { validPath } from "./layout";
 import { fileOf, type Row, type FileList } from "./files";
 import type { ManifestFile, PublicEntry } from "./manifest";
 import { shownPath, storedPath, type At } from "./mount";
-import { MD_EXT_RE, basename, dirOf, isHtmlPath } from "./workspace";
+import { MD_EXT_RE, basename, dirOf } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
 import { META_SUFFIX, VIEW_SUFFIX, isDocumentPart, partSuffixOf } from "../../src/metaFile";
 import { factsOf, type DocFacts } from "../../src/tags";
-
-export type Version = "md" | "html";
-export const VERSION_WORD: Record<Version, string> = { md: "markdown", html: "html" };
 
 export type Entry = { fid: string; file: ManifestFile };
 
@@ -42,10 +40,6 @@ const IGNORED_NAMES: ReadonlySet<string> = new Set(["node_modules", "target", "d
 export const ignoredName = (name: string): boolean => IGNORED_NAMES.has(name);
 /** The engine's own in-flight writes (`TMP_SUFFIX`, engine/src/cloud/scan.rs). */
 const TMP_SUFFIX = ".doklin-sync-tmp";
-
-/** How much older than its markdown an html version may be before it is
- *  called behind. Two files written together are stamped a moment apart. */
-const HTML_BEHIND_SLACK_MS = 2000;
 
 /** Why a path cannot be used, or null. Stricter than the file list's own
  *  grammar: these are the paths a Mac's scan would never see. A path that
@@ -67,33 +61,12 @@ export function pathProblem(path: string): string | null {
   return null;
 }
 
-/** A path split into the document it names and the version its extension picks. */
-export function nameOf(path: string): { stem: string; version: Version | null } {
+/** A path as the document it names: a markdown file's path names its
+ *  document (`md`), and any other path is a document's name as it is —
+ *  `node.js` is the document whose file is `node.js.md`. */
+export function nameOf(path: string): { stem: string; md: boolean } {
   const md = MD_EXT_RE.exec(path);
-  if (md) return { stem: path.slice(0, -md[0].length), version: "md" };
-  if (isHtmlPath(path)) return { stem: path.slice(0, -".html".length), version: "html" };
-  return { stem: path, version: null };
-}
-
-/** The version a request picked — by its flag, or by the extension it typed —
- *  or null when it picked none, or a refusal when the two disagree. */
-export function askedVersion(path: string, flag: Version | null): Version | null | Refusal {
-  const typed = nameOf(path).version;
-  if (flag && typed && flag !== typed) {
-    return new Refusal(
-      400,
-      `${basename(path)} names the ${VERSION_WORD[typed]} version — drop the flag, or name the document without its extension`,
-    );
-  }
-  return flag ?? typed;
-}
-
-/** A version as a request names one — `md`, `html`, or nothing — or a refusal
- *  when it is anything else. */
-export function versionFlag(raw: unknown): Version | null | Refusal {
-  if (raw === null || raw === undefined || raw === "") return null;
-  if (raw === "md" || raw === "html") return raw;
-  return new Refusal(400, 'a version is "md" or "html"');
+  return md ? { stem: path.slice(0, -md[0].length), md: true } : { stem: path, md: false };
 }
 
 /** Whether a name ends the way a file of some other kind does (`chart.png`,
@@ -109,19 +82,16 @@ export type Doc = {
   stem: string;
   md: Entry | null;
   mds: Entry[];
-  html: Entry | null;
   /** The sidecar holding its comment threads. Never shown to an agent. */
   meta: Entry | null;
   /** The note's custom view (docs/views.md). */
   view: Entry | null;
 };
 
-export const docExists = (doc: Doc): boolean => doc.md !== null || doc.html !== null;
-/** Every file a document is: its versions, its sidecar and its view, which
+export const docExists = (doc: Doc): boolean => doc.md !== null;
+/** Every file a document is: its markdown, its sidecar and its view, which
  *  go wherever it goes. */
-export const filesOf = (doc: Doc): Entry[] => [doc.md, doc.html, doc.meta, doc.view].filter((e): e is Entry => e !== null);
-/** The file a document is known by: its markdown, or its html when it has none. */
-export const primaryOf = (doc: Doc): Entry | null => doc.md ?? doc.html;
+export const filesOf = (doc: Doc): Entry[] => [doc.md, doc.meta, doc.view].filter((e): e is Entry => e !== null);
 
 /* ---------- Finding files by path ---------- */
 
@@ -187,15 +157,13 @@ export abstract class Index {
 
   /** The document with this stem — which may turn out to have no files. */
   async doc(stem: string): Promise<Doc> {
-    const found = await this.atAll([...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}.html`, `${stem}${META_SUFFIX}`, `${stem}${VIEW_SUFFIX}`]);
+    const found = await this.atAll([...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}${META_SUFFIX}`, `${stem}${VIEW_SUFFIX}`]);
     const mds = found.slice(0, MD_EXTENSIONS.length).filter((e): e is Entry => e !== null);
-    const [html, meta, view] = found.slice(MD_EXTENSIONS.length);
-    const known = mds[0] ?? html;
+    const [meta, view] = found.slice(MD_EXTENSIONS.length);
     return {
-      stem: known ? nameOf(known.file.path).stem : stem,
+      stem: mds[0] ? nameOf(mds[0].file.path).stem : stem,
       md: mds[0] ?? null,
       mds,
-      html,
       meta,
       view,
     };
@@ -512,43 +480,24 @@ export const mountedIndex = (index: Index, at: At): Index => (at.mount === "" &&
 /** The document a path names, which may not exist yet. */
 export type Named = {
   doc: Doc;
-  /** The version the request picked — by flag or by extension — if it picked one. */
-  asked: Version | null;
-  /** Where a markdown or an html version of it would be created. */
+  /** Where its markdown is, or would be created. */
   mdPath: string;
-  htmlPath: string;
 };
 
 /**
- * Resolve a path, and an optional version flag, to the document they name.
+ * Resolve a path to the document it names.
  *
- *   Projects/plan        the document, whichever versions it has
- *   Projects/plan.md     the document, and its markdown version
- *   Projects/plan.html   the document, and its html version
- *   Projects/chart.png   refused: not a document, and Doklin syncs nothing else
+ *   Projects/plan        the document
+ *   Projects/plan.md     the document, by its file
+ *   Projects/node.js     the document called node.js: a name is taken as it is
  *   Projects/v1.2        the document: a dot in a name is no extension
- *
- * A name that ends the way a file of another kind does (`hasExtension`) is
- * refused — unless a document or a folder has that name (`node.js` for
- * `node.js.md`, or a folder called `acme.com`), or a version flag says it
- * is one.
  */
-export async function locate(index: Index, path: string, flag: Version | null): Promise<Named | Refusal> {
+export async function locate(index: Index, path: string): Promise<Named | Refusal> {
   const problem = pathProblem(path);
   if (problem) return new Refusal(400, problem);
   const named = nameOf(path);
-  const asked = askedVersion(path, flag);
-  if (asked instanceof Refusal) return asked;
   const doc = await index.doc(named.stem);
-
-  if (named.version === null && !asked && hasExtension(path) && !docExists(doc) && !(await index.isFolder(path))) {
-    return new Refusal(
-      400,
-      `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan or plan.md. For a document really called "${basename(path)}", say --md.`,
-    );
-  }
-
-  if (named.version === "md") {
+  if (named.md) {
     // The markdown file named in full is the one meant, when it is there.
     const exact = doc.mds.find((e) => e.file.path.toLowerCase() === path.toLowerCase());
     if (exact) doc.md = exact;
@@ -558,17 +507,13 @@ export async function locate(index: Index, path: string, flag: Version | null): 
       candidates: doc.mds.map((e) => e.file.path),
     });
   }
-  return {
-    doc,
-    asked,
-    mdPath: doc.md?.file.path ?? (named.version === "md" ? path : `${doc.stem}.md`),
-    htmlPath: doc.html?.file.path ?? `${doc.stem}.html`,
-  };
+  return { doc, mdPath: doc.md?.file.path ?? (named.md ? path : `${doc.stem}.md`) };
 }
 
 /* ---------- What a listing says ---------- */
 
-export type VersionInfo = {
+/** A note's view file, as a listing or `info` says it. */
+export type FileInfo = {
   /** The file's own name, extension included. */
   file: string;
   rev: number;
@@ -577,76 +522,54 @@ export type VersionInfo = {
   changed: number | null;
   /** Who changed it: a member or agent id, as the file list carries it. */
   by: string | null;
-  /** When the file was made and by whom; null for one from before the
-   *  domain kept it. */
-  made: number | null;
-  madeBy: string | null;
 };
 
 /** A note's custom view, as a listing or `info` says it: its file, and
  *  whether it fits the note where that is known (`fitOf`, src/viewFit.ts) —
  *  `info` with what does not, a listing from the search index (search.ts). */
-export type ViewInfo = VersionInfo & { fits?: boolean; problems?: string[] };
+export type ViewInfo = FileInfo & { fits?: boolean; problems?: string[] };
 
+/** A document as a listing or `info` says it: its name, its markdown file
+ *  (its own name, revision and size), its custom view, and its automatic
+ *  tags, which say when it was made and last changed, and by whom. */
 export type DocRow = {
   path: string;
-  md?: VersionInfo;
-  html?: VersionInfo;
-  /** The html version is older than the markdown it was made from. */
-  htmlBehind?: true;
-  /** The note's custom view: only a note with markdown has one. */
+  file: string;
+  rev: number;
+  size: number;
+  /** The note's custom view. */
   view?: ViewInfo;
 } & DocFacts;
 
 export type Listing = { dir: string; folders: string[]; documents: DocRow[] };
 
-const versionInfo = (e: Entry): VersionInfo => ({
+export const fileInfo = (e: Entry): FileInfo => ({
   file: basename(e.file.path),
   rev: e.file.rev,
   size: e.file.size,
   changed: e.file.mtime ?? null,
   by: e.file.by ?? null,
-  made: e.file.made ?? null,
-  madeBy: e.file.madeBy ?? null,
 });
-
-/** A document's automatic tags, from its versions (src/tags.ts). */
-export const factsOfDoc = (doc: Pick<Doc, "md" | "html">): DocFacts =>
-  factsOf([doc.md, doc.html].flatMap((e) => (e ? [e.file] : [])));
-
-/** Whether the html version is behind the markdown: made before the markdown
- *  last changed. Nothing is stored for it — the two dates say it. */
-export function htmlBehind(doc: Doc): boolean {
-  const md = doc.md?.file.mtime;
-  const html = doc.html?.file.mtime;
-  return md !== undefined && html !== undefined && md - html > HTML_BEHIND_SLACK_MS;
-}
 
 /**
  * Every address a document is public at: its pages, and the domain root when
- * one of them is the home page. Its two versions share one address.
+ * one of them is the home page.
  */
 export function addressesOf(pages: Readonly<Record<string, PublicEntry>>, origin: string, doc: Doc): string[] {
-  const fids = [doc.md?.fid, doc.html?.fid].filter((f): f is string => f !== undefined);
   const out: string[] = [];
   for (const slug of Object.keys(pages).sort()) {
     const entry = pages[slug];
-    if (!fids.includes(entry.file)) continue;
+    if (entry.file !== doc.md?.fid) continue;
     if (entry.root) out.push(`${origin}/`);
     out.push(`${origin}/${slug}`);
   }
   return out;
 }
 
-export function docRow(doc: Doc): DocRow {
-  return {
-    path: doc.stem,
-    ...(doc.md ? { md: versionInfo(doc.md) } : {}),
-    ...(doc.html ? { html: versionInfo(doc.html) } : {}),
-    ...(htmlBehind(doc) ? { htmlBehind: true as const } : {}),
-    ...(doc.md && doc.view ? { view: versionInfo(doc.view) } : {}),
-    ...factsOfDoc(doc),
-  };
+/** A document's row: its name, its file, its view and its automatic tags. */
+export function docRow(stem: string, md: Entry, view: Entry | null): DocRow {
+  const { rev, size } = md.file;
+  return { path: stem, file: basename(md.file.path), rev, size, ...(view ? { view: fileInfo(view) } : {}), ...factsOf(md.file) };
 }
 
 // One collator for every comparison: `localeCompare` given options builds
@@ -677,7 +600,7 @@ export async function listFolder(index: Index, dir: string): Promise<Listing> {
     }
     if (first) known.push(first);
   }
-  return listed(index, dir, false, [...known, ...files]);
+  return listed(dir, false, [...known, ...files]);
 }
 
 /**
@@ -687,19 +610,18 @@ export async function listFolder(index: Index, dir: string): Promise<Listing> {
  */
 export async function listPage(index: Index, dir: string, offset: number, limit: number): Promise<{ listing: Listing; files: number }> {
   const entries = await index.page(dir, offset, limit);
-  return { listing: await listed(index, dir, true, entries), files: entries.length };
+  return { listing: listed(dir, true, entries), files: entries.length };
 }
 
 /** A listing of `entries`, files beneath `dir`: deep, every folder and
  *  document they are; else only what sits directly in it. */
-async function listed(index: Index, dir: string, deep: boolean, entries: readonly Entry[]): Promise<Listing> {
+function listed(dir: string, deep: boolean, entries: readonly Entry[]): Listing {
   const prefix = dir ? `${dir.toLowerCase()}/` : "";
   const folders = new Map<string, string>();
-  // Each document's files as the one pass over the folder meets them, by
-  // its stem lower-cased: asking the index for each one's versions cost
-  // six lookups a row, most of what a listing cost.
-  const docs = new Map<string, { stem: string; mds: Map<string, Entry>; html: Entry | null } | null>();
-  const others = new Map<string, string>();
+  // Each document's markdown files as the one pass over the folder meets
+  // them, by its stem lower-cased: asking the index for each one's files
+  // cost six lookups a row, most of what a listing cost.
+  const docs = new Map<string, { stem: string; mds: Map<string, Entry> }>();
   // Each note's view, by its stem lower-cased: a part, never a row.
   const views = new Map<string, Entry>();
 
@@ -727,41 +649,24 @@ async function listed(index: Index, dir: string, deep: boolean, entries: readonl
       continue;
     }
 
-    const { stem, version } = nameOf(file.path);
+    const { stem, md } = nameOf(file.path);
+    if (!md) continue;
     const key = stem.toLowerCase();
     let doc = docs.get(key);
-    if (doc === null) continue;
-    // Anything else is the row a lookup of its whole name makes.
-    if (version === null) {
-      if (doc === undefined) {
-        docs.set(key, null);
-        others.set(key, stem);
-      }
-      continue;
-    }
-    if (doc === undefined) docs.set(key, (doc = { stem, mds: new Map(), html: null }));
-    if (version === "html") doc.html = entry;
-    else doc.mds.set(file.path.slice(stem.length + 1).toLowerCase(), entry);
+    if (doc === undefined) docs.set(key, (doc = { stem, mds: new Map() }));
+    doc.mds.set(file.path.slice(stem.length + 1).toLowerCase(), entry);
   }
 
   const documents: DocRow[] = [];
   for (const [key, found] of docs) {
-    if (found === null) {
-      documents.push(docRow(await index.doc(others.get(key)!)));
-      continue;
-    }
     const mds = MD_EXTENSIONS.flatMap((ext) => found.mds.get(ext) ?? []);
     if (mds.length > 1) {
       // Two markdown files with one stem are two documents that have to be
-      // named in full; the html beside them belongs to neither by name.
-      for (const md of mds) documents.push(docRow({ stem: md.file.path, md, mds: [md], html: null, meta: null, view: null }));
-      if (found.html) documents.push(docRow({ stem: found.html.file.path, md: null, mds: [], html: found.html, meta: null, view: null }));
+      // named in full.
+      for (const md of mds) documents.push(docRow(md.file.path, md, null));
       continue;
     }
-    const known = mds[0] ?? found.html;
-    documents.push(
-      docRow({ stem: known ? nameOf(known.file.path).stem : found.stem, md: mds[0] ?? null, mds, html: found.html, meta: null, view: views.get(key) ?? null }),
-    );
+    documents.push(docRow(nameOf(mds[0].file.path).stem, mds[0], views.get(key) ?? null));
   }
   return {
     dir,

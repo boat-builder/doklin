@@ -39,28 +39,21 @@ final class FilesTests: XCTestCase {
         let entries = try files.list("")
         XCTAssertEqual(entries.map(\.path), [
             "a Folder", "b Folder",
-            "Ideas.md", "Page.html", "plan.md",
-            "pic.png",
+            "Ideas.md", "plan.md",
+            "Page.html", "pic.png", "plan.html",
         ])
-        guard case .document(let plan) = entries[4] else { return XCTFail("\(entries)") }
-        XCTAssertEqual(plan.html, "plan.html")
-        XCTAssertEqual(entries[4].name, "plan")
-        guard case .document(let page) = entries[3] else { return XCTFail("\(entries)") }
-        XCTAssertTrue(page.isHTML)
-        XCTAssertNil(page.html)
+        guard case .document = entries[3] else { return XCTFail("\(entries)") }
+        XCTAssertEqual(entries[3].name, "plan")
+        guard case .file = entries[4], case .file = entries[6] else { return XCTFail("an html file is a file like any other: \(entries)") }
     }
 
-    func testNotesOfOneStemAreRowsOfTheirOwnAndThePagePairsWithOne() throws {
+    func testNotesOfOneStemAreRowsOfTheirOwn() throws {
         try put("notes.md")
         try put("notes.markdown")
         try put("notes.html")
         let rows = try files.list("")
-        XCTAssertEqual(rows.count, 2, "\(rows)")
-        guard case .document(let md) = rows.first(where: { $0.path == "notes.md" }),
-              case .document(let other) = rows.first(where: { $0.path == "notes.markdown" })
-        else { return XCTFail("\(rows)") }
-        XCTAssertEqual(md.html, "notes.html")
-        XCTAssertNil(other.html)
+        XCTAssertEqual(rows.map(\.path), ["notes.markdown", "notes.md", "notes.html"])
+        guard case .document = rows[0], case .document = rows[1], case .file = rows[2] else { return XCTFail("\(rows)") }
     }
 
     func testASaveNeverMakesAGoneFolderAgain() throws {
@@ -77,8 +70,9 @@ final class FilesTests: XCTestCase {
         let first = try files.createNote(in: "Notes")
         XCTAssertEqual(first, "Notes/Untitled.md")
         XCTAssertEqual(try files.text(first), "", "nothing in it: its title is its name")
-        try put("Notes/untitled 2.html")
-        XCTAssertEqual(try files.createNote(in: "Notes"), "Notes/Untitled 3.md", "a name another document has, its html's and in any case, is passed over")
+        try put("Notes/untitled 2.markdown")
+        try put("Notes/Untitled 3.html")
+        XCTAssertEqual(try files.createNote(in: "Notes"), "Notes/Untitled 3.md", "a name another note has, in any case, is passed over; a file that is no note is not in the way")
         XCTAssertTrue(DocTitle.isUnnamed("Untitled") && DocTitle.isUnnamed("Untitled 12"))
         XCTAssertFalse(DocTitle.isUnnamed("Untitled plan") || DocTitle.isUnnamed("untitled"))
     }
@@ -92,7 +86,7 @@ final class FilesTests: XCTestCase {
         try put("Notes/Untitled.md", "")
         try put("Notes/Untitled.meta.jsonl", "{\"doklin\":\"meta\",\"v\":1}\n")
         try put("Notes/Plan.md")
-        try put("Notes/Pricing.html")
+        try put("Notes/Pricing.markdown")
         let note = DocumentModel(workspace: workspace, path: "Notes/Untitled.md")
         note.load()
         for (wanted, sentence) in [
@@ -120,7 +114,7 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(try files.text("Notes/call notes.md"), "Typed after.\n", "what is typed next is saved under the new name")
     }
 
-    func testRenamingADocumentTakesItsPageCommentsAndViewAlong() throws {
+    func testRenamingANoteTakesItsCommentsAndViewAlong() throws {
         try put("Projects/plan.md", "# Plan\n")
         try put("Projects/plan.html")
         try put("Projects/plan.meta.jsonl")
@@ -130,18 +124,17 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(path, "Projects/Roadmap.md")
         XCTAssertEqual(moved.map { "\($0.from) → \($0.to)" }, [
             "Projects/plan.md → Projects/Roadmap.md",
-            "Projects/plan.html → Projects/Roadmap.html",
             "Projects/plan.meta.jsonl → Projects/Roadmap.meta.jsonl",
             "Projects/plan.view → Projects/Roadmap.view",
         ])
-        XCTAssertEqual(try files.list("Projects").map(\.path), ["Projects/Roadmap.md"])
+        XCTAssertEqual(try files.list("Projects").map(\.path), ["Projects/Roadmap.md", "Projects/plan.html"], "a file of its name that is no note stays")
         XCTAssertTrue(files.exists("Projects/Roadmap.meta.jsonl"))
         XCTAssertTrue(files.exists("Projects/Roadmap.view"))
 
         // A change of case alone is a rename too.
         let renamed = try XCTUnwrap(try files.list("Projects").first)
         _ = try files.rename(renamed, to: "roadmap")
-        XCTAssertEqual(try files.list("Projects").map(\.path), ["Projects/roadmap.md"])
+        XCTAssertEqual(try files.list("Projects").map(\.path), ["Projects/roadmap.md", "Projects/plan.html"])
     }
 
     func testAMoveRefusesToWriteOverAndAFolderCannotGoIntoItself() throws {
@@ -178,7 +171,7 @@ final class FilesTests: XCTestCase {
         try put("Shared with me/Memo.html", "<p>Memo</p>")
         try put("Shared with me/Memo.meta.jsonl", "{}\n")
         try put("My files/Budget/mine.md")
-        try put("My files/memo.html")
+        try put("My files/memo.markdown")
 
         // A folder, with all it holds but what says it is shared.
         let (folder, written) = try files.copy(.folder("Shared with me/Budget"), into: "My files")
@@ -190,12 +183,12 @@ final class FilesTests: XCTestCase {
         XCTAssertFalse(files.exists("My files/Budget 2/Deep/.doklin"))
         XCTAssertTrue(files.exists("Shared with me/Budget/q1.md"), "what was copied stays")
 
-        // A document, with its page and its comments, under one name: a page of that name is in the way.
+        // A note, with its comments, under one name: a note of that name in any case is in the way.
         let memo = try XCTUnwrap(try files.list("Shared with me").first { $0.path == "Shared with me/Memo.md" })
         let (note, files3) = try files.copy(memo, into: "My files")
         XCTAssertEqual(note, "My files/Memo 2.md")
-        XCTAssertEqual(files3, ["My files/Memo 2.md", "My files/Memo 2.html", "My files/Memo 2.meta.jsonl"])
-        XCTAssertEqual(try files.text("My files/Memo 2.html"), "<p>Memo</p>")
+        XCTAssertEqual(files3, ["My files/Memo 2.md", "My files/Memo 2.meta.jsonl"])
+        XCTAssertFalse(files.exists("My files/Memo 2.html"), "a file of its name that is no note's stays where it is")
         XCTAssertEqual(try files.copy(memo, into: "My files").path, "My files/Memo 3.md")
 
         // Any other file keeps its extension.
@@ -212,8 +205,8 @@ final class FilesTests: XCTestCase {
         try put("plan.view")
         try put("other.md")
         let plan = try XCTUnwrap(try files.list("").first { $0.path == "plan.md" })
-        XCTAssertEqual(Set(try files.remove(plan)), ["plan.md", "plan.html", "plan.meta.jsonl", "plan.view"])
-        XCTAssertEqual(try files.list("").map(\.path), ["other.md"])
+        XCTAssertEqual(Set(try files.remove(plan)), ["plan.md", "plan.meta.jsonl", "plan.view"])
+        XCTAssertEqual(try files.list("").map(\.path), ["other.md", "plan.html"], "a file of its name that is no note stays")
     }
 
     func testSearchFindsLinesOfNotesOnlyInTheSections() throws {
@@ -240,16 +233,16 @@ final class FilesTests: XCTestCase {
         try put("Library/twin.html", "<p>An otter.</p>")
         try put("Library/Otter/zoo.md", "# Animals\n")
         let found = files.search("OTTER", in: ["Library"])
-        // Named ones first, a page by its name alone; not a folder's name.
-        XCTAssertEqual(found.map(\.path), ["Library/Otter Poster.html", "Library/otter.md", "Library/sea-otter-facts.md", "Library/aaa.md"])
-        XCTAssertEqual(found.map { $0.hits.map(\.line) }, [[], [], [2], [2]])
-        XCTAssertEqual(files.search("twin", in: ["Library"]).map(\.path), ["Library/twin.md"], "the page beside a note is that note")
+        // Named ones first; not a folder's name, nor a file that is no note.
+        XCTAssertEqual(found.map(\.path), ["Library/otter.md", "Library/sea-otter-facts.md", "Library/aaa.md"])
+        XCTAssertEqual(found.map { $0.hits.map(\.line) }, [[], [2], [2]])
+        XCTAssertEqual(files.search("twin", in: ["Library"]).map(\.path), ["Library/twin.md"])
         XCTAssertTrue(files.search(".md", in: ["Library"]).isEmpty, "the extension is not part of the name")
     }
 
     func testANotesCommentFileIsBesideItUnderItsStem() {
         XCTAssertEqual(DocLinks.metaFile(of: "Projects/plan.md"), "Projects/plan.meta.jsonl")
-        XCTAssertEqual(DocLinks.metaFile(of: "page.html"), "page.meta.jsonl")
+        XCTAssertEqual(DocLinks.metaFile(of: "notes.Markdown"), "notes.meta.jsonl")
         XCTAssertEqual(DocLinks.viewFile(of: "Projects/plan.MD"), "Projects/plan.view")
         XCTAssertEqual(DocLinks.partSuffix(of: "a/Plan.VIEW"), ".view")
         XCTAssertEqual(DocLinks.partSuffix(of: "a/Plan.meta.jsonl"), ".meta.jsonl")
@@ -337,44 +330,19 @@ final class DocumentTests: XCTestCase {
         XCTAssertFalse(workspace.files.exists("plain.meta.jsonl"))
     }
 
-    func testANoteHearsItsPageComeAndGoAndAPageBecomesTheNoteThatCameBesideIt() throws {
+    func testANoteHearsOfItsOwnFilesOnly() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("doklin-doc-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let device = Workspaces(remembered: UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)")!)
         let workspace = device.workspace(root.path)
 
-        // A note with no page hears one come, and go.
         try workspace.files.write("Plan.md", Data("# Plan\n".utf8))
         let note = DocumentModel(workspace: workspace, path: "Plan.md")
         note.load()
-        XCTAssertNil(note.html)
-        XCTAssertTrue(note.isAffected(by: ["plan.html"]), "a page that is not there yet is the note's to hear of")
-        XCTAssertFalse(note.isAffected(by: ["other.html", "sub/plan.html", "plan.png"]))
-        try workspace.files.write("Plan.html", Data("<h1>Plan</h1>".utf8))
-        note.load()
-        XCTAssertEqual(note.html, "<h1>Plan</h1>", "the page came")
-        try FileManager.default.removeItem(at: workspace.files.url("Plan.html"))
-        XCTAssertTrue(note.isAffected(by: ["plan.html"]), "a page that went is heard of too")
-        note.load()
-        XCTAssertNil(note.html, "the page went")
-
-        // While the note is edited, the page alone is read again.
-        try workspace.files.write("Plan.html", Data("<h1>Plan again</h1>".utf8))
-        note.readPage()
-        XCTAssertEqual(note.html, "<h1>Plan again</h1>")
-
-        // A page that a note comes beside is that note's page.
-        try workspace.files.write("Report.html", Data("<h1>Report</h1>".utf8))
-        let page = DocumentModel(workspace: workspace, path: "Report.html")
-        page.load()
-        XCTAssertEqual(page.kind, .html)
-        XCTAssertTrue(page.isAffected(by: ["report.md"]), "a note that is not there yet is the page's to hear of")
-        try workspace.files.write("Report.md", Data("# Report\n".utf8))
-        page.load()
-        XCTAssertEqual(page.path, "Report.md")
-        XCTAssertTrue(page.isNote)
-        XCTAssertEqual(page.text, "# Report\n")
-        XCTAssertEqual(page.html, "<h1>Report</h1>")
+        XCTAssertTrue(note.isAffected(by: ["plan.md"]))
+        XCTAssertTrue(note.isAffected(by: ["plan.meta.jsonl"]), "its comments")
+        XCTAssertTrue(note.isAffected(by: ["plan.view"]), "its view, there or not yet")
+        XCTAssertFalse(note.isAffected(by: ["plan.html", "other.md", "sub/plan.md", "plan.png"]), "a file of its name that is no note is not its own")
     }
 }

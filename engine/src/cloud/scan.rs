@@ -216,7 +216,6 @@ pub fn content_type_for(path: &str) -> &'static str {
         .unwrap_or_default();
     match ext.as_str() {
         "md" | "markdown" | "mdown" | "mkd" => "text/markdown",
-        "html" => "text/html",
         "txt" | "view" => "text/plain",
         "json" | "jsonl" => "application/json",
         "png" => "image/png",

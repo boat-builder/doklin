@@ -66,7 +66,7 @@ Notion-style WYSIWYG editor. Files stay as plain `.md` on disk — no lock-in.
   on your own account, set up by an agent from a prompt the app writes — no
   dashboard, no terminal, no account with anyone else. Publishing is one click: a note, a
   folder, or the whole workspace gets an address on your domain, rendered
-  from the synced files — diagrams, table widths and html renditions
+  from the synced files — diagrams, table widths and custom views
   included — read-only and `noindex`, exactly as fresh as the
   sync. Stop publishing and the link stops working. How it is built:
   [docs/cloud.md](docs/cloud.md).
@@ -76,9 +76,8 @@ Notion-style WYSIWYG editor. Files stay as plain `.md` on disk — no lock-in.
   shows: it says what Doklin is and carries the two commands, one that
   installs `doklin` (Linux or macOS) and one that logs it in. From there it lists, reads, writes, searches, comments on and
   publishes documents through your domain, and what it changes arrives in
-  the app like an edit from another Mac, signed with its name. A note and the
-  html page made from it are one document to it, and its comments open in
-  the app's comment rail. `doklin help agent` is the brief an agent reads
+  the app like an edit from another Mac, signed with its name. Its comments
+  open in the app's comment rail. `doklin help agent` is the brief an agent reads
   once.
 - **On the phone** — an iPhone and iPad app (`ios/`, Swift) is one more
   device of yours: on a Mac choose *Devices… → Add a device*, paste the line

@@ -182,7 +182,7 @@ body,
 /* ---------- Tab bar (the title row over the editor column) ----------
    Pill tabs on the canvas; the active one is lifted in the sheet's colour,
    so it reads as joined to the document below. Page actions (publish,
-   comments, MD/HTML, split) follow the strip at the right. */
+   comments, the note's view, split) follow the strip at the right. */
 
 .tab-bar {
   grid-area: bar;
@@ -601,10 +601,9 @@ body,
 }
 
 .editor-wrap {
-  /* The room a document gives its comment cards: a note's rail, and the
-     column beside an html page. In a pane with no room for that column
-     beside text that reads (src/commentsRoom.ts), only a lane at the edge
-     for each thread's marker, the cards over the document. */
+  /* The room a note gives its comment cards: its rail. In a pane with no
+     room for that column beside text that reads (src/commentsRoom.ts), only
+     a lane at the edge for each thread's marker, the cards over the note. */
   --comments-gutter: 312px;
   --comments-lane: 40px;
   position: relative;
@@ -633,16 +632,6 @@ body,
 
 .editor-wrap > [data-milkdown-root] {
   flex: 1 0 auto;
-}
-
-/* A page takes what is left of the pane and no more: it scrolls inside its
-   own frame. The note behind it has no box in the column. */
-.editor-wrap.is-html-view > .html-view {
-  flex: 1 1 0;
-}
-
-.editor-wrap.is-html-view > [data-milkdown-root] {
-  display: none;
 }
 
 /* ---------- Split view chrome ---------- */
@@ -806,9 +795,7 @@ body,
 }
 
 /* ---------- Document zoom (⌘+ / ⌘- / ⌘0) ----------
-   --doc-zoom is set on <html> by App.tsx; the html rendition scales by the
-   same factor inside its iframe (see htmlBridge.ts), so both versions of a
-   document read at one size. Only the DOCUMENT scales — app chrome
+   --doc-zoom is set on <html> by App.tsx. Only the DOCUMENT scales — app chrome
    (sidebar, tabs, menus) is deliberately untouched.
 
    Everything in the document derives from the .ProseMirror base below: the
@@ -877,56 +864,7 @@ body,
   height: 20px;
 }
 
-/* ---------- MD/HTML document views ----------
-   A document can be a markdown file, a generated html rendition, or the pair.
-   In html view the markdown editor stays mounted but hidden (cursor, undo
-   history, and unsaved state survive toggling) and a sandboxed iframe owns the
-   canvas. */
-
-/* A 26px segmented control: a tinted track, the chosen side lifted. */
-.view-toggle {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 26px;
-  padding: 2px;
-  flex-shrink: 0;
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--text-1) 7%, transparent);
-}
-
-.view-toggle-seg {
-  height: 22px;
-  padding: 0 8px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  transition: background var(--dur-fast), color var(--dur-fast);
-}
-
-.view-toggle-seg:hover:not(:disabled):not(.is-active) {
-  color: var(--text-1);
-}
-
-.view-toggle-seg.is-active {
-  background: var(--raised);
-  color: var(--text-1);
-  box-shadow: var(--shadow-card);
-}
-
-/* The version that doesn't exist on disk: visible but clearly inert. */
-.view-toggle-seg:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-/* Comment-layer toggle (next to the MD/HTML toggle): bubble icon + count.
+/* Comment-layer toggle (in the tab bar): bubble icon + count.
    Tinted while comments are showing, muted when they're hidden. */
 .comments-toggle {
   display: inline-flex;
@@ -1021,333 +959,7 @@ body,
   box-shadow: 0 0 0 1.5px var(--canvas);
 }
 
-.editor-wrap.is-html-view {
-  overflow: hidden; /* the iframe scrolls internally */
-}
-
-/* Hide the hidden markdown editor and ITS rail (a direct child of the wrap);
-   the html view's own rail lives inside .html-view and stays. */
-.editor-wrap.is-html-view .milkdown,
-.editor-wrap.is-html-view > .comments-rail {
-  display: none;
-}
-
-/* The html view: the sandboxed preview frame in its box, what the app draws
-   over that box, and the column of comment cards beside it. While comments
-   are shown and the page has some, the frame's box gives the column its
-   width — the gutter a note reserves for its own cards. */
-.html-view {
-  position: relative;
-  min-height: 0;
-}
-
-.html-frame-box {
-  position: absolute;
-  inset: 0;
-}
-.html-view.has-margin .html-frame-box {
-  right: var(--comments-gutter);
-}
-/* No room for the column (src/commentsRoom.ts): a lane for the markers. */
-.html-view.has-lane .html-frame-box {
-  right: var(--comments-lane);
-  border-right: 1px solid var(--border);
-}
-
-.html-preview {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  /* Most generated documents assume a white canvas; let them own the look.
-     HtmlView layers the page's own canvas colour over this (from the
-     script), so the scrollbar gutter, which lies outside the page's
-     canvas, doesn't show as a white strip. */
-  background: var(--html-page);
-}
-
-/* What the app draws over the frame: never eats clicks itself — only its
-   children (the Comment button, markers, the picking bar) do. Clipped to
-   the frame's box, as the page is. */
-.html-comment-layer {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 5;
-}
-
-/* The layers that follow the page's scroll, moved by a transform as each
-   scroll arrives (HtmlView `applyScroll`): what is drawn on the page moves
-   both ways, what sits at its edge or beside it only up and down. Their
-   children are placed in the page's own coordinates. */
-.html-page-layer,
-.html-edge-layer,
-.html-cards-layer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 0;
-  will-change: transform;
-}
-
-/* The column of cards beside the page: the app's own surface, so the cards
-   read as the app's and never as part of the page. */
-.html-comments-margin {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: var(--comments-gutter);
-  box-sizing: border-box;
-  overflow: hidden;
-  border-left: 1px solid var(--border);
-  background: var(--sheet);
-}
-
-/* The cards over the page: the whole view, so the open one can lie over
-   the page beside the lane; only the markers and the card take a press. */
-.html-comments-over {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 6;
-}
-
-/* A part with a thread on it, outlined while the thread is open or under the
-   pointer; dashed, and saying what it is, for the part offered while
-   picking. */
-.html-part-outline {
-  position: absolute;
-  box-sizing: border-box;
-  border: 2px solid color-mix(in srgb, var(--accent) 85%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-}
-.html-part-outline.is-picking {
-  border-width: 1.5px;
-  border-style: dashed;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-}
-.html-part-outline-label {
-  position: absolute;
-  left: -2px;
-  bottom: 100%;
-  max-width: 320px;
-  margin-bottom: 4px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--accent);
-  color: var(--on-fill);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.html-part-outline-title {
-  font-weight: 400;
-}
-
-/* A thread on a part: a small marker on the part's top-right corner. */
-.html-comment-marker {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 2px solid var(--html-page);
-  border-radius: 999px 999px 999px 3px; /* speech-bubble tail */
-  background: var(--accent);
-  color: var(--on-fill);
-  cursor: pointer;
-  pointer-events: auto;
-  filter: var(--shadow-drop);
-  transition: transform 0.12s ease;
-}
-.html-comment-marker:hover,
-.html-comment-marker.is-lit {
-  transform: scale(1.15);
-}
-
-/* "Comment", at the page's right edge level with the selected words. */
-.html-select-comment {
-  position: absolute;
-  right: 14px;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--sheet);
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: var(--shadow-card-hover);
-  cursor: pointer;
-  pointer-events: auto;
-}
-.html-select-comment:hover {
-  background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
-}
-
-/* While picking a part: what a click will do, and the keys. */
-.html-pick-bar {
-  position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 7px 6px 14px;
-  border-radius: 999px;
-  background: var(--text-1);
-  color: var(--sheet);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: var(--shadow-pop);
-  pointer-events: auto;
-}
-.html-pick-bar-keys {
-  font-weight: 400;
-  opacity: 0.75;
-}
-.html-pick-bar-stop {
-  padding: 3px 10px;
-  border: none;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sheet) 18%, transparent);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.html-pick-bar-stop:hover {
-  background: color-mix(in srgb, var(--sheet) 30%, transparent);
-}
-
-/* The rendition's controls (Comment, which picks a part). The row docks into
-   the host's chrome — the tab bar, a split pane's header — via a portal from
-   HtmlView, so it wears the same compact look as the MD/HTML and comments
-   toggles beside it rather than standing on the document. */
-.html-view-btns {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-/* Docking point in a host bar: no box of its own, so the row lands directly
-   in the bar's flex flow and an HtmlView-less bar keeps its old spacing. */
-.html-tool-slot {
-  display: contents;
-}
-
-.html-comment-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  flex-shrink: 0;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  cursor: pointer;
-  pointer-events: auto;
-  white-space: nowrap;
-  transition: background var(--dur-fast), color var(--dur-fast);
-}
-.html-comment-btn:hover {
-  color: var(--text-1);
-  background: var(--hover);
-}
-.html-comment-btn.is-on {
-  color: var(--accent);
-  background: var(--accent-wash);
-}
-.html-comment-btn.is-on:hover {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-/* Undocked fallback (a host with no chrome — the verification harness):
-   floating pills over the rendition's top-right corner, lifted off the
-   page they sit on. */
-.html-view-btns:not(.is-docked) {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.html-view-btns:not(.is-docked) .html-comment-btn {
-  background: var(--raised);
-  box-shadow: var(--shadow-card);
-}
-.html-view-btns:not(.is-docked) .html-comment-btn {
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--sheet);
-  font-size: var(--fs-sm);
-  box-shadow: var(--shadow-card-hover);
-}
-.html-view-btns:not(.is-docked) .html-comment-btn.is-on {
-  background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
-}
-
-/* What a page's thread is on, at the top of its card: the quoted words, or
-   the kind of part and what it is called; and a line for when that is no
-   longer quite what was commented on. */
-.comment-on-quote {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  margin: 0 0 8px;
-  padding-left: 8px;
-  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-size: var(--fs-xs);
-  line-height: 1.4;
-  color: var(--text-3);
-}
-.comment-on-part {
-  margin-bottom: 8px;
-  overflow: hidden;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--text-2);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.comment-on-title {
-  font-weight: 400;
-  color: var(--text-3);
-}
-.comment-on-note {
-  margin: -2px 0 8px;
-  font-size: var(--fs-xs);
-  font-style: italic;
-  color: var(--text-3);
-}
-
-/* A thread whose anchor no longer exists in the regenerated rendition. */
+/* A thread whose marker is no longer in the note. */
 .comment-orphan-note {
   margin-bottom: 6px;
   font-size: var(--fs-xs);
@@ -4695,9 +4307,8 @@ body.tree-dragging.tree-drag-invalid * {
   font-weight: 500;
 }
 
-/* Not over the html view, and not over a version preview (which shows its
-   own document, with its own outline). */
-.editor-wrap.is-html-view .doc-outline,
+/* Not over a version preview (which shows its own document, with its own
+   outline). */
 .editor-wrap.is-version-preview > .doc-outline {
   display: none;
 }
@@ -4740,13 +4351,11 @@ body.tree-dragging.tree-drag-invalid * {
    cards drawn for the other place are not shown, never one frame over the
    text or beside an empty lane. */
 .editor-wrap.has-comment-lane > .comments-rail:not(.is-over),
-.editor-wrap.has-comments > .comments-rail.is-over,
-.html-view.has-lane > .html-comments-margin,
-.html-view.has-margin > .html-comments-over {
+.editor-wrap.has-comments > .comments-rail.is-over {
   visibility: hidden;
 }
 
-/* A thread's marker: the speech bubble a part of an html page has. */
+/* A thread's marker: a speech bubble in the lane. */
 .comment-marker {
   position: absolute;
   right: calc((var(--comments-lane) - 20px) / 2);
@@ -4766,7 +4375,6 @@ body.tree-dragging.tree-drag-invalid * {
   transition: transform 0.12s ease;
 }
 .comment-marker:hover,
-.comment-marker.is-lit,
 .comment-marker.is-active {
   transform: scale(1.15);
 }
@@ -4816,10 +4424,6 @@ body.tree-dragging.tree-drag-invalid * {
 }
 .comment-card:hover {
   border-color: color-mix(in srgb, var(--text-1) 16%, transparent);
-}
-/* Its place on the page is under the pointer (the html view). */
-.comment-card.is-lit {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 .comment-card.is-active {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
@@ -6285,59 +5889,13 @@ body.tree-dragging.tree-drag-invalid * {
 /* With the list after it a note ends closer. Under a short note the list
    shows without a scroll: the note takes only what the list leaves of the
    pane. */
-.editor-wrap:has(> .doc-linked-from:not(.is-bar)) .milkdown .ProseMirror {
+.editor-wrap:has(> .doc-linked-from) .milkdown .ProseMirror {
   padding-bottom: 56px;
 }
 
 /* An old version stands in the document area: the list is the live document's. */
 .editor-wrap.is-version-preview > .doc-linked-from {
   display: none;
-}
-
-/* Under an html page, which scrolls inside its own frame: a line along the
-   pane's foot that opens when pressed. It comes after the page in the
-   pane's column, so the frame ends where it begins. */
-.editor-wrap.is-html-view > .doc-linked-from {
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--border);
-  background: var(--sheet);
-}
-
-.doc-linked-from.is-bar .doc-linked-from-head {
-  align-items: center;
-  width: 100%;
-  padding: 8px 16px;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.doc-linked-from.is-bar .doc-linked-from-head:hover {
-  color: var(--text-1);
-}
-
-.doc-linked-from-chevron {
-  flex: 0 0 auto;
-  transition: transform var(--dur-fast) var(--ease);
-}
-
-.doc-linked-from.is-open .doc-linked-from-chevron {
-  transform: rotate(90deg);
-}
-
-.doc-linked-from.is-bar .doc-linked-from-list {
-  max-height: min(40vh, 320px);
-  margin: 0;
-  padding: 0 8px 8px;
-  overflow-y: auto;
 }
 
 @media (max-width: 720px) {
@@ -7691,19 +7249,12 @@ body.tree-dragging.tree-drag-invalid * {
 
 /* The preview stands in the document area; the live editor is hidden, not
    unmounted, so Back to now is instant and nothing was lost. */
-/* An html document's wrap stops scrolling (its iframe scrolls itself); a
-   version of it is ordinary content again and needs the canvas back. */
-.editor-wrap.is-version-preview {
-  overflow-y: auto;
-}
-
 /* The live editor is the div @milkdown/react's <Milkdown /> puts down
    (`data-milkdown-root`); Crepe's `.milkdown` is inside it, not a child. */
 .editor-wrap.is-version-preview > [data-milkdown-root],
 .editor-wrap.is-version-preview > .comments-rail,
 .editor-wrap.is-version-preview > .doc-tags,
-.editor-wrap.is-version-preview > .doc-title,
-.editor-wrap.is-version-preview > .html-view {
+.editor-wrap.is-version-preview > .doc-title {
   display: none;
 }
 
@@ -7734,14 +7285,6 @@ body.tree-dragging.tree-drag-invalid * {
    accent — it is about somebody else having it open, not about a moment. */
 .lease-banner {
   background: color-mix(in srgb, var(--warn) 12%, var(--sheet));
-}
-
-/* Over an html page from before custom views (the html that is left:
-   docs/custom-views-plan.md): the version banner's frame, untinted — it
-   says where such pages went, and nothing is wrong with this one. */
-.html-leaving {
-  background: var(--hover);
-  color: var(--text-2);
 }
 
 .version-banner-actions {

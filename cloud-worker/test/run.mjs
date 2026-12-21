@@ -1454,21 +1454,21 @@ await test("files: only documents sync, and a folder's boards.json — a file or
   const doc = { "f-doc1": fileEntry("Projects/plan.md", 1, "v1") };
   const tomb = (p) => ({ "f-old01": { path: p, rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } });
   const page = (file) => ({ pic: { file, by: "m-1a2b3c4d", at: 1757000000000 } });
-  for (const p of ["Projects/chart.png", "deck.PDF", "tools/run.py", "notes.txt", "Projects/plan.md.bak", "Projects/.md", "data.jsonl", "README", "board.json", "Work/my boards.json", "boards.json.bak", "Work/boards.jsonl"]) {
+  for (const p of ["Projects/chart.png", "deck.PDF", "tools/run.py", "notes.txt", "Projects/plan.md.bak", "Projects/.md", "data.jsonl", "README", "board.json", "Work/my boards.json", "boards.json.bak", "Work/boards.jsonl", "page.html", "Work/e.HTML"]) {
     for (const body of [
       manifest(3, { ...doc, "f-pic01": fileEntry(p, 1, "pic") }),
       manifest(3, doc, { tombstones: tomb(p) }),
     ]) {
       const res = await putList(body);
       assert.equal(res.status, 400, `${p}: ${res.text}`);
-      assert.equal(res.json.error, `Doklin syncs markdown and html documents only — "${p}" is neither`);
+      assert.equal(res.json.error, `Doklin syncs Markdown documents only — "${p}" is not one`);
     }
   }
   // …in a space as in the shared workspace.
   const space = (await share(OWNER, { name: "Only documents" })).json.space;
   const inSpace = await putList(manifest(1, { "f-pic01": fileEntry("chart.png", 1, "pic") }), { space: space.id });
   assert.equal(inSpace.status, 400);
-  assert.match(inSpace.json.error, /Doklin syncs markdown and html documents only/);
+  assert.match(inSpace.json.error, /Doklin syncs Markdown documents only/);
   assert.equal((await call(`/api/spaces/${space.id}`, { method: "DELETE", token: OWNER })).status, 200);
   assert.equal(seqNow(), at, "nothing outside the rule landed");
 
@@ -1478,14 +1478,14 @@ await test("files: only documents sync, and a folder's boards.json — a file or
     "f-md0002": fileEntry("b.MARKDOWN", 1, "b"),
     "f-md0003": fileEntry("c.mdown", 1, "c"),
     "f-md0004": fileEntry("d.Mkd", 1, "d"),
-    "f-ht0001": fileEntry("e.HTML", 1, "e"),
+    "f-vw0001": fileEntry("a.VIEW", 1, "e"),
     "f-me0001": fileEntry("a.meta.jsonl", 1, "f"),
     "f-me0002": fileEntry("Old/B.META.JSONL", 1, "g"),
     "f-bo0001": fileEntry("Work/boards.json", 1, "h"),
     "f-bo0002": fileEntry("BOARDS.JSON", 1, "i"),
-  }, { tombstones: { ...tomb("gone.md"), "f-bo0003": { path: "Old/Boards.Json", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } }, public: { ...page("f-md0002"), html: { file: "f-ht0001", by: "m-1a2b3c4d", at: 1757000000000 } } });
-  // A board's file and a sidecar sync, and are no page: a page shows a document.
-  for (const [fid, path] of [["f-bo0001", "Work/boards.json"], ["f-me0002", "Old/B.META.JSONL"]]) {
+  }, { tombstones: { ...tomb("gone.md"), "f-bo0003": { path: "Old/Boards.Json", rev: 2, ts: 1700000000000, by: "m-1a2b3c4d" } }, public: { ...page("f-md0002"), mkd: { file: "f-md0004", by: "m-1a2b3c4d", at: 1757000000000 } } });
+  // A board's file, a sidecar and a view sync, and are no page: a page shows a document.
+  for (const [fid, path] of [["f-bo0001", "Work/boards.json"], ["f-me0002", "Old/B.META.JSONL"], ["f-vw0001", "a.VIEW"]]) {
     const notADocument = await putList({ ...synced, public: page(fid) });
     assert.equal(notADocument.status, 400);
     assert.equal(notADocument.json.error, `a page shows a document, and "${path}" is not one`);
@@ -1542,7 +1542,7 @@ await test("files: Library names its folders what it likes and holds no share; a
 
   // A shared document's section is that document: its files at the top, one name, and nothing else.
   const doc = (await share(OWNER, { name: "Plan", kind: "document" })).json.space;
-  const one = { "f-pl0001": fileEntry("Plan.md", 1, "p"), "f-pl0002": fileEntry("Plan.html", 1, "h"), "f-pl0003": fileEntry("plan.meta.jsonl", 1, "c") };
+  const one = { "f-pl0001": fileEntry("Plan.md", 1, "p"), "f-pl0002": fileEntry("Plan.view", 1, "h"), "f-pl0003": fileEntry("plan.meta.jsonl", 1, "c") };
   assert.equal((await put(doc.id, manifest(1, one))).status, 200);
   for (const [body, what] of [
     [manifest(2, { ...one, "f-ot0001": fileEntry("Other.md", 1, "o") }), "a second document"],
@@ -3451,13 +3451,6 @@ await test(`the browser version: ${bundlePath ? "its page, scripts, frame page a
   assert.ok(gate.text === readFileSync(path.join(workerDir, "..", "src", "web", "gate.js"), "utf8"), "the gate as it was written: an old browser has to read it");
   assert.doesNotThrow(() => new Function(gate.text), "and it is a script by itself");
 
-  // The page an html document is shown in: sandboxed, and nothing of the page's policy.
-  const frame = await pub("/app/frame");
-  assert.equal(frame.status, 200);
-  assert.equal(frame.headers.get("content-security-policy"), "sandbox allow-scripts allow-popups; frame-ancestors 'self'");
-  assert.equal(frame.headers.get("cache-control"), "no-cache");
-  assert.ok(frame.text.includes("frame-html") && frame.text.includes("frame-ready"), "it asks for the markup and becomes it");
-
   // The page a view's island is drawn in: sandboxed with scripts alone, and
   // its own policy in the page (the Mac's copy has no headers) refusing
   // everything that loads or sends, and code made from text.
@@ -3529,7 +3522,7 @@ await test("public: the seed workspace loads through the API — blobs upload, t
   assert.equal(stored.files[fidOf("Sizes.md")].path, "Sizes.md");
 });
 
-await test("public: a published note renders from its blob — title, noindex, description, the document; the pill only with a rendition; what isn't published is a 404", async () => {
+await test("public: a published note renders from its blob — title, noindex, description, the document; what isn't published is a 404", async () => {
   const page = await pub("/sizes");
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type"), /text\/html/);
@@ -3542,9 +3535,8 @@ await test("public: a published note renders from its blob — title, noindex, d
   assert.ok(page.text.includes('<meta property="og:image" content="https://notes.example.com/og.png">'));
   assert.ok(page.text.includes('<meta property="og:url" content="https://notes.example.com/sizes">'));
   assert.ok(page.text.includes("<h1>Sizes</h1>") && page.text.includes("<th>Name</th>"), "the document");
-  assert.ok(!page.text.includes('<nav class="view-pill"'), "no rendition, no pill");
   assert.ok(page.text.includes('published via <a href="/">notes.example.com</a>'));
-  assert.equal((await pub("/sizes/raw")).status, 404, "no rendition to serve");
+  assert.equal((await pub("/sizes/raw")).status, 404, "nothing is served under a page's address");
   assert.equal((await pub("/sizes/anything")).status, 404);
   const scratch = await pub("/scratch");
   assert.equal(scratch.status, 404, "synced but never published");
@@ -3555,31 +3547,17 @@ await test("public: a published note renders from its blob — title, noindex, d
   assert.match(head.headers.get("content-type"), /text\/html/);
 });
 
-await test("public: a note with an html rendition leads with it, framed and sandboxed; ?v=md is the markdown; the pill switches between them", async () => {
-  const framed = await pub("/plan");
-  assert.equal(framed.status, 200);
-  assert.ok(framed.text.includes('<iframe class="raw-frame" src="/plan/raw" sandbox="allow-scripts allow-popups"'), "the rendition is framed");
-  assert.ok(framed.text.includes("<title>The plan</title>"), "the title comes from the markdown's lead heading");
-  assert.ok(framed.text.includes('<a class="view-seg is-active" href="https://notes.example.com/plan">HTML</a>'));
-  assert.ok(framed.text.includes('<a class="view-seg " href="https://notes.example.com/plan?v=md">MD</a>'));
-  assert.ok(!framed.text.includes('<main class="doc">'));
-
-  const md = await pub("/plan?v=md");
-  assert.equal(md.status, 200);
-  assert.ok(md.text.includes('<main class="doc">') && md.text.includes("Ship it by June."));
-  assert.equal(md.text.match(/<h1[ >]/g)?.length, 1, "a note that opens with its own heading keeps it, and gets no second one");
-  assert.ok(md.text.includes('<a class="view-seg is-active" href="https://notes.example.com/plan?v=md">MD</a>'));
-  assert.ok(!md.text.includes("<iframe"));
-
-  const raw = await pub("/plan/raw");
-  assert.equal(raw.status, 200);
-  assert.equal(raw.text, SEED_FILES["Projects/plan.html"], "byte for byte");
-  assert.match(raw.headers.get("content-type"), /text\/html/);
-  assert.equal(raw.headers.get("content-security-policy"), "sandbox allow-scripts allow-popups", "an opaque origin, framed or not");
-  assert.equal(raw.headers.get("x-robots-tag"), "noindex");
+await test("public: a page is its note, drawn from its markdown — one that opens with its own heading keeps it and gets no second one, and a page frames nothing", async () => {
+  const page = await pub("/plan");
+  assert.equal(page.status, 200);
+  assert.ok(page.text.includes("<title>The plan</title>"), "the title comes from the markdown's lead heading");
+  assert.ok(page.text.includes('<main class="doc">') && page.text.includes("Ship it by June."));
+  assert.equal(page.text.match(/<h1[ >]/g)?.length, 1, "a note that opens with its own heading keeps it, and gets no second one");
+  assert.ok(!page.text.includes("<iframe") && !page.text.includes("<nav"), "nothing but the note");
+  assert.equal((await pub("/plan?v=md")).text, page.text, "a query changes nothing");
 });
 
-await test("public: a page is one document at its own address — a note without a heading is named after its file; a folder is no page, and anything under an address but its rendition, or a path that walks out, is a 404", async () => {
+await test("public: a page is one document at its own address — a note without a heading is named after its file; a folder is no page, and anything under an address, or a path that walks out, is a 404", async () => {
   const unheaded = await pub("/ship");
   assert.equal(unheaded.status, 200);
   assert.ok(unheaded.text.includes("<title>Ship the boat</title>"), "a note without a heading is named after its file");
@@ -3591,7 +3569,8 @@ await test("public: a page is one document at its own address — a note without
     "/projects/plan",
     "/plan/nope",
     "/plan/status",
-    "/plan.html",
+    "/plan.md",
+    "/plan/raw",
     "/plan%2Fraw",
     "/plan//raw",
     "/plan/raw/raw",
@@ -3641,7 +3620,6 @@ await test("public: every page wears the app's own theme — its tokens light an
   for (const f of ["inter-latin-opsz-normal", "literata-latin-opsz-normal"]) {
     assert.ok(note.text.includes(`<link rel="preload" href="/__web/fonts/${f}.woff2" as="font" type="font/woff2" crossorigin>`), `a note asks for ${f} early`);
   }
-  assert.ok(!(await pub("/plan")).text.includes('rel="preload"'), "a framed rendition sets no type of its own, so fetches none");
 });
 
 await test("public: a table's colours are what its markdown's comments say, as the app's editor reads them, and no comment is left in a cell", async () => {
@@ -3737,7 +3715,7 @@ await test("public: column widths come from the meta sidecar under the app's own
   assert.ok(ideas.text.includes(".doc .callout {"), "the page carries the callout look");
 });
 
-await test("public: every page the worker draws goes out under the page policy, which runs the page's three modules and nothing written into a note; an html document keeps its sandbox; every answer is nosniff", async () => {
+await test("public: every page the worker draws goes out under the page policy, which runs the page's three modules and nothing written into a note; every answer is nosniff", async () => {
   const policy = (origin) =>
     [
       "default-src 'none'",
@@ -3752,9 +3730,8 @@ await test("public: every page the worker draws goes out under the page policy, 
     ].join("; ");
   const HERE = "https://notes.example.com";
 
-  // A note, a framed rendition, the root, a 404, and an asset path that
-  // reached the worker: one policy.
-  for (const p of ["/", "/home", "/sizes", "/plan", "/plan?v=md", "/diagram", "/nope", "/plan/nope", "/__web/x/app.js"]) {
+  // A note, the root, a 404, and an asset path that reached the worker: one policy.
+  for (const p of ["/", "/home", "/sizes", "/plan", "/diagram", "/nope", "/plan/nope", "/plan/raw", "/__web/x/app.js"]) {
     const res = await pub(p);
     assert.equal(res.headers.get("content-security-policy"), policy(HERE), p);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff", p);
@@ -3764,7 +3741,7 @@ await test("public: every page the worker draws goes out under the page policy, 
 
   // No page carries a script of its own: the only ones a page ever names
   // are the modules, each only where there is something for it to do.
-  for (const p of ["/", "/home", "/plan", "/plan?v=md", "/nope"]) {
+  for (const p of ["/", "/home", "/plan", "/nope"]) {
     assert.ok(!(await pub(p)).text.includes("<script"), `${p}: no script`);
   }
   assert.deepEqual((await pub("/sizes")).text.match(/<script\b[^>]*>/g), [`<script type="module" src="/__web/${webTag}/tables.js">`], "a table: the tables module alone");
@@ -3782,14 +3759,6 @@ await test("public: every page the worker draws goes out under the page policy, 
     assert.ok(diagram.text.includes(written), written);
   }
 
-  // An html document is the author's page, not the worker's: its sandbox,
-  // and never the page policy on top of it.
-  for (const p of ["/plan/raw"]) {
-    const res = await pub(p);
-    assert.equal(res.headers.get("content-security-policy"), "sandbox allow-scripts allow-popups", p);
-    assert.equal(res.headers.get("x-content-type-options"), "nosniff", p);
-  }
-
   // The policy names the domain a request came to, so it is set on the way
   // out: a page kept by the cache is kept without one, and answers on
   // another domain under that domain's name.
@@ -3804,10 +3773,7 @@ await test("public: every page the worker draws goes out under the page policy, 
     assert.equal(cache.hits, 1, "the same kept page");
     assert.equal(elsewhere.headers.get("content-security-policy"), policy("https://docs.example.net"));
     assert.equal((await ask(HERE, "/diagram")).headers.get("content-security-policy"), policy(HERE));
-    await ask(HERE, "/plan/raw");
-    const keptRaw = await ask(HERE, "/plan/raw");
-    assert.equal(cache.hits, 3);
-    assert.equal(keptRaw.headers.get("content-security-policy"), "sandbox allow-scripts allow-popups", "a kept document keeps its sandbox");
+    assert.equal(cache.hits, 2);
   } finally {
     delete globalThis.caches;
   }
@@ -3839,7 +3805,7 @@ await test("public: links between notes rewrite to their pages or fall back to t
   const status = await pub("/status");
   assert.ok(status.text.includes('<a href="/plan">the plan</a>'), "a sibling, by its page");
   assert.ok(status.text.includes('<a href="/home">home</a>'), "a link written with ../");
-  const plan = await pub("/plan?v=md");
+  const plan = await pub("/plan");
   assert.ok(plan.text.includes('<a href="/status">status</a>'));
   assert.ok(plan.text.includes('<a href="/ideas">ideas</a>'));
 });
@@ -3849,7 +3815,7 @@ await test("public: the root page serves at /; renders cache under the list's nu
   assert.equal(root.status, 200);
   assert.ok(root.text.includes("<title>Home</title>") && root.text.includes("<h1>Home</h1>"));
   assert.ok(root.text.includes('<meta property="og:url" content="https://notes.example.com/">'));
-  assert.equal((await pub("/raw")).status, 404, "Home has no rendition");
+  assert.equal((await pub("/raw")).status, 404, "nothing under the root page's address");
   assert.ok((await pub("/home")).text.includes('<meta property="og:url" content="https://notes.example.com/home">'), "and answers under its slug too");
 
   // The cache: a fake `caches.default`, the way the runtime provides one.
@@ -3969,27 +3935,26 @@ let macFiles = 0;
  * A Mac's write: its blobs go up first, then its change goes over what is
  * there. `change` edits the current list (a manifest's shape), with
  * `put(path, content, extra)` to add a file or give one new content.
- * Answers the list's number after. `who` is whose Mac, and in which
- * section: the superadmin's, in Library, unless said.
+ * Answers the list's number after.
  */
-async function macWrite(change, { token = OWNER, device = undefined, space = "", by = ALICE.id } = {}) {
-  const m = await listNow(token, space, device);
+async function macWrite(change) {
+  const m = await listNow(OWNER);
   const uploads = [];
   const put = (p, content, extra = {}) => {
     const bytes = Buffer.from(content);
     const hit = entryAt(m, p);
     const fid = hit?.[0] ?? `f-mac${String((macFiles += 1)).padStart(6, "0")}`;
     const hash = blobHash(bytes);
-    m.files[fid] = { path: p, rev: (hit?.[1].rev ?? 0) + 1, hash, size: bytes.length, mtime: Date.now(), by, ...extra };
+    m.files[fid] = { path: p, rev: (hit?.[1].rev ?? 0) + 1, hash, size: bytes.length, mtime: Date.now(), by: ALICE.id, ...extra };
     uploads.push({ fid, hash, bytes });
     return fid;
   };
   await change(m, put);
   for (const u of uploads) {
-    const stored = await call(`${sectionAt(space)}/blobs/${u.fid}/${u.hash}`, { method: "PUT", token, device, body: u.bytes });
+    const stored = await call(`/api/blobs/${u.fid}/${u.hash}`, { method: "PUT", token: OWNER, body: u.bytes });
     assert.equal(stored.status, 200, stored.text);
   }
-  const res = await putList(m, { token, device, space });
+  const res = await putList(m);
   assert.equal(res.status, 200, res.text);
   return res.json.seq;
 }
@@ -4163,14 +4128,16 @@ await test("agents: the owner adds one with its first code; the code is redeemed
 
   // "Last used" is a date in a list: the first request writes it, and then
   // nothing does for an hour — a request reads its token, the section's row
-  // and the path it asks for, and writes nothing.
+  // and the path it asks for (and, finding no document there, the sections
+  // its person can open and the Drive's folder at that place, to say whether
+  // the Drive has a file there), and writes nothing.
   const used = db.value("SELECT last_used_at FROM agents WHERE id = ?", agent.id);
   assert.ok(used >= before, "the first request said the agent was here");
   db.queries.length = 0;
   assert.equal((await call("/api/agent/doc?path=Library/Nowhere/at-all", { token, device: null })).status, 404);
   assert.ok(
-    db.queries.length === 3 && db.queries.every((q) => /^\s*SELECT/i.test(q)),
-    `a request in Library, within the hour, is three reads: ${db.queries.join(" | ")}`,
+    db.queries.length === 5 && db.queries.every((q) => /^\s*(SELECT|WITH)/i.test(q)),
+    `a request in Library, within the hour, is five reads: ${db.queries.join(" | ")}`,
   );
   db.run("UPDATE agents SET last_used_at = ? WHERE id = ?", Date.now() - 2 * HOUR, agent.id);
   await call("/api/agent/me", { token, device: null });
@@ -4475,13 +4442,12 @@ await test("agents: each permission — every route and verb is refused without 
 /* ---------- The document API: documents ---------- */
 
 /** `GET /api/agent/doc` for a path and an optional version flag. */
-const docUrl = (p, v = "", more = "") => `/api/agent/doc?path=${encodeURIComponent(p)}${v ? `&v=${v}` : ""}${more}`;
+const docUrl = (p, more = "") => `/api/agent/doc?path=${encodeURIComponent(p)}${more}`;
 /** What a read says about what it read, out of its headers. */
 const readHead = (res) => ({
   kind: res.headers.get("x-doklin-kind"),
   path: decodeURIComponent(res.headers.get("x-doklin-path") ?? ""),
   file: decodeURIComponent(res.headers.get("x-doklin-file") ?? ""),
-  version: res.headers.get("x-doklin-version"),
   rev: Number(res.headers.get("x-doklin-rev")),
 });
 
@@ -4498,7 +4464,6 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.deepEqual(made.json, {
     kind: "document",
     path: "Library/Notes/hello",
-    version: "md",
     file: "hello.md",
     rev: 1,
     size: Buffer.byteLength(text),
@@ -4523,7 +4488,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   const back = await api(docUrl("Library/Notes/hello"));
   assert.equal(back.status, 200);
   assert.equal(back.text, text);
-  assert.deepEqual(readHead(back), { kind: "document", path: "Library/Notes/hello", file: "Library/Notes/hello.md", version: "md", rev: 1 });
+  assert.deepEqual(readHead(back), { kind: "document", path: "Library/Notes/hello", file: "Library/Notes/hello.md", rev: 1 });
   assert.equal(back.headers.get("content-type"), "text/markdown; charset=utf-8");
   assert.equal(back.headers.get("cache-control"), "no-store");
 
@@ -4535,7 +4500,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.equal(blind.json.rev, 1, "the refusal says which revision is there");
   const replaced = await api(docUrl("Library/Notes/hello"), { method: "PUT", body: next, headers: { "if-rev": "1" } });
   assert.equal(replaced.status, 200);
-  assert.deepEqual(replaced.json, { kind: "document", path: "Library/Notes/hello", version: "md", file: "hello.md", rev: 2, size: Buffer.byteLength(next), created: false });
+  assert.deepEqual(replaced.json, { kind: "document", path: "Library/Notes/hello", file: "hello.md", rev: 2, size: Buffer.byteLength(next), created: false });
   const two = storedManifest();
   assert.equal(two.seq, start.seq + 2);
   assert.equal(two.files[fid].rev, 2, "the same file, one revision on");
@@ -4546,7 +4511,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.equal(stale.json.rev, 2);
   assert.ok(/Read it again/.test(stale.json.error));
   assert.equal(textAt("Notes/hello.md"), next, "and nothing was lost");
-  assert.equal((await api(docUrl("Library/Notes/hello", "", "&force=1"), { method: "PUT", body: "x", headers: { "if-rev": "2" } })).status, 400, "a revision or a force, not both");
+  assert.equal((await api(docUrl("Library/Notes/hello", "&force=1"), { method: "PUT", body: "x", headers: { "if-rev": "2" } })).status, 400, "a revision or a force, not both");
   assert.equal((await api(docUrl("Library/Notes/hello"), { method: "PUT", body: "x", headers: { "if-rev": "two" } })).status, 400);
   const mustBeNew = await api(docUrl("Library/Notes/hello"), { method: "PUT", body: "x", headers: { "if-rev": "*" } });
   assert.equal(mustBeNew.status, 409, "* means it must not exist yet");
@@ -4558,7 +4523,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   // The same bytes are not a new revision, and not a write.
   const etag = seqNow();
   const blobs = blobKeys().length;
-  const same = await api(docUrl("Library/Notes/hello", "", "&force=1"), { method: "PUT", body: next });
+  const same = await api(docUrl("Library/Notes/hello", "&force=1"), { method: "PUT", body: next });
   assert.equal(same.status, 200);
   assert.equal(same.json.unchanged, true);
   assert.equal(same.json.written, false);
@@ -4566,14 +4531,14 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.equal(seqNow(), etag, "no new etag, so no Mac wakes up for nothing");
 
   // A dry run is checked like the real thing, and then thrown away.
-  const dry = await api(docUrl("Library/Notes/hello", "", "&dry=1"), { method: "PUT", body: "# Other\n", headers: { "if-rev": "2" } });
+  const dry = await api(docUrl("Library/Notes/hello", "&dry=1"), { method: "PUT", body: "# Other\n", headers: { "if-rev": "2" } });
   assert.equal(dry.status, 200);
   assert.equal(dry.json.rev, 3, "what it would have become");
   assert.equal(dry.json.written, false);
-  const dryNew = await api(docUrl("Library/Notes/unborn", "", "&dry=1"), { method: "PUT", body: "# Unborn\n" });
+  const dryNew = await api(docUrl("Library/Notes/unborn", "&dry=1"), { method: "PUT", body: "# Unborn\n" });
   assert.equal(dryNew.status, 200, "not a 201: nothing was created");
   assert.deepEqual([dryNew.json.created, dryNew.json.written], [true, false]);
-  assert.equal((await api(docUrl("Library/Notes/hello", "", "&dry=1"), { method: "PUT", body: "x", headers: { "if-rev": "1" } })).status, 409, "a dry run still says no");
+  assert.equal((await api(docUrl("Library/Notes/hello", "&dry=1"), { method: "PUT", body: "x", headers: { "if-rev": "1" } })).status, 409, "a dry run still says no");
   assert.equal(seqNow(), etag);
   assert.equal(blobKeys().length, blobs, "not even a blob");
   assert.equal(entryAt(storedManifest(), "Notes/unborn.md"), undefined);
@@ -4581,7 +4546,7 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   // Removing leaves the tombstone a Mac honours, one revision on.
   const gone = await api(docUrl("Library/Notes/hello"), { method: "DELETE" });
   assert.equal(gone.status, 200);
-  assert.deepEqual(gone.json, { kind: "document", path: "Library/Notes/hello", versions: ["md"] });
+  assert.deepEqual(gone.json, { kind: "document", path: "Library/Notes/hello" });
   const three = storedManifest();
   assert.equal(three.seq, start.seq + 3);
   assert.equal(three.files[fid], undefined);
@@ -4610,36 +4575,39 @@ await test("documents: a write is a blob and one compare-and-swap — a fresh id
   assert.ok(aged.tombstones["f-new000001"] && aged.tombstones[fid], "younger ones stay");
   assert.ok(entryAt(aged, "Notes/from-a-mac.md"), "and the Mac's file is there beside the agent's");
 
-  // Nothing but documents: a picture, a PDF, a script — refused by every
-  // verb, in one sentence that says what to name instead, and nothing written.
+  // A name is taken as it is: "pixel.png" is the name of a document there
+  // is none of yet, and bytes that are not text are no document's.
   const untouched = seqNow();
   for (const p of ["Library/Notes/pixel.png", "Library/Notes/report.pdf", "Library/Notes/tool.py"]) {
-    for (const [method, body] of [["PUT", PIXEL_PNG], ["GET"], ["DELETE"]]) {
+    for (const [method, body, status] of [["PUT", PIXEL_PNG, 400], ["GET", undefined, 404], ["DELETE", undefined, 404]]) {
       const res = await api(docUrl(p), { method, ...(body ? { body } : {}) });
-      assert.equal(res.status, 400, `${method} ${p}`);
-      assert.match(res.json.error, /^Doklin syncs markdown and html documents only — ".+" is neither\. Name a document/, res.json.error);
+      assert.equal(res.status, status, `${method} ${p}`);
+      assert.equal(res.json.error, status === 400 ? "a document is text — that is not UTF-8" : `there is no document at "${p}"`, `${method} ${p}`);
     }
   }
-  assert.equal((await api(docUrl("Library/Notes/pixel.png", "", "&info=1"))).status, 400);
+  assert.equal((await api(docUrl("Library/Notes/pixel.png", "&info=1"))).status, 404);
   assert.equal(seqNow(), untouched, "nothing was written");
-  // A name with a dot of its own is a document when a version says so, and
-  // found by that name once it is there.
   // A dot in a document's own name is no extension: every verb takes the
   // name as it is, with nothing after it.
   for (const name of ["Push test 17.06", "v1.2", "Notes for Dr. Lee", "2026.12.07"]) {
     const p = `Library/Dots/${name}`;
-    assert.deepEqual([(await api(docUrl(p))).status, (await api(docUrl(p, "", "&info=1"))).status], [404, 404], `${name}: not there yet`);
+    assert.deepEqual([(await api(docUrl(p))).status, (await api(docUrl(p, "&info=1"))).status], [404, 404], `${name}: not there yet`);
     const made = await api(docUrl(p), { method: "PUT", body: `# ${name}\n` });
     assert.deepEqual([made.status, made.json.path, made.json.file], [201, p, `${name}.md`], name);
     assert.equal((await api(docUrl(p))).text, `# ${name}\n`, name);
-    assert.equal((await api(docUrl(p, "", "&info=1"))).json.path, p, name);
+    assert.equal((await api(docUrl(p, "&info=1"))).json.path, p, name);
     assert.equal((await api(docUrl(p), { method: "DELETE" })).status, 200, name);
   }
-  // A name that ends as another kind of file does is a document when a
-  // version says so, and found by that name once it is there.
-  const dotted = await api(docUrl("Library/Notes/node.js", "md"), { method: "PUT", body: "# node.js\n" });
+  // So is a name that ends as another kind of file does: a document, found
+  // by that name, and by its file's.
+  const dotted = await api(docUrl("Library/Notes/node.js"), { method: "PUT", body: "# node.js\n" });
   assert.deepEqual([dotted.status, dotted.json.path, dotted.json.file], [201, "Library/Notes/node.js", "node.js.md"]);
   assert.equal((await api(docUrl("Library/Notes/node.js"))).text, "# node.js\n");
+  assert.equal(readHead(await api(docUrl("Library/Notes/node.js.md"))).path, "Library/Notes/node.js");
+  assert.deepEqual(
+    (await api("/api/agent/tree?dir=Library/Notes")).json.documents.filter((d) => d.path.startsWith("Library/Notes/node")).map((d) => [d.path, d.file]),
+    [["Library/Notes/node.js", "node.js.md"]],
+  );
 
   assert.equal((await api(docUrl("Library/Notes/huge.bin"), { method: "PUT", body: new Uint8Array(25 * 1024 * 1024 + 1) })).status, 413);
 
@@ -4757,76 +4725,34 @@ await test("documents: a markdown write's answer notes what its text does in Dok
 
   // A dry run says the same, and writes nothing.
   const etag = seqNow();
-  const dry = await api(docUrl("Library/Notes/Dry run", "", "&dry=1"), { method: "PUT", body: "# Dry run\n\nText.\n" });
+  const dry = await api(docUrl("Library/Notes/Dry run", "&dry=1"), { method: "PUT", body: "# Dry run\n\nText.\n" });
   assert.equal(dry.json.written, false);
   assert.ok(dry.json.notes[0].startsWith('It opens with "# Dry run", its name again'));
   assert.equal(seqNow(), etag);
 });
 
-await test("documents: one name, two versions — reading resolves, a flag or an extension picks, a write is the markdown's and never guesses on an html-only document, and nothing writes an html version", async () => {
-  const then = Date.now() - 60_000;
-  await freshWorkspace(
-    {
-      "VT/md-only.md": "# Markdown only\n",
-      "VT/both.md": "# Both, in markdown\n",
-      "VT/both.html": "<h1>Both, as a page</h1>\n",
-      "VT/html-only.html": "<h1>A page and nothing else</h1>\n",
-      "VT/alt.markdown": "# The long extension\n",
-      "VT/twin.md": "# Twin one\n",
-      "VT/twin.mkd": "# Twin two\n",
-    },
-    { "VT/both.md": { mtime: then }, "VT/both.html": { mtime: then } },
-  );
-  const bot = await addAgent("Versions", ["edit"]);
+await test("documents: a name is a document's, taken as it is — found by its markdown file's name too, in any of markdown's extensions; two with one name are named in full; a row is the document's one file", async () => {
+  await freshWorkspace({
+    "VT/plain.md": "# Plain\n",
+    "VT/alt.markdown": "# The long extension\n",
+    "VT/twin.md": "# Twin one\n",
+    "VT/twin.mkd": "# Twin two\n",
+  });
+  const bot = await addAgent("Names", ["edit"]);
   const api = as(bot);
-  const put = (p, v, body, headers = {}, more = "") => api(docUrl(p, v, more), { method: "PUT", body, headers });
+  const put = (p, body, headers = {}) => api(docUrl(p), { method: "PUT", body, headers });
 
-  // Reading: [document, flag] → the version read, or why not.
-  for (const [doc, flag, want] of [
-    ["VT/md-only", "", "md"],
-    ["VT/md-only", "md", "md"],
-    ["VT/md-only", "html", "no_html"],
-    ["VT/both", "", "md"],
-    ["VT/both", "md", "md"],
-    ["VT/both", "html", "html"],
-    ["VT/html-only", "", "html"],
-    ["VT/html-only", "md", "no_md"],
-    ["VT/html-only", "html", "html"],
-    ["VT/nothing", "", null],
-    ["VT/nothing", "md", null],
-    ["VT/nothing", "html", null],
-  ]) {
-    const res = await api(docUrl(`Library/${doc}`, flag));
-    const label = `${doc}${flag ? ` --${flag}` : ""}`;
-    if (want === "md" || want === "html") {
-      assert.equal(res.status, 200, label);
-      const head = readHead(res);
-      assert.equal(head.version, want, `${label} reads the ${want} version, and says so`);
-      assert.equal(head.path, `Library/${doc}`, "the document's name, whatever was read");
-      assert.equal(head.file, `Library/${doc}.${want}`);
-      assert.equal(res.headers.get("content-type"), want === "md" ? "text/markdown; charset=utf-8" : "text/html; charset=utf-8");
-      assert.equal(res.text, textAt(`${doc}.${want}`));
-    } else {
-      assert.equal(res.status, 404, label);
-      assert.equal(res.json.code, want ?? undefined, `${label} → ${want ?? "nothing there"}`);
-    }
+  // By its name, or by its file's, in any case.
+  for (const typed of ["Library/VT/plain", "Library/VT/plain.md", "Library/VT/PLAIN.MD"]) {
+    const res = await api(docUrl(typed));
+    assert.equal(res.status, 200, typed);
+    assert.deepEqual(readHead(res), { kind: "document", path: "Library/VT/plain", file: "Library/VT/plain.md", rev: 1 }, typed);
+    assert.equal(res.headers.get("content-type"), "text/markdown; charset=utf-8");
   }
-  assert.ok(/md-only has no html version$/.test((await api(docUrl("Library/VT/md-only", "html"))).json.error), "and nothing says how to make one");
-  assert.ok(/writing one with --md adds a markdown version/.test((await api(docUrl("Library/VT/html-only", "md"))).json.error));
-
-  // An extension picks a version too — and still names the same document.
-  assert.equal(readHead(await api(docUrl("Library/VT/both.html"))).version, "html");
-  assert.equal(readHead(await api(docUrl("Library/VT/both.md"))).version, "md");
-  assert.equal(readHead(await api(docUrl("Library/VT/both.html"))).path, "Library/VT/both");
-  assert.equal((await api(docUrl("Library/VT/md-only.html"))).json.code, "no_html");
-  assert.equal((await api(docUrl("Library/VT/html-only.md"))).json.code, "no_md");
-  assert.equal((await api(docUrl("Library/VT/both.md", "html"))).status, 400, "a flag that contradicts the extension");
-  assert.equal((await api(docUrl("Library/VT/both.md", "md"))).status, 200, "one that agrees is fine");
-  assert.equal((await api(docUrl("Library/VT/both", "pdf"))).status, 400);
 
   // Markdown is any of its extensions; two with one stem have to be named in full.
   const alt = await api(docUrl("Library/VT/alt"));
-  assert.deepEqual(readHead(alt), { kind: "document", path: "Library/VT/alt", file: "Library/VT/alt.markdown", version: "md", rev: 1 });
+  assert.deepEqual(readHead(alt), { kind: "document", path: "Library/VT/alt", file: "Library/VT/alt.markdown", rev: 1 });
   const twin = await api(docUrl("Library/VT/twin"));
   assert.equal(twin.status, 409);
   assert.deepEqual(twin.json.candidates, ["Library/VT/twin.md", "Library/VT/twin.mkd"]);
@@ -4834,91 +4760,40 @@ await test("documents: one name, two versions — reading resolves, a flag or an
   assert.equal((await api(docUrl("Library/VT/twin.md"))).text, "# Twin one\n");
   const listed = (await api("/api/agent/tree?dir=Library/VT")).json.documents;
   assert.deepEqual(
-    listed.map((d) => [d.path, d.md?.file ?? null, d.html?.file ?? null]),
+    listed.map((d) => [d.path, d.file, d.rev]),
     [
-      ["Library/VT/alt", "alt.markdown", null],
-      ["Library/VT/both", "both.md", "both.html"],
-      ["Library/VT/html-only", null, "html-only.html"],
-      ["Library/VT/md-only", "md-only.md", null],
-      ["Library/VT/twin.md", "twin.md", null],
-      ["Library/VT/twin.mkd", "twin.mkd", null],
+      ["Library/VT/alt", "alt.markdown", 1],
+      ["Library/VT/plain", "plain.md", 1],
+      ["Library/VT/twin.md", "twin.md", 1],
+      ["Library/VT/twin.mkd", "twin.mkd", 1],
     ],
-    "a listing shows each document once, with the versions it has",
+    "a listing shows each document once, by its file",
   );
-  assert.ok(listed.every((d) => d.htmlBehind === undefined), "nothing is behind yet");
+  assert.ok(listed.every((d) => !("md" in d) && !("changed" in d)), "a row is flat: the document's file, and its automatic tags say when it changed");
 
-  // Writing with no flag. Markdown only: the markdown.
-  const mdOnly = await put("Library/VT/md-only", "", "# Markdown only, edited\n", { "if-rev": "1" });
-  assert.deepEqual([mdOnly.status, mdOnly.json.version, mdOnly.json.file, mdOnly.json.rev], [200, "md", "md-only.md", 2]);
-
-  // Both: the markdown — and the html now describes an older text.
-  const both = await put("Library/VT/both", "", "# Both, edited in markdown\n", { "if-rev": "1" });
-  assert.deepEqual([both.status, both.json.version, both.json.rev], [200, "md", 2]);
-  assert.equal(both.json.htmlBehind, true, "the answer to a markdown write says the html is behind");
-  const HTML_BEHIND =
-    "It still has an html version, from before custom views, which goes on saying what an older text said. Doklin no longer writes html: tell the person you work for, and move the page to a custom view when they say so (doklin help html).";
-  assert.equal(both.json.notes.at(-1), HTML_BEHIND, "and notes where that leaves the agent: with its person, and with views");
-  assert.ok(!mdOnly.json.notes.includes(HTML_BEHIND), "a note with no html is told nothing of it");
-  assert.equal(textAt("VT/both.html"), "<h1>Both, as a page</h1>\n", "the html was not touched");
-  assert.equal((await api("/api/agent/tree?dir=Library/VT")).json.documents.find((d) => d.path === "Library/VT/both").htmlBehind, true, "so does a listing");
-  assert.equal((await api(docUrl("Library/VT/both"))).headers.get("x-doklin-html-behind"), "1", "and a read of either version");
-  assert.equal((await api(docUrl("Library/VT/both", "html"))).headers.get("x-doklin-html-behind"), "1");
-  assert.equal((await api(docUrl("Library/VT/both", "", "&info=1"))).json.htmlBehind, true);
-  // An html version is from before custom views: nothing here writes one,
-  // whatever the revision, the force or the name it is asked by.
-  const closed = seqNow();
-  for (const [doc, flag, headers, more] of [
-    ["VT/both", "html", { "if-rev": "1" }, ""],
-    ["VT/both", "html", {}, "&force=1"],
-    ["VT/both.html", "", { "if-rev": "1" }, ""],
-    ["VT/html-only", "html", { "if-rev": "1" }, ""],
-    ["VT/page", "html", {}, ""],
-    ["VT/typed.html", "", {}, ""],
-    ["VT/page", "html", {}, "&dry=1"],
-  ]) {
-    const refused = await put(`Library/${doc}`, flag, "<h1>Written again</h1>\n", headers, more);
-    assert.deepEqual([refused.status, refused.json.code], [400, "html_closed"], `${doc}${flag ? ` --${flag}` : ""}`);
-    assert.ok(/^Doklin no longer writes html versions — a designed page is now a custom view of its note \(doklin help views\)/.test(refused.json.error), "and is sent to views");
-  }
-  assert.equal(seqNow(), closed, "not one of them wrote anything");
-  assert.equal(textAt("VT/both.html"), "<h1>Both, as a page</h1>\n");
-  assert.equal(entryAt(storedManifest(), "VT/page.html"), undefined);
-  assert.equal(entryAt(storedManifest(), "VT/typed.html"), undefined);
-  // A page a Mac writes again in its folder is level again, as it was.
-  await macWrite((m, put) => put("VT/both.html", "<h1>Both, edited</h1>\n"));
-  assert.equal((await api(docUrl("Library/VT/both"))).headers.get("x-doklin-html-behind"), null);
-  assert.equal((await api("/api/agent/tree?dir=Library/VT")).json.documents.find((d) => d.path === "Library/VT/both").htmlBehind, undefined);
-
-  // Html only: the one place a default would do harm.
-  const etag = seqNow();
-  for (const [headers, more] of [[{}, ""], [{ "if-rev": "1" }, ""], [{}, "&force=1"]]) {
-    const guess = await put("Library/VT/html-only", "", "# Markdown, by accident\n", headers, more);
-    assert.equal(guess.status, 400, "markdown text never replaces an html page by default");
-    assert.equal(guess.json.code, "html_only");
-    assert.ok(/html-only has only an html version, which Doklin no longer writes — say --md to give it a note beside the page \(doklin help html\)$/.test(guess.json.error));
-  }
-  assert.equal(seqNow(), etag);
-  const added = await put("Library/VT/html-only", "md", "# The markdown it never had\n");
-  assert.deepEqual([added.status, added.json.version, added.json.file, added.json.rev, added.json.created], [201, "md", "html-only.md", 1, true]);
-  assert.equal(readHead(await api(docUrl("Library/VT/html-only"))).version, "md", "it has both now, and reads as any document with both");
-  assert.equal((await put("Library/VT/html-only", "", "# Markdown, on purpose\n", { "if-rev": "1" })).status, 200, "and a plain write is the markdown again");
-
-  // Nothing yet: markdown.
-  const fresh = await put("Library/VT/fresh", "", "# Fresh\n");
-  assert.deepEqual([fresh.status, fresh.json.version, fresh.json.file, fresh.json.created], [201, "md", "fresh.md", true]);
-  const long = await put("Library/VT/long.markdown", "", "# Long\n");
-  assert.deepEqual([long.status, long.json.path, long.json.file], [201, "Library/VT/long", "long.markdown"], "a markdown extension typed in full is kept");
-  assert.equal((await put("Library/VT/binary", "", new Uint8Array([0xff, 0xfe, 0xfd]))).status, 400, "a version is text");
+  // Writing: a markdown extension typed in full is kept; any other is part of the name.
+  const long = await put("Library/VT/long.markdown", "# Long\n");
+  assert.deepEqual([long.status, long.json.path, long.json.file], [201, "Library/VT/long", "long.markdown"]);
+  const page = await put("Library/VT/page.html", "<p>Typed in full</p>\n");
+  assert.deepEqual([page.status, page.json.path, page.json.file], [201, "Library/VT/page.html", "page.html.md"], "a name that ends like another kind of file is a document's");
+  assert.equal((await api(docUrl("Library/VT/page.html"))).text, "<p>Typed in full</p>\n");
+  assert.equal((await put("Library/VT/binary", new Uint8Array([0xff, 0xfe, 0xfd]))).json.error, "a document is text — that is not UTF-8");
+  const edited = await put("Library/VT/plain", "Plain, edited.\n", { "if-rev": "1" });
+  assert.deepEqual([edited.status, edited.json], [200, { kind: "document", path: "Library/VT/plain", file: "plain.md", rev: 2, size: 15, created: false }]);
+  const stale = await put("Library/VT/plain", "# Plain again\n", { "if-rev": "1" });
+  assert.deepEqual([stale.status, stale.json.error], [409, "Library/VT/plain is at revision 2, not 1 — it changed after you read it. Read it again, then write."]);
 
   // What is known about a document, without reading it.
-  const info = (await api(docUrl("Library/VT/both.html", "", "&info=1"))).json;
-  assert.deepEqual([info.kind, info.path, info.comments], ["document", "Library/VT/both", 0]);
-  assert.deepEqual([info.md.file, info.md.rev, info.md.by, info.md.byName], ["both.md", 2, bot.id, "Versions"]);
-  assert.deepEqual([info.html.file, info.html.rev, info.html.size], ["both.html", 2, 22]);
-  assert.equal((await api(docUrl("Library/VT/nothing", "", "&info=1"))).status, 404);
+  const info = (await api(docUrl("Library/VT/plain.md", "&info=1"))).json;
+  assert.deepEqual(
+    [info.kind, info.path, info.file, info.rev, info.size, info.comments, info.editedBy, info.editedByName],
+    ["document", "Library/VT/plain", "plain.md", 2, 15, 0, bot.id, "Names"],
+  );
+  assert.ok(!("md" in info) && !("changed" in info));
+  assert.equal((await api(docUrl("Library/VT/nothing", "&info=1"))).status, 404);
 });
 
-await test("documents: what a Mac would never see is refused — and so is anything that is not a document; the sidecar never appears; one name is one file whatever its case", async () => {
+await test("documents: what a Mac would never see is refused, and so is the sidecar's name; a name like another kind of file's is a document's; one name is one file whatever its case", async () => {
   await freshWorkspace({
     "Case/Report.md": "# Report\n\nThe {==numbers==}{>>#abc123<<} are in.\n",
     "Case/Report.meta.jsonl": sidecar({ t: "mthread", id: "abc123", comments: [{ author: "Alice", at: 1757000000000, body: "Which numbers?" }] }),
@@ -4952,20 +4827,19 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   ];
   for (const p of refused) {
     assert.equal((await api(docUrl(p))).status, 400, `reading ${JSON.stringify(p)}`);
-    assert.equal((await api(docUrl(p, "", "&force=1"), { method: "PUT", body: "x" })).status, 400, `writing ${JSON.stringify(p)}`);
+    assert.equal((await api(docUrl(p, "&force=1"), { method: "PUT", body: "x" })).status, 400, `writing ${JSON.stringify(p)}`);
     assert.equal((await api(docUrl(p), { method: "DELETE" })).status, 400, `removing ${JSON.stringify(p)}`);
     // (A move reads a leading slash as the workspace's root, as publishing reads "/".)
     if (p !== "/Library/leading") {
       assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Case/Sub/inner", to: p } })).status, 400, `moving onto ${JSON.stringify(p)}`);
     }
   }
-  // Plain files are not Doklin's: read, written or removed, a name that is
-  // not a document's says so.
+  // A name that ends like another kind of file's is a document's name,
+  // which no document has here: read or removed, it is not there.
   for (const p of ["Library/Case/Data.csv", "library/CASE/Pixel.PNG", "Library/Case/Sub/tool.py", "Library/deck.pdf"]) {
-    for (const [method, body] of [["GET"], ["PUT", "a,b\n"], ["DELETE"]]) {
-      const res = await api(docUrl(p, "", method === "PUT" ? "&force=1" : ""), { method, ...(body ? { body } : {}) });
-      assert.equal(res.status, 400, `${method} ${p}`);
-      assert.match(res.json.error, /Doklin syncs markdown and html documents only/);
+    for (const method of ["GET", "DELETE"]) {
+      const res = await api(docUrl(p), { method });
+      assert.deepEqual([res.status, res.json.error], [404, `there is no document at "${p}"`], `${method} ${p}`);
     }
   }
   assert.equal(seqNow(), etag, "none of it reached the manifest");
@@ -4973,19 +4847,19 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   // under `Shared with me` is something shared with them, or nowhere. And the
   // folders an older Doklin had are refused with what they are called now.
   for (const p of ["shared with me/Nobodys/q3", "Shared with me/q3"]) {
-    const kept = await api(docUrl(p, "", "&force=1"), { method: "PUT", body: "# x\n" });
+    const kept = await api(docUrl(p, "&force=1"), { method: "PUT", body: "# x\n" });
     assert.equal(kept.status, 404, `writing ${p}: ${kept.text}`);
     assert.match(kept.json.error, /is shared with this agent's person/);
   }
   for (const [p, said] of [["Private/q3", /Private is called "My files" now/], ["restricted/Finance/q3", /There is no Restricted any more/], ["RESTRICTED", /There is no Restricted any more/]]) {
-    const kept = await api(docUrl(p, "", "&force=1"), { method: "PUT", body: "# x\n" });
+    const kept = await api(docUrl(p, "&force=1"), { method: "PUT", body: "# x\n" });
     assert.equal(kept.status, 400, `writing ${p}: ${kept.text}`);
     assert.match(kept.json.error, said);
   }
   assert.equal(seqNow(), etag, "nor did those");
   // Inside Library a folder is called what its people like — a section's name included.
   for (const p of ["Library/My files/q3", "library/Shared with me/Finance/q3", "Library/Library/q3"]) {
-    const kept = await api(docUrl(p, "", "&force=1"), { method: "PUT", body: "# x\n" });
+    const kept = await api(docUrl(p, "&force=1"), { method: "PUT", body: "# x\n" });
     assert.equal(kept.status, 201, `writing ${p}: ${kept.text}`);
     assert.equal((await api(docUrl(p), { method: "DELETE" })).status, 200);
   }
@@ -5015,16 +4889,16 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   assert.deepEqual((await api("/api/agent/tree?dir=library/case")).json.documents.map((d) => d.path), ["Library/Case/Report"], "a folder is found whatever case it is typed in");
   assert.equal((await api("/api/agent/tree?dir=Library/Nope")).status, 404);
   assert.equal((await api("/api/agent/tree?dir=Library/.git")).status, 400);
-  assert.equal((await api(docUrl("Library/Case/Report", "", "&info=1"))).json.comments, 1, "its comments are counted, not shown");
+  assert.equal((await api(docUrl("Library/Case/Report", "&info=1"))).json.comments, 1, "its comments are counted, not shown");
 
   // The workspace lives on a case-insensitive disk: a name typed in another
   // case is the same document, never a second file beside it.
   const typed = await api(docUrl("library/case/REPORT"));
   assert.equal(typed.status, 200);
   assert.equal(readHead(typed).path, "Library/Case/Report", "answered under the name the files carry");
-  const over = await api(docUrl("LIBRARY/case/report.MD", "", "&force=1"), { method: "PUT", body: "# Report, rewritten\n\nThe {==numbers==}{>>#abc123<<} are in.\n" });
+  const over = await api(docUrl("LIBRARY/case/report.MD", "&force=1"), { method: "PUT", body: "# Report, rewritten\n\nThe {==numbers==}{>>#abc123<<} are in.\n" });
   assert.deepEqual([over.status, over.json.path, over.json.rev, over.json.created], [200, "Library/Case/Report", 2, false]);
-  await macWrite((m, put) => put("Case/Report.html", "<h1>Report</h1>\n"));
+  assert.deepEqual(pathsOf(storedManifest()), ["Case/Report.md", "Case/Report.meta.jsonl", "Case/Sub/inner.md"]);
 
   // A real collision is a 409.
   const onto = await api("/api/agent/move", { method: "POST", body: { from: "Library/Case/Sub/inner", to: "Library/Case/REPORT" } });
@@ -5033,23 +4907,24 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   const inside = await api(docUrl("Library/Case/Report.md/inside"), { method: "PUT", body: "# Inside a file\n" });
   assert.equal(inside.status, 409, "a file is in the way of the folder");
   assert.ok(/is a file, so nothing can be put inside it/.test(inside.json.error));
-  assert.deepEqual(pathsOf(storedManifest()), ["Case/Report.html", "Case/Report.md", "Case/Report.meta.jsonl", "Case/Sub/inner.md"]);
+  assert.deepEqual(pathsOf(storedManifest()), ["Case/Report.md", "Case/Report.meta.jsonl", "Case/Sub/inner.md"]);
   // …but changing only the case of a name is a rename like any other.
   const recased = await api("/api/agent/move", { method: "POST", body: { from: "Library/Case/Report", to: "Library/Case/REPORT" } });
-  assert.deepEqual([recased.status, recased.json.to, recased.json.files], [200, "Library/Case/REPORT", 3]);
-  assert.deepEqual(pathsOf(storedManifest()), ["Case/REPORT.html", "Case/REPORT.md", "Case/REPORT.meta.jsonl", "Case/Sub/inner.md"]);
+  assert.deepEqual([recased.status, recased.json.to, recased.json.files], [200, "Library/Case/REPORT", 2]);
+  assert.deepEqual(pathsOf(storedManifest()), ["Case/REPORT.md", "Case/REPORT.meta.jsonl", "Case/Sub/inner.md"]);
 
   // A new name typed under a folder in another case goes into the folder as
   // it is spelled — where a Mac's disk would put it anyway, so that no Mac
   // has to rename it to agree. The name itself stays as typed, and so does
   // any folder that is new.
   const made = [];
-  for (const [typed, v, body, landed] of [
-    ["library/case/SUB/Fresh", "", "# Fresh\n", "Case/Sub/Fresh.md"],
-    ["Library/case/Brand New/sub/Note", "", "# Note\n", "Case/Brand New/sub/Note.md"],
-    ["Library/Elsewhere/As Typed", "", "# As typed\n", "Elsewhere/As Typed.md"],
+  for (const [typed, body, landed] of [
+    ["library/case/SUB/Fresh", "# Fresh\n", "Case/Sub/Fresh.md"],
+    ["LIBRARY/CASE/sub/Page", "# Page\n", "Case/Sub/Page.md"],
+    ["Library/case/Brand New/sub/Note", "# Note\n", "Case/Brand New/sub/Note.md"],
+    ["Library/Elsewhere/As Typed", "# As typed\n", "Elsewhere/As Typed.md"],
   ]) {
-    const res = await api(docUrl(typed, v), { method: "PUT", body });
+    const res = await api(docUrl(typed), { method: "PUT", body });
     assert.equal(res.status, 201, typed);
     assert.ok(entryAt(storedManifest(), landed), `${typed} landed at ${landed}`);
     assert.equal(res.json.path, `Library/${landed.replace(/\.md$/, "")}`, "and the answer says where");
@@ -5069,21 +4944,19 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   assert.deepEqual(recasedFolder.json, { kind: "folder", from: "Library/Case/Sub/Brand New", to: "Library/Case/Sub/BRAND NEW", files: 1, links: NO_LINKS });
   assert.deepEqual(
     pathsOf(storedManifest()).filter((p) => p.startsWith("Case/Sub/")),
-    ["Case/Sub/As Typed.md", "Case/Sub/BRAND NEW/sub/Note.md", "Case/Sub/Fresh.md", "Case/Sub/inner.md"],
+    ["Case/Sub/As Typed.md", "Case/Sub/BRAND NEW/sub/Note.md", "Case/Sub/Fresh.md", "Case/Sub/Page.md", "Case/Sub/inner.md"],
   );
   assert.ok(pathsOf(storedManifest()).every((p) => p.startsWith("Case/")), "everything under the one spelling of the folder");
 });
 
-await test("documents: a document moves and is removed whole — both versions and its comments in one manifest write; one version can go, never the last", async () => {
+await test("documents: a document moves and is removed whole — its note, its view and its comments in one manifest write", async () => {
   const mthread = (id, body) => ({ t: "mthread", id, comments: [{ author: "Alice", at: 1757000000000, body }] });
-  const hthread = (id, body) => ({ t: "hthread", id, anchor: { path: "0", tag: "h1", text: "The plan" }, comments: [{ author: "Alice", at: 1757000001000, body }] });
   await freshWorkspace({
     "Pairs/plan.md": "# The plan\n\nThe boat {==ships in June==}{>>#abc123<<} if the paint dries.\n",
-    "Pairs/plan.html": "<h1>The plan</h1>\n<p>The boat ships in June.</p>\n",
-    "Pairs/plan.meta.jsonl": sidecar(hthread("def456", "Nice page."), mthread("abc123", "Is June still right?")),
+    "Pairs/plan.view": '<view v="1"><style>.note { color: navy; }</style></view>\n',
+    "Pairs/plan.meta.jsonl": sidecar(mthread("abc123", "Is June still right?")),
     "Pairs/draft.md": "# Draft\n\nA {==first==}{>>#aaa111<<} draft.\n",
-    "Pairs/draft.html": "<h1>The plan</h1>\n",
-    "Pairs/draft.meta.jsonl": sidecar(hthread("bbb222", "On the page."), mthread("aaa111", "On the text.")),
+    "Pairs/draft.meta.jsonl": sidecar(mthread("aaa111", "On the text.")),
     "Pairs/chart.md": "# Chart\n",
     "Pairs/Deep/note.md": "# Deep\n",
     "Other/taken.md": "# Taken\n",
@@ -5092,15 +4965,15 @@ await test("documents: a document moves and is removed whole — both versions a
   const api = as(bot);
   const move = (from, to, extra = {}) => api("/api/agent/move", { method: "POST", body: { from, to, ...extra } });
   const start = storedManifest();
-  const parts = ["Pairs/plan.md", "Pairs/plan.html", "Pairs/plan.meta.jsonl"].map((p) => entryAt(start, p));
+  const parts = ["Pairs/plan.md", "Pairs/plan.view", "Pairs/plan.meta.jsonl"].map((p) => entryAt(start, p));
 
-  // Whatever extension was typed, the document moves.
-  const moved = await move("Library/Pairs/plan.html", "Library/Archive/plan-2026");
+  // Named by its markdown file, it is the document that moves.
+  const moved = await move("Library/Pairs/plan.md", "Library/Archive/plan-2026");
   assert.equal(moved.status, 200);
   assert.deepEqual(moved.json, { kind: "document", from: "Library/Pairs/plan", to: "Library/Archive/plan-2026", files: 3, links: NO_LINKS });
   const one = storedManifest();
   assert.equal(one.seq, start.seq + 1, "three files, one manifest write");
-  for (const [[fid, was], suffix] of parts.map((part, i) => [part, [".md", ".html", ".meta.jsonl"][i]])) {
+  for (const [[fid, was], suffix] of parts.map((part, i) => [part, [".md", ".view", ".meta.jsonl"][i]])) {
     const now = one.files[fid];
     assert.equal(now.path, `Archive/plan-2026${suffix}`, "the same file, by its id, at its new path");
     assert.equal(now.rev, was.rev + 1, "a move is a revision");
@@ -5112,7 +4985,8 @@ await test("documents: a document moves and is removed whole — both versions a
   }
   assert.deepEqual(one.tombstones, start.tombstones, "nothing was deleted to do it");
   assert.equal((await api(docUrl("Library/Pairs/plan"))).status, 404);
-  assert.equal((await api(docUrl("Library/Archive/plan-2026", "", "&info=1"))).json.comments, 2, "its comments came with it");
+  const info = (await api(docUrl("Library/Archive/plan-2026", "&info=1"))).json;
+  assert.deepEqual([info.comments, info.view?.file], [1, "plan-2026.view"], "its comments and its view came with it");
 
   // A destination that is a folder, or says it is one, means "into it".
   const into = await move("Library/Archive/plan-2026.md", "Library/Pairs");
@@ -5124,7 +4998,7 @@ await test("documents: a document moves and is removed whole — both versions a
   assert.deepEqual(named.json, { kind: "document", from: "Library/New place/plan-2026", to: "Library/Pairs/plan", files: 3, links: NO_LINKS });
   assert.deepEqual(
     pathsOf(storedManifest()).filter((p) => p.includes("plan")),
-    ["Pairs/plan.html", "Pairs/plan.md", "Pairs/plan.meta.jsonl"],
+    ["Pairs/plan.md", "Pairs/plan.meta.jsonl", "Pairs/plan.view"],
   );
 
   const etag = seqNow();
@@ -5134,9 +5008,7 @@ await test("documents: a document moves and is removed whole — both versions a
   assert.equal((await move("Library/Pairs/plan", "Library/.hidden/plan")).status, 400);
   assert.equal((await move("Library/Pairs/plan", "")).status, 400);
   assert.equal((await api("/api/agent/move", { method: "POST", body: "not json" })).status, 400);
-  const plain = await move("Library/Pairs/chart.png", "Library/Pairs/Deep/");
-  assert.equal(plain.status, 400, "a name that is not a document's");
-  assert.match(plain.json.error, /Doklin syncs markdown and html documents only/);
+  assert.equal((await move("Library/Pairs/chart.png", "Library/Pairs/Deep/")).status, 404, "a name like another kind of file's is a document's, and there is none");
   const dry = await move("Library/Pairs/plan", "Library/Elsewhere/plan", { dryRun: true });
   assert.deepEqual(dry.json, { kind: "document", from: "Library/Pairs/plan", to: "Library/Elsewhere/plan", files: 3, links: NO_LINKS, moved: false });
   assert.equal(seqNow(), etag, "a refusal and a dry run move nothing");
@@ -5146,66 +5018,30 @@ await test("documents: a document moves and is removed whole — both versions a
   assert.deepEqual(file.json, { kind: "document", from: "Library/Pairs/chart", to: "Library/Pairs/Deep/chart", files: 1, links: NO_LINKS });
   const beforeFolder = storedManifest();
   const folder = await move("Library/Pairs/", "Library/Fleet");
-  assert.deepEqual(folder.json, { kind: "folder", from: "Library/Pairs", to: "Library/Fleet", files: 8, links: NO_LINKS });
+  assert.deepEqual(folder.json, { kind: "folder", from: "Library/Pairs", to: "Library/Fleet", files: 7, links: NO_LINKS });
   const afterFolder = storedManifest();
   assert.equal(afterFolder.seq, beforeFolder.seq + 1, "a folder moves in one write too");
   assert.deepEqual(pathsOf(afterFolder), [
     "Fleet/Deep/chart.md",
     "Fleet/Deep/note.md",
-    "Fleet/draft.html",
     "Fleet/draft.md",
     "Fleet/draft.meta.jsonl",
-    "Fleet/plan.html",
     "Fleet/plan.md",
     "Fleet/plan.meta.jsonl",
+    "Fleet/plan.view",
     "Other/taken.md",
   ]);
   assert.equal((await move("Library/Fleet", "Library/Fleet/Inner/")).status, 400, "a folder cannot be moved inside itself");
   assert.deepEqual((await move("Library/Fleet/Deep", "Library/Other")).json, { kind: "folder", from: "Library/Fleet/Deep", to: "Library/Other/Deep", files: 2, links: NO_LINKS }, "a folder named without its slash, into another");
 
-  // Removing one version: the threads anchored in it go with it.
-  const noHtml = await api(docUrl("Library/Fleet/draft", "html"), { method: "DELETE" });
-  assert.equal(noHtml.status, 200);
-  assert.deepEqual(noHtml.json, { kind: "document", path: "Library/Fleet/draft", versions: ["html"], threadsRemoved: 1 });
-  const afterHtml = storedManifest();
-  assert.equal(entryAt(afterHtml, "Fleet/draft.html"), undefined);
-  assert.ok(Object.values(afterHtml.tombstones).some((t) => t.path === "Fleet/draft.html"));
-  assert.deepEqual(recordsOf(textAt("Fleet/draft.meta.jsonl")).map((r) => [r.t, r.id]), [["mthread", "aaa111"]], "the markdown's thread stays");
-  assert.ok(textAt("Fleet/draft.md").includes("{>>#aaa111<<}"));
-  assert.equal((await api(docUrl("Library/Fleet/draft", "html", "&dry=1"), { method: "DELETE" })).status, 404, "it has no html version now");
-  // Asked anew, it is not there; sent again a moment later — Cloudflare
-  // stopped the first, and its answer never reached the agent — it is
-  // answered as it was, and nothing is removed.
-  const seq = storedManifest().seq;
-  assert.equal((await api(docUrl("Library/Fleet/draft", "html"), { method: "DELETE" })).status, 404, "asked anew: there is no html version");
-  const again = await api(docUrl("Library/Fleet/draft", "html"), { method: "DELETE", headers: AGAIN });
-  assert.deepEqual([again.status, again.json.versions, again.json.removed], [200, ["html"], undefined]);
-  assert.equal(storedManifest().seq, seq, "nothing written");
-  const last = await api(docUrl("Library/Fleet/draft", "md"), { method: "DELETE" });
-  assert.equal(last.status, 409, "the last version is not removed that way");
-  assert.equal(last.json.code, "last_version");
-  assert.ok(entryAt(storedManifest(), "Fleet/draft.md"));
-  assert.equal((await api(docUrl("Library/Fleet/draft.md", "html"), { method: "DELETE" })).status, 400);
-
-  // Removing the markdown of a pair: its threads, and the sidecar when that empties it.
-  await macWrite((m, put) => put("Fleet/draft.html", "<h1>Draft</h1>\n"));
-  const noMd = await api(docUrl("Library/Fleet/draft", "md"), { method: "DELETE" });
-  assert.deepEqual(noMd.json, { kind: "document", path: "Library/Fleet/draft", versions: ["md"], threadsRemoved: 1 });
-  assert.deepEqual(
-    pathsOf(storedManifest()).filter((p) => p.startsWith("Fleet/draft")),
-    ["Fleet/draft.html"],
-    "an html-only document now, with no empty sidecar left beside it",
-  );
-  assert.equal(readHead(await api(docUrl("Library/Fleet/draft"))).version, "html");
-
   // Removing the document: every file it is, in one write, each with its tombstone.
-  const dryRm = await api(docUrl("Library/Fleet/plan", "", "&dry=1"), { method: "DELETE" });
-  assert.deepEqual(dryRm.json, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"], removed: false });
+  const dryRm = await api(docUrl("Library/Fleet/plan", "&dry=1"), { method: "DELETE" });
+  assert.deepEqual(dryRm.json, { kind: "document", path: "Library/Fleet/plan", removed: false });
   const beforeRm = storedManifest();
   assert.ok(entryAt(beforeRm, "Fleet/plan.md"), "the dry run removed nothing");
   const rm = await api(docUrl("Library/Fleet/plan.md"), { method: "DELETE" });
   assert.equal(rm.status, 200);
-  assert.deepEqual(rm.json, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"] }, "plan.md with no flag means the document, as it does for a move");
+  assert.deepEqual(rm.json, { kind: "document", path: "Library/Fleet/plan" }, "plan.md means the document, as it does for a move");
   const afterRm = storedManifest();
   assert.equal(afterRm.seq, beforeRm.seq + 1);
   for (const [fid] of parts) {
@@ -5213,12 +5049,12 @@ await test("documents: a document moves and is removed whole — both versions a
     const tomb = afterRm.tombstones[fid];
     assert.deepEqual([tomb.path, tomb.rev, tomb.by], [beforeRm.files[fid].path, beforeRm.files[fid].rev + 1, bot.id]);
   }
-  assert.equal((await api(docUrl("Library/Fleet/plan", "", "&dry=1"), { method: "DELETE" })).status, 404, "nothing is there to remove");
+  assert.equal((await api(docUrl("Library/Fleet/plan", "&dry=1"), { method: "DELETE" })).status, 404, "nothing is there to remove");
   assert.equal((await api(docUrl("Library/Fleet/plan"), { method: "DELETE" })).status, 404, "asked anew, nothing is there");
   // The same removal sent again — its answer never reached the agent — is
   // answered as it was, and writes nothing.
   const rmAgain = await api(docUrl("Library/Fleet/plan"), { method: "DELETE", headers: AGAIN });
-  assert.deepEqual([rmAgain.status, rmAgain.json], [200, { kind: "document", path: "Library/Fleet/plan", versions: ["md", "html"] }]);
+  assert.deepEqual([rmAgain.status, rmAgain.json], [200, { kind: "document", path: "Library/Fleet/plan" }]);
   assert.equal(storedManifest().seq, afterRm.seq);
   // By anyone else it is nothing there.
   const other = await addAgent("Other remover", ["read", "edit"]);
@@ -5395,14 +5231,12 @@ await test("commit: what a change adds up to is checked the way a Mac's PUT is �
 
 /* ---------- The document API: publishing ---------- */
 
-await test("pages: publishing is an entry in the public map — it answers at once, keeps its first publisher, follows its document through a move and a new version, and goes with it when it is removed; a folder is no page", async () => {
+await test("pages: publishing is an entry in the public map — it answers at once, keeps its first publisher, follows its document through a move, and goes with it when it is removed; a folder is no page", async () => {
   await freshWorkspace({
     "Pub/note.md": "# A note\n\nPublic words.\n",
-    "Pub/page.html": "<h1>Only a page</h1>\n",
+    "Pub/page.md": "# Only a page\n",
     "Pub/pair.md": "# Pair\n",
-    "Pub/pair.html": "<h1>Pair</h1>\n",
     "Pub/Sub/inner.md": "# Inner\n",
-    "Pub/Sub/standalone.html": "<h1>Standalone</h1>\n",
     "Pub/Sub/Deep/deeper.md": "# Deeper\n",
     "Elsewhere/other.md": "# Other\n",
   });
@@ -5459,8 +5293,7 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.equal((await api("/api/agent/pages", { method: "PUT", body: "not json" })).status, 400);
   for (const path of ["Library/Pub/data.csv", "Library/Pub/pic.png", "Library/Pub/deck.pdf"]) {
     const plain = await publish({ path, slug: "the-pic" });
-    assert.equal(plain.status, 400, `${path} is no page: only documents sync`);
-    assert.match(plain.json.error, /Doklin syncs markdown and html documents only/);
+    assert.deepEqual([plain.status, plain.json.error], [404, `there is no document at "${path}" to publish`], "a document's name, which no document has");
   }
   assert.deepEqual(Object.keys(storedManifest().public).sort(), ["my-note"], "none of the refusals left an entry");
 
@@ -5479,14 +5312,14 @@ await test("pages: publishing is an entry in the public map — it answers at on
   });
   const row = (await api("/api/agent/tree?dir=Library/Pub")).json.documents.find((d) => d.path === "Library/Pub/note");
   assert.equal(row.public, undefined, "a listing says no address: a document's info does");
-  assert.deepEqual((await api(docUrl("Library/Pub/note", "", "&info=1"))).json.public, [`${ORIGIN}/my-note`]);
+  assert.deepEqual((await api(docUrl("Library/Pub/note", "&info=1"))).json.public, [`${ORIGIN}/my-note`]);
 
   // The domain's home page is chosen in the app; an agent sees it, and republishing leaves it be.
   await macWrite((m) => {
     m.public["my-note"].root = true;
   });
   assert.equal((await pagesNow())[0].home, true);
-  assert.deepEqual((await api(docUrl("Library/Pub/note", "", "&info=1"))).json.public, [`${ORIGIN}/`, `${ORIGIN}/my-note`]);
+  assert.deepEqual((await api(docUrl("Library/Pub/note", "&info=1"))).json.public, [`${ORIGIN}/`, `${ORIGIN}/my-note`]);
   assert.equal((await publish({ path: "Library/Pub/note", desc: "Still the home page." })).status, 200);
   assert.equal(storedManifest().public["my-note"].root, true);
   await macWrite((m) => {
@@ -5500,39 +5333,13 @@ await test("pages: publishing is an entry in the public map — it answers at on
   assert.equal((await pub("/my-note")).status, 200);
   assert.equal((await pagesNow())[0].path, "Library/Pub/renamed");
 
-  // A document's page is its markdown's when it has one, its html's when it has not.
-  const pair = await publish({ path: "Library/Pub/pair.html", slug: "the-pair" });
+  // A document typed by its file's name is the document.
+  const pair = await publish({ path: "Library/Pub/pair.md", slug: "the-pair" });
   assert.equal(pair.json.path, "Library/Pub/pair");
-  assert.equal(storedManifest().public["the-pair"].file, fidAt("Pub/pair.md"), "typed as the html, published as the document");
-  const htmlFid = fidAt("Pub/page.html");
+  assert.equal(storedManifest().public["the-pair"].file, fidAt("Pub/pair.md"));
   const only = await publish({ path: "Library/Pub/page", slug: "the-page" });
   assert.deepEqual([only.status, only.json.path], [201, "Library/Pub/page"]);
-  assert.equal(storedManifest().public["the-page"].file, htmlFid);
-  const htmlPage = await pub("/the-page");
-  assert.equal(htmlPage.status, 200);
-  assert.ok(!htmlPage.text.includes('<nav class="view-pill"'), "html only: nothing to switch to");
-  // It gains a markdown version: the page becomes the markdown's, which is what gives it the switch.
-  assert.equal((await api(docUrl("Library/Pub/page", "md"), { method: "PUT", body: "# Page, in markdown\n" })).status, 201);
-  assert.equal(storedManifest().public["the-page"].file, fidAt("Pub/page.md"));
-  assert.ok((await pub("/the-page")).text.includes('<nav class="view-pill"'), "both versions, and the pill between them");
-  // And loses it again: back to the html.
-  const lost = await api(docUrl("Library/Pub/page", "md"), { method: "DELETE" });
-  assert.equal(lost.status, 200);
-  assert.equal(lost.json.unpublished, undefined, "a document that keeps a version keeps its page");
-  assert.equal(storedManifest().public["the-page"].file, htmlFid);
-  assert.equal((await pub("/the-page")).status, 200);
-
-  // A page a Mac left on the html of a document that has both: when the html goes, the markdown is what it shows.
-  await macWrite((m, put) => {
-    put("Pub/left.md", "# Left behind\n");
-    const leftHtml = put("Pub/left.html", "<h1>Left behind</h1>\n");
-    m.public["left-page"] = { file: leftHtml, by: ALICE.id, at: 1757000000000 };
-  });
-  assert.equal((await api(docUrl("Library/Pub/left", "html"), { method: "DELETE" })).status, 200);
-  assert.equal(storedManifest().public["left-page"].file, fidAt("Pub/left.md"));
-  assert.ok((await pub("/left-page")).text.includes("<h1>Left behind</h1>"), "the page did not die with the version");
-  assert.equal((await unpublish("slug=left-page")).status, 200);
-  assert.equal((await api(docUrl("Library/Pub/left"), { method: "DELETE" })).status, 200);
+  assert.ok((await pub("/the-page")).text.includes("<h1>Only a page</h1>"));
 
   // A folder is no page: only a document is published, one at a time.
   const folderEtag = seqNow();
@@ -5593,7 +5400,7 @@ await test("pages: publishing is an entry in the public map — it answers at on
   const folderStop = await unpublish("path=Library/Pub/Moved/");
   assert.equal(folderStop.status, 400, "a folder has no page to stop");
   assert.match(folderStop.json.error, /is a folder, and only a document has a page/);
-  assert.equal((await unpublish("path=Library/Pub/pic.png")).status, 400, "a name that is no document's is said so");
+  assert.equal((await unpublish("path=Library/Pub/pic.png")).status, 404, "a document's name, which no document has");
   assert.deepEqual(Object.keys(storedManifest().public).sort(), ["the-pair"]);
 });
 
@@ -5697,11 +5504,9 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   }
   assert.equal((await say({ path: "Library/Talk/draft", on: "   ", body: "?" })).status, 400, "which words");
   assert.equal((await say({ path: "Library/Talk/draft", on: "The boat", body: "  \n " })).status, 400, "and something to say");
-  assert.equal((await say({ path: "Library/Talk/draft", on: "The boat", body: "?", v: "pdf" })).status, 400);
-  assert.equal((await say({ path: "Library/Talk/draft", on: "if the paint dries", body: "?", v: "html" })).status, 404, "it has no html version");
   assert.equal((await say({ path: "Library/Talk/nothing", on: "words", body: "?" })).status, 404);
-  assert.equal((await say({ path: "Library/Talk/chart.png", on: "words", body: "?" })).status, 400, "no document, no comments");
-  assert.equal((await api(commentsUrl("Library/Talk/chart.png"))).status, 400);
+  assert.equal((await say({ path: "Library/Talk/chart.png", on: "words", body: "?" })).status, 404, "no document, no comments");
+  assert.equal((await api(commentsUrl("Library/Talk/chart.png"))).status, 404);
   assert.equal((await api(commentsUrl("Library/Talk/nothing"))).status, 404);
   assert.equal((await api("/api/agent/comments", { method: "POST", body: "not json" })).status, 400);
   assert.equal(storedManifest().seq, start.seq, "none of the refusals wrote anything");
@@ -5710,7 +5515,7 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   // A dry run says where the thread would go, and writes neither half.
   const dry = await say({ path: "Library/Talk/draft", on: "if the paint dries", body: "Is that still true?", dryRun: true });
   assert.equal(dry.status, 200);
-  assert.deepEqual([dry.json.version, dry.json.on, dry.json.line, dry.json.written], ["md", "if the paint dries", 6, false]);
+  assert.deepEqual([dry.json.on, dry.json.line, dry.json.written], ["if the paint dries", 6, false]);
   assert.equal(storedManifest().seq, start.seq);
   assert.equal(textAt("Talk/draft.md"), DRAFT);
 
@@ -5719,7 +5524,7 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   assert.equal(made.status, 201);
   const id = made.json.thread;
   assert.ok(/^[a-z0-9]{6}$/.test(id));
-  assert.deepEqual(made.json, { path: "Library/Talk/draft", thread: id, version: "md", on: "if the paint dries", line: 6 });
+  assert.deepEqual(made.json, { path: "Library/Talk/draft", thread: id, on: "if the paint dries", line: 6 });
   const one = storedManifest();
   assert.equal(one.seq, start.seq + 1, "the marker and the record land in one manifest write");
   const marked = DRAFT.replace("if the paint dries.", `{==if the paint dries==}{>>#${id}<<}.`);
@@ -5743,7 +5548,7 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   assert.ok(!JSON.stringify((await api("/api/agent/tree?deep=1")).json).includes("meta.jsonl"), "and still never listed");
 
   assert.deepEqual(await threads("Library/Talk/draft"), [
-    { id, version: "md", on: "if the paint dries", line: 6, comments: [{ author: "Reviewer", at, body: "Is that still true?" }] },
+    { id, on: "if the paint dries", line: 6, comments: [{ author: "Reviewer", at, body: "Is that still true?" }] },
   ]);
 
   // Words inside an existing comment cannot carry another.
@@ -5755,7 +5560,7 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   const other = await addAgent("Second reviewer", ["comment"]);
   const reply = await as(other)("/api/agent/comments", { method: "POST", body: { path: "Library/Talk/draft", thread: `#${id}`, body: "Yes." } });
   assert.equal(reply.status, 200);
-  assert.deepEqual(reply.json, { path: "Library/Talk/draft", thread: id, version: "md", comments: 2 });
+  assert.deepEqual(reply.json, { path: "Library/Talk/draft", thread: id, comments: 2 });
   const two = storedManifest();
   assert.equal(two.files[mdFid].rev, 2, "the text was not rewritten for a reply");
   assert.equal(two.files[metaFid].rev, 2);
@@ -5778,11 +5583,11 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   assert.notEqual(id2, id);
   const read = await api(docUrl("Library/Talk/draft"));
   assert.ok(read.text.includes(`{==if the paint dries==}{>>#${id}<<}`) && read.text.includes(`{==in code==}{>>#${id2}<<}`), "a read keeps the markers, so a write back keeps the comments");
-  const clean = await api(docUrl("Library/Talk/draft", "", "&clean=1"));
+  const clean = await api(docUrl("Library/Talk/draft", "&clean=1"));
   assert.equal(clean.text, DRAFT, "--clean is the text as it was before anyone commented");
   assert.equal(clean.headers.get("x-doklin-rev"), read.headers.get("x-doklin-rev"));
   assert.deepEqual((await threads("Library/Talk/draft")).map((t) => [t.id, t.line]), [[id, 6], [id2, 8]]);
-  assert.equal((await api(docUrl("Library/Talk/draft", "", "&info=1"))).json.comments, 2);
+  assert.equal((await api(docUrl("Library/Talk/draft", "&info=1"))).json.comments, 2);
 
   // Rewriting the document. Markers kept: nothing to say.
   const rev = () => String(entryAt(storedManifest(), "Talk/draft.md")[1].rev);
@@ -5800,7 +5605,7 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   // Anything else a write does to a marker is refused, and writes nothing.
   const refusedWrite = async (body, more = "") => {
     const before = storedManifest().seq;
-    const res = await api(docUrl("Library/Talk/draft", "", more), { method: "PUT", body, headers: more === "&force=1" ? {} : { "if-rev": rev() } });
+    const res = await api(docUrl("Library/Talk/draft", more), { method: "PUT", body, headers: more === "&force=1" ? {} : { "if-rev": rev() } });
     assert.deepEqual([res.status, res.json.code], [400, "comments"], res.json.error);
     assert.equal(storedManifest().seq, before);
     return res.json;
@@ -5826,11 +5631,11 @@ await test("comments: a markdown thread is a marker in the text and a record in 
 
   // Removing a thread unwraps its marker: the words stay.
   const dryRm = await api(commentsUrl("Library/Talk/draft", `&thread=${id2}&dry=1`), { method: "DELETE" });
-  assert.deepEqual(dryRm.json, { path: "Library/Talk/draft", thread: id2, version: "md", removed: false });
+  assert.deepEqual(dryRm.json, { path: "Library/Talk/draft", thread: id2, removed: false });
   assert.equal((await threads("Library/Talk/draft")).length, 2);
   const rm = await api(commentsUrl("Library/Talk/draft", `&thread=%23${id2}`), { method: "DELETE" });
   assert.equal(rm.status, 200);
-  assert.deepEqual(rm.json, { path: "Library/Talk/draft", thread: id2, version: "md", removed: true });
+  assert.deepEqual(rm.json, { path: "Library/Talk/draft", thread: id2, removed: true });
   assert.ok(!textAt("Talk/draft.md").includes(id2) && textAt("Talk/draft.md").includes("`ships in June` in code. See"));
   assert.deepEqual(recordsOf(textAt("Talk/draft.meta.jsonl")).map((r) => r.id), [id]);
   assert.ok(settled("Talk/draft"));
@@ -5852,189 +5657,11 @@ await test("comments: a markdown thread is a marker in the text and a record in 
   const typed = await threads("Library/Talk/typed");
   assert.equal(typed.length, 1);
   assert.match(typed[0].id, /^[a-z0-9]{8}$/);
-  assert.deepEqual(typed[0], { id: typed[0].id, version: "md", on: "typed words", line: 1, comments: [{ author: "", at: 0, body: "a note somebody typed" }] });
+  assert.deepEqual(typed[0], { id: typed[0].id, on: "typed words", line: 1, comments: [{ author: "", at: 0, body: "a note somebody typed" }] });
   assert.equal((await say({ path: "Library/Talk/typed", thread: typed[0].id, body: "Answered." })).json.comments, 2);
   assert.equal(textAt("Talk/typed.md"), `Hello {==typed words==}{>>#${typed[0].id}<<} there.\n`, "the note moved out of the prose");
   assert.deepEqual(recordsOf(textAt("Talk/typed.meta.jsonl"))[0].comments.map((c) => c.body), ["a note somebody typed", "Answered."]);
   assert.ok(settled("Talk/typed"), "exactly as the app's own save would have left it");
-});
-
-await test("comments: an html thread sits on the element whose text begins with the words — the innermost one — and lives wholly in the sidecar", async () => {
-  const PAGE = [
-    "<!doctype html>",
-    "<html><head><title>Launch plan</title><style>p { color: red }</style></head>",
-    "<body>",
-    "<h1>Launch plan</h1>",
-    "<ul>",
-    "  <li><p>Paint the hull before June</p></li>",
-    "  <li>Check the sails &amp; the rigging",
-    "</ul>",
-    "<p>Paint the hull twice.</p>",
-    "<script>var hidden = 'Launch plan in a script';</script>",
-    "</body></html>",
-    "",
-  ].join("\n");
-  await freshWorkspace({
-    "Talk/page.html": PAGE,
-    "Talk/both.md": "# Both\n\nSome plain words in markdown.\n",
-    "Talk/both.html": "<h1>Both</h1>\n<p>Some plain words on the page.</p>\n",
-    "Talk/md-only.md": "# Markdown only\n",
-  });
-  const bot = await addAgent("Page reviewer", ["comment", "edit"]);
-  const api = as(bot);
-  const say = (body) => api("/api/agent/comments", { method: "POST", body });
-  const threads = async (p) => (await api(commentsUrl(p))).json.threads;
-  const start = storedManifest();
-  const [htmlFid, htmlFile] = entryAt(start, "Talk/page.html");
-
-  // An html-only document: the html is what a comment is on.
-  const made = await say({ path: "Library/Talk/page", on: "Paint the  hull before", body: "By when?" });
-  assert.equal(made.status, 201);
-  const id = made.json.thread;
-  assert.deepEqual(made.json, { path: "Library/Talk/page", thread: id, version: "html", on: "Paint the hull before June", tag: "p" }, "the paragraph, not the list item or the list around it");
-  const one = storedManifest();
-  assert.equal(one.seq, start.seq + 1);
-  assert.deepEqual(one.files[htmlFid], htmlFile, "the page itself is not touched");
-  const records = recordsOf(textAt("Talk/page.meta.jsonl"));
-  assert.deepEqual(records.map((r) => [r.t, r.id, r.anchor, r.comments.map((c) => [c.author, c.body])]), [
-    ["hthread", id, { path: "", tag: "p", text: "Paint the hull before June" }, [["Page reviewer", "By when?"]]],
-  ]);
-  assert.ok(settled("Talk/page", null), "a sidecar the app reads as its own");
-  assert.deepEqual(await threads("Library/Talk/page.html"), [
-    { id, version: "html", on: "Paint the hull before June", tag: "p", comments: [{ author: "Page reviewer", at: records[0].comments[0].at, body: "By when?" }] },
-  ]);
-
-  // More than one element, or none: refused with the candidates.
-  const two = await say({ path: "Library/Talk/page", on: "Paint the hull", body: "?" });
-  assert.deepEqual([two.status, two.json.code], [409, "anchor"]);
-  assert.deepEqual(two.json.candidates, [
-    { tag: "p", text: "Paint the hull before June" },
-    { tag: "p", text: "Paint the hull twice." },
-  ]);
-  const none = await say({ path: "Library/Talk/page", on: "Nothing like this", body: "?" });
-  assert.deepEqual([none.status, none.json.code, none.json.candidates], [404, "anchor", []]);
-  assert.equal((await say({ path: "Library/Talk/page", on: "var hidden", body: "?" })).status, 404, "what nobody sees is not an element to comment on");
-  assert.equal((await say({ path: "Library/Talk/page", on: "p { color", body: "?" })).status, 404);
-  assert.equal((await say({ path: "Library/Talk/page", on: "Paint the hull before", body: "?", v: "md" })).status, 404, "it has no markdown version");
-  assert.equal((await say({ path: "Library/Talk/md-only", on: "Markdown", body: "?", v: "html" })).status, 404, "and this one no html");
-  assert.equal(storedManifest().seq, one.seq);
-
-  // A heading — its title and the script that repeats it are not it; and an
-  // item nobody closed, with an entity in it.
-  const heading = await say({ path: "Library/Talk/page", on: "Launch plan", body: "Good title." });
-  assert.deepEqual([heading.status, heading.json.tag, heading.json.on], [201, "h1", "Launch plan"]);
-  const item = await say({ path: "Library/Talk/page", on: "Check the sails & the", body: "Both?" });
-  assert.deepEqual([item.status, item.json.tag, item.json.on], [201, "li", "Check the sails & the rigging"]);
-  const dry = await say({ path: "Library/Talk/page", on: "Paint the hull twice", body: "Twice?", dryRun: true });
-  assert.deepEqual([dry.status, dry.json.tag, dry.json.written], [200, "p", false]);
-  assert.equal((await threads("Library/Talk/page")).length, 3);
-
-  const reply = await say({ path: "Library/Talk/page", thread: id, body: "By June." });
-  assert.deepEqual(reply.json, { path: "Library/Talk/page", thread: id, version: "html", comments: 2 });
-
-  // The page changes on a Mac, and the element a thread is on moves: the thread finds it wherever in the page it now is.
-  const moved = PAGE.replace("<h1>Launch plan</h1>", "<h1>Launch plan</h1>\n<section><p>Paint the hull before June, weather allowing.</p></section>").replace("  <li><p>Paint the hull before June</p></li>\n", "");
-  await macWrite((m, put) => put("Talk/page.html", moved));
-  assert.deepEqual((await threads("Library/Talk/page")).map((t) => t.orphaned ?? false), [false, false, false]);
-
-  // Removing: the sidecar only, and the sidecar itself with the last one.
-  const rm = await api(commentsUrl("Library/Talk/page", `&thread=${id}`), { method: "DELETE" });
-  assert.deepEqual(rm.json, { path: "Library/Talk/page", thread: id, version: "html", removed: true });
-  assert.equal((await api(commentsUrl("Library/Talk/page", `&thread=${heading.json.thread}`), { method: "DELETE" })).status, 200);
-  assert.equal((await api(commentsUrl("Library/Talk/page", `&thread=${item.json.thread}`), { method: "DELETE" })).status, 200);
-  assert.equal(entryAt(storedManifest(), "Talk/page.meta.jsonl"), undefined);
-  assert.deepEqual(await threads("Library/Talk/page"), []);
-
-  // A document with both versions: the markdown unless html is said, and one list of threads.
-  const onMd = await say({ path: "Library/Talk/both", on: "Some plain words", body: "In the text." });
-  assert.deepEqual([onMd.status, onMd.json.version, onMd.json.line], [201, "md", 3]);
-  const onHtml = await say({ path: "Library/Talk/both", on: "Some plain words", body: "On the page.", v: "html" });
-  assert.deepEqual([onHtml.status, onHtml.json.version, onHtml.json.tag], [201, "html", "p"]);
-  // The name it is typed under picks a version too, as it does for a read.
-  const viaHtmlName = await say({ path: "Library/Talk/both.html", on: "Both", body: "The heading of the page." });
-  assert.deepEqual([viaHtmlName.status, viaHtmlName.json.version, viaHtmlName.json.tag, viaHtmlName.json.path], [201, "html", "h1", "Library/Talk/both"]);
-  const viaMdName = await say({ path: "Library/Talk/both.md", on: "Both", body: "The heading of the text." });
-  assert.deepEqual([viaMdName.status, viaMdName.json.version, viaMdName.json.line], [201, "md", 1]);
-  assert.equal((await say({ path: "Library/Talk/both.md", on: "Both", body: "?", v: "html" })).status, 400, "a flag that contradicts the name");
-  assert.equal((await say({ path: "Library/Talk/both.html", thread: onMd.json.thread, body: "A reply goes by its thread, whatever the name." })).json.version, "md");
-  const all = await threads("Library/Talk/both.html");
-  assert.deepEqual(all.filter((t) => t.version === "md").map((t) => [t.on, t.line, t.comments.map((c) => c.body)]), [
-    ["Both", 1, ["The heading of the text."]],
-    ["Some plain words", 3, ["In the text.", "A reply goes by its thread, whatever the name."]],
-  ], "the markdown's threads, in the order the text has them");
-  assert.deepEqual(
-    all.filter((t) => t.version === "html").map((t) => [t.tag, t.on, t.comments[0].body]).sort(),
-    [["h1", "Both", "The heading of the page."], ["p", "Some plain words on the page.", "On the page."]],
-    "then the page's — every thread on the document, whichever name it was asked by",
-  );
-  assert.deepEqual(recordsOf(textAt("Talk/both.meta.jsonl")).map((r) => r.t).sort(), ["hthread", "hthread", "mthread", "mthread"]);
-  assert.ok(settled("Talk/both"));
-  assert.equal((await api(docUrl("Library/Talk/both", "", "&info=1"))).json.comments, 4);
-  // The html version removed: its threads go with it, and the markdown's stay.
-  assert.equal((await api(docUrl("Library/Talk/both", "html"), { method: "DELETE" })).json.threadsRemoved, 2);
-  assert.deepEqual((await threads("Library/Talk/both")).map((t) => t.version), ["md", "md"]);
-});
-
-await test("comments: an html thread by an element's id, and one on words — each is found again where a Mac's change of the page reworded or moved what it is on", async () => {
-  const PAGE = [
-    "<!doctype html>",
-    "<html><body>",
-    '<section id="launch"><h2>Launch</h2>',
-    "<p>The boat ships in June if the paint dries.</p>",
-    '<figure id="revenue-chart"><svg width="40" height="20"></svg></figure>',
-    '<figure id="twice"></figure><figure id="twice"></figure>',
-    "</section>",
-    "</body></html>",
-    "",
-  ].join("\n");
-  // A thread on words is the app's to start: here as a Mac left it.
-  const WORDS = { path: "", tag: "p", text: "The boat ships in June if the paint dries.", ids: ["launch"], quote: "ships in June", prefix: "The boat ", suffix: " if the paint dries." };
-  await freshWorkspace({
-    "Talk/page.html": PAGE,
-    "Talk/page.meta.jsonl": sidecar({ t: "hthread", id: "words1", anchor: WORDS, comments: [{ author: "Ada", at: 1757000000000, body: "Still June?" }] }),
-  });
-  const bot = await addAgent("Page reviewer", ["comment", "edit"]);
-  const api = as(bot);
-  const say = (body) => api("/api/agent/comments", { method: "POST", body });
-  const threads = async () => (await api(commentsUrl("Library/Talk/page"))).json.threads;
-  const anchorOf = (id) => recordsOf(textAt("Talk/page.meta.jsonl")).find((r) => r.id === id).anchor;
-
-  // An element with no words is named by its id, and the thread keeps the ids around it.
-  const chart = await say({ path: "Library/Talk/page", on: "#revenue-chart", body: "Which year?" });
-  assert.deepEqual([chart.status, chart.json.tag, chart.json.on], [201, "figure", ""]);
-  assert.deepEqual(anchorOf(chart.json.thread), { path: "", tag: "figure", text: "", ids: ["revenue-chart", "launch"] });
-  const none = await say({ path: "Library/Talk/page", on: "#no-such", body: "?" });
-  assert.deepEqual([none.status, none.json.code], [404, "anchor"]);
-  assert.ok(none.json.error.includes('has the id "no-such"'), none.json.error);
-  const two = await say({ path: "Library/Talk/page", on: "#twice", body: "?" });
-  assert.deepEqual([two.status, two.json.code, two.json.candidates.length], [409, "anchor", 2]);
-  // One started by its opening words keeps them too.
-  const heading = await say({ path: "Library/Talk/page", on: "Launch", body: "Good." });
-  assert.deepEqual(anchorOf(heading.json.thread), { path: "", tag: "h2", text: "Launch", ids: ["launch"] });
-  assert.deepEqual(anchorOf("words1"), WORDS, "a thread on words comes through the worker's writes whole");
-  assert.deepEqual((await threads()).map((t) => [t.id, t.on, t.tag, t.orphaned ?? false]).sort(), [
-    [chart.json.thread, "", "figure", false],
-    [heading.json.thread, "Launch", "h2", false],
-    ["words1", "ships in June", "p", false],
-  ].sort());
-
-  // The page changes on a Mac. The paragraph around the words changes, the
-  // words are reworded a little, everything moves into another section:
-  // every thread is still on its part.
-  const moved = PAGE.replace('<section id="launch">', '<section id="plan">')
-    .replace("<p>The boat ships in June if the paint dries.</p>", "<p>Weather allowing, the boat ships in Juni.</p>")
-    .replace('<figure id="revenue-chart"><svg width="40" height="20"></svg></figure>', '<div><figure id="revenue-chart"><svg width="80" height="20"></svg></figure></div>');
-  await macWrite((m, put) => put("Talk/page.html", moved));
-  assert.deepEqual((await threads()).map((t) => t.orphaned ?? false), [false, false, false]);
-
-  // A page that builds itself: what its file never had, nobody can say is gone.
-  await freshWorkspace({
-    "Talk/built.html": '<!doctype html><html><body><div id="app"></div><script>render()</script></body></html>\n',
-    "Talk/built.meta.jsonl": sidecar({ t: "hthread", id: "built1", anchor: { path: "", tag: "p", text: "Built by the page.", ids: ["app"], quote: "the page", prefix: "Built by ", suffix: "." }, comments: [{ author: "Ada", at: 1757000000000, body: "Says who?" }] }),
-  });
-  const bot2 = await addAgent("Page writer", ["comment", "edit"]);
-  await macWrite((m, put) => put("Talk/built.html", '<!doctype html><html><body><div id="app"></div><script>render(2)</script></body></html>\n'));
-  assert.deepEqual((await as(bot2)(commentsUrl("Library/Talk/built"))).json.threads.map((t) => [t.id, t.on, t.orphaned ?? false]), [["built1", "the page", false]]);
 });
 
 /* ---------- The document API: search ---------- */
@@ -6102,7 +5729,7 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   assert.deepEqual({ ...third.res.json, results: bare(third.res.json.results) }, {
     query: "needle-07",
     dir: "",
-    results: [{ path: "Library/Lib/doc-07", version: "md", matches: [{ line: 4, text: "Only this one says needle-07." }] }],
+    results: [{ path: "Library/Lib/doc-07", matches: [{ line: 4, text: "Only this one says needle-07." }] }],
     total: 1,
     drive: [],
     driveMore: 0,
@@ -6132,7 +5759,6 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   assert.deepEqual(bare(ripple.results), [
     {
       path: "Library/Lib/many",
-      version: "md",
       matches: [3, 4, 5, 6, 7].map((line) => ({ line, text: `Ripple number ${line - 2}.` })),
       moreLines: 2,
     },
@@ -6156,9 +5782,6 @@ await test("search: an agent's change is mirrored in the request that made it; a
     "Lib/alpha.md": "# Alpha\n\nThe first letter.\n",
     "Lib/beta.md": "# Beta\n\nOnly this one says needle.\n",
     "Lib/pair.md": "# Pair\n\nMarkdown side.\n",
-    "Lib/pair.html": "<p>The quokka is only on the page.</p>\n",
-    "Lib/page.html":
-      "<html><head><title>Hidden title</title><style>p { color: teal }</style></head><body><h1>Sightings</h1><p>An <b>aardvark</b> sighting</p></body></html>\n",
     "Other/gamma.md": "# Gamma\n",
   });
   const bot = await addAgent("Keeper", ["comment", "edit"]);
@@ -6168,16 +5791,16 @@ await test("search: an agent's change is mirrored in the request that made it; a
   // A handful of stale documents are read and answered in one request.
   const small = await countingBlobReads(() => api(searchUrl("needle")));
   assert.equal(small.res.status, 200, "no 202 for a small workspace");
-  assert.deepEqual(bare(small.res.json.results), [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
-  assert.equal(small.reads, 5 + 1, "five documents mirrored — the html beside a markdown is not one — and one line cut");
-  assert.equal(db.value("SELECT COUNT(*) FROM search_text"), 5, "rows of documents that are gone were dropped in the same round");
+  assert.deepEqual(bare(small.res.json.results), [{ path: "Library/Lib/beta", matches: [{ line: 3, text: "Only this one says needle." }] }]);
+  assert.equal(small.reads, 4 + 1, "four documents mirrored, and one line cut");
+  assert.equal(db.value("SELECT COUNT(*) FROM search_text"), 4, "rows of documents that are gone were dropped in the same round");
   assert.equal(mirrorAt(), seqNow());
 
   // An agent finds what it just wrote: the write itself caught the mirror up.
   assert.equal((await api(docUrl("Library/Lib/new"), { method: "PUT", body: "# New\n\nA walrus on the ice.\n" })).status, 201);
   assert.equal(mirrorAt(), seqNow(), "whole at the manifest the write left");
   const walrus = await countingBlobReads(() => api(searchUrl("walrus")));
-  assert.deepEqual(bare(walrus.res.json.results), [{ path: "Library/Lib/new", version: "md", matches: [{ line: 3, text: "A walrus on the ice." }] }]);
+  assert.deepEqual(bare(walrus.res.json.results), [{ path: "Library/Lib/new", matches: [{ line: 3, text: "A walrus on the ice." }] }]);
   assert.equal(walrus.reads, 1, "nothing left to catch up");
   assert.equal((await api(docUrl("Library/Lib/new"), { method: "PUT", body: "# New\n\nA narwhal instead.\n", headers: { "if-rev": "1" } })).status, 200);
   assert.equal((await found("walrus")).total, 0, "the old text is not found any more");
@@ -6208,8 +5831,8 @@ await test("search: an agent's change is mirrored in the request that made it; a
   const said = await api("/api/agent/comments", { method: "POST", body: { path: "Library/Lib/beta", on: "needle", body: "A platypus would say otherwise." } });
   assert.equal(said.status, 201);
   assert.ok(textAt("Lib/beta.md").includes("{==needle==}"));
-  assert.deepEqual(bare((await found("platypus")).results), [{ path: "Library/Lib/beta", version: "md", matches: [], inComments: true }]);
-  assert.deepEqual(bare((await found("says needle.")).results), [{ path: "Library/Lib/beta", version: "md", matches: [{ line: 3, text: "Only this one says needle." }] }]);
+  assert.deepEqual(bare((await found("platypus")).results), [{ path: "Library/Lib/beta", matches: [], inComments: true }]);
+  assert.deepEqual(bare((await found("says needle.")).results), [{ path: "Library/Lib/beta", matches: [{ line: 3, text: "Only this one says needle." }] }]);
   assert.equal((await found("{==")).total, 0, "markers are not text");
 
   // A move changes no text: no document is read and no row rewritten.
@@ -6226,20 +5849,6 @@ await test("search: an agent's change is mirrored in the request that made it; a
   assert.equal((await api(docUrl("Library/Archive/beta"), { method: "DELETE" })).status, 200);
   assert.equal((await found("platypus")).total, 0);
   assert.equal(db.value("SELECT COUNT(*) FROM search_text WHERE fid = ?", betaFid), 0);
-
-  // An html-only document is searched by what it says — not its markup, its style or its title.
-  assert.deepEqual(bare((await found("aardvark sighting")).results), [{ path: "Library/Lib/page", version: "html", matches: [{ text: "An aardvark sighting" }] }]);
-  assert.equal((await found("color: teal")).total, 0);
-  assert.equal((await found("hidden title")).total, 0);
-  assert.equal((await found("<b>")).total, 0);
-  assert.equal((await api("/api/agent/comments", { method: "POST", body: { path: "Library/Lib/page", on: "Sightings", body: "A capybara, surely." } })).status, 201);
-  assert.deepEqual(bare((await found("capybara")).results), [{ path: "Library/Lib/page", version: "html", matches: [], inComments: true }]);
-  // The html beside a markdown is that document's other version, not a text of its own…
-  assert.equal((await found("quokka")).total, 0);
-  // …until it is all the document has.
-  assert.equal((await api(docUrl("Library/Lib/pair", "md"), { method: "DELETE" })).status, 200);
-  assert.deepEqual(bare((await found("quokka")).results), [{ path: "Library/Lib/pair", version: "html", matches: [{ text: "The quokka is only on the page." }] }]);
-  assert.equal((await found("markdown side")).total, 0);
 
   // Too large to hold: listed as not searched, rather than silently never found.
   const huge = `# Huge\n\n${"leviathan ".repeat(110_000)}\n`;
@@ -6291,9 +5900,8 @@ await test("search: a document is found by its name as well as its text — its 
     "Lib/otter.md": "# River\n\nNotes from the bank.\n",
     "Lib/sea-otter-facts.md": "# Facts\n\nThe otter holds hands.\n",
     "Lib/aaa.md": "# First\n\nAn otter swam by.\n",
-    "Lib/Otter Poster.html": "<p>Come and see.</p>\n",
+    "Lib/Otter Poster.md": "Come and see.\n",
     "Lib/twin.md": "# Left\n\nMarkdown side.\n",
-    "Lib/twin.html": "<p>Page side.</p>\n",
     "Otter/zoo.md": "# Animals\n\nNothing here.\n",
   });
   const bot = await addAgent("Namer", ["edit"]);
@@ -6303,10 +5911,10 @@ await test("search: a document is found by its name as well as its text — its 
 
   const otter = await countingBlobReads(() => api(searchUrl("otter")));
   assert.deepEqual(bare(otter.res.json.results), [
-    { path: "Library/Lib/Otter Poster", version: "html", matches: [], inName: true },
-    { path: "Library/Lib/otter", version: "md", matches: [], inName: true },
-    { path: "Library/Lib/sea-otter-facts", version: "md", matches: [{ line: 3, text: "The otter holds hands." }], inName: true },
-    { path: "Library/Lib/aaa", version: "md", matches: [{ line: 3, text: "An otter swam by." }] },
+    { path: "Library/Lib/Otter Poster", matches: [], inName: true },
+    { path: "Library/Lib/otter", matches: [], inName: true },
+    { path: "Library/Lib/sea-otter-facts", matches: [{ line: 3, text: "The otter holds hands." }], inName: true },
+    { path: "Library/Lib/aaa", matches: [{ line: 3, text: "An otter swam by." }] },
   ]);
   assert.equal(otter.res.json.total, 4, "a folder's name is not its documents'");
   assert.equal(otter.reads, 2, "only the documents whose lines are shown are read");
@@ -6314,14 +5922,14 @@ await test("search: a document is found by its name as well as its text — its 
   const first = await found("otter", "&limit=1");
   assert.deepEqual([first.results.map((r) => r.path), first.total, first.truncated], [["Library/Lib/Otter Poster"], 4, true], "a name before a line, whatever the path order");
   assert.equal((await found("otter", "&dir=Library/Otter")).total, 0);
-  assert.deepEqual(bare((await found("zoo", "&dir=Library/Otter")).results), [{ path: "Library/Otter/zoo", version: "md", matches: [], inName: true }]);
+  assert.deepEqual(bare((await found("zoo", "&dir=Library/Otter")).results), [{ path: "Library/Otter/zoo", matches: [], inName: true }]);
   assert.deepEqual([(await found(".md")).total, (await found(".html")).total], [0, 0], "the extension is not part of the name");
-  assert.deepEqual(bare((await found("twin")).results), [{ path: "Library/Lib/twin", version: "md", matches: [], inName: true }], "the html beside a markdown is the same document");
+  assert.deepEqual(bare((await found("twin")).results), [{ path: "Library/Lib/twin", matches: [], inName: true }]);
 
   // A rename is found at once, under the new name: the name is the manifest's, never the mirror's.
   assert.equal((await api("/api/agent/move", { method: "POST", body: { from: "Library/Lib/otter", to: "Library/Lib/beaver" } })).status, 200);
   const beaver = await countingBlobReads(() => api(searchUrl("beaver")));
-  assert.deepEqual([bare(beaver.res.json.results), beaver.reads], [[{ path: "Library/Lib/beaver", version: "md", matches: [], inName: true }], 0]);
+  assert.deepEqual([bare(beaver.res.json.results), beaver.reads], [[{ path: "Library/Lib/beaver", matches: [], inName: true }], 0]);
   assert.ok(!(await found("otter")).results.some((r) => r.path === "Library/Lib/beaver"));
 
   // Too large to mirror, but its name is still its name.
@@ -6329,7 +5937,7 @@ await test("search: a document is found by its name as well as its text — its 
     put("Lib/leviathan-log.md", `# Log\n\n${"whale ".repeat(200_000)}\n`);
   });
   const big = await countingBlobReads(() => api(searchUrl("leviathan")));
-  assert.deepEqual([bare(big.res.json.results), big.res.json.notSearched], [[{ path: "Library/Lib/leviathan-log", version: "md", matches: [], inName: true }], undefined]);
+  assert.deepEqual([bare(big.res.json.results), big.res.json.notSearched], [[{ path: "Library/Lib/leviathan-log", matches: [], inName: true }], undefined]);
   assert.equal(big.reads, 0);
   assert.deepEqual((await found("whale")).notSearched, ["Library/Lib/leviathan-log"], "what it says still is not searched");
 });
@@ -6365,7 +5973,6 @@ await test("tags: the index holds each note's pairs, filled and cleared with the
     "Work/c.md": "---\nstatus: Blocked\n---\nGamma.\n",
     "Work/d.md": "---\nstatus:\n  - Todo\nstatus: Done\n---\nDelta.\n",
     "Work/e.md": "No block here, and it says alpha.\n",
-    "Work/page.html": "<p>An html page.</p>\n",
   });
   await macTags(TAGS);
   const bot = await addAgent("Tagger", ["read"]);
@@ -6406,7 +6013,6 @@ await test("tags: the index holds each note's pairs, filled and cleared with the
       ["Library/Work/c", [{ name: "status", value: "Blocked", known: false }]],
       ["Library/Work/d", []],
       ["Library/Work/e", []],
-      ["Library/Work/page", []],
     ],
     "a value the list doesn't have is still the note's; a tag's first line that isn't one value gives none",
   );
@@ -6426,16 +6032,16 @@ await test("tags: the index holds each note's pairs, filled and cleared with the
   assert.deepEqual([alpha.where, alpha.results.map((r) => r.path)], [[{ name: "status", value: "Doing" }], ["Library/Work/a"]], "the text and the tag");
   const only = await countingBlobReads(() => api(`/api/agent/search?q=${where("status:doing")}`));
   assert.deepEqual(bare(only.res.json.results), [
-    { path: "Library/Work/a", version: "md", matches: [] },
-    { path: "Library/Work/b", version: "md", matches: [] },
+    { path: "Library/Work/a", matches: [] },
+    { path: "Library/Work/b", matches: [] },
   ]);
   assert.equal(only.reads, 0, "a tag alone reads no note: the list is the manifest's");
   assert.deepEqual((await api(`/api/agent/search?q=${where("status:Done")}`)).json.results, []);
   assert.equal((await api(`/api/agent/search?q=`)).status, 400, "text, or a tag");
 
   // `info` reads the note's tags from its text.
-  assert.deepEqual((await api(docUrl("Library/Work/c", "", "&info=1"))).json.tags, [{ name: "status", value: "Blocked", known: false }]);
-  assert.equal((await api(docUrl("Library/Work/e", "", "&info=1"))).json.tags, undefined);
+  assert.deepEqual((await api(docUrl("Library/Work/c", "&info=1"))).json.tags, [{ name: "status", value: "Blocked", known: false }]);
+  assert.equal((await api(docUrl("Library/Work/e", "&info=1"))).json.tags, undefined);
 
   // A Mac's change: a listing says the index is behind, and a narrowed one waits for it.
   await macWrite((m, put) => {
@@ -6514,7 +6120,7 @@ await test("links and tags: a note read again writes only the rows of the two in
 
 await test("tags: an agent's write keeps to the list where it changes a tag's line; tag sets and clears one through the app's own writer; a note called Tags is a note", async () => {
   const c = "---\nstatus: Blocked\nowner: Sam\n---\nGamma.\n";
-  await freshWorkspace({ "Work/c.md": c, "Work/e.md": "No block.\r\n", "Work/page.html": "<p>Page.</p>\n" });
+  await freshWorkspace({ "Work/c.md": c, "Work/e.md": "No block.\r\n" });
   await macTags(TAGS);
   const bot = await addAgent("Setter", ["edit"]);
   const api = as(bot);
@@ -6528,7 +6134,7 @@ await test("tags: an agent's write keeps to the list where it changes a tag's li
     'status takes Todo, Doing or Done, not "Doinf" — use one of those, or add it first with doklin tags add status Doinf (ask the person you work for if you aren\'t sure)',
   );
   assert.equal(entryAt(storedManifest(), "Work/new.md"), undefined, "nothing written");
-  assert.equal((await api(docUrl("Library/Work/new", "", "&dry=1"), { method: "PUT", body: "---\nstatus: Doinf\n---\n" })).status, 400, "a dry run says the same");
+  assert.equal((await api(docUrl("Library/Work/new", "&dry=1"), { method: "PUT", body: "---\nstatus: Doinf\n---\n" })).status, 400, "a dry run says the same");
   const many = await write("Library/Work/new", "---\nstatus: [Todo, Done]\n---\nNew.\n");
   assert.deepEqual([many.status, many.json.error], [400, 'status takes one value — write its line as "status: Todo", with Todo, Doing or Done']);
   assert.equal((await write("Library/Work/new", "---\nSTATUS: doing\nmood: anything\n---\nNew.\n")).status, 201, "a listed value in any case; a pair that isn't a tag is the note's own");
@@ -6542,7 +6148,7 @@ await test("tags: an agent's write keeps to the list where it changes a tag's li
   // tag: the app's writer, over what is stored now.
   const set = await tag({ path: "Library/Work/e", set: { STATUS: "done" } });
   assert.equal(set.status, 200, set.text);
-  assert.deepEqual(set.json, { path: "Library/Work/e", version: "md", rev: 2, tags: [{ name: "status", value: "Done", known: true }] });
+  assert.deepEqual(set.json, { path: "Library/Work/e", rev: 2, tags: [{ name: "status", value: "Done", known: true }] });
   assert.equal(textAt("Work/e.md"), "---\r\nstatus: Done\r\n---\r\nNo block.\r\n", "a block of the note's own line endings, spelled as the list spells it");
   assert.deepEqual(pathsIn((await api(treeUrl("Library/Work", where("status:Done")))).json), ["Library/Work/e"], "found at once");
   assert.equal((await tag({ path: "Library/Work/e", set: { status: null } })).status, 200);
@@ -6571,7 +6177,6 @@ await test("tags: an agent's write keeps to the list where it changes a tag's li
   await refused({ path: "Library/Work/new", set: { status: "Shipped" } }, 400, /status takes Todo, Doing or Done, not "Shipped"/);
   await refused({ path: "Library/Work/new", set: {} }, 400, /set is/);
   await refused({ path: "Library/Work/new", set: { status: 3 } }, 400, /set is/);
-  await refused({ path: "Library/Work/page", set: { status: "Done" } }, 400, /only an html version/);
   await refused({ path: "Library/Work/nothing", set: { status: "Done" } }, 404, /there is no document/);
   const reader = await addAgent("Reader", ["read"]);
   assert.equal((await as(reader)("/api/agent/tag", { method: "POST", body: { path: "Library/Work/new", set: { status: "Done" } } })).status, 403);
@@ -6784,7 +6389,7 @@ await test("directory: /api/meta names agents beside people, so every Mac can pu
   assert.ok(firstAgent > 0 && asMember.people.slice(0, firstAgent).every((p) => /^m-/.test(p.id)), "people first");
   assert.ok(asMember.people.slice(firstAgent).every((p) => /^a-[a-f0-9]{8}$/.test(p.id)), "then agents");
   assert.deepEqual((await call("/api/meta", { token: OWNER })).json.people, asMember.people, "the same list, whoever asks");
-  assert.equal((await api(docUrl("Library/Dir/note", "", "&info=1"))).json.md.byName, "Grok bot", "and the document API says it back by name");
+  assert.equal((await api(docUrl("Library/Dir/note", "&info=1"))).json.editedByName, "Grok bot", "and the document API says it back by name");
 
   // A rename shows everywhere at once, because nothing stored the name…
   await call(`/api/auth/agents/${bot.id}`, { method: "POST", token: OWNER, body: { name: "Grok, renamed" } });
@@ -6798,8 +6403,8 @@ await test("directory: /api/meta names agents beside people, so every Mac can pu
   assert.ok(!(await call("/api/meta", { token: MEMBER })).json.people.some((p) => p.id === bot.id));
   assert.equal(entryAt(storedManifest(), "Dir/note.md")[1].by, bot.id);
   const reader = await addAgent("Reader", []);
-  const info = (await as(reader)(docUrl("Library/Dir/note", "", "&info=1"))).json;
-  assert.deepEqual([info.md.by, info.md.byName], [bot.id, undefined]);
+  const info = (await as(reader)(docUrl("Library/Dir/note", "&info=1"))).json;
+  assert.deepEqual([info.editedBy, info.editedByName], [bot.id, undefined]);
 });
 
 // Destroys all state — keep this last.
@@ -6997,7 +6602,7 @@ async function shareFromMine(person, device, { path: at, kind = "folder", member
   assert.equal(placed.status, 200, placed.text);
   return space;
 }
-const put = (api, p, text, more = "") => api(docUrl(p, "", more), { method: "PUT", body: text });
+const put = (api, p, text, more = "") => api(docUrl(p, more), { method: "PUT", body: text });
 
 await test("sections: an agent sees what its person sees — a path under Library/, My files/ or Shared with me/ is in the section that holds it, by the names on their disk", async () => {
   await freshWorkspace({ "Shared/plan.md": "# Plan\n\nThe harbour plan.\n" });
@@ -7033,7 +6638,7 @@ await test("sections: an agent sees what its person sees — a path under Librar
   assert.equal(read.status, 200);
   assert.equal(read.text, "# Idea\n\nA quiet cove nobody knows.\n");
   assert.equal(decodeURIComponent(read.headers.get("x-doklin-path")), "My files/notes/idea", "whatever case it was asked in");
-  assert.equal((await pat(docUrl("My files/notes/idea", "", "&info=1"))).json.path, "My files/notes/idea");
+  assert.equal((await pat(docUrl("My files/notes/idea", "&info=1"))).json.path, "My files/notes/idea");
 
   // What Pat shared is where it was, in his My files; what is shared with him is under Shared with me.
   assert.equal((await put(pat, "My files/Deals/q3", "# Q3\n\nThe first deal.\n")).status, 201);
@@ -7140,7 +6745,7 @@ await test("sections: every path starts with Library, My files or Shared with me
   const sentence = (p) => `${p} is in no section. Say which: Library/${p} (everyone), "My files/${p}" (only your person) or "Shared with me/<name>/…" (something shared with them).`;
   for (const [method, url, body, typed] of [
     ["GET", docUrl("Shared/plan"), undefined, "Shared/plan"],
-    ["GET", docUrl("Shared/plan", "", "&info=1"), undefined, "Shared/plan"],
+    ["GET", docUrl("Shared/plan", "&info=1"), undefined, "Shared/plan"],
     ["PUT", docUrl("Projects/plan"), "# Plan\n", "Projects/plan"],
     ["DELETE", docUrl("Shared/plan"), undefined, "Shared/plan"],
     ["GET", commentsUrl("Shared/plan"), undefined, "Shared/plan"],
@@ -7204,7 +6809,7 @@ await test("sections: comments and pages work in every section the person can se
   const listed = async (api) => (await api("/api/agent/pages")).json.pages.map((x) => [x.slug, x.path]);
   assert.deepEqual(await listed(pat), [["pats-idea", "My files/notes/idea"], ["the-plan", "Library/Shared/plan"]]);
   assert.deepEqual(await listed(alice), [["the-plan", "Library/Shared/plan"]]);
-  assert.equal((await pat(docUrl("My files/notes/idea", "", "&info=1"))).json.public[0], `${ORIGIN}/pats-idea`);
+  assert.equal((await pat(docUrl("My files/notes/idea", "&info=1"))).json.public[0], `${ORIGIN}/pats-idea`);
 
   // Stopping: by its document, or by its address — whichever section holds
   // it — and never one in a section the agent's person is not in.
@@ -7528,10 +7133,10 @@ await test("sections: something shared is where it sits — a shared document is
   const read = await pat(docUrl("My files/plans/Forecast"));
   assert.equal(read.text, forecast);
   assert.equal(decodeURIComponent(read.headers.get("x-doklin-path")), "My files/plans/Forecast");
-  assert.equal((await pat(docUrl("my files/PLANS/forecast.md", "", "&info=1"))).json.linkTo.space, doc.id);
+  assert.equal((await pat(docUrl("my files/PLANS/forecast.md", "&info=1"))).json.linkTo.space, doc.id);
   // For Quinn it is under Shared with me, by its own name — and nowhere in a folder of Pat's.
   assert.equal((await quinn(docUrl("Shared with me/Forecast"))).text, forecast);
-  assert.equal((await quinn(docUrl("Shared with me/Forecast.md", "", "&info=1"))).json.path, "Shared with me/Forecast");
+  assert.equal((await quinn(docUrl("Shared with me/Forecast.md", "&info=1"))).json.path, "Shared with me/Forecast");
   assert.equal((await quinn(docUrl("My files/plans/Forecast"))).status, 404);
   // A link from before it was shared still finds it: the section it left says where it went.
   const ws = JSON.parse(fake.store.get("workspace.json").bytes.toString("utf8")).id;
@@ -7540,21 +7145,22 @@ await test("sections: something shared is where it sits — a shared document is
 
   // A listing says it is there, and shared, without opening its section; --deep opens it.
   assert.deepEqual(
-    (await ls(pat, "My files/plans")).documents.map((d) => [d.path, d.shared === true, d.md !== undefined]),
+    (await ls(pat, "My files/plans")).documents.map((d) => [d.path, d.shared === true, d.file !== undefined]),
     [["My files/plans/budget", false, true], ["My files/plans/Forecast", true, false]],
   );
   assert.deepEqual(
-    (await ls(pat, "My files/plans", "&deep=1")).documents.map((d) => [d.path, d.md?.file]),
+    (await ls(pat, "My files/plans", "&deep=1")).documents.map((d) => [d.path, d.file]),
     [["My files/plans/budget", "budget.md"], ["My files/plans/Forecast", "Forecast.md"]],
   );
   const hers = await ls(quinn, "Shared with me");
   assert.deepEqual([hers.folders, hers.documents], [["Shared with me/Deals"], [{ path: "Shared with me/Forecast", shared: true }]]);
 
-  // Whoever is on it changes it, and what is made beside it later is part of it: an html version, its comments.
-  await macWrite((m, put) => put("Forecast.html", "<p>Rain on the regatta.</p>"), { token: QUINN.token, device: "d-quinn", space: doc.id, by: QUINN.member.id });
+  // Whoever is on it changes it, and what is made beside it later is part of it: its view, its comments.
+  const viewed = await quinn(`/api/agent/view?path=${encodeURIComponent("Shared with me/Forecast")}`, { method: "PUT", body: '<view v="1">\n<style>.note { color: navy }</style>\n</view>\n' });
+  assert.equal(viewed.status, 201, viewed.text);
   const said = await quinn("/api/agent/comments", { method: "POST", body: { path: "Shared with me/Forecast", on: "regatta", body: "Which day?" } });
   assert.equal(said.status, 201, said.text);
-  assert.deepEqual(pathsOf(spaceManifest(doc.id)), ["Forecast.html", "Forecast.md", "Forecast.meta.jsonl"]);
+  assert.deepEqual(pathsOf(spaceManifest(doc.id)), ["Forecast.md", "Forecast.meta.jsonl", "Forecast.view"]);
   assert.equal((await pat(commentsUrl("My files/plans/Forecast"))).json.threads.length, 1, "Pat reads Quinn's thread where he keeps the note");
   // A search finds it for each by the path they know it by.
   assert.deepEqual((await search(pat, "regatta")).json.results.map((r) => r.path), ["My files/plans/Forecast"]);
@@ -7565,7 +7171,7 @@ await test("sections: something shared is where it sits — a shared document is
   const renamed = await move(quinn, { from: "Shared with me/Forecast", to: "Shared with me/Outlook" });
   assert.equal(renamed.status, 200, renamed.text);
   assert.deepEqual(renamed.json, { kind: "document", from: "Shared with me/Forecast", to: "Shared with me/Outlook", shared: true });
-  assert.deepEqual(pathsOf(spaceManifest(doc.id)), ["Outlook.html", "Outlook.md", "Outlook.meta.jsonl"]);
+  assert.deepEqual(pathsOf(spaceManifest(doc.id)), ["Outlook.md", "Outlook.meta.jsonl", "Outlook.view"]);
   assert.equal(db.value("SELECT name FROM spaces WHERE id = ?", doc.id), "Outlook");
   assert.equal((await pat(docUrl("My files/plans/Outlook"))).status, 200, "for Pat too, where it sits");
   assert.equal((await move(quinn, { from: "Shared with me/Outlook", to: "Shared with me/Outlook", dryRun: true })).json.moved, false);
@@ -7601,9 +7207,9 @@ await test("sections: something shared is where it sits — a shared document is
   await refused(await move(quinn, { from: "Shared with me/Outlook", to: "My files/Outlook" }), /changes who can open it/);
   await refused(await move(pat, { from: "My files/attic", to: "Library/Shared/attic" }), /holds something shared/);
   await refused(await move(pat, { from: "My files/Deals", to: "Library/Shared/Deals" }), /changes who can open it/);
-  assert.deepEqual(pathsOf(spaceManifest(doc.id)), ["Outlook.html", "Outlook.md", "Outlook.meta.jsonl"], "none of it was done");
-  // One of its two versions is not the document.
-  assert.equal((await quinn(docUrl("Shared with me/Outlook", "html"), { method: "DELETE" })).status, 200);
+  assert.deepEqual(pathsOf(spaceManifest(doc.id)), ["Outlook.md", "Outlook.meta.jsonl", "Outlook.view"], "none of it was done");
+  // Its view is not the document: whoever is on it takes that away.
+  assert.equal((await quinn(`/api/agent/view?path=${encodeURIComponent("Shared with me/Outlook")}`, { method: "DELETE" })).status, 200);
 
   // A shared folder is renamed and moved the same way: its name is the share's own.
   const called = await move(pat, { from: "My files/Deals", to: "My files/attic/Deals 2026" });
@@ -7686,7 +7292,7 @@ await test("find: a link's ids lead an agent to the path its person names — an
   const [mine] = entryAt(spaceManifest(privateOf(PAT)), "linked.md");
 
   // What a link names is in a document's info, and leads back to it.
-  const linkTo = async (api, path) => (await api(docUrl(path, "", "&info=1"))).json.linkTo;
+  const linkTo = async (api, path) => (await api(docUrl(path, "&info=1"))).json.linkTo;
   assert.deepEqual(await linkTo(alice, "Library/Linked/shared"), { workspace: ws, space: "", file: shared });
   assert.deepEqual(await linkTo(quinn, "Shared with me/Deals/linked"), { workspace: ws, space: DEALS.id, file: deal });
   assert.deepEqual(await linkTo(pat, "My files/linked"), { workspace: ws, space: privateOf(PAT), file: mine });
@@ -7694,11 +7300,8 @@ await test("find: a link's ids lead an agent to the path its person names — an
     const { space, file } = await linkTo(api, path);
     assert.deepEqual((await find(api, file, space)).json, { path }, `${path} round-trips`);
   }
-  // The file people open: the markdown when there is one, else the html.
-  await macWrite((m, write) => write("Linked/shared.html", "<p>Shared</p>"));
-  assert.equal((await linkTo(pat, "Library/Linked/shared.html")).file, shared, "named by its html, it is still the markdown's");
-  await macWrite((m, write) => write("Linked/page.html", "<p>Page</p>"));
-  assert.equal((await linkTo(pat, "Library/Linked/page")).file, entryAt(storedManifest(), "Linked/page.html")[0]);
+  // The file people open: the document's markdown, by whichever of its names.
+  assert.equal((await linkTo(pat, "Library/Linked/shared.md")).file, shared);
 
   // A document as the tree names it, in the section the link says.
   assert.deepEqual((await find(alice, shared)).json, { path: "Library/Linked/shared" });
@@ -7822,7 +7425,7 @@ await test("links: an agent's write gives each link to a document its record —
     "what Alice cannot open is as stored: neither its new name nor where it went",
   );
   assert.ok(!asAlice.text.includes("deal-2"));
-  assert.equal((await pat(docUrl("Library/Links/hub", "", "&clean=1"))).text, asPat.text, "--clean shows them the same");
+  assert.equal((await pat(docUrl("Library/Links/hub", "&clean=1"))).text, asPat.text, "--clean shows them the same");
   assert.equal(textAt("Links/hub.md"), stored, "a read writes nothing");
 
   // Written back as read, with a line of its own: a link into Library comes
@@ -7852,7 +7455,7 @@ await test("links: an agent's write gives each link to a document its record —
 
   // A dry run says what would happen and writes nothing.
   const before = seqNow();
-  const dry = await pat(docUrl("Library/Links/hub", "", "&dry=1&force=1"), { method: "PUT", body: "# Hub\n\nNo links now.\n" });
+  const dry = await pat(docUrl("Library/Links/hub", "&dry=1&force=1"), { method: "PUT", body: "# Hub\n\nNo links now.\n" });
   assert.equal(dry.status, 200, dry.text);
   assert.equal(seqNow(), before);
 });
@@ -7875,7 +7478,7 @@ await test("links: a link written before records gets one by its path only into 
   });
 
   const old = await pat(docUrl("Library/Links/old"));
-  assert.equal((await pat(docUrl("Library/Links/old", "", "&force=1"), { method: "PUT", body: old.text + "\nEdited.\n" })).status, 200);
+  assert.equal((await pat(docUrl("Library/Links/old", "&force=1"), { method: "PUT", body: old.text + "\nEdited.\n" })).status, 200);
   assert.deepEqual(
     linkRecordsOf(textAt("Links/old.meta.jsonl")),
     [{ id: "hub.md", file: hub }],
@@ -7888,14 +7491,14 @@ await test("links: a link written before records gets one by its path only into 
   // back as read, the comment is where it was, around the link as it is now.
   const marked = await pat(docUrl("Library/Links/marked"));
   assert.ok(marked.text.includes("{==See [renamed](../Other/renamed.md)==}{>>#c1abcd<<}"), marked.text);
-  const kept = await pat(docUrl("Library/Links/marked", "", "&force=1"), { method: "PUT", body: marked.text.replace("first.", "first, please.") });
+  const kept = await pat(docUrl("Library/Links/marked", "&force=1"), { method: "PUT", body: marked.text.replace("first.", "first, please.") });
   assert.equal(kept.status, 200, kept.text);
   assert.equal(textAt("Links/marked.md"), "# Marked\n\n{==See [renamed](../Other/renamed.md)==}{>>#c1abcd<<} first, please.\n");
   const meta = recordsOf(textAt("Links/marked.meta.jsonl"));
   assert.deepEqual(linkRecordsOf(textAt("Links/marked.meta.jsonl")), [{ id: "../Other/renamed.md", file: target }]);
   assert.ok(meta.some((r) => r.t === "mthread" && r.id === "c1abcd"), "the thread stays in the sidecar");
   // A marker still may not be changed by hand.
-  const changed = await pat(docUrl("Library/Links/marked", "", "&force=1"), { method: "PUT", body: "# Marked\n\n{==See it==}{>>#c1abcd<<} first.\n" });
+  const changed = await pat(docUrl("Library/Links/marked", "&force=1"), { method: "PUT", body: "# Marked\n\n{==See it==}{>>#c1abcd<<} first.\n" });
   assert.equal(changed.status, 400);
   assert.equal(changed.json.code, "comments");
 });
@@ -8109,13 +7712,6 @@ await test("links: a comment links a document as a note does — an agent's comm
     ],
     "each once, the text's then the comments', as the person can open them",
   );
-
-  // On an html page a comment's link starts from the page's folder too.
-  await macWrite((m, write) => write("Said/page.html", "<h1>Sightings</h1><p>None yet.</p>"));
-  const onPage = await pat("/api/agent/comments", { method: "POST", body: { path: "Library/Said/page", on: "Sightings", body: "As [aim](aim.md) says." } });
-  assert.equal(onPage.status, 201, onPage.text);
-  assert.deepEqual(onPage.json.links, [{ words: "aim", path: "Library/Said/aim" }]);
-  assert.deepEqual(linkRecordsOf(textAt("Said/page.meta.jsonl")), [{ id: "aim.md", file: aim }]);
 });
 
 await test("links: a public page follows a link with a record to its document's page, a named one by its name now; a Copy link of this workspace too; anything else is its words", async () => {
@@ -8197,12 +7793,14 @@ const linksToTheEnd = async (api, moved) => {
 await test("links: a move writes the links around it — in the notes of the section the thing is in now and of its mover's own My files, by the rule a device goes by; nobody else's My files, and no link between a share and Library", async () => {
   const [pat, alice] = [as(PAT_BOT), as(ALICE_BOT)];
   const hers = `p-${ALICE.id.slice(2)}`;
-  for (const [path, text] of [["Library/Moves/mark", "# Mark\n"], ["Library/Moves/Deep/near", "# Near\n"]]) {
-    const made = await put(pat, path, text);
+  for (const write of [
+    () => put(pat, "Library/Moves/mark", "# Mark\n"),
+    () => put(pat, "Library/Moves/Deep/near", "# Near\n"),
+  ]) {
+    const made = await write();
     assert.equal(made.status, 201, made.text);
   }
-  await macWrite((m, write) => write("Moves/mark.html", "<h1>Mark</h1>\n"));
-  const beside = "See [mark](mark.md) and [its page](mark.html), or [the web](https://example.com/).\n";
+  const beside = "See [mark](mark.md) and [its end](mark.md#end), or [the web](https://example.com/).\n";
   const far = "Up to [the mark](../mark.md#when) and across to [near](near.md).\n";
   for (const [api, p, text] of [
     [pat, "Library/Moves/beside", beside],
@@ -8225,21 +7823,21 @@ await test("links: a move writes the links around it — in the notes of the sec
   const etag = seqNow();
   const dry = await agentMove(pat, "Library/Moves/mark", "Library/Moved/aim", { dryRun: true });
   assert.equal(dry.status, 200, dry.text);
-  assert.deepEqual(dry.json, { kind: "document", from: "Library/Moves/mark", to: "Library/Moved/aim", files: 2, links: { rewritten: 0, left: 4 }, moved: false });
+  assert.deepEqual(dry.json, { kind: "document", from: "Library/Moves/mark", to: "Library/Moved/aim", files: 1, links: { rewritten: 0, left: 4 }, moved: false });
   assert.equal(seqNow(), etag, "a dry run moves nothing");
   assert.equal(textAt("Moves/beside.md"), beside, "and writes no note");
 
   // Renamed, and moved to another folder.
   const { res: moved, calls } = await countingBucketCalls(() => agentMove(pat, "Library/Moves/mark", "Library/Moved/aim"));
   assert.equal(moved.status, 200, moved.text);
-  assert.deepEqual([moved.json.kind, moved.json.from, moved.json.to, moved.json.files], ["document", "Library/Moves/mark", "Library/Moved/aim", 2]);
+  assert.deepEqual([moved.json.kind, moved.json.from, moved.json.to, moved.json.files], ["document", "Library/Moves/mark", "Library/Moved/aim", 1]);
   assert.ok(calls <= 50, `the move and its links, within what one request may ask of the bucket: ${calls}`);
   assert.ok(moved.json.links.rewritten > 0, "its own request writes the first of them");
   assert.equal(await linksToTheEnd(pat, moved.json), 4, "four notes, in as many requests as they take");
   assert.equal(
     textAt("Moves/beside.md"),
-    "See [aim](../Moved/aim.md) and [its page](../Moved/aim.html), or [the web](https://example.com/).\n",
-    "a named link has its document's name now, words of the author's own stay, and a link to the note's page follows the note",
+    "See [aim](../Moved/aim.md) and [its end](../Moved/aim.md#end), or [the web](https://example.com/).\n",
+    "a named link has its document's name now, and words of the author's own stay",
   );
   assert.deepEqual(linkRecordsOf(textAt("Moves/beside.meta.jsonl")), [{ id: "../Moved/aim.md", file: mark }], "its record is under the path it is written with");
   assert.equal(textAt("Moves/Deep/far.md"), "Up to [the mark](../../Moved/aim.md#when) and across to [near](near.md).\n", "what comes after the # stays");
@@ -8273,14 +7871,14 @@ await test("links: a move writes the links around it — in the notes of the sec
   // A note that moves: the links in it are written from where it is now.
   const noteMoved = await agentMove(pat, "Library/Moves/beside", "Library/Moves/Deep/");
   assert.deepEqual(noteMoved.json.links, { rewritten: 1, left: 0 }, noteMoved.text);
-  assert.equal(textAt("Moves/Deep/beside.md"), "See [aim](../../Moved/aim.md) and [its page](../../Moved/aim.html), or [the web](https://example.com/).\n");
+  assert.equal(textAt("Moves/Deep/beside.md"), "See [aim](../../Moved/aim.md) and [its end](../../Moved/aim.md#end), or [the web](https://example.com/).\n");
 
   // A folder: the links out of it, and the links into it; the ones inside it are as they were.
   const folder = await agentMove(pat, "Library/Moves/Deep", "Library/Deeper");
   assert.equal(folder.status, 200, folder.text);
   assert.deepEqual(folder.json.links, { rewritten: 3, left: 0 }, folder.text);
   assert.equal(textAt("Deeper/far.md"), "Up to [the mark](../Moved/aim.md#when) and across to [near](near.md).\n");
-  assert.equal(textAt("Deeper/beside.md"), "See [aim](../Moved/aim.md) and [its page](../Moved/aim.html), or [the web](https://example.com/).\n");
+  assert.equal(textAt("Deeper/beside.md"), "See [aim](../Moved/aim.md) and [its end](../Moved/aim.md#end), or [the web](https://example.com/).\n");
   assert.equal(textAt("Moves/plain.md"), "[aim](../Moved/aim.md) and [near](../Deeper/near.md)\n");
 
   // To the mover's My files: their own notes there are written; a note in
@@ -9184,13 +8782,13 @@ await test("change check: a change to a list that keeps every rule is refused ex
   const BY = "m-0000aaaa";
   const entryOf = (p) => ({ path: p, rev: 1, hash: hex(64), size: 10, mtime: 1700000000000, by: BY });
   const folders = ["", "notes", "notes/deep", "Plans", "plans/q3"];
-  const names = ["a.md", "B.md", "c.html", "a.meta.jsonl", "boards.json", "d.markdown", "e.png", "f.txt", ".hidden.md"];
+  const names = ["a.md", "B.md", "c.mdown", "a.meta.jsonl", "boards.json", "d.markdown", "e.png", "f.txt", ".hidden.md"];
   const pathOf = () => {
     const dir = pick(folders);
     return dir ? `${dir}/${pick(names)}` : pick(names);
   };
-  const synced = (p) => /\.(md|markdown|mdown|mkd|html|meta\.jsonl)$/i.test(p) || /(^|\/)boards\.json$/.test(p);
-  const isDoc = (p) => /\.(md|markdown|mdown|mkd|html)$/i.test(p);
+  const synced = (p) => /\.(md|markdown|mdown|mkd|meta\.jsonl)$/i.test(p) || /(^|\/)boards\.json$/.test(p);
+  const isDoc = (p) => /\.(md|markdown|mdown|mkd)$/i.test(p);
 
   // One section of each kind: the folder shared from the library made for
   // this, so nothing it does is in anybody's My files but the owner's own,
@@ -9336,7 +8934,7 @@ await test("index: a change made over the stored list answers every question as 
   const pick = (xs) => xs[Math.floor(rand() * xs.length)];
   // Each folder spelled one way; asked of in any case.
   const folders = ["", "notes", "notes/Deep", "Plans", "Plans/q3", "Plans/q3/x"];
-  const names = ["a.md", "B.md", "c.html", "a.meta.jsonl", "d.markdown", "e.md", "F.md", "boards.json"];
+  const names = ["a.md", "B.md", "c.view", "a.meta.jsonl", "d.markdown", "e.md", "F.md", "boards.json"];
   const pathOf = () => {
     const dir = pick(folders);
     return dir ? `${dir}/${pick(names)}` : pick(names);
@@ -10197,9 +9795,7 @@ await test("web: a note and its comments are saved in one manifest write, each o
   assert.equal((await save("browser/First.md", { meta: "text" })).status, 400);
   assert.equal((await save("browser/First.md", { md: { text: "x", ifRev: 0 } })).status, 400);
   assert.equal((await save("browser/Never.md", { meta: { text: SIDECAR("m1", "x"), ifRev: null } })).status, 404, "comments on no document");
-  assert.equal((await save("browser/Page.html", { md: { text: "x", ifRev: null } })).status, 400, "an html page is not written here");
   assert.equal((await save("browser/First.meta.jsonl", { md: { text: "x", ifRev: null } })).status, 400, "the sidecar is saved as the document's comments");
-  assert.equal((await save("browser/chart.png", { md: { text: "x", ifRev: null } })).status, 400, "only documents sync");
   assert.equal(seqNow(), empty.json.seq);
 
   // A section is named by its id, and its paths are its own.
@@ -10308,7 +9904,7 @@ await test("mentions: an agent's write gives a name exactly one person has its r
   // Moved and typed around: nobody new, and nobody told again.
   db.run("UPDATE notifications SET at = 1");
   const rev = () => Number(storedManifest().files[note].rev);
-  const write = (body, more = "") => pat(docUrl("Library/Ping/plan", "", more), { method: "PUT", body, headers: { "if-rev": String(rev()) } });
+  const write = (body, more = "") => pat(docUrl("Library/Ping/plan", more), { method: "PUT", body, headers: { "if-rev": String(rev()) } });
   const moved = await write("# Plan\n\n@Pat first now. Then, much later, @Maya Chen.\n");
   assert.equal(moved.status, 200, moved.text);
   assert.deepEqual([moved.json.mentions, moved.json.newMentions, moved.json.notMentions], [["Pat", "Maya Chen"], undefined, undefined]);
@@ -10349,15 +9945,6 @@ await test("mentions: an agent's write gives a name exactly one person has its r
   // A write of the text keeps the records its comments use.
   assert.equal((await write("# Plan\n\nWe sail from {==the harbour==}{>>#" + said.json.thread + "<<}, soon.\n")).status, 200);
   assert.equal(peopleRecordsOf(textAt("Ping/plan.meta.jsonl")).length, 2);
-
-  // An html page's own text mentions nobody; a comment on it does, under the page's file.
-  db.run("DELETE FROM notifications");
-  await macWrite((m, write) => write("Ping/page.html", "<h1>Sightings</h1><p>@Maya Chen saw none.</p>"));
-  assert.equal(mentionRows().length, 0);
-  const onPage = await pat("/api/agent/comments", { method: "POST", body: { path: "Library/Ping/page", on: "Sightings", body: "@Maya Chen ?" } });
-  assert.equal(onPage.status, 201, onPage.text);
-  const [html] = entryAt(storedManifest(), "Ping/page.html");
-  assert.deepEqual(mentionRows(), [[maya, PAT_BOT.id, "", html]]);
 });
 
 /** Every person tag told, as (whom, who by, where, which file, which tag), in the order of whom. */
@@ -10468,8 +10055,8 @@ await test("tags: the four automatic tags are every document's — a listing, in
     put("Facts/old.md", "Old.\n", { mtime: EARLY, by: maya });
     put("Facts/late.md", "Late.\n", { mtime: LATE, by: patId });
     put("Facts/pair.md", "Pair.\n", { mtime: EARLY, by: maya });
-    put("Facts/pair.html", "<p>Pair.</p>\n", { mtime: LATE, by: patId });
   });
+  await macWrite((m, put) => put("Facts/pair.md", "Pair, written again.\n", { mtime: LATE, by: patId }));
   const edit = await put(pat, "Library/Facts/old", "Old, and changed by the bot.\n", "&force=1");
   assert.equal(edit.status, 200, edit.text);
 
@@ -10478,10 +10065,9 @@ await test("tags: the four automatic tags are every document's — a listing, in
   const old = row("old");
   assert.deepEqual([old.created, old.createdBy, old.createdByName, old.editedBy, old.editedByName], [EARLY, maya, "Maya Chen", PAT_BOT.id, "Pat's bot"]);
   assert.ok(old.edited > LATE, "changed now, by the agent");
-  assert.deepEqual([old.md.made, old.md.madeBy], [EARLY, maya], "each version says its own making too");
   const pair = row("pair");
-  assert.deepEqual([pair.created, pair.createdBy, pair.edited, pair.editedBy], [EARLY, maya, LATE, patId], "a document is made when its first version was, and changed when its last was");
-  const info = (await pat(docUrl("Library/Facts/pair", "", "&info=1"))).json;
+  assert.deepEqual([pair.created, pair.createdBy, pair.edited, pair.editedBy], [EARLY, maya, LATE, patId], "a document is made when it was first written, and changed when it was last");
+  const info = (await pat(docUrl("Library/Facts/pair", "&info=1"))).json;
   assert.deepEqual([info.created, info.createdByName, info.edited, info.editedByName], [EARLY, "Maya Chen", LATE, "Pat"]);
 
   const found = async (...filters) => {
@@ -10515,7 +10101,7 @@ await test("tags: the four automatic tags are every document's — a listing, in
     return res.json.results.filter((r) => r.path.startsWith("Library/Facts/")).map((r) => r.path.slice("Library/Facts/".length));
   };
   assert.deepEqual((await searched("", "Created:<2026-11-10")).sort(), ["old", "pair"]);
-  assert.deepEqual(await searched("", "Edited:2026-11-16", "Created:2026-11-02"), ["pair"], "a document whose html alone is late is found by its markdown");
+  assert.deepEqual(await searched("", "Edited:2026-11-16", "Created:2026-11-02"), ["pair"], "a document made early and changed late");
   assert.deepEqual(await searched("", "Edited by:Pat's bot"), ["old"]);
   assert.deepEqual(await searched("pair", "Edited:2026-11-16"), ["pair"]);
   assert.deepEqual(await searched("pair", "Edited:2026-11-15"), []);
@@ -11062,7 +10648,7 @@ await test("push: nothing is sent where nobody signed up, to a device that signe
   assert.deepEqual(signedUp().map((r) => r.token_id), [MAYA_PHONE.tokenId], "a person removed");
 });
 
-await test("web: a document or a folder is moved to exactly where the browser said, removed whole or by one version, and a folder with everything under it", async () => {
+await test("web: a document or a folder is moved to exactly where the browser said, removed whole, and a folder with everything under it", async () => {
   const save = (path, body, extra = "") => browser(`/api/web/doc?path=${encodeURIComponent(path)}${extra}`, { method: "PUT", cookie: WEB, body });
   const move = (body) => browser("/api/web/move", { method: "POST", cookie: WEB, body });
   const remove = (route, path, extra = "", headers = {}) =>
@@ -11118,10 +10704,7 @@ await test("web: a document or a folder is moved to exactly where the browser sa
   assert.ok(fileAt(there, "Roadmap.meta.jsonl")[0], "and its comments with it");
   assert.equal((await move({ from: { space: "s-00000000", path: "x.md" }, to: { path: "x.md" }, kind: "document" })).status, 404);
 
-  // Removing: one version only when it is one of two; the document whole; a folder.
-  const only = await remove("doc", "browser/Other.md", "&v=md");
-  assert.deepEqual([only.status, only.json.code], [409, "last_version"]);
-  assert.equal((await remove("doc", "browser/Other.md", "&v=pdf")).status, 400);
+  // Removing: the document whole; a folder.
   assert.equal((await remove("doc", "browser/Nope.md")).status, 404);
   const [otherFid] = fileAt(m, "browser/Other.md");
   const [otherMetaFid] = fileAt(m, "browser/Other.meta.jsonl");
@@ -11167,7 +10750,7 @@ await test("views: a note's view syncs as one of its files — never an agent's 
   // Never an agent's document, and never a row.
   const api = as(await addAgent("Viewer", ["edit"]));
   for (const [method, body] of [["GET"], ["PUT", "x"], ["DELETE"]]) {
-    const res = await api(docUrl("Library/views/Plan.view", "", method === "PUT" ? "&force=1" : ""), { method, ...(body ? { body } : {}) });
+    const res = await api(docUrl("Library/views/Plan.view", method === "PUT" ? "&force=1" : ""), { method, ...(body ? { body } : {}) });
     assert.equal(res.status, 400, `${method} the view's file`);
     assert.match(res.json.error, /a note's custom view/);
   }
@@ -11212,7 +10795,7 @@ await test("views: a note's view syncs as one of its files — never an agent's 
 
 await test("views: an agent reads, writes and removes a note's view by the note's name — refused only when Doklin can't read it; every write of the note, and info, say whether it fits, and a listing does from the index", async () => {
   const NOTE = "# Plan\n\n## Weekly\n\n- one\n- two\n";
-  await freshWorkspace({ "Views/Plan.md": NOTE, "Views/Bare.md": "Bare.\n", "Views/Page.html": "<p>page</p>" });
+  await freshWorkspace({ "Views/Plan.md": NOTE, "Views/Bare.md": "Bare.\n" });
   const api = as(await addAgent("Designer", ["read", "edit"]));
   const FITS = '<view v="1">\n<style>.note h2 { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
   const DRIFTS = '<view v="1">\n<style>.faq { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
@@ -11244,13 +10827,11 @@ await test("views: an agent reads, writes and removes a note's view by the note'
   // Read by the note's name; a read of the note says it has one.
   const read = await view("Library/Views/Plan");
   assert.deepEqual([read.status, read.text, readHead(read).kind, readHead(read).path, readHead(read).rev], [200, FITS, "view", "Library/Views/Plan", 1]);
-  assert.equal(read.headers.get("x-doklin-version"), null);
   assert.equal((await api(docUrl("Library/Views/Plan"))).headers.get("x-doklin-view"), "1");
   assert.equal((await api(docUrl("Library/Views/Bare"))).headers.get("x-doklin-view"), null);
   assert.equal((await view("Library/Views/Plan.md")).status, 200, "the note named in full");
-  assert.equal((await view("Library/Views/Plan.html")).status, 400, "nor an html version's");
-  assert.deepEqual([(await view("Library/Views/Page", "PUT", "", { body: FITS })).json.code], ["no_md"], "a page alone has no note to dress");
-  assert.equal((await view("Library/Views/Nope", "PUT", "", { body: FITS })).status, 404, "a view comes after its note");
+  const nope = await view("Library/Views/Nope", "PUT", "", { body: FITS });
+  assert.deepEqual([nope.status, nope.json.error], [404, 'there is no document at "Library/Views/Nope"'], "a view comes after its note");
 
   // Every write of the note says whether its view still fits; none is refused for it.
   const kept = await api(docUrl("Library/Views/Plan"), { method: "PUT", body: NOTE + "- three\n", headers: { "if-rev": "1" } });
@@ -11263,9 +10844,9 @@ await test("views: an agent reads, writes and removes a note's view by the note'
   assert.deepEqual([drift.status, drift.json.rev, drift.json.fits, drift.json.problems.length], [200, 2, false, 2], "a view that does not fit is stored, said");
 
   // `info` reads both and says what does not fit.
-  const info = (await api(docUrl("Library/Views/Plan", "", "&info=1"))).json;
+  const info = (await api(docUrl("Library/Views/Plan", "&info=1"))).json;
   assert.deepEqual([info.view.file, info.view.rev, info.view.fits, info.view.problems.length, info.view.byName], ["Plan.view", 2, false, 2, "Designer"]);
-  assert.equal((await api(docUrl("Library/Views/Bare", "", "&info=1"))).json.view, undefined);
+  assert.equal((await api(docUrl("Library/Views/Bare", "&info=1"))).json.view, undefined);
 
   // A listing: the view from the file list, whether it fits from the index.
   const fitOf = async () => (await api(treeUrl("Library/Views"))).json;
@@ -11983,22 +11564,22 @@ await test("boards: a folder's boards.json syncs as a document does — a Mac's 
   assert.ok(pathsIn((await api(treeUrl("", "&deep=1"))).json).every((p) => !/boards/i.test(p)), "nor in the workspace itself");
   assert.deepEqual(pathsIn((await caughtUp(() => api(treeUrl("Library/Board", where("status:Doing")))) ).json), ["Library/Board/Fix"]);
 
-  // It has no document's name, so no route that reads or writes one takes it.
+  // No path names it: `boards.json` is a document's name, whose file would
+  // be boards.json.md, and there is none.
   for (const p of ["Library/Board/boards.json", "Library/Empty/BOARDS.JSON"]) {
     for (const res of [
       await api(docUrl(p)),
-      await api(docUrl(p, "", "&info=1")),
+      await api(docUrl(p, "&info=1")),
       await api(commentsUrl(p)),
       await api(`/api/agent/links?path=${encodeURIComponent(p)}`),
       await api("/api/agent/comments", { method: "POST", body: { path: p, on: "boards", body: "?" } }),
       await api("/api/agent/tag", { method: "POST", body: { path: p, set: { status: "Done" } } }),
       await api("/api/agent/move", { method: "POST", body: { from: p, to: "Library/elsewhere.json" } }),
       await api("/api/agent/pages", { method: "PUT", body: { path: p } }),
-      await put(api, p, "{}"),
       await api(docUrl(p), { method: "DELETE" }),
     ]) {
-      assert.equal(res.status, 400, `${p}: ${res.text}`);
-      assert.match(res.json.error, /Doklin syncs markdown and html documents only/);
+      assert.equal(res.status, 404, `${p}: ${res.text}`);
+      assert.match(res.json.error, /(no document|nothing) at/, `${p}: ${res.text}`);
     }
   }
   assert.equal((await api(docUrl("Library/Board/boards"))).status, 404, "and it is no document called boards");
@@ -12020,8 +11601,7 @@ await test("boards: a folder's boards.json syncs as a document does — a Mac's 
 
   // Nor is it a page: only a document has one.
   const page = await api("/api/agent/pages", { method: "PUT", body: { path: "Library/Board/boards.json", slug: "the-board" } });
-  assert.equal(page.status, 400, page.text);
-  assert.match(page.json.error, /^Doklin syncs markdown and html documents only — "boards\.json" is neither\./);
+  assert.deepEqual([page.status, page.json.error], [404, 'there is no document at "Library/Board/boards.json" to publish']);
   assert.equal((await pub("/the-board")).status, 404);
 
   // An agent's write beside it keeps it as it was.
@@ -12209,14 +11789,14 @@ await test("boards: a browser shows a folder as a board through one route — it
   assert.equal((await browser(`/api/spaces/${sprint.id}`, { method: "DELETE", cookie: WEB })).json.kept, true);
 });
 
-await test("boards: a browser reads the tags of a whole folder in one request — every note directly in it, from the tags index caught up first (202 while it reads), never a note beneath it, an html page or the board itself", async () => {
+await test("boards: a browser reads the tags of a whole folder in one request — every note directly in it, from the tags index caught up first (202 while it reads), never a note beneath it, a view or the board itself", async () => {
   const tags = (dir, space = "") => browser(`/api/web/tags?space=${space}&dir=${encodeURIComponent(dir)}`, { cookie: WEB });
   const files = {
     "Cards/a.md": "---\nstatus: Doing\npriority: p1\nowner: Sam\n---\n# A\n",
     "Cards/b.md": "---\nStatus: doing\n---\nB.\n",
     "Cards/c.md": "No block.\n",
     "Cards/d.md": "---\nstatus: Blocked\n---\nD.\n",
-    "Cards/page.html": "<p>A page.</p>\n",
+    "Cards/a.view": '<view v="1">\n</view>\n',
     "Cards/boards.json": boardText("status"),
     "Cards/Sub/e.md": "---\nstatus: Done\n---\nE.\n",
   };
@@ -12232,7 +11812,7 @@ await test("boards: a browser reads the tags of a whole folder in one request �
   const answered = await caughtUp(() => tags("Cards"));
   assert.equal(answered.status, 200, answered.text);
   const { notes } = answered.json;
-  assert.deepEqual(Object.keys(notes).sort(), cards.map(fid).sort(), "every note directly in the folder — not the html page, the board or a note beneath it");
+  assert.deepEqual(Object.keys(notes).sort(), cards.map(fid).sort(), "every note directly in the folder — not a view, the board or a note beneath it");
   assert.deepEqual(notes[fid("Cards/a.md")], [{ name: "status", value: "Doing" }, { name: "priority", value: "p1" }], "the listed tags, in the list's order");
   assert.deepEqual(notes[fid("Cards/b.md")], [{ name: "status", value: "doing" }], "named as the list spells it, valued as the note does");
   assert.deepEqual(notes[fid("Cards/c.md")], []);
@@ -12749,6 +12329,37 @@ await test("drive: replacing a file, for an agent — no *seen*: it replaces wit
   const nowhere = await bot("/uploads", { method: "POST", body: { path: "Library/Brand/Nope/x.pdf", size: 3 } });
   assert.deepEqual([nowhere.status, nowhere.json.error], [404, "There is no folder Library/Brand/Nope. Make it with doklin drive mkdir."]);
   assert.equal((await bot("/uploads", { method: "POST", body: { path: "Library", size: 3 } })).status, 400);
+});
+
+await test("documents: a name the Drive has a file at is still a document's — a read of none says the Drive has a file there, a write makes the document and says the file stays the Drive's", async () => {
+  const api = as(DRIVE_BOT);
+  const path = "Library/Brand/guide.pdf";
+  const drive = await owner("/list?folder=" + BRAND.id);
+  const guide = drive.json.files.find((f) => f.name === "guide.pdf");
+  assert.ok(guide, drive.text);
+
+  const read = await api(docUrl(path));
+  assert.deepEqual(
+    [read.status, read.json.code, read.json.error],
+    [404, "drive_file", `there is no document at "${path}" — the Drive has a file there, which doklin drive reads and changes`],
+  );
+  assert.deepEqual([(await api(docUrl("Library/Brand/GUIDE.PDF", "&info=1"))).json.code], ["drive_file"], "in any case");
+  const none = await api(docUrl("Library/Brand/brief.pdf"));
+  assert.deepEqual([none.status, none.json.code, none.json.error], [404, undefined, 'there is no document at "Library/Brand/brief.pdf"']);
+
+  const made = await api(docUrl(path), { method: "PUT", body: "Notes on the guide.\n" });
+  assert.equal(made.status, 201, made.text);
+  assert.deepEqual(
+    [made.json.path, made.json.file, made.json.notes],
+    [path, "guide.pdf.md", [`The Drive has a file at "${path}" too: this is the document of that name, and the file stays the Drive's, which doklin drive reads and changes.`]],
+  );
+  assert.equal((await api(docUrl(path))).text, "Notes on the guide.\n", "read by the same name");
+  const again = await api(docUrl(path), { method: "PUT", body: "Notes on the guide, again.\n", headers: { "if-rev": "1" } });
+  assert.deepEqual([again.status, again.json.notes], [200, undefined], "said once, when the document is made");
+  const after = await owner(`/files/${guide.id}`);
+  assert.deepEqual([after.json.file.version, after.json.file.name], [guide.version, "guide.pdf"], "the Drive's file is as it was");
+
+  assert.equal((await api(docUrl(path), { method: "DELETE" })).status, 200);
 });
 
 await test("drive: an upload resumes — parts of exactly a part's length in any order, GET says which landed, a commit names the ones missing; only its maker reaches it, and dropping it aborts R2's upload", async () => {

@@ -91,7 +91,6 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "api",
   "__web",
-  "raw",
   "og.png",
   "robots.txt",
   "favicon.ico",
@@ -178,10 +177,10 @@ export const MAX_VERSION_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 export const MAX_VERSION_BLOB_BYTES = MAX_FILE_BYTES;
 export const MAX_VERSION_SNAPSHOTS = 2000;
 
-/** What a document's name ends in: markdown or html. Lowercased ASCII-only,
- *  as the engine lowercases it (`DOCUMENT_SUFFIXES`, engine/src/lib.rs —
- *  change both). */
-const DOCUMENT_SUFFIXES = [".md", ".markdown", ".mdown", ".mkd", ".html"] as const;
+/** What a document's file name ends in: a markdown extension. Lowercased
+ *  ASCII-only, as the engine lowercases it (`DOCUMENT_SUFFIXES`,
+ *  engine/src/lib.rs — change both). */
+const DOCUMENT_SUFFIXES = [".md", ".markdown", ".mdown", ".mkd"] as const;
 
 /** What a file's name has to end in for Doklin to sync it: a document, a
  *  document's comments (`<stem>.meta.jsonl`), or a note's custom view
@@ -207,8 +206,8 @@ export function syncs(path: string): boolean {
   return isBoardsFile(path) || endsIn(path, SYNCED_SUFFIXES);
 }
 
-/** Whether the file at `path` is a document: a markdown or an html file. Of
- *  the files that sync, only a document has a page; a sidecar and a view are
+/** Whether the file at `path` is a document: a markdown file. Of the files
+ *  that sync, only a document has a page; a sidecar and a view are
  *  its document's, and `boards.json` its folder's (`is_document`,
  *  engine/src/lib.rs — change both). */
 export const isDocument = (path: string): boolean => endsIn(path, DOCUMENT_SUFFIXES);
@@ -219,7 +218,6 @@ const CONTENT_TYPES: Record<string, string> = {
   markdown: "text/markdown; charset=utf-8",
   mdown: "text/markdown; charset=utf-8",
   mkd: "text/markdown; charset=utf-8",
-  html: "text/html; charset=utf-8",
   json: "application/json",
   jsonl: "application/json",
   view: "text/plain; charset=utf-8",
@@ -230,7 +228,7 @@ export const contentTypeOf = (path: string): string =>
   CONTENT_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
 
 /** What a path outside `syncs` is told, wherever it is refused. */
-export const UNSYNCED_SENTENCE = "Doklin syncs markdown and html documents only";
+export const UNSYNCED_SENTENCE = "Doklin syncs Markdown documents only";
 
 /** A path relative to the workspace root: forward slashes, no traversal, bounded depth and length. */
 export function validPath(p: unknown): p is string {

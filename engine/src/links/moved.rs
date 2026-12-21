@@ -21,8 +21,7 @@
 //! none, by its path as it led at that save.
 //!
 //! A document with no file id (in a folder that doesn't sync, a file no
-//! list carries yet, a note's html version, which has none of its own to
-//! the apps: `documents_of`) is given a stand-in by the walk (`stand_in`), so
+//! list carries yet) is given a stand-in by the walk (`stand_in`), so
 //! that a link by its path follows it through the move. A stand-in is the
 //! walk's own: no record is written with one.
 
@@ -31,7 +30,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::rule::{folder_of, is_markdown, key_target, label_of, link_key, links_to_save, markdown_destination, Doc, Docs, Link, Place};
+use super::rule::{folder_of, key_target, label_of, link_key, links_to_save, markdown_destination, Doc, Docs, Link, Place};
 use super::words::links_for_sidecar;
 use super::written::links_in;
 use super::{notes, walk, Cache, Section};
@@ -163,12 +162,6 @@ fn was_at(now: &str, moves: &[(String, String)]) -> String {
     at
 }
 
-/// A path without its extension, lower-cased: what a note and its html
-/// version share.
-fn stem(rel: &str) -> String {
-    rel.rsplit_once('.').map_or(rel, |(stem, _)| stem).to_lowercase()
-}
-
 /// Write the links of every note `ask.moves` left stale: the notes that
 /// link to a document that moved, and the notes that moved themselves. Each
 /// is written as `after_move` says, the way the app saves a note; `touched`
@@ -192,14 +185,11 @@ pub(crate) fn rewrite(cache: &Cache, root: &str, ask: &MovedAsk, touched: &dyn F
     let (mut before, mut after) = (Vec::new(), Vec::new());
     let (mut moved_ids, mut moved_from) = (HashSet::new(), HashSet::new());
     for (section, files) in &walked {
-        let noted: HashSet<String> = files.keys().filter(|rel| is_markdown(rel)).map(|rel| stem(rel)).collect();
         for rel in files.keys().filter(|rel| crate::is_document(rel)) {
             let now = section.ws_rel(rel);
             let was = was_at(&now, &ask.moves);
-            // A note's html version has no id of its own to the apps.
-            let rendition = !is_markdown(rel) && noted.contains(&stem(rel));
-            let known = || ask.ids.get(&was.to_lowercase()).or_else(|| ask.ids.get(&now.to_lowercase())).cloned();
-            let id = (!rendition).then(known).flatten().unwrap_or_else(|| stand_in(&was));
+            let known = ask.ids.get(&was.to_lowercase()).or_else(|| ask.ids.get(&now.to_lowercase())).cloned();
+            let id = known.unwrap_or_else(|| stand_in(&was));
             if was == now {
                 before.push(Doc { path: now.clone(), file: Some(id.clone()), section: named(section) });
             } else {
@@ -319,9 +309,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         write(root, "Library/GTM/launch-plan.md", "# Launch\n\n[q1](../Roadmap/q1.md)\n");
-        write(root, "Library/GTM/launch-plan.html", "<h1>Launch</h1>");
         // By its record, with a comment and a table's widths beside it.
-        write(root, "Library/Roadmap/q1.md", "[launch-plan](../GTM/launch-plan.md#friday) and [the page](../GTM/launch-plan.html)\n");
+        write(root, "Library/Roadmap/q1.md", "[launch-plan](../GTM/launch-plan.md#friday)\n");
         let thread = r#"{"t":"mthread","id":"c1","comments":[{"author":"m-ada","at":1,"body":"Friday?"}]}"#;
         let widths = r#"{"t":"tcols","id":"t1","cols":[120,80]}"#;
         let beside = |link: &str| format!("{{\"doklin\":\"meta\",\"v\":1}}\n{link}\n{thread}\n{widths}\n");
@@ -336,12 +325,8 @@ mod tests {
         // And this one links elsewhere.
         write(root, "Library/other.md", "[q1](Roadmap/q1.md)\n");
 
-        let ids = [("Library/GTM/launch-plan.md", "f-launch"), ("Library/GTM/launch-plan.html", "f-page"), ("Library/Roadmap/q1.md", "f-q1")];
-        let mut ask = moved(
-            root,
-            &ids,
-            &[("Library/GTM/launch-plan.md", "Library/GTM/launch.md"), ("Library/GTM/launch-plan.html", "Library/GTM/launch.html")],
-        );
+        let ids = [("Library/GTM/launch-plan.md", "f-launch"), ("Library/Roadmap/q1.md", "f-q1")];
+        let mut ask = moved(root, &ids, &[("Library/GTM/launch-plan.md", "Library/GTM/launch.md")]);
         ask.held.insert(lease_key("Library/held.md"));
         let heard = RefCell::new(Vec::new());
         let touched = |path: &Path| heard.borrow_mut().push(path.strip_prefix(root).unwrap().to_string_lossy().to_string());
@@ -350,7 +335,7 @@ mod tests {
 
         assert_eq!(did.written, ["Library/GTM/by-path.md", "Library/Roadmap/q1.md", "My files/mine.md"]);
         assert_eq!(did.failed, Vec::<String>::new());
-        assert_eq!(read(root, "Library/Roadmap/q1.md"), "[launch](../GTM/launch.md#friday) and [the page](../GTM/launch.html)\n");
+        assert_eq!(read(root, "Library/Roadmap/q1.md"), "[launch](../GTM/launch.md#friday)\n");
         assert_eq!(
             read(root, "Library/Roadmap/q1.meta.jsonl"),
             beside(r#"{"t":"link","id":"../GTM/launch.md","file":"f-launch"}"#),

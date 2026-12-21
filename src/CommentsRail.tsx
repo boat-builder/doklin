@@ -73,24 +73,14 @@ export type RailLinks = {
 };
 
 // One thread as the rail renders it. `anchorTop` is the anchor's vertical
-// offset in the host's coordinate space — the scroll container's content
-// space for the markdown editor, the page's for the html view; either way
-// the cards move with the document. `orphaned` marks a thread whose anchor
-// no longer exists in the document (an html rendition regenerated out from
-// under its comments); the card stays, labeled, instead of vanishing.
-//
-// `on` and `note` are the html view's: there a thread's place is not always
-// marked in the text (a thread on a part has no words to tint), so its card
-// says what it is on — the quoted words, or the kind of part and what it is
-// called — and `note` says when that is no longer quite what was commented
-// on.
+// offset in the scroll container's content space, so the cards move with
+// the note. `orphaned` marks a thread whose marker is no longer in the
+// note; the card stays, labeled, instead of vanishing.
 export type RailThread = {
   id: string;
   comments: CommentEntry[];
   anchorTop: number;
   orphaned?: boolean;
-  on?: { quote: string } | { kind: string; title: string };
-  note?: string;
 };
 
 // Which entry is being edited: the thread + its index (0 = the opener).
@@ -107,15 +97,6 @@ type Props = {
   // Macs share. Display-name matching, not security — the document format has no identity stronger
   // than a name, and that's fine here.
   selfAuthor: string;
-  // The thread whose place is under the pointer (its card lights with it),
-  // and the card the pointer is over (so its place can light). The html
-  // view's; a note's threads light in the text itself.
-  hoverId?: string | null;
-  onHover?: (id: string | null) => void;
-  // Where what the cards sit beside ends, when nothing can scroll past it
-  // (an html page's height): a card is kept above it, or its foot could
-  // never be reached. A note's rail has none: it grows its own scroller.
-  floor?: number;
   // The cards stand beside what they are on, not down the pane's edge (a
   // sheet's selected cell, sheetTools.ts): how far from the left of the
   // host's space the rail starts, and the floor the open card is kept
@@ -128,7 +109,7 @@ type Props = {
   // the markers and the card put it away (`onClose`), what is being written
   // in it kept as a press elsewhere keeps it. A press in `own` is the
   // document's, which opens and closes cards from its words itself (the
-  // note's text, the page's frame). Absent, the cards stand down a column
+  // note's text). Absent, the cards stand down a column
   // beside the document.
   over?: { onClose: () => void; own: RefObject<HTMLElement | null> };
   // Whom the comments can mention; omit where nobody can be (a folder that
@@ -242,9 +223,6 @@ export default function CommentsRail({
   activeId,
   editing,
   selfAuthor,
-  hoverId = null,
-  onHover,
-  floor: ownFloor,
   beside,
   over,
   people,
@@ -314,7 +292,7 @@ export default function CommentsRail({
     for (const id of refsRef.current.keys()) if (!ids.has(id)) refsRef.current.delete(id);
   }, [threads]);
 
-  const floor = beside?.floor ?? ownFloor;
+  const floor = beside?.floor;
   const tops = useMemo(
     () => layoutCards(threads, heightsRef.current, activeId, floor ?? null),
     // measureTick invalidates when observed card heights change.
@@ -351,15 +329,13 @@ export default function CommentsRail({
           <button
             key={t.id}
             type="button"
-            className={`comment-marker ${t.id === activeId ? "is-active" : ""} ${t.id === hoverId ? "is-lit" : ""}`}
+            className={`comment-marker ${t.id === activeId ? "is-active" : ""}`}
             style={{ top: `${markerTops.get(t.id) ?? t.anchorTop}px` }}
             title={markerLabel(t)}
             aria-label={markerLabel(t)}
             aria-expanded={t.id === activeId}
             // The focus stays where it is: in the text, or in a card.
             onMouseDown={(e) => e.preventDefault()}
-            onMouseEnter={onHover && (() => onHover(t.id))}
-            onMouseLeave={onHover && (() => onHover(null))}
             onClick={() => (t.id === activeId ? close() : onActivate(t.id))}
           >
             <BubbleIcon size={11} />
@@ -372,7 +348,6 @@ export default function CommentsRail({
             thread={open}
             top={openTop}
             active
-            lit={false}
             editing={editing && editing.id === open.id ? editing.index : null}
             selfAuthor={selfAuthor}
             people={people} links={links}
@@ -398,11 +373,9 @@ export default function CommentsRail({
           thread={t}
           top={tops.get(t.id) ?? t.anchorTop}
           active={t.id === activeId}
-          lit={t.id === hoverId}
           editing={editing && editing.id === t.id ? editing.index : null}
           selfAuthor={selfAuthor}
           people={people} links={links}
-          onHover={onHover}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
           onCommitEdit={onCommitEdit}
@@ -421,12 +394,10 @@ function ThreadCard({
   thread,
   top,
   active,
-  lit,
   editing,
   selfAuthor,
   people,
   links,
-  onHover,
   onClose,
   onActivate,
   onStartEdit,
@@ -440,12 +411,10 @@ function ThreadCard({
   thread: RailThread;
   top: number;
   active: boolean;
-  lit: boolean; // its place is under the pointer
   editing: number | null; // index of the entry being edited, if in this card
   selfAuthor: string;
   people?: RailPeople;
   links?: RailLinks;
-  onHover?: (id: string | null) => void;
   // The card lies over the document (`over`): its close button puts it away.
   onClose?: () => void;
   onActivate: (id: string) => void;
@@ -477,10 +446,8 @@ function ThreadCard({
   return (
     <div
       ref={setRef}
-      className={`comment-card ${active ? "is-active" : ""} ${lit ? "is-lit" : ""} ${onClose ? "is-over" : ""}`}
+      className={`comment-card ${active ? "is-active" : ""} ${onClose ? "is-over" : ""}`}
       style={{ top: `${top}px` }}
-      onMouseEnter={onHover && (() => onHover(id))}
-      onMouseLeave={onHover && (() => onHover(null))}
       onMouseDown={(e) => {
         // Activate without stealing focus from a textarea inside the card
         // (or an editing textarea elsewhere).
@@ -513,16 +480,6 @@ function ThreadCard({
       {thread.orphaned && (
         <div className="comment-orphan-note">Commented spot no longer in the document</div>
       )}
-      {thread.on &&
-        ("quote" in thread.on ? (
-          <blockquote className="comment-on-quote">{thread.on.quote}</blockquote>
-        ) : (
-          <div className="comment-on-part">
-            {thread.on.kind}
-            {thread.on.title && <span className="comment-on-title"> · {thread.on.title}</span>}
-          </div>
-        ))}
-      {thread.note && <div className="comment-on-note">{thread.note}</div>}
       <EntryRow
         entry={opener}
         editing={editing === 0}

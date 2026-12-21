@@ -35,7 +35,7 @@ fn where_narrows_ls_and_search_and_a_worker_from_before_tags_is_exit_7() {
         "dir": "Library",
         "folders": [],
         "where": [{ "name": "status", "value": "Doing" }],
-        "documents": [{ "path": "Library/a", "md": { "rev": 1 }, "tags": [{ "name": "status", "value": "Doing", "known": true }] }]
+        "documents": [{ "path": "Library/a", "rev": 1, "tags": [{ "name": "status", "value": "Doing", "known": true }] }]
     });
     let (home, worker) = logged_in(
         "where",
@@ -84,13 +84,13 @@ fn where_narrows_ls_and_search_and_a_worker_from_before_tags_is_exit_7() {
 #[test]
 fn tag_sends_each_value_or_a_removal_and_tags_asks_for_the_list() {
     let list = json!({ "tags": [{ "name": "status", "values": ["Todo", "Done"], "desc": "Where it stands." }] });
-    let set = json!({ "path": "Library/a", "version": "md", "rev": 3, "tags": [{ "name": "status", "value": "Done", "known": true }] });
+    let set = json!({ "path": "Library/a", "rev": 3, "tags": [{ "name": "status", "value": "Done", "known": true }] });
     let (home, worker) = logged_in(
         "set",
         vec![
             (200, "", list.to_string()),
             (200, "", set.to_string()),
-            (200, "", json!({ "path": "Library/a", "version": "md", "rev": 4, "tags": [], "written": false }).to_string()),
+            (200, "", json!({ "path": "Library/a", "rev": 4, "tags": [], "written": false }).to_string()),
             (404, "", json!({ "error": "not found" }).to_string()),
         ],
     );
@@ -169,7 +169,7 @@ fn where_compares_days_and_values_and_sort_orders_by_a_tag() {
         { "name": "due", "kind": "date" }
     ] });
     let row = |path: &str, tags: Value, created: Value, edited: u64| {
-        json!({ "path": path, "md": { "rev": 1, "changed": edited }, "tags": tags, "created": created, "edited": edited })
+        json!({ "path": path, "rev": 1, "tags": tags, "created": created, "edited": edited })
     };
     let listed = json!({
         "dir": "Library",

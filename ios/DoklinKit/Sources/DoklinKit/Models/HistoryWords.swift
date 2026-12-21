@@ -302,12 +302,12 @@ public struct DiffLine: Identifiable, Equatable, Sendable {
 /* ---------- Recently deleted ---------- */
 
 /// One row of Recently deleted: a file the history holds and the folder
-/// does not — or a note or page, whose files (its markdown, its html, its
-/// comments) went together and come back together.
+/// does not — or a note, whose files (its markdown, its comments, its view)
+/// went together and come back together.
 public struct DeletedDocument: Identifiable, Hashable, Sendable {
     /// The version store that holds it, absolute: its section's.
     public let store: String
-    /// The file it opens as: a note's markdown, else its page.
+    /// The file it opens as: a note's markdown, when it is among them.
     public let primary: DeletedFile
     /// The rest of the document's files.
     public let companions: [DeletedFile]
@@ -320,7 +320,7 @@ public struct DeletedDocument: Identifiable, Hashable, Sendable {
     public var name: String {
         let kind = FileKind.of(primary.path)
         let name = DocLinks.name(of: primary.path)
-        return kind == .markdown || kind == .html ? DocLinks.stem(of: name) : name
+        return kind == .markdown ? DocLinks.stem(of: name) : name
     }
 
     /// The deleted files of one store, as rows, the most recently seen first.
@@ -334,13 +334,7 @@ public struct DeletedDocument: Identifiable, Hashable, Sendable {
             if byKey[key] == nil { order.append(key) }
             byKey[key, default: []].append(file)
         }
-        let rank = { (file: DeletedFile) -> Int in
-            switch FileKind.of(file.path) {
-            case .markdown: return 0
-            case .html: return 1
-            default: return 2
-            }
-        }
+        let rank = { (file: DeletedFile) -> Int in FileKind.of(file.path) == .markdown ? 0 : 1 }
         return order
             .compactMap { key -> DeletedDocument? in
                 let members = (byKey[key] ?? []).sorted { rank($0) < rank($1) }
@@ -350,13 +344,13 @@ public struct DeletedDocument: Identifiable, Hashable, Sendable {
             .sorted { $0.lastSeenMs > $1.lastSeenMs }
     }
 
-    /// The folder and stem a note, a page, comments or a view are one document by.
+    /// The folder and stem a note, its comments and its view are one document by.
     private static func documentKey(_ path: String) -> String? {
         let name = DocLinks.name(of: path)
         let stem: String
         if let part = DocLinks.partSuffix(of: name) {
             stem = String(name.dropLast(part.count))
-        } else if [.markdown, .html].contains(FileKind.of(name)) {
+        } else if FileKind.of(name) == .markdown {
             stem = DocLinks.stem(of: name)
         } else {
             return nil

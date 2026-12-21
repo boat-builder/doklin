@@ -759,21 +759,17 @@ public enum Tags {
        written. A file's row says when it was made and by whom (`made`,
        `madeBy`, kept by the domain from its first write) and when its text
        last changed and by whom (`mtime`, `by`; a rename or a move is no
-       change). A document is its markdown and its html: made when the first
-       of them was, changed when the last was. Held to
+       change). Held to
        verify-harness/tags-fixture.json with src/tags.ts and the engine:
        change all three. */
 
-    /// A document's facts from its files: made by whoever made the first of
-    /// them, changed by whoever changed the last; of two at once, the first.
-    public static func factsOf(_ files: [FileFacts]) -> DocFacts {
-        var made: FileFacts?
-        var changed: FileFacts?
-        for f in files {
-            if let at = f.made, made.map({ at < $0.made! }) ?? true { made = f }
-            if let at = f.mtime, changed.map({ at > $0.mtime! }) ?? true { changed = f }
-        }
-        return DocFacts(created: made?.made, createdBy: made?.madeBy, edited: changed?.mtime, editedBy: changed?.by)
+    /// A document's facts from its file's row: who made it goes with when,
+    /// and who changed it last with when.
+    public static func factsOf(_ file: FileFacts) -> DocFacts {
+        DocFacts(
+            created: file.made, createdBy: file.made == nil ? nil : file.madeBy,
+            edited: file.mtime, editedBy: file.mtime == nil ? nil : file.by
+        )
     }
 
     /// Whether a document's facts hold a filter of an automatic tag. Created

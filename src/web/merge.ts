@@ -11,8 +11,7 @@
 // copy would be a name that doesn't sync.
 
 import { canonicalJson, newBoard, parseBoards, serializeBoards, type Board } from "../boards";
-import { mergeHtmlThreads, type HtmlThread } from "../htmlComments";
-import { parseEntityMeta, serializeEntityMeta, type LinkRecord, type MdThread, type PersonRecord } from "../metaFile";
+import { mergeThreads, parseEntityMeta, serializeEntityMeta, type LinkRecord, type PersonRecord } from "../metaFile";
 
 /* ---------- Text ---------- */
 
@@ -206,14 +205,11 @@ function mergePeople(base: PersonRecord[], ours: PersonRecord[], theirs: PersonR
   });
 }
 
-const NO_ANCHOR = { path: "", tag: "", text: "" };
-const anchored = (threads: MdThread[]): HtmlThread[] => threads.map((t) => ({ ...t, anchor: NO_ANCHOR }));
-
 /**
  * Two versions of a document's sidecar in one, against the one both started
  * from (null: it had none). Threads fold as the open document's do when a
- * change arrives (`mergeHtmlThreads`): a reply on either side is kept, and a
- * deletion sticks. `exists` says whether a file id is one of the
+ * change arrives (`mergeThreads`, src/metaFile.ts): a reply on either side
+ * is kept, and a deletion sticks. `exists` says whether a file id is one of the
  * workspace's, in any section (`mergeLinks`).
  */
 export function mergeMeta(base: string | null, ours: string, theirs: string, exists: (file: string) => boolean): string {
@@ -222,8 +218,7 @@ export function mergeMeta(base: string | null, ours: string, theirs: string, exi
   const o = parseEntityMeta(ours);
   const t = parseEntityMeta(theirs);
   return serializeEntityMeta({
-    hthreads: mergeHtmlThreads(b.hthreads, o.hthreads, t.hthreads),
-    mthreads: mergeHtmlThreads(anchored(b.mthreads), anchored(o.mthreads), anchored(t.mthreads)).map(({ id, comments }) => ({ id, comments })),
+    mthreads: mergeThreads(b.mthreads, o.mthreads, t.mthreads),
     tcols: mergeKeyed(b.tcols, o.tcols, t.tcols, (c) => c.id),
     links: mergeLinks(b.links, o.links, t.links, exists),
     people: mergePeople(b.people, o.people, t.people),
