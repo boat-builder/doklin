@@ -31,7 +31,7 @@ import {
 } from "../../src/tableColour";
 import { isDrawingLanguage, sanitizeDrawing } from "../../src/drawingSvg";
 import { CALLOUTS, calloutIconSvg, parseCalloutMarker, type CalloutKind } from "../../src/calloutTypes";
-import { isFlowchart } from "../../src/flowchart/kind";
+import { isFlowchart, isMermaidLanguage } from "../../src/flowchart/kind";
 import { FONT_PRELOAD, KIND_COLOURS, PAGE_THEME } from "./theme";
 import type { PageDriveLink } from "./pageFiles";
 
@@ -285,7 +285,7 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
         // source, as the app shows it.
         const lang = String(token.lang ?? "");
         // A flowchart: its code block, marked so the page asks for the module that draws it.
-        if (/^(mermaid|mmd)$/i.test(lang.trim()) && isFlowchart(token.text)) {
+        if (isMermaidLanguage(lang) && isFlowchart(token.text)) {
           return base.code({ ...token, lang: "mermaid" }).replace("<pre>", `<pre ${FLOWCHART_MARK}>`);
         }
         if (!isDrawingLanguage(lang)) return base.code(token);

@@ -1,0 +1,615 @@
+{
+  "about": "The custom view format's shared cases (docs/views.md): the reader (read), the stylesheet as a page puts it on (css), the note's outline (outline), the fit check (fit) and what a values rule reads (values, spans). The apps and the worker answer them through the same modules (src/viewFile.ts, src/viewSelector.ts, src/viewFit.ts, src/viewValues.ts); verify-harness/views.test.mjs runs them.",
+  "read": [
+    {
+      "name": "the Launch plan view",
+      "view": "<view v=\"1\">\n\n<style>\n/* Launch plan: a summary band, then cards. */\n.note {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n  container-type: inline-size;\n}\nheader { grid-column: 1 / -1; padding: 26px 28px 22px; border-radius: 16px; }\nheader > p { max-width: 58ch; margin: 0; color: var(--text-2); }\n.stats { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }\n.stats li { padding: 12px 14px; border-radius: 12px; background: var(--sheet); }\n.stats strong { font: 500 28px/1.15 var(--font-heading); color: var(--text-1); }\nsection.level-2 { padding: 18px 20px; border-radius: 14px; background: var(--raised); }\nsection.level-2 > h2 { font: 600 12px/1.3 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; }\n.body > :last-child { margin-bottom: 0; }\nsection.phases, section.faq { grid-column: 1 / -1; }\nsection.phases [data-active] > h3 { color: var(--link); border-bottom-color: var(--accent); }\nsection.phases section > .body { padding-top: 12px; animation: rise 0.22s ease-out; }\nsection.faq section + section { border-top: 1px solid var(--border); }\n.weekly td:last-child {\n  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat left / calc(var(--n) / var(--max) * 100%) 100%;\n}\n@keyframes rise { from { opacity: 0; transform: translateY(4px); } }\n@container (max-width: 560px) {\n  section.level-2 { grid-column: 1 / -1; }\n  .stats { grid-template-columns: 1fr; }\n}\n</style>\n\n<tabs for=\"section.phases\"/>\n<toggle for=\"section.faq > .body > section\" start=\"closed\"/>\n<values for=\".weekly\"/>\n<expect for=\".stats li\" max-words=\"5\"/>\n<expect for=\".stats li\" max-items=\"4\"/>\n\n<!-- A script runs only in an island. -->\n<island for=\".weekly\" place=\"above\">\n  <style>svg { display: block; width: 100%; height: 150px; }</style>\n  <svg id=\"chart\" role=\"img\" aria-label=\"Sign-ups by week\"></svg>\n  <script>\n    doklin.ready(({ data }) => { document.getElementById(\"chart\").dataset.rows = String(data.rows.length); });\n  </script>\n</island>\n\n</view>\n",
+      "ok": true,
+      "parts": [
+        "stats",
+        "phases",
+        "faq",
+        "weekly"
+      ]
+    },
+    {
+      "name": "an empty view",
+      "view": "<view v=\"1\">\n\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "comments around and inside",
+      "view": "<!-- top -->\n<view v=\"1\">\n<!-- inside -->\n</view>\n<!-- after -->\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "not a view",
+      "view": "hello",
+      "problem": "A view file opens with <view v=\"1\"> and ends with </view>."
+    },
+    {
+      "name": "another version",
+      "view": "<view v=\"2\"></view>",
+      "problem": "This view is not in a version Doklin reads: it opens with <view v=\"1\">."
+    },
+    {
+      "name": "not closed",
+      "view": "<view v=\"1\">\n<tabs for=\"section\"/>\n",
+      "problem": "The view is not closed with </view>."
+    },
+    {
+      "name": "something after the view",
+      "view": "<view v=\"1\">\n\n</view>\n<tabs/>",
+      "problem": "Nothing may follow </view> but comments."
+    },
+    {
+      "name": "a script outside an island",
+      "view": "<view v=\"1\">\n<script>alert(1)</script>\n</view>\n",
+      "problem": "A script may only stand inside an <island>."
+    },
+    {
+      "name": "an element Doklin does not know",
+      "view": "<view v=\"1\">\n<grid for=\"section\"/>\n</view>\n",
+      "problem": "Doklin does not know <grid> in a view: a view holds <style>, <tabs>, <toggle>, <values>, <expect> and <island>."
+    },
+    {
+      "name": "words in the view",
+      "view": "<view v=\"1\">\nLaunch plan\n</view>\n",
+      "problem": "The view holds words outside its elements: \"Launch plan\". A view holds <style>, <tabs>, <toggle>, <values>, <expect> and <island>, and none of the note's words."
+    },
+    {
+      "name": "two stylesheets",
+      "view": "<view v=\"1\">\n<style></style><style></style>\n</view>\n",
+      "problem": "A view has one <style>."
+    },
+    {
+      "name": "a rule with no for",
+      "view": "<view v=\"1\">\n<tabs/>\n</view>\n",
+      "problem": "<tabs> needs for=\"…\": the part of the note it is about."
+    },
+    {
+      "name": "a rule left open",
+      "view": "<view v=\"1\">\n<tabs for=\"section\">\n</view>\n",
+      "problem": "<tabs> stands alone: write <tabs for=\"…\"/>."
+    },
+    {
+      "name": "an attribute a rule does not take",
+      "view": "<view v=\"1\">\n<tabs for=\"section\" mode=\"pills\"/>\n</view>\n",
+      "problem": "<tabs> takes for=\"…\", not mode=\"…\"."
+    },
+    {
+      "name": "an attribute in single quotes",
+      "view": "<view v=\"1\">\n<tabs for='section'/>\n</view>\n",
+      "problem": "<tabs>'s attributes are written name=\"value\", in double quotes: \"<tabs for='section'/>\" is not."
+    },
+    {
+      "name": "an attribute twice",
+      "view": "<view v=\"1\">\n<tabs for=\"a\" for=\"b\"/>\n</view>\n",
+      "problem": "<tabs> says for=\"…\" twice."
+    },
+    {
+      "name": "a toggle's start",
+      "view": "<view v=\"1\">\n<toggle for=\"section\" start=\"shut\"/>\n</view>\n",
+      "problem": "start=\"shut\" on <toggle> is \"open\" or \"closed\"."
+    },
+    {
+      "name": "an expectation of nothing",
+      "view": "<view v=\"1\">\n<expect for=\"section\"/>\n</view>\n",
+      "problem": "<expect> says what the layout holds: max-words=\"…\", max-items=\"…\" or both."
+    },
+    {
+      "name": "an expectation of zero",
+      "view": "<view v=\"1\">\n<expect for=\"section\" max-words=\"0\"/>\n</view>\n",
+      "problem": "max-words=\"0\" on <expect> is not a whole number from 1 up."
+    },
+    {
+      "name": "a step inside a list",
+      "view": "<view v=\"1\">\n<expect for=\".stats > li\" max-words=\"5\"/>\n</view>\n",
+      "problem": "for=\".stats > li\" on <expect>: Inside a list, a table or the tags, step with a space: \".stats > li\" uses \">\", but Doklin's apps draw lists, tables and tags with wrappers of their own, so it would not hold everywhere."
+    },
+    {
+      "name": "where an item stands",
+      "view": "<view v=\"1\">\n<expect for=\".stats li:first-child\" max-words=\"5\"/>\n</view>\n",
+      "problem": "for=\".stats li:first-child\" on <expect>: A view cannot ask where an item stands (:first-child): Doklin's apps draw lists and tables with wrappers of their own. Name the block with a part instead."
+    },
+    {
+      "name": "a drawn state in a rule",
+      "view": "<view v=\"1\">\n<toggle for=\"section[data-open]\"/>\n</view>\n",
+      "problem": "for=\"section[data-open]\" on <toggle>: A rule's for=\"…\" picks blocks of the note, so it cannot ask [data-open], which Doklin sets as it draws the view."
+    },
+    {
+      "name": "a task's state in a rule",
+      "view": "<view v=\"1\">\n<expect for=\".todo li[data-checked='false']\" max-items=\"9\"/>\n</view>\n",
+      "ok": true,
+      "parts": [
+        "todo"
+      ]
+    },
+    {
+      "name": "a quote written as an entity",
+      "view": "<view v=\"1\">\n<expect for=\".todo li[data-checked=&quot;false&quot;]\" max-items=\"9\"/>\n</view>\n",
+      "ok": true,
+      "parts": [
+        "todo"
+      ]
+    },
+    {
+      "name": "an id",
+      "view": "<view v=\"1\">\n<tabs for=\"#plan\"/>\n</view>\n",
+      "problem": "for=\"#plan\" on <tabs>: A view cannot use ids (\"#\"): name the block with a part instead."
+    },
+    {
+      "name": "a part's name in capitals",
+      "view": "<view v=\"1\">\n<tabs for=\".Plan\"/>\n</view>\n",
+      "problem": "for=\".Plan\" on <tabs>: \".Plan\" is not a part's name: a part is named in lower-case letters, digits and hyphens, as in .launch-stats."
+    },
+    {
+      "name": "the pointer in a rule",
+      "view": "<view v=\"1\">\n<toggle for=\"section:hover\"/>\n</view>\n",
+      "problem": "for=\"section:hover\" on <toggle>: A rule's for=\"…\" picks blocks of the note, so it cannot ask :hover."
+    },
+    {
+      "name": "a mark in a rule",
+      "view": "<view v=\"1\">\n<values for=\".stats strong\"/>\n</view>\n",
+      "problem": "for=\".stats strong\" on <values>: A rule's for=\"…\" picks blocks of the note, so it cannot name <strong>, which stands inside a block."
+    },
+    {
+      "name": "outside the note",
+      "view": "<view v=\"1\">\n<tabs for=\"body section\"/>\n</view>\n",
+      "problem": "for=\"body section\" on <tabs>: A view styles only its note, so it cannot name <body>."
+    },
+    {
+      "name": "an element Doklin does not draw",
+      "view": "<view v=\"1\">\n<tabs for=\"div.plan\"/>\n</view>\n",
+      "problem": "for=\"div.plan\" on <tabs>: Doklin draws no <div> in a note: the structure names are in doklin help views."
+    },
+    {
+      "name": ".note inside",
+      "view": "<view v=\"1\">\n<tabs for=\"header .note\"/>\n</view>\n",
+      "problem": "for=\"header .note\" on <tabs>: .note is the note itself, so it can only start a selector, as in \".note > header\"."
+    },
+    {
+      "name": "an island with no script",
+      "view": "<view v=\"1\">\n<island for=\".weekly\"><svg></svg></island>\n</view>\n",
+      "problem": "An <island> holds one <script>: what draws it."
+    },
+    {
+      "name": "an island with two stylesheets",
+      "view": "<view v=\"1\">\n<island for=\".weekly\"><style></style><style></style><script></script></island>\n</view>\n",
+      "problem": "An <island> has at most one <style>."
+    },
+    {
+      "name": "an island's place",
+      "view": "<view v=\"1\">\n<island for=\".weekly\" place=\"left\"><script></script></island>\n</view>\n",
+      "problem": "place=\"left\" on <island> is \"above\", \"below\" or \"instead\"."
+    },
+    {
+      "name": "an island's script with attributes",
+      "view": "<view v=\"1\">\n<island for=\".weekly\"><script src=\"x.js\"></script></island>\n</view>\n",
+      "problem": "An <island>'s <script> and <style> take no attributes: write <script>…</script> with the code inside, and no island within an island."
+    },
+    {
+      "name": "@import",
+      "view": "<view v=\"1\">\n<style>\n@import url(https://example.com/a.css);\n</style>\n</view>\n",
+      "problem": "A view's stylesheet cannot use @import."
+    },
+    {
+      "name": "@font-face",
+      "view": "<view v=\"1\">\n<style>\n@font-face { font-family: Inter; src: url(data:font/woff2;base64,AA); }\n</style>\n</view>\n",
+      "problem": "A view's stylesheet cannot use @font-face: it may use @media, @container, @supports and @keyframes."
+    },
+    {
+      "name": "a url to the outside",
+      "view": "<view v=\"1\">\n<style>\n.note { background: url(https://example.com/a.png); }\n</style>\n</view>\n",
+      "problem": "A view cannot load anything from outside: url(…) may only hold data: or a #fragment."
+    },
+    {
+      "name": "a quoted url to the outside",
+      "view": "<view v=\"1\">\n<style>\n.note { background: url( \"//example.com/a.png\"); }\n</style>\n</view>\n",
+      "problem": "A view cannot load anything from outside: url(…) may only hold data: or a #fragment."
+    },
+    {
+      "name": "image-set",
+      "view": "<view v=\"1\">\n<style>\n.note { background: image-set(\"a.png\" 1x); }\n</style>\n</view>\n",
+      "problem": "A view cannot load anything: image-set() is not allowed."
+    },
+    {
+      "name": "!important",
+      "view": "<view v=\"1\">\n<style>\nsection { display: block !important; }\n</style>\n</view>\n",
+      "problem": "A view's stylesheet cannot use !important: Doklin keeps tabs and closed sections working over it."
+    },
+    {
+      "name": "nesting",
+      "view": "<view v=\"1\">\n<style>\nsection { .stats { gap: 4px; } }\n</style>\n</view>\n",
+      "problem": "A view's stylesheet cannot nest rules: write each selector in full (in \"section\")."
+    },
+    {
+      "name": "an escape",
+      "view": "<view v=\"1\">\n<style>\nsection { position: \\66 ixed; }\n</style>\n</view>\n",
+      "problem": "A view's stylesheet cannot use escapes (\"\\\") outside its strings."
+    },
+    {
+      "name": "a <",
+      "view": "<view v=\"1\">\n<style>\nsection::before { content: \"<b>\"; }\n</style>\n</view>\n",
+      "problem": "A view's stylesheet cannot hold \"<\"."
+    },
+    {
+      "name": "</style> ends the stylesheet, as in a page",
+      "view": "<view v=\"1\">\n<style>\nsection::before { content: \"</style>\"; }\n</style>\n</view>\n",
+      "problem": "A string in the view's stylesheet is not closed."
+    },
+    {
+      "name": "a step out beside the note",
+      "view": "<view v=\"1\">\n<style>\n.note ~ div { display: none; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: A view styles only its note: \".note ~ div\" steps from .note to what stands beside it."
+    },
+    {
+      "name": "where the note stands",
+      "view": "<view v=\"1\">\n<style>\n.note:first-child { gap: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: .note is the note's own box, so it takes nothing but :hover, :focus-within and the like: \".note:first-child\" asks more of it."
+    },
+    {
+      "name": "the note under the pointer",
+      "view": "<view v=\"1\">\n<style>\n.note:hover > header::after { content: \"\"; }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": ":has()",
+      "view": "<view v=\"1\">\n<style>\nsection:has(table) { gap: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: A view cannot use :has(): it would slow typing in a long note."
+    },
+    {
+      "name": ":root",
+      "view": "<view v=\"1\">\n<style>\n:root { --accent: red; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: A view styles only its note, so it cannot use :root."
+    },
+    {
+      "name": "a brace left open",
+      "view": "<view v=\"1\">\n<style>\nsection { gap: 0;\n</style>\n</view>\n",
+      "problem": "A { in the view's stylesheet is not closed with }."
+    },
+    {
+      "name": "a brace in a string",
+      "view": "<view v=\"1\">\n<style>\nsection::after { content: \"}\"; }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "a data url",
+      "view": "<view v=\"1\">\n<style>\n.stats li::before { content: url(\"data:image/svg+xml;utf8,x\"); }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": [
+        "stats"
+      ]
+    },
+    {
+      "name": "the title and the tags in a stylesheet",
+      "view": "<view v=\"1\">\n<style>\n.title { font-size: 40px; } .tags .tag:hover { opacity: 1; } .note > .title + .tags { margin: 0; }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "a step inside the tags",
+      "view": "<view v=\"1\">\n<style>\n.tags > .tag { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: Inside a list, a table or the tags, step with a space: \".tags > .tag\" uses \">\", but Doklin's apps draw lists, tables and tags with wrappers of their own, so it would not hold everywhere."
+    },
+    {
+      "name": "where a tag stands",
+      "view": "<view v=\"1\">\n<style>\n.tags .tag:first-child { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: A view cannot ask where a tag stands (:first-child): Doklin's apps draw the tags with wrappers of their own."
+    },
+    {
+      "name": "a rule on the tags",
+      "view": "<view v=\"1\">\n<expect for=\".tags .tag\" max-items=\"3\"/>\n</view>\n",
+      "problem": "for=\".tags .tag\" on <expect>: A rule's for=\"…\" picks blocks of the note, and the tags are not one: each app shows them as its settings say."
+    },
+    {
+      "name": "the title in a rule",
+      "view": "<view v=\"1\">\n<expect for=\".title\" max-words=\"6\"/>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "a kind with no tag",
+      "view": "<view v=\"1\">\n<style>\n.body > :first-of-type { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: :first-of-type counts blocks of one kind, so it needs the tag before it, as in \"p:first-of-type\"."
+    },
+    {
+      "name": "a counted kind with no tag",
+      "view": "<view v=\"1\">\n<style>\n.plan:nth-of-type(2) { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: :nth-of-type counts blocks of one kind, so it needs the tag before it, as in \"p:nth-of-type(2)\"."
+    },
+    {
+      "name": "a kind with its tag",
+      "view": "<view v=\"1\">\n<style>\n.body > p:first-of-type, section:nth-last-of-type(2) { margin: 0; }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
+      "name": "parts in :not() and rules",
+      "view": "<view v=\"1\">\n<style>section:not(.faq) { gap: 0; }</style><tabs for=\"section.plan\"/>\n</view>\n",
+      "ok": true,
+      "parts": [
+        "faq",
+        "plan"
+      ]
+    }
+  ],
+  "css": [
+    {
+      "name": "scoped, fixed held, animations renamed",
+      "view": "<view v=\"1\">\n<style>\n.note { display: grid; }\nsection.level-2 > h2, .stats li { color: var(--text-2); }\n.note::before { content: \"\"; }\n.x { position: fixed; animation: rise 1s, spin 2s; }\nsection:nth-child(odd):not(.faq) [data-active] { gap: 0; }\n@keyframes rise { from { opacity: 0; } 50%, to { opacity: 1; } }\n@media (max-width: 500px) { header { padding: 0; } }\n</style>\n</view>\n",
+      "scope": {
+        "selector": "#v1",
+        "animations": "v1-"
+      },
+      "css": "#v1 { display: grid; }\n#v1 section.level-2 > h2, #v1 .stats li { color: var(--text-2); }\n#v1::before { content: \"\"; }\n#v1 .x { position: absolute; animation: v1-rise 1s, spin 2s; }\n#v1 section:nth-child(2n+1):not(.faq) [data-active] { gap: 0; }\n@keyframes v1-rise {\n  from { opacity: 0; }\n  50%, to { opacity: 1; }\n}\n@media (max-width: 500px) {\n  #v1 header { padding: 0; }\n}\n"
+    }
+  ],
+  "outline": [
+    {
+      "name": "the Launch plan",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
+      "tree": "div.note(div.title,div.tags,header(p,ul.stats(li(p),li(p),li(p))),section.level-2(h2,div.body(p,ul(li(p),li(p),li(p)))),section.level-2(h2,div.body(div.table.weekly(table(tr(th,th),tr(td,td),tr(td,td),tr(td,td),tr(td,td))))),section.level-2.phases(h2,div.body(section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)))),section.level-2.faq(h2,div.body(section.level-3(h3,div.body(p)),section.level-3(h3,div.body(p)))))"
+    },
+    {
+      "name": "headings that skip a level, and a quote",
+      "title": "Note",
+      "note": "# One\n\n### Three\n\n> quoted\n\n## Two\n\n---\n",
+      "tree": "div.note(div.title,div.tags,section.level-1(h1,div.body(section.level-3(h3,div.body(blockquote(p))),section.level-2(h2,div.body(hr)))))"
+    },
+    {
+      "name": "a part above other markup names that markup, not the block after it",
+      "title": "Note",
+      "note": "<!-- part: a -->\n<!-- note to self -->\n\nText\n",
+      "tree": "div.note(div.title,div.tags,header(p))"
+    },
+    {
+      "name": "two part comments: the second names the block",
+      "title": "Note",
+      "note": "<!-- part: Bad -->\n<!-- part: good -->\nText\n",
+      "tree": "div.note(div.title,div.tags,header(p.good))",
+      "problems": [
+        "\"Bad\" is not a part's name: a part is named in lower-case letters, digits and hyphens, as in <!-- part: launch-stats -->.",
+        "Two part comments stand one above the other (\"Bad\" and \"good\"): a block has one name."
+      ]
+    },
+    {
+      "name": "callouts, drawings, nested and ordered lists, tasks",
+      "title": "Note",
+      "note": "<!-- part: hint -->\n> [!WARNING]\n> Careful.\n>\n> - one\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n\n1. first\n   - inner\n2. second\n\n- [ ] todo\n- [x] done\n\n## H\n\n<!-- part: lead -->\nText\n",
+      "tree": "div.note(div.title,div.tags,header(div.callout.callout-warning.hint(div.callout-body(p,ul(li(p)))),figure,pre,ol(li(p,ul(li(p))),li(p)),ul(li.task(p),li.task(p))),section.level-2(h2,div.body(p.lead)))"
+    },
+    {
+      "name": "a quote in a list or in a quote is never a callout",
+      "title": "Note",
+      "note": "- item\n\n  > [!TIP]\n  > inside\n\n> outer\n>\n> > [!NOTE]\n> > deep\n",
+      "tree": "div.note(div.title,div.tags,header(ul(li(p,blockquote(p))),blockquote(p,blockquote(p))))"
+    }
+  ],
+  "fit": [
+    {
+      "name": "the Launch plan fits its view",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
+      "view": "<view v=\"1\">\n\n<style>\n/* Launch plan: a summary band, then cards. */\n.note {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n  container-type: inline-size;\n}\nheader { grid-column: 1 / -1; padding: 26px 28px 22px; border-radius: 16px; }\nheader > p { max-width: 58ch; margin: 0; color: var(--text-2); }\n.stats { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }\n.stats li { padding: 12px 14px; border-radius: 12px; background: var(--sheet); }\n.stats strong { font: 500 28px/1.15 var(--font-heading); color: var(--text-1); }\nsection.level-2 { padding: 18px 20px; border-radius: 14px; background: var(--raised); }\nsection.level-2 > h2 { font: 600 12px/1.3 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; }\n.body > :last-child { margin-bottom: 0; }\nsection.phases, section.faq { grid-column: 1 / -1; }\nsection.phases [data-active] > h3 { color: var(--link); border-bottom-color: var(--accent); }\nsection.phases section > .body { padding-top: 12px; animation: rise 0.22s ease-out; }\nsection.faq section + section { border-top: 1px solid var(--border); }\n.weekly td:last-child {\n  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat left / calc(var(--n) / var(--max) * 100%) 100%;\n}\n@keyframes rise { from { opacity: 0; transform: translateY(4px); } }\n@container (max-width: 560px) {\n  section.level-2 { grid-column: 1 / -1; }\n  .stats { grid-template-columns: 1fr; }\n}\n</style>\n\n<tabs for=\"section.phases\"/>\n<toggle for=\"section.faq > .body > section\" start=\"closed\"/>\n<values for=\".weekly\"/>\n<expect for=\".stats li\" max-words=\"5\"/>\n<expect for=\".stats li\" max-items=\"4\"/>\n\n<!-- A script runs only in an island. -->\n<island for=\".weekly\" place=\"above\">\n  <style>svg { display: block; width: 100%; height: 150px; }</style>\n  <svg id=\"chart\" role=\"img\" aria-label=\"Sign-ups by week\"></svg>\n  <script>\n    doklin.ready(({ data }) => { document.getElementById(\"chart\").dataset.rows = String(data.rows.length); });\n  </script>\n</island>\n\n</view>\n",
+      "problems": []
+    },
+    {
+      "name": "a rule never picks the note itself, as a page's stylesheet does not",
+      "title": "Note",
+      "note": "Text\n",
+      "view": "<view v=\"1\">\n<values for=\":not(p)\"/>\n</view>\n",
+      "problems": [
+        "<values for=\":not(p)\"> matches the title: it reads the numbers of a table or a list."
+      ]
+    },
+    {
+      "name": "a part renamed in the note",
+      "title": "Launch plan",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: figures -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "view": "<view v=\"1\">\n\n<style>\n/* Launch plan: a summary band, then cards. */\n.note {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n  container-type: inline-size;\n}\nheader { grid-column: 1 / -1; padding: 26px 28px 22px; border-radius: 16px; }\nheader > p { max-width: 58ch; margin: 0; color: var(--text-2); }\n.stats { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }\n.stats li { padding: 12px 14px; border-radius: 12px; background: var(--sheet); }\n.stats strong { font: 500 28px/1.15 var(--font-heading); color: var(--text-1); }\nsection.level-2 { padding: 18px 20px; border-radius: 14px; background: var(--raised); }\nsection.level-2 > h2 { font: 600 12px/1.3 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; }\n.body > :last-child { margin-bottom: 0; }\nsection.phases, section.faq { grid-column: 1 / -1; }\nsection.phases [data-active] > h3 { color: var(--link); border-bottom-color: var(--accent); }\nsection.phases section > .body { padding-top: 12px; animation: rise 0.22s ease-out; }\nsection.faq section + section { border-top: 1px solid var(--border); }\n.weekly td:last-child {\n  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat left / calc(var(--n) / var(--max) * 100%) 100%;\n}\n@keyframes rise { from { opacity: 0; transform: translateY(4px); } }\n@container (max-width: 560px) {\n  section.level-2 { grid-column: 1 / -1; }\n  .stats { grid-template-columns: 1fr; }\n}\n</style>\n\n<tabs for=\"section.phases\"/>\n<toggle for=\"section.faq > .body > section\" start=\"closed\"/>\n<values for=\".weekly\"/>\n<expect for=\".stats li\" max-words=\"5\"/>\n<expect for=\".stats li\" max-items=\"4\"/>\n\n<!-- A script runs only in an island. -->\n<island for=\".weekly\" place=\"above\">\n  <style>svg { display: block; width: 100%; height: 150px; }</style>\n  <svg id=\"chart\" role=\"img\" aria-label=\"Sign-ups by week\"></svg>\n  <script>\n    doklin.ready(({ data }) => { document.getElementById(\"chart\").dataset.rows = String(data.rows.length); });\n  </script>\n</island>\n\n</view>\n",
+      "problems": [
+        "The view styles \"stats\", but no block is named stats. Put <!-- part: stats --> on the line above the block it belongs to.",
+        "<expect for=\".stats li\"> matches nothing in the note."
+      ]
+    },
+    {
+      "name": "a figure too long and one too many",
+      "title": "Launch plan",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n- **42%** of new workspaces finish onboarding today\n- **3** teams\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "view": "<view v=\"1\">\n\n<style>\n/* Launch plan: a summary band, then cards. */\n.note {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 14px;\n  container-type: inline-size;\n}\nheader { grid-column: 1 / -1; padding: 26px 28px 22px; border-radius: 16px; }\nheader > p { max-width: 58ch; margin: 0; color: var(--text-2); }\n.stats { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }\n.stats li { padding: 12px 14px; border-radius: 12px; background: var(--sheet); }\n.stats strong { font: 500 28px/1.15 var(--font-heading); color: var(--text-1); }\nsection.level-2 { padding: 18px 20px; border-radius: 14px; background: var(--raised); }\nsection.level-2 > h2 { font: 600 12px/1.3 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; }\n.body > :last-child { margin-bottom: 0; }\nsection.phases, section.faq { grid-column: 1 / -1; }\nsection.phases [data-active] > h3 { color: var(--link); border-bottom-color: var(--accent); }\nsection.phases section > .body { padding-top: 12px; animation: rise 0.22s ease-out; }\nsection.faq section + section { border-top: 1px solid var(--border); }\n.weekly td:last-child {\n  background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat left / calc(var(--n) / var(--max) * 100%) 100%;\n}\n@keyframes rise { from { opacity: 0; transform: translateY(4px); } }\n@container (max-width: 560px) {\n  section.level-2 { grid-column: 1 / -1; }\n  .stats { grid-template-columns: 1fr; }\n}\n</style>\n\n<tabs for=\"section.phases\"/>\n<toggle for=\"section.faq > .body > section\" start=\"closed\"/>\n<values for=\".weekly\"/>\n<expect for=\".stats li\" max-words=\"5\"/>\n<expect for=\".stats li\" max-items=\"4\"/>\n\n<!-- A script runs only in an island. -->\n<island for=\".weekly\" place=\"above\">\n  <style>svg { display: block; width: 100%; height: 150px; }</style>\n  <svg id=\"chart\" role=\"img\" aria-label=\"Sign-ups by week\"></svg>\n  <script>\n    doklin.ready(({ data }) => { document.getElementById(\"chart\").dataset.rows = String(data.rows.length); });\n  </script>\n</island>\n\n</view>\n",
+      "problems": [
+        "\".stats li\" holds at most 5 words in this view. \"42% of new workspaces finish onboarding today\" has 7.",
+        "\".stats li\" holds at most 4 items in this view; the note has 5."
+      ]
+    },
+    {
+      "name": "tabs with nothing to make tabs of",
+      "title": "Note",
+      "note": "<!-- part: phases -->\n## Plan\n\nOne paragraph.\n",
+      "view": "<view v=\"1\">\n<tabs for=\"section.phases\"/>\n</view>\n",
+      "problems": [
+        "<tabs for=\"section.phases\"> matches a section with no sections under it to make tabs of."
+      ]
+    },
+    {
+      "name": "rules on the wrong kind of block",
+      "title": "Note",
+      "note": "<!-- part: lead -->\nA paragraph.\n\n## Plan\n\nWords.\n",
+      "view": "<view v=\"1\">\n<tabs for=\".lead\"/><toggle for=\".body\"/><values for=\".lead\"/>\n</view>\n",
+      "problems": [
+        "<tabs for=\".lead\"> matches a <p>, not a section: tabs are made of the sections under a section.",
+        "<toggle for=\".body\"> matches a section's body, not a section: what opens and closes is a section.",
+        "<values for=\".lead\"> matches a <p>: it reads the numbers of a table or a list."
+      ]
+    },
+    {
+      "name": "part comments that go wrong",
+      "title": "Note",
+      "note": "<!-- part: Stats -->\nA.\n\n<!-- part: body -->\nB.\n\n<!-- part: one -->\n<!-- part: two -->\nC.\n\n<!-- part: last -->\n",
+      "view": "<view v=\"1\">\n\n</view>\n",
+      "problems": [
+        "\"Stats\" is not a part's name: a part is named in lower-case letters, digits and hyphens, as in <!-- part: launch-stats -->.",
+        "\"body\" is a name Doklin gives the note's structure, so a part cannot be called that.",
+        "Two part comments stand one above the other (\"one\" and \"two\"): a block has one name.",
+        "\"<!-- part: last -->\" names the block under it, and there is none."
+      ]
+    },
+    {
+      "name": "a view the reader refuses",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
+      "view": "<view v=\"1\">\n<script></script>\n</view>\n",
+      "problems": [
+        "A script may only stand inside an <island>."
+      ]
+    },
+    {
+      "name": "frontmatter and comments are not words",
+      "title": "Note",
+      "note": "---\ntags: [a]\n---\n<!-- part: lead -->\n{==Ship it==}{>>#a1b2c3<<} now.\n",
+      "view": "<view v=\"1\">\n<expect for=\".lead\" max-words=\"3\"/>\n</view>\n",
+      "problems": []
+    },
+    {
+      "name": "callouts, figures, tasks and cells",
+      "title": "Note",
+      "note": "## Notes\n\n<!-- part: hint -->\n> [!TIP]\n> Keep it short.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n\n<!-- part: todo -->\n- [x] Write\n- [ ] Ship\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| One | 120 |\n",
+      "view": "<view v=\"1\">\n<expect for=\".hint.callout-tip .callout-body p\" max-words=\"3\"/><expect for=\"figure\" max-items=\"1\"/><expect for=\"pre\" max-items=\"1\"/><expect for=\".todo li.task[data-checked=&quot;true&quot;]\" max-items=\"1\"/><expect for=\".weekly td\" max-items=\"1\"/>\n</view>\n",
+      "problems": [
+        "\".weekly td\" holds at most 1 item in this view; the note has 2."
+      ]
+    },
+    {
+      "name": "every kind of rule, where it belongs",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
+      "view": "<view v=\"1\">\n<tabs for=\"section.phases\"/><toggle for=\"section.faq section\" start=\"closed\"/><values for=\".weekly\"/><values for=\".stats\"/><island for=\".weekly\" place=\"below\"><script>draw()</script></island><expect for=\".weekly td:nth-child(2)\" max-items=\"4\"/><expect for=\"section:not(.faq):not(.phases) > h2\" max-words=\"3\"/>\n</view>\n",
+      "problems": []
+    },
+    {
+      "name": "positions in a table, :not() and words in headings",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
+      "view": "<view v=\"1\">\n<expect for=\".weekly td:nth-child(2)\" max-items=\"3\"/><expect for=\"section:not(.faq):not(.phases) > h2\" max-words=\"2\"/><expect for=\".weekly th:last-child\" max-words=\"1\"/>\n</view>\n",
+      "problems": [
+        "\".weekly td:nth-child(2)\" holds at most 3 items in this view; the note has 4.",
+        "\"section:not(.faq):not(.phases) > h2\" holds at most 2 words in this view. \"Sign-ups by week\" has 3."
+      ]
+    },
+    {
+      "name": "an island where it cannot stand",
+      "note": "Ship the new onboarding to every workspace by March, without slowing sign-up.\n\n<!-- part: stats -->\n- **42%** finish onboarding today\n- **60%** is the target\n- **9 weeks** to launch\n\n## Goals\n\nWhat has to be true on launch day.\n\n- Halve the time to a first shared note\n- Keep sign-up under two minutes\n- No new support load in the first week\n\n## Sign-ups by week\n\n<!-- part: weekly -->\n| Week | Sign-ups |\n| --- | --- |\n| Week 1 | 120 |\n| Week 2 | 180 |\n| Week 3 | 150 |\n| Week 4 | 240 |\n\n<!-- part: phases -->\n## Plan\n\n### Build\n\nRebuild the first-run screens. Cut the tour to three steps.\n\n### Test\n\nRun it with 200 new workspaces. Compare against today's flow.\n\n### Launch\n\nRoll out to everyone in three waves, a week apart.\n\n<!-- part: faq -->\n## Questions\n\n### Who decides the launch date?\n\nThe product lead, after the test results are in.\n\n### What if the test shows no gain?\n\nWe keep today's flow and try again with a shorter tour.\n",
+      "title": "Launch plan",
+      "view": "<view v=\"1\">\n<island for=\".weekly td\"><script>draw()</script></island><island for=\"section.phases > .body\"><script>draw()</script></island>\n</view>\n",
+      "problems": [
+        "<island for=\".weekly td\"> matches a <td>: an island stands beside a block or a section.",
+        "<island for=\"section.phases > .body\"> matches a section's body: an island stands beside a block or a section."
+      ]
+    },
+    {
+      "name": "the title's words and an island on the title",
+      "note": "Words.\n",
+      "title": "A title much longer than the layout holds",
+      "view": "<view v=\"1\">\n<expect for=\".title\" max-words=\"4\"/><island for=\".title\"><script>draw()</script></island>\n</view>\n",
+      "problems": [
+        "\".title\" holds at most 4 words in this view. \"A title much longer than the layout holds\" has 8.",
+        "<island for=\".title\"> matches the title: an island stands beside a block or a section."
+      ]
+    }
+  ],
+  "values": [
+    {
+      "words": "120",
+      "n": 120,
+      "value": "120"
+    },
+    {
+      "words": " 1,250 ",
+      "n": 1250,
+      "value": "1,250"
+    },
+    {
+      "words": "-3.5",
+      "n": -3.5,
+      "value": "-3.5"
+    },
+    {
+      "words": "−4",
+      "n": -4,
+      "value": "−4"
+    },
+    {
+      "words": "$1,200.50",
+      "n": 1200.5,
+      "value": "$1,200.50"
+    },
+    {
+      "words": "₹ 300",
+      "n": 300,
+      "value": "₹ 300"
+    },
+    {
+      "words": "42%",
+      "n": 42,
+      "value": "42%"
+    },
+    {
+      "words": ".5",
+      "n": 0.5,
+      "value": ".5"
+    },
+    {
+      "words": "12,34",
+      "n": null,
+      "value": "12,34"
+    },
+    {
+      "words": "9 weeks",
+      "n": null,
+      "value": "9 weeks"
+    },
+    {
+      "words": "Done",
+      "n": null,
+      "value": "Done"
+    },
+    {
+      "words": "",
+      "n": null,
+      "value": null
+    },
+    {
+      "words": "A sentence much longer than thirty-two characters",
+      "n": null,
+      "value": null
+    }
+  ],
+  "spans": [
+    {
+      "words": [
+        "120",
+        "Done",
+        "-20",
+        "300"
+      ],
+      "span": {
+        "max": 300,
+        "min": -20,
+        "sum": 400
+      }
+    },
+    {
+      "words": [
+        "Done",
+        "Open"
+      ],
+      "span": null
+    }
+  ]
+}

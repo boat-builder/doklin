@@ -99,6 +99,12 @@ jobs:
       - name: Tag rules against the shared cases
         run: node verify-harness/tags.test.mjs
 
+      # The custom view format: what the reader takes or refuses, the
+      # scoped stylesheet, a note's outline and the fit check, against the
+      # cases the apps and the worker answer through the same modules.
+      - name: View format against the shared cases
+        run: node verify-harness/views.test.mjs
+
       # A folder's boards.json, against the cases the iPhone's port and the
       # engine's merge read too.
       - name: Board rules against the shared cases
