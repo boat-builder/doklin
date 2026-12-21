@@ -120,6 +120,7 @@ import { redoCommand, undoCommand } from "@milkdown/kit/plugin/history";
 import { Plugin, Selection, TextSelection } from "@milkdown/kit/prose/state";
 import { $prose } from "@milkdown/kit/utils";
 import type { EditorView } from "@milkdown/kit/prose/view";
+import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import {
   FLOWCHART_PREVIEW_WAITING,
   flowchartPreview,
@@ -154,6 +155,8 @@ import { setUpTables } from "../tables";
 import { focusSheet } from "../tableSheet";
 import { readTableWidths, type TableCols } from "../tableWidths";
 import { firstBlockPlugin } from "../blockClasses";
+import { configureSections, eachNoteBlock, viewSections } from "../viewSections";
+import "../styles/views.css";
 import { asWritten, configureAsWritten } from "../asWritten";
 import { leaveTopPlugin } from "../leaveTop";
 import { makeTitle } from "./title";
@@ -448,6 +451,9 @@ async function load(input: Load): Promise<void> {
     // Drive files in the note (src/driveEmbedView.ts), after the links. The
     // picker is the app's own, behind the + above the keyboard.
     editor.editor.use(driveEmbedPlugins(() => ({ notice: (message) => post({ kind: "notice", message, share: null }) })));
+    // Part names, as on the Mac and after the same plugins
+    // (src/viewSections.ts).
+    editor.editor.use(viewSections).config(configureSections);
     editor.editor.use(copyPlugin);
     editor.editor.config((ctx) => {
       configureLinkMark(ctx);
@@ -511,25 +517,29 @@ async function load(input: Load): Promise<void> {
   }
 }
 
-/** Put the caret at the start of the top-level block the reader was on —
+/** Put the caret at the start of the note's block the reader was on —
  *  found by its index, checked by its first words, found by them when the
- *  two parsers count blocks differently — and bring it into view. */
+ *  two parsers count blocks differently — and bring it into view. The
+ *  note's own blocks, through a part (src/viewSections.ts). */
 function place(v: EditorView, block: number | null, prefix: string | null) {
   const doc = v.state.doc;
-  if (block === null || doc.childCount === 0) return;
+  const blocks: { node: ProseNode; pos: number }[] = [];
+  eachNoteBlock(doc, (node, pos) => {
+    blocks.push({ node, pos });
+  });
+  if (block === null || blocks.length === 0) return;
   const wanted = (prefix ?? "").trim().slice(0, 40);
-  const fits = (index: number) => index < doc.childCount && doc.child(index).textContent.trim().startsWith(wanted);
-  let index = Math.min(block, doc.childCount - 1);
+  const fits = (index: number) => index < blocks.length && blocks[index].node.textContent.trim().startsWith(wanted);
+  let index = Math.min(block, blocks.length - 1);
   if (wanted && !fits(index)) {
-    for (let i = 0; i < doc.childCount; i++) {
+    for (let i = 0; i < blocks.length; i++) {
       if (fits(i)) {
         index = i;
         break;
       }
     }
   }
-  let pos = 0;
-  for (let i = 0; i < index; i++) pos += doc.child(i).nodeSize;
+  const pos = blocks[index].pos;
   const selection = TextSelection.near(doc.resolve(Math.min(pos + 1, doc.content.size)));
   v.dispatch(v.state.tr.setSelection(selection));
   try {

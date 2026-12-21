@@ -71,6 +71,9 @@ import {
 } from "./linkMark";
 import { mentionPlugin } from "./mentionMenu";
 import { firstBlockPlugin, markHeadings } from "./blockClasses";
+import { configureSections, setFolded, viewSections } from "./viewSections";
+import { readView } from "./viewFile";
+import "./styles/views.css";
 import { asWritten, configureAsWritten } from "./asWritten";
 import { leaveTopPlugin } from "./leaveTop";
 import type { LinkRecord, PersonRecord } from "./metaFile";
@@ -312,7 +315,13 @@ type Props = {
   // The platform's own Paste, at the selection (`Backend.paste`), for a
   // Paste chosen from a menu. Omit where there is none.
   paste?: () => Promise<void>;
+  // The note's custom view (its `.view` file's text), and whether the
+  // reader has it shown rather than the plain note. Omit for a note with
+  // none. While a view Doklin can read is shown, the note's sections are
+  // containers (viewSections.ts).
+  view?: { text: string; shown: boolean } | null;
 };
+
 
 /** The address a note's picture is asked for at. A picture on the web is
  *  asked for as written. One named by a path is a file beside the note on
@@ -469,6 +478,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onLeaveTop,
     onNotice,
     paste,
+    view: customView,
   },
   ref,
 ) {
@@ -557,6 +567,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onTableWidthsRef.current = onTableWidths;
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
+  // Folded into sections while a view Doklin can read is shown: read once
+  // for each text it is given.
+  const viewText = customView?.text;
+  const viewOn = customView?.shown === true;
+  const folded = useMemo(() => viewOn && viewText !== undefined && readView(viewText).ok, [viewText, viewOn]);
+  const foldedRef = useRef(folded);
+  foldedRef.current = folded;
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
   // A comment's links go where the note's own do.
@@ -880,6 +897,11 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.use(mentionPlugin);
     // Drive files in the note (driveEmbedView.ts), after the links.
     crepe.editor.use(driveEmbedPlugins(() => ({ pick: openFilePick, notice: (text) => onNoticeRef.current?.(text) })));
+    // Part names in every note, and a note's sections while its view is
+    // shown (viewSections.ts). After every other plugin that reads the
+    // Markdown, so a part names a block as the note finally has it (a
+    // callout, an embed) and the records line is taken off first.
+    crepe.editor.use(viewSections).config(configureSections);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
@@ -936,6 +958,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         // The host's sheets as they are now, were they changed while the
         // editor was being made.
         askSheets(view, sheetsRef.current?.asked ?? NO_SHEETS);
+        // The note's view as the host has it now: folded into sections
+        // when it is shown. The Markdown is the same either way.
+        setFolded(view, foldedRef.current);
         // Links moved while the editor was being made: shown where they
         // are now before the baseline below, so opening writes nothing.
         if (ctx.get(linkContextCtx.key) !== linksRef.current) {
@@ -1068,6 +1093,13 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor.ctx.set(linkContextCtx.key, next);
     if (relinkDocument(view, next)) onRelinkedRef.current?.(crepe.getMarkdown());
   }, [links]);
+
+  // The view came, went, changed, or the reader chose the plain note or
+  // the view: the note folds or unfolds, keeping its caret and history.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view) setFolded(view, folded);
+  }, [folded]);
 
   // The host opened, closed or showed a sheet, or changed Wrap: the editor
   // takes that up before the change is painted, so the pane is never one

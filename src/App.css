@@ -1365,9 +1365,12 @@ body,
    replaced weighed, so that it wins and loses against every kind of
    block's own margin as before: the first block's class is written twice,
    and the heading's is in :where(), with the editor named as the div it
-   is. */
+   is. A named block's part (src/viewSections.ts) stands in the editor's
+   children for its block: the rules step into it at the same weight. */
 .editor-wrap .milkdown .ProseMirror > .dk-first-block.dk-first-block,
-.editor-wrap .milkdown div.ProseMirror > :where(.dk-heading) + * {
+.editor-wrap .milkdown .ProseMirror > :where(.dk-part) > .dk-first-block.dk-first-block,
+.editor-wrap .milkdown div.ProseMirror > :where(.dk-heading) + *,
+.editor-wrap .milkdown div.ProseMirror > :where(.dk-heading) + :where(.dk-part) > * {
   margin-top: 0;
 }
 
@@ -5525,7 +5528,8 @@ body.tree-dragging.tree-drag-invalid * {
 
 /* A note that opens with a heading keeps part of the heading's gap, so the
    title and its first section don't read as one block. */
-.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6) {
+.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6),
+.editor-wrap:has(> .doc-title) .milkdown .ProseMirror > :where(.dk-part) > .dk-first-block.dk-first-block:is(h1, h2, h3, h4, h5, h6) {
   margin-top: 0.6em;
 }
 
