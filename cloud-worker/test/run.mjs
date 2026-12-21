@@ -4855,6 +4855,10 @@ await test("documents: one name, two versions — reading resolves, a flag or an
   const both = await put("Library/VT/both", "", "# Both, edited in markdown\n", { "if-rev": "1" });
   assert.deepEqual([both.status, both.json.version, both.json.rev], [200, "md", 2]);
   assert.equal(both.json.htmlBehind, true, "the answer to a markdown write says the html is behind");
+  const HTML_BEHIND =
+    "It still has an html version, from before custom views, which goes on saying what an older text said. Doklin no longer writes html: tell the person you work for, and move the page to a custom view when they say so (doklin help html).";
+  assert.equal(both.json.notes.at(-1), HTML_BEHIND, "and notes where that leaves the agent: with its person, and with views");
+  assert.ok(!mdOnly.json.notes.includes(HTML_BEHIND), "a note with no html is told nothing of it");
   assert.equal(textAt("VT/both.html"), "<h1>Both, as a page</h1>\n", "the html was not touched");
   assert.equal((await api("/api/agent/tree?dir=Library/VT")).json.documents.find((d) => d.path === "Library/VT/both").htmlBehind, true, "so does a listing");
   assert.equal((await api(docUrl("Library/VT/both"))).headers.get("x-doklin-html-behind"), "1", "and a read of either version");

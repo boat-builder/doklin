@@ -163,6 +163,22 @@ fn version_flag(args: &Args) -> Result<Option<&'static str>, Failure> {
     }
 }
 
+/// What a write of an html version is told, before anything is asked of the
+/// domain. The version is from before custom views: read and removed, never
+/// written (`doklin help html`). The domain says the same to a write that
+/// reaches it, by a name ending `.html` (`HTML_CLOSED`,
+/// cloud-worker/src/agentDocs.ts): change both.
+const HTML_CLOSED: &str = "Doklin no longer writes html versions — a designed page is now a custom view of its note (doklin help views), and doklin help html says what to do with the html that is here";
+
+/// `--md` for a write: the one version there is to write. `--html` is
+/// refused with where to go instead.
+fn written_version(args: &Args) -> Result<Option<&'static str>, Failure> {
+    match version_flag(args)? {
+        Some("html") => Err(Failure::usage(HTML_CLOSED)),
+        version => Ok(version),
+    }
+}
+
 /// Whether `--view` asks for a note's custom view — a refusal beside
 /// `--md` or `--html`: a view is its note's, not one of its versions.
 fn view_flag(args: &Args) -> Result<bool, Failure> {
@@ -735,8 +751,8 @@ pub fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             lines.push(version_line("markdown", md));
         }
         if let Some(html) = v.get("html") {
-            let behind = if v.get("htmlBehind").is_some() { "   (made from an older text than the markdown)" } else { "" };
-            lines.push(format!("{}{}", version_line("html", html), behind));
+            let behind = if v.get("htmlBehind").is_some() { "made from an older text than the markdown, and " } else { "" };
+            lines.push(format!("{}   ({}from before custom views: doklin help html)", version_line("html", html), behind));
         }
         if let Some(view) = v.get("view") {
             lines.push(version_line("view", view));
@@ -831,10 +847,11 @@ fn read_words(meta: &Value) -> String {
         return format!("{} · its custom view · revision {}", text(meta, "path"), meta["rev"]);
     }
     let what = match meta.get("version").and_then(Value::as_str) {
+        Some("html") => format!("{} · html, from before custom views (doklin help html)", text(meta, "path")),
         Some(v) => format!("{} · {}", text(meta, "path"), version_word(v)),
         None => text(meta, "path").to_string(),
     };
-    let behind = if meta.get("htmlBehind").is_some() { " · its html version is behind this text" } else { "" };
+    let behind = if meta.get("htmlBehind").is_some() { " · its html version is behind this text (doklin help html)" } else { "" };
     let view = if meta.get("view").is_some() { " · it has a custom view: doklin read --view shows it (doklin help views)" } else { "" };
     format!("{} · revision {}{}{}", what, meta["rev"], behind, view)
 }
@@ -868,9 +885,6 @@ fn wrote_words(v: &Value, dry: bool) -> String {
         (false, true) => format!("Created {} — revision {}.", what, v["rev"]),
         (false, false) => format!("Wrote {} — revision {}.", what, v["rev"]),
     };
-    if v.get("htmlBehind").is_some() {
-        out.push_str("\nIts html version is now behind: it was made from an older text. Rewrite it with --html, or remove it with `doklin rm --html`.");
-    }
     if let Some(view) = v.get("view") {
         let (fits, misfits) = if dry {
             ("Its custom view would still fit.", "Its custom view would no longer fit:")
@@ -1030,8 +1044,8 @@ fn put_content(
 pub fn write(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin write <doc>")?;
     args.at_most(1)?;
-    let version = version_flag(args)?;
     let view = view_flag(args)?;
+    let version = written_version(args)?;
     let if_rev = args.value("if-rev");
     if let Some(rev) = if_rev {
         if rev.is_empty() || !rev.bytes().all(|b| b.is_ascii_digit()) {
@@ -1049,8 +1063,8 @@ pub fn write(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 pub fn edit(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin edit <doc> --find \"…\" --replace \"…\"")?;
     args.at_most(1)?;
-    let version = version_flag(args)?;
     let view = view_flag(args)?;
+    let version = written_version(args)?;
     let find = args.value("find").filter(|f| !f.is_empty()).ok_or_else(|| Failure::usage("say what to change with --find \"…\""))?;
     let replace = args.value("replace").ok_or_else(|| Failure::usage("say what to put there with --replace \"…\" (it may be empty)"))?;
     let s = session(ctx)?;
@@ -1062,6 +1076,10 @@ pub fn edit(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     query.extend(asked.query());
     let reply = s.client.send("GET", asked.route(), &query, &[], None)?;
     let meta = read_meta(&reply);
+    // A document that is an html page alone, or one named by its html file.
+    if !view && text(&meta, "version") == "html" {
+        return Err(Failure::usage(HTML_CLOSED));
+    }
     let name = match meta.get("version").and_then(Value::as_str) {
         _ if view => format!("the custom view of {}", text(&meta, "path")),
         Some(v) => format!("the {} version of {}", version_word(v), text(&meta, "path")),

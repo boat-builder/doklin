@@ -846,6 +846,14 @@ export async function putView(c: Call): Promise<Response> {
 const HTML_CLOSED =
   "Doklin no longer writes html versions — a designed page is now a custom view of its note (doklin help views), and doklin help html says what to do with the html that is here";
 
+/** What a write of the markdown is told when it leaves an html version
+ *  saying what an older text said: a note beside the ones on its text
+ *  (agentNotes.ts), on every such write until the page is moved to a view.
+ *  It sends the agent to its person, since a page is not an agent's to remove
+ *  unasked. */
+const HTML_BEHIND_NOTE =
+  "It still has an html version, from before custom views, which goes on saying what an older text said. Doklin no longer writes html: tell the person you work for, and move the page to a custom view when they say so (doklin help html).";
+
 /** Whom a write newly mentions or puts in a person tag, by the document's
  *  file: for who is told. */
 export type Told = { file: string; people: string[]; tagged: Tagged[] };
@@ -923,6 +931,8 @@ async function writeVersion(
   const done = await finish(tx, doc, version, current, target, written.text === text ? bytes : new TextEncoder().encode(written.text));
   // What the text does in Doklin that its Markdown doesn't say (agentNotes.ts).
   const notes = notesOn(current ? now : null, written.text, String(done.path));
+  // And what the write left behind it: a page that nothing writes any more.
+  if (done.htmlBehind) notes.push(HTML_BEHIND_NOTE);
   // Whether its view still fits it: said by the write that may have changed that.
   const viewText = doc.view ? await tx.readText(doc.view.fid) : null;
   const value: Written = {

@@ -502,10 +502,11 @@ await check("help: the overview lists every command; each topic and each command
     "--help and -h are the overview": (await doklin(nobody, ["--help"])).out === overview.out && (await doklin(nobody, ["-h"])).out === overview.out,
     "the overview says the exit codes": /Exit codes: 0 done · 2 bad usage · 3 not found · 4 not permitted · 5 conflict/.test(overview.out),
     "…8 among them": /8 the domain asked to slow down, or today's Cloudflare requests are used up/.test(overview.out),
-    "the overview says only documents sync": /Doklin syncs markdown and html documents; any other file in\nthe folder stays on the device it is on\./.test(overview.out),
+    "the overview says only documents sync": /Doklin syncs Markdown documents; any other file in the\nfolder stays on the device it is on\./.test(overview.out),
+    "the overview teaches no html version": !/--html/.test(overview.out) && /^  doklin help html +an html version from before views: reading one, moving it to a view$/m.test(overview.out),
   };
   for (const name of COMMANDS) facts[`the overview lists ${name}`] = new RegExp(`^  ${name}\\b`, "m").test(overview.out);
-  for (const [topic, headline] of [["documents", "DOCUMENTS"], ["comments", "COMMENTS"], ["tags", "TAGS"], ["publishing", "PUBLISHING"], ["sections", "SECTIONS"], ["drawings", "DRAWINGS"], ["tables", "TABLES"], ["views", "VIEWS"], ["agent", "FOR AN AGENT"]]) {
+  for (const [topic, headline] of [["documents", "DOCUMENTS"], ["comments", "COMMENTS"], ["tags", "TAGS"], ["publishing", "PUBLISHING"], ["sections", "SECTIONS"], ["drawings", "DRAWINGS"], ["tables", "TABLES"], ["views", "VIEWS"], ["html", "HTML"], ["agent", "FOR AN AGENT"]]) {
     const r = await doklin(nobody, ["help", topic]);
     facts[`help ${topic}`] = r.code === 0 && r.out.startsWith(headline) && overview.out.includes(`doklin help ${topic}`);
   }
@@ -519,7 +520,14 @@ await check("help: the overview lists every command; each topic and each command
   facts["read -h"] = (await doklin(nobody, ["read", "-h"])).out.startsWith("doklin read <doc>");
   const documents = (await doklin(nobody, ["help", "documents"])).out;
   facts["help documents says only documents sync"] =
-    documents.includes("Doklin syncs markdown and html documents, nothing else.") && !/plain file|a picture|a PDF|CSV/.test(documents);
+    documents.includes("Doklin syncs Markdown documents. Any other file in a person's folder stays on\ntheir device") && !/plain file|a picture|a PDF|CSV/.test(documents);
+  const html = (await doklin(nobody, ["help", "html"])).out;
+  facts["help documents sends an html version to its own page, and no help says how to write one"] =
+    /it still has an html version\nfrom before custom views\. Doklin shows those and no longer writes them: doklin\nhelp html/.test(documents) &&
+    !/write [^\n]*--html/.test(overview.out + documents + (await doklin(nobody, ["help", "comments"])).out + (await doklin(nobody, ["help", "agent"])).out + (await doklin(nobody, ["help", "writing"])).out);
+  facts["help html says what is left to do with one: read it, move it to a view or to the Drive, remove it"] =
+    /`write --html` and `edit --html` are refused/.test(html) &&
+    ["doklin read <doc> --html -o page.html", "doklin write <doc> --view", "doklin rm <doc> --html", 'doklin drive put "poster.html" "Library/Projects/"'].every((line) => html.includes(line));
   const agent = (await doklin(nobody, ["help", "agent"])).out;
   facts["no help mentions a plain file"] = !/plain file/.test(overview.out + documents + agent);
   facts["the overview says every path starts with its section"] =
@@ -1007,34 +1015,41 @@ await check("write: the answer ends with what the text does in Doklin that its m
   };
 });
 
-await check("write --html: a document gains its html version; an html-only document is first-class — and the one thing refused is writing to it without saying which version", async () => {
+const POSTER = "<!doctype html><html><body><h1>Regatta poster</h1><p>Saturday at one.</p></body></html>";
+
+await check("html: a page from before custom views is listed and read, and takes a note beside it; nothing writes one — --html, a name ending .html, an html-only document with no flag — and each refusal says where to go", async () => {
+  // The pages are a Mac's, as in the workspaces that made some before views.
+  await macWrites({ "Drive/alpha.html": ALPHA_HTML, "Drive/poster.html": POSTER, "Drive/page.html": "<h1>Page</h1><p>Made first as html.</p>" });
+  let from = calls.length;
   const html = await doklin(editorBox, ["write", "Library/Drive/alpha", "--html"], { input: ALPHA_HTML });
+  const forced = await doklin(editorBox, ["write", "Library/Drive/alpha", "--html", "--force", "--dry-run"], { input: ALPHA_HTML });
+  const unasked = asked(from);
+  from = calls.length;
+  const named = await doklin(editorBox, ["write", "Library/Drive/fresh.html"], { input: POSTER });
+  const byName = asked(from);
   const row = (await doklin(editorBox, ["ls", "Library/Drive"])).json.documents.find((d) => d.path === "Library/Drive/alpha");
   const readHtml = await doklin(editorBox, ["read", "Library/Drive/alpha", "--html"]);
 
-  const POSTER = "<!doctype html><html><body><h1>Regatta poster</h1><p>Saturday at noon.</p></body></html>";
-  const only = await doklin(editorBox, ["write", "Library/Drive/poster.html"], { input: POSTER });
   const guess = await doklin(editorBox, ["write", "Library/Drive/poster", "--force"], { input: "# Poster\n" });
   const read = await doklin(editorBox, ["read", "Library/Drive/poster"]);
   const readMd = await doklin(editorBox, ["read", "Library/Drive/poster", "--md"]);
   const info = (await doklin(editorBox, ["info", "Library/Drive/poster"])).json;
-  const replaced = await doklin(editorBox, ["write", "Library/Drive/poster", "--html", "--if-rev", "1"], { input: POSTER.replace("noon", "one") });
 
-  const page = await doklin(editorBox, ["write", "Library/Drive/page", "--html"], { input: "<h1>Page</h1><p>Made first as html.</p>" });
   const addMd = await doklin(editorBox, ["write", "Library/Drive/page", "--md"], { input: "# Page\n\nIts markdown came second.\n" });
   const both = (await doklin(editorBox, ["info", "Library/Drive/page"])).json;
   const nowMd = await doklin(editorBox, ["read", "Library/Drive/page"]);
+  const CLOSED = /^Doklin no longer writes html versions — a designed page is now a custom view of its note \(doklin help views\), and doklin help html says what to do with the html that is here$/;
   return {
-    "the html version is created beside the markdown": html.code === 0 && same(html.json, { kind: "document", path: "Library/Drive/alpha", version: "html", file: "alpha.html", rev: 1, size: Buffer.byteLength(ALPHA_HTML), created: true }),
+    "--html is bad usage that sends to views, before anything is asked of the domain": refused(html, 2, CLOSED) && refused(forced, 2, CLOSED) && same(unasked, []),
+    "a name ending .html is refused by the domain, in the same words": refused(named, 2, CLOSED) && named.problem.code === "html_closed" && same(byName, ["PUT doc → 400"]),
+    "nothing was written": (await doklin(editorBox, ["read", "Library/Drive/fresh"])).code === 3 && readHtml.meta.rev === 1,
     "ls shows both versions": row.md.rev === 4 && row.html.rev === 1 && row.htmlBehind === undefined,
-    "it reads back": readHtml.out === ALPHA_HTML && readHtml.meta.version === "html",
-    "an html-only document is created by its .html name": only.code === 0 && only.json.version === "html" && only.json.created === true && only.json.path === "Library/Drive/poster",
-    "writing to it with no flag is refused, even forced": refused(guess, 2, /only an html version — say --html to replace it, or --md to add/) && guess.problem.code === "html_only",
+    "the page reads as it was written": readHtml.out === ALPHA_HTML && readHtml.meta.version === "html",
+    "writing to an html-only document with no flag is refused, even forced": refused(guess, 2, /poster has only an html version, which Doklin no longer writes — say --md to give it a note beside the page \(doklin help html\)$/) && guess.problem.code === "html_only",
     "reading it with no flag gives the html": read.out === POSTER && read.meta.version === "html",
     "--md says there is none": refused(readMd, 3, /only an html version/) && readMd.problem.code === "no_md",
     "info shows the one version": info.html.rev === 1 && info.md === undefined,
-    "--html replaces it": replaced.code === 0 && replaced.json.rev === 2 && replaced.json.version === "html",
-    "--md adds a markdown version beside an html one": page.json.created === true && addMd.code === 0 && addMd.json.version === "md" && addMd.json.created === true,
+    "--md gives an html page its note": addMd.code === 0 && addMd.json.version === "md" && addMd.json.created === true,
     "then the document has both, and reads as markdown": both.md.rev === 1 && both.html.rev === 1 && nowMd.meta.version === "md",
   };
 });
@@ -1115,8 +1130,10 @@ await check("edit: changes part of a document with the revision it read; --find 
   const cut = await doklin(editorBox, ["edit", "Library/Drive/alpha", "--find", " The boat was fast.", "--replace", ""]);
   const dry = await doklin(editorBox, ["edit", "Library/Drive/alpha", "--find", "green", "--replace", "red", "--dry-run"]);
   const now = await doklin(editorBox, ["read", "Library/Drive/alpha"]);
+  from = calls.length;
   const html = await doklin(editorBox, ["edit", "Library/Drive/alpha", "--html", "--find", "Alpha page", "--replace", "Alpha, the page"]);
   const onlyHtml = await doklin(editorBox, ["edit", "Library/Drive/poster", "--find", "Saturday", "--replace", "Sunday"]);
+  const htmlWire = asked(from);
   return {
     "one place changed": once.code === 0 && once.json.rev === 5 && once.json.version === "md",
     "a read, then a write that names the revision read": same(wire, ["GET doc → 200", "PUT doc → 200"]) && put.headers["if-rev"] === "4",
@@ -1127,12 +1144,13 @@ await check("edit: changes part of a document with the revision it read; --find 
     "--replace may be empty": cut.code === 0 && cut.json.rev === 7,
     "--dry-run says what would happen": dry.code === 0 && dry.json.written === false && dry.json.rev === 8,
     "the text after all that": now.out === "# Alpha\n\nThe boat ships in June if the paint dries.\n\nThe boat was green.\n" && now.meta.rev === 7,
-    "--html edits the html version": html.code === 0 && html.json.version === "html" && html.json.rev === 2 && (await doklin(editorBox, ["read", "Library/Drive/alpha", "--html"])).out.includes("<h1>Alpha, the page</h1>"),
-    "an html-only document is edited as html": onlyHtml.code === 0 && onlyHtml.json.version === "html" && (await doklin(editorBox, ["read", "Library/Drive/poster"])).out.includes("Sunday at one"),
+    "--html is refused, and sent to views": refused(html, 2, /^Doklin no longer writes html versions — a designed page is now a custom view of its note \(doklin help views\)/),
+    "so is an edit of an html-only document, once its read says what it is": refused(onlyHtml, 2, /^Doklin no longer writes html versions/) && same(htmlWire, ["GET doc → 200"]),
+    "neither page changed": (await doklin(editorBox, ["read", "Library/Drive/alpha", "--html"])).out === ALPHA_HTML && (await doklin(editorBox, ["read", "Library/Drive/poster"])).out === POSTER,
   };
 });
 
-await check("html is behind: changing the markdown of a document that has an html version says so — in the answer, in ls, in info, when reading — until the html is written again", async () => {
+await check("html is behind: changing the markdown of a document that has an html version says so — in the answer, with a note that sends the agent to its person and to views, in ls, in info, when reading — and nothing here brings it level", async () => {
   const edit = await doklin(editorBox, ["edit", "Library/Projects/plan", "--find", "June", "--replace", "July"]);
   const row = (await doklin(editorBox, ["ls", "Library/Projects"])).json.documents.find((d) => d.path === "Library/Projects/plan");
   const info = (await doklin(editorBox, ["info", "Library/Projects/plan"])).json;
@@ -1141,10 +1159,13 @@ await check("html is behind: changing the markdown of a document that has an htm
   const after = (await doklin(editorBox, ["info", "Library/Projects/plan"])).json;
   return {
     "the edit's answer": edit.code === 0 && edit.json.rev === 2 && edit.json.htmlBehind === true,
+    "its note": same(edit.json.notes, [
+      "It still has an html version, from before custom views, which goes on saying what an older text said. Doklin no longer writes html: tell the person you work for, and move the page to a custom view when they say so (doklin help html).",
+    ]),
     ls: row.htmlBehind === true,
     info: info.htmlBehind === true,
     read: read.out.includes("July") && read.meta.htmlBehind === true,
-    "writing the html again brings it back in step": rewritten.code === 0 && rewritten.json.htmlBehind === undefined && after.htmlBehind === undefined && after.html.rev === 2,
+    "writing the html again is refused, and the page stays behind": refused(rewritten, 2, /^Doklin no longer writes html versions/) && after.htmlBehind === true && after.html.rev === 1,
   };
 });
 
@@ -1281,7 +1302,7 @@ await check("comment --html: a thread on an element of the html version, named b
   const h = listed.find((t) => t.id === htmlThread);
   return {
     "the answer names the element": started.code === 0 && same(started.json, { path: "Library/Drive/alpha", thread: htmlThread, version: "html", on: "One item", tag: "li" }),
-    "the page itself is untouched": (await doklin(editorBox, ["read", "Library/Drive/alpha", "--html"])).meta.rev === 2,
+    "the page itself is untouched": (await doklin(editorBox, ["read", "Library/Drive/alpha", "--html"])).meta.rev === 1,
     "two elements that begin so is a conflict, with the candidates": refused(two, 5, /2 elements/) && two.problem.code === "anchor" && same(two.problem.candidates, [{ tag: "li", text: "One item" }, { tag: "li", text: "One more item" }]),
     "none that begins so is not found": refused(none, 3, /nothing on the html page/),
     "both versions' threads are one list": same(listed.map((t) => t.version).sort(), ["html", "md"]) && h.tag === "li" && h.on === "One item" && h.comments[0].author === "Editor bot" && h.orphaned === undefined,
@@ -1471,7 +1492,7 @@ await check("a dot in a document's own name is no extension: every command takes
     "read prints it": read.code === 0 && /Pushed test/.test(String(read.out)),
     "mv renames it to another": moved.code === 0,
     "rm removes it": gone.code === 0 && gone.json.path === "Library/Drive/Push test 17.07",
-    "a file of another kind is still refused, and told how to be a document": refused(await doklin(editorBox, ["write", "Library/Drive/node.js"], { input: "x" }), 2, /"node\.js" is neither.*say which version: --md or --html/),
+    "a file of another kind is still refused, and told how to be a document": refused(await doklin(editorBox, ["write", "Library/Drive/node.js"], { input: "x" }), 2, /"node\.js" is neither.*For a document really called "node\.js", say --md\./),
   };
 });
 
@@ -1641,7 +1662,6 @@ await check("mentions: an @ and a person's name written through the CLI mentions
   const said = await doklin(editorBox, ["comment", "Library/Mentions/plan", "--on", "the harbour", "-m", "@Maya Chen which one?"]);
   const reply = (await doklin(editorBox, ["reply", "Library/Mentions/plan", said.json.thread, "-m", "@Maya Chen, or ask @Editor bot"], { tty: true })).out;
   const edited = (await doklin(editorBox, ["edit", "Library/Mentions/plan", "--find", "We sail", "--replace", "@Maya Chen, we sail"], { tty: true })).out;
-  const page = await doklin(editorBox, ["write", "Library/Mentions/page", "--html"], { input: "<h1>Sightings</h1><p>@Maya Chen saw none.</p>" });
   const after = await told();
   const help = (await doklin(editorBox, ["help", "documents"])).out;
   return {
@@ -1653,7 +1673,6 @@ await check("mentions: an @ and a person's name written through the CLI mentions
     "a person reads who is told, and what is no mention, as sentences":
       /Answered thread #\S+ in Library\/Mentions\/plan — it has 2 comments now\.\nMentions Maya Chen, who is told if they can open it\.\n@Editor bot is not a mention: Editor bot is an agent, and only a person is mentioned\./.test(reply) &&
       /Changed 1 place in .*\nMentions Maya Chen, who is told if they can open it\./.test(edited),
-    "an html page's own text mentions nobody": page.code === 0 && page.json.mentions === undefined,
     "told again of one document while it is unread, it is one row, newer": after.length === 1 && after[0].id === first[0].id && after[0].at > first[0].at,
     "help documents says how": /To mention somebody, write @ and their name as people here see it: @Maya Chen/.test(help),
   };
@@ -1890,7 +1909,7 @@ if (!canTty) {
         whoami.out.includes("It may read, comment, edit and publish.") &&
         whoami.out.includes("It sees Library/ and My files/.") &&
         /Worker version \d+\./.test(whoami.out),
-      ls: ls.out.includes("Library/Projects/Roadmap/\n") && /Library\/Projects\/plan  \[md · html\]  · edited [^\n]+ by [^\n]+\n/.test(ls.out) && ls.out.includes("Library/Projects/status  [md]  · edited ") && !ls.out.includes("http"),
+      ls: ls.out.includes("Library/Projects/Roadmap/\n") && /Library\/Projects\/plan  \[md · html, html is behind\]  · edited [^\n]+ by [^\n]+\n/.test(ls.out) && ls.out.includes("Library/Projects/status  [md]  · edited ") && !ls.out.includes("http"),
       info: info.out.includes("Library/Projects/plan — a document") && /markdown\s+plan\.md  revision 2 · \d+ B · changed .* by Editor bot/.test(info.out) && /comments\s+none/.test(info.out) && /link\s+https:\/\/doklin\.cc\/open#/.test(info.out) && /public\s+http/.test(info.out),
       read: read.out.includes("The halyard needs splicing.") && /Library\/Scratch · markdown · revision \d+/.test(read.out),
       write: write.code === 0 && write.out.includes("Created the markdown version of Library/Drive/typed — revision 1."),
@@ -1908,7 +1927,7 @@ if (!canTty) {
     };
   });
 
-  await check("on a terminal: the other sentences — a reply, a thread on html, the same text again, a write that would drop a comment, html left behind, a thread a Mac's edit left without its words, publishing and stopping, a move, one version removed, a search that waits", async () => {
+  await check("on a terminal: the other sentences — a reply, a thread on html, html no longer written, a write that would drop a comment, html left behind, a thread a Mac's edit left without its words, publishing and stopping, a move, one version removed, a search that waits", async () => {
     // A document as a Mac synced it a minute ago: both versions, and a thread.
     const PAIR_HTML = "<h1>Pair</h1><p>The mast is too tall.</p>";
     await macWrites(
@@ -1922,7 +1941,7 @@ if (!canTty) {
     const inStep = await t(["ls", "Library"]);
     const reply = await t(["reply", "Library/Pair", "m4st01", "-m", "Forty feet."]);
     const onHtml = await t(["comment", "Library/Pair", "--html", "--on", "The mast", "-m", "Shorter?"]);
-    const unchanged = await t(["write", "Library/Pair", "--html", "--force", "--from", scratchFile("pair.html", PAIR_HTML)]);
+    const closed = await t(["write", "Library/Pair", "--html", "--force", "--from", scratchFile("pair.html", PAIR_HTML)]);
     const dropping = await t(["edit", "Library/Pair", "--find", "{==too tall==}{>>#m4st01<<}", "--replace", "just right"]);
     const edit = await t(["edit", "Library/Pair", "--find", "The mast is", "--replace", "The mast was"]);
     // A person rewrites the sentence on their Mac: the thread loses its words, which is theirs to do.
@@ -1951,11 +1970,11 @@ if (!canTty) {
       "ls, in step": /^Library\/Pair  \[md · html\]  · edited [^\n]+ by [^\n]+$/m.test(inStep.out),
       reply: reply.out.includes("Answered thread #m4st01 in Library/Pair — it has 2 comments now."),
       "a thread on html": /Started thread #\S+ on the <p> that begins "The mast is too tall\." in Library\/Pair\./.test(onHtml.out),
-      "the same text again": unchanged.out.includes("The html version of Library/Pair already says exactly that — nothing was written."),
+      "html, no longer written": closed.code === 2 && closed.out.includes("doklin: Doklin no longer writes html versions — a designed page is now a custom view of its note (doklin help views), and doklin help html says what to do with the html that is here"),
       "a write that would drop a comment": dropping.code === 2 && dropping.out.includes('doklin: this write would remove the marker of comment #m4st01 (on "too tall")') && dropping.out.includes("`doklin comment rm Library/Pair m4st01`"),
-      "an edit that leaves the html behind": edit.out.includes("Changed 1 place in the markdown version of Library/Pair — revision 2.") && edit.out.includes("Its html version is now behind"),
+      "an edit that leaves the html behind": edit.out.includes("Changed 1 place in the markdown version of Library/Pair — revision 2.") && edit.out.includes("\nIt still has an html version, from before custom views, which goes on saying what an older text said. Doklin no longer writes html: tell the person you work for, and move the page to a custom view when they say so (doklin help html).\n"),
       "ls, behind": /^Library\/Pair  \[md · html, html is behind\]  · edited [^\n]+$/m.test(behind.out),
-      "info, behind": info.out.includes("(made from an older text than the markdown)") && /comments\s+2 threads/.test(info.out) && /public\s+no/.test(info.out),
+      "info, behind": info.out.includes("(made from an older text than the markdown, and from before custom views: doklin help html)") && /comments\s+2 threads/.test(info.out) && /public\s+no/.test(info.out),
       "read, behind": read.out.includes("The mast is just right.") && read.out.includes("Library/Pair · markdown · revision 3 · its html version is behind this text"),
       "comments, with an orphan": comments.out.includes("#m4st01  markdown   (orphaned: the text it was on is gone)") && /#\S+  html, <p> — on "The mast is too tall\."/.test(comments.out) && comments.out.includes("Ada · 2025-09-04 15:33 UTC: How tall?"),
       "a thread removed": rmThread.out.includes("Removed thread #m4st01 from Library/Pair."),
@@ -1965,7 +1984,7 @@ if (!canTty) {
       "rm --html": rmHtml.out.includes("Removed the html version of Library/Drive/Pair.") && rmHtml.out.includes("1 comment thread on that version went with it."),
       "rm, of something published": rm.out.includes(`\nIts public page at ${WORKER}/pair-page stopped with it; restoring the document does not bring it back.\n`),
       unpublish: unpublish.out.includes(`Stopped publishing ${WORKER}/pair-page.`),
-      "a plain file, refused in a sentence": file.code === 2 && file.out.includes('doklin: Doklin syncs markdown and html documents only — "pic.png" is neither. Name a document: plan, plan.md or plan.html.'),
+      "a plain file, refused in a sentence": file.code === 2 && file.out.includes('doklin: Doklin syncs markdown and html documents only — "pic.png" is neither. Name a document: plan or plan.md. For a document really called "pic.png", say --md.'),
       "nothing found": nothing.code === 0 && nothing.out.includes('Nothing has "qqzzxxqq" in its name or its text.'),
       "a search that waits says why, then answers": waited.out.includes("Reading the workspace into its search index") && waited.out.includes("60 documents match; 20 of them are shown — narrow it with --in <folder>, or raise --limit."),
       "found by its name": /Library\/Flock\/bird-07 — in its name  · edited [^\n]+\n1 document\./.test(byName.out),
