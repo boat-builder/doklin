@@ -198,13 +198,24 @@ const isWords = (node: any): boolean => node.type === "text" || node.type === MD
 /** Whether a part says something: a mention, or text that is not spaces. */
 const saysWords = (node: any): boolean => node.type === MD_PERSON || /\S/.test(node.value ?? "");
 
-/** `children`, with `comment` around each run of words in them only. */
+/** `children`, with `comment` around each run of words in them only, and
+ *  a run's edge spaces outside it, as Milkdown writes a mark's. */
 function onWords(comment: any, children: any[]): any[] {
   const out: any[] = [];
   let words: any[] = [];
   const close = () => {
-    if (words.length > 0) out.push({ ...comment, children: words });
+    if (words.length === 0) return;
+    const run = words;
     words = [];
+    const edge = (node: any, at: RegExp): string => (node.type === "text" ? at.exec(node.value)![0] : "");
+    const lead = edge(run[0], /^\s*/);
+    if (lead) run[0] = { ...run[0], value: run[0].value.slice(lead.length) };
+    const end = run.length - 1;
+    const trail = edge(run[end], /\s*$/);
+    if (trail) run[end] = { ...run[end], value: run[end].value.slice(0, -trail.length) };
+    if (lead) out.push({ type: "text", value: lead });
+    out.push({ ...comment, children: run });
+    if (trail) out.push({ type: "text", value: trail });
   };
   for (const child of children) {
     if (isWords(child)) {

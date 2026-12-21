@@ -273,8 +273,10 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   file, byte for byte, whoever wrote it. Every editor (Mac, web, the
   iPhone's page) uses it.
 - **A block written fresh keeps the note's spelling**: a list its own marker
-  (`bullet`, `delimiter`) and tightness, a new list the marker of the note's
-  first list (`-` in a note with none), a rule `---`, a table compact
+  (Milkdown's `marker` and `delimiter`, read off the file and only from it:
+  not the one typed to start a list, nor one a paste brings) and
+  tightness, a new list the marker of the note's first list (`-` in a note
+  with none), a rule `---`, a table compact
   (`| a | b |`) unless every row was aligned when read (`aligned`,
   `src/tableMarkdown.ts`), and no backslash the Markdown does not need
   (`needless`).
@@ -998,8 +1000,9 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   (it writes a mark's edge spaces outside it). Written as it stands, any of
   these is a marker the parser cannot find, and the whole thread shows in
   the note as text. So the comment goes inside every part with words in
-  it, each run of words is a marker of its own (the id joins them again),
-  and anything else, spaces alone included, is written bare. A new comment
+  it, each run of words is a marker of its own (the id joins them again)
+  with its edge spaces outside it, and anything else, spaces alone
+  included, is written bare. A new comment
   is put on the words of a selection only (`createThread`): none on code or
   a picture, and none at all when a selection has no words.
   `verify-harness/drive-meta.mjs` holds it.
@@ -1060,20 +1063,19 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
 - `patches/` (pnpm's `patchedDependencies`, in `pnpm-workspace.yaml`),
   each dropped when the Milkdown it is upgraded to has it:
   - transformer: it lists every node and mark type again for each node it
-    reads or writes. The patch keeps the list (not in Milkdown by 7.26).
-  - components: a list item puts the selection back a frame after it is
-    drawn, which threw on an editor destroyed within that frame (a note
-    left right after it opened). The patch is Milkdown 7.26's: one restore
-    per frame for all items, none on a destroyed view.
-  - plugin-listener: its change report, 200ms after an edit, ran on an
-    editor destroyed in the meantime and threw. The patch is 7.26's: a
-    destroyed editor cancels it.
-
-  `verify-harness/drive-reopen.mjs` closes editors (the app's and the
-  iPhone's) in those moments and fails on any page error.
+    reads or writes. The patch keeps the list (not in Milkdown by 7.26.1).
 
   pnpm 9 refuses that file ("packages field missing or empty"): the repo
   needs pnpm 10 (`engines` in `package.json`).
+- An editor closed right after it opened, or right after an edit, leaves
+  nothing behind that runs on it (a list item's selection put back a frame
+  after it is drawn, the change report 200ms after an edit: Milkdown
+  cancels both since 7.21.3). `verify-harness/drive-reopen.mjs` closes
+  editors (the app's and the iPhone's) in those moments and fails on any
+  page error.
+- Every editor is Crepe's builder with the features `src/crepeParts.ts`
+  lists, never Crepe's own class, which brings in every feature it has
+  (the MDX editor, the AI's), used or not.
 - Tables (`src/tables.ts`, which sets up `src/tableCells.ts`,
   `src/tableClipboard.ts`, `src/tableMarkdown.ts` and
   `src/tableCommands.ts` in every editor, the iPhone's page too): nothing

@@ -845,6 +845,14 @@ body,
   gap: 0;
 }
 
+/* Crepe hides the handle in a window under 720px, made for a phone's
+   screen; a note's pane keeps it, in its side padding as above. */
+@media (max-width: 720px) {
+  .editor-wrap .milkdown .milkdown-block-handle {
+    display: flex;
+  }
+}
+
 .editor-wrap .milkdown .milkdown-block-handle .operation-item {
   width: 24px;
   height: 24px;
@@ -1981,7 +1989,7 @@ body,
    in the live CodeMirror when scrolled within 200px and tears it back down
    after 5s off-screen. The swap happens mid-scroll, so the placeholder must
    occupy EXACTLY the height of the mounted editor or the document shifts
-   under the reader (blink + scroll jump). Mounted geometry (crepe 7.21.1 +
+   under the reader (blink + scroll jump). Mounted geometry (crepe 7.26.1 +
    CM6 base theme, as restyled above): the .tools row floats out of flow,
    then .cm-content at inherited font-size, the mono face, line-height 1.5,
    no padding, no wrapping; each .cm-line unpadded. The `pre` type selector

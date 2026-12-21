@@ -39,11 +39,5 @@ const style = HighlightStyle.define(
   })),
 );
 
-/**
- * The code blocks' theme, for Crepe's CodeMirror feature. Wrapped as
- * `{ extension }` on purpose: Crepe deep-merges this option with its One Dark
- * default (lodash defaultsDeep), which would graft One Dark's parts onto an
- * array index by index. CodeMirror reads a wrapper by its `extension` field
- * alone, so nothing the merge adds beside it is ever installed.
- */
-export const codeTheme = { extension: syntaxHighlighting(style) };
+/** The code blocks' theme, for Crepe's CodeMirror feature (crepeParts.ts). */
+export const codeTheme = syntaxHighlighting(style);
