@@ -329,7 +329,7 @@ function skeleton(prompt, { steps, secret, wrangler = true }) {
     workspace: false,
   });
   const lines = p.split("\n");
-  ok(p.startsWith("Doklin is a workspace of markdown and HTML documents."), "opens with what Doklin is");
+  ok(p.startsWith("Doklin is a workspace of Markdown documents."), "opens with what Doklin is");
   ok(/`doklin`, lets you read, write, search, comment on and publish them/.test(p), "…and what its command line does");
   ok(p.includes("with no copy of the folder"), "…without the folder");
   ok(lines.includes(CLI_INSTALL_LINE), "the install command, on a line of its own");
@@ -372,7 +372,7 @@ function skeleton(prompt, { steps, secret, wrangler = true }) {
     workspace: true,
   });
   const lines = p.split("\n");
-  ok(p.startsWith("Doklin is a workspace of markdown and HTML documents."), "a workspace agent's opens the same way");
+  ok(p.startsWith("Doklin is a workspace of Markdown documents."), "a workspace agent's opens the same way");
   eq(lines.indexOf(LINE), lines.indexOf(CLI_INSTALL_LINE) + 1, "…with the same two commands");
   ok(p.includes("You are a workspace agent: you belong to nobody."), "says it is nobody's");
   ok(!p.includes("the person who gave you this"), "…and never that it sees what a person sees");

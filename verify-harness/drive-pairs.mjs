@@ -1,10 +1,10 @@
 // Drives the REAL App over split.html's IPC stub (the Mac's backend) through
 // a document following its pair while it is on screen: a page that comes
-// beside the open note turns on the MD/HTML switcher's HTML side, one that
-// goes takes every pane on it back to the note (one pane, both halves of a
-// split of the note, the other half of a split of two documents), and a note
-// that comes beside an open page makes the page's tab the note's, still on
-// the page. The watcher's word on each file is raised by hand
+// beside the open note brings the MD/HTML switcher, which a note with no
+// page does not have; one that goes takes the switcher with it and every
+// pane on it back to the note (one pane, both halves of a split of the note,
+// the other half of a split of two documents), and a note that comes beside
+// an open page makes the page's tab the note's, still on the page. The watcher's word on each file is raised by hand
 // (`__fileChanged`), as src-tauri's watcher emits it: a snapshot, or null
 // once the file is gone.
 //
@@ -60,11 +60,13 @@ const drop = (path) =>
     window.__fileChanged(p);
   }, path);
 
-// The bar's switcher (one pane), and a pane's own (a split).
+// The bar's switcher (one pane), and a pane's own (a split): there only
+// while the document has a page.
 const barSeg = (label) => page.locator(".view-toggle .view-toggle-seg", { hasText: label });
 const pane = (side) => page.locator(`.editor-pane[data-side="${side}"]`);
 const seg = (side, label) => pane(side).locator(".pane-header .view-toggle-seg", { hasText: label });
-const enabled = async (loc) => !(await loc.isDisabled());
+const noSwitch = async (scope) => (await scope.locator(".view-toggle").count()) === 0;
+const enabled = async (loc) => (await loc.count()) === 1 && !(await loc.isDisabled());
 const active = (loc) => loc.evaluate((el) => el.classList.contains("is-active"));
 const shownPage = (scope) => scope.locator("iframe.html-preview");
 const pageSays = (scope, words) =>
@@ -82,11 +84,11 @@ const noteSays = (scope, words) =>
     .textContent()
     .then((t) => t?.includes(words) ?? false);
 
-/* 1 — a note with no page: the switcher's HTML side is off */
+/* 1 — a note with no page: no switcher */
 await poll(async () => (await page.locator(".ProseMirror h1").first().textContent())?.includes("Notes"));
 await page.locator(".tab-main", { hasText: "other" }).click();
 await poll(async () => (await page.locator(".ProseMirror h1").first().textContent())?.includes("Other"));
-step("a note with no page has the HTML side off", !(await enabled(barSeg("HTML"))));
+step("a note with no page has no MD/HTML switcher", await noSwitch(page));
 step(
   "the backend watches the page the note does not have yet",
   await poll(async () => (await page.evaluate(() => window.__watched ?? [])).includes("/docs/other.html")),
@@ -95,7 +97,7 @@ step(
 
 /* 2 — a page comes beside the open note */
 await put("/docs/other.html", pageHtml("Other page"));
-step("a page that comes beside the open note turns the HTML side on", await poll(() => enabled(barSeg("HTML"))));
+step("a page that comes beside the open note brings the switcher, its HTML side on", await poll(() => enabled(barSeg("HTML"))));
 step("…and the note stays on screen", (await active(barSeg("MD"))) && (await noteSays(page, "Other")));
 await barSeg("HTML").click();
 step("the page it got shows", await poll(() => pageSays(page, "Other page")));
@@ -105,14 +107,8 @@ await put("/docs/other.html", pageHtml("Other page, again"));
 step("a page written again shows anew", await poll(() => pageSays(page, "Other page, again")));
 await drop("/docs/other.html");
 step(
-  "a page that goes takes the view back to the note, its HTML side off",
-  await poll(
-    async () =>
-      (await shownPage(page).count()) === 0 &&
-      (await active(barSeg("MD"))) &&
-      !(await enabled(barSeg("HTML"))) &&
-      (await noteSays(page, "Other")),
-  ),
+  "a page that goes takes the view back to the note, and the switcher with it",
+  await poll(async () => (await shownPage(page).count()) === 0 && (await noSwitch(page)) && (await noteSays(page, "Other"))),
 );
 await page.screenshot({ path: SHOTS + "pairs-page-gone.png" });
 
@@ -148,18 +144,18 @@ await seg("right", "HTML").click();
 await poll(async () => (await shownPage(pane("right")).count()) === 1);
 await drop("/docs/notes.html");
 step(
-  "split of the note: the page going leaves both panes on the note, HTML off",
+  "split of the note: the page going leaves both panes on the note, with no switcher",
   await poll(
     async () =>
-      (await active(seg("right", "MD"))) &&
-      !(await enabled(seg("right", "HTML"))) &&
-      !(await enabled(seg("left", "HTML"))) &&
+      (await shownPage(pane("right")).count()) === 0 &&
+      (await noSwitch(pane("right"))) &&
+      (await noSwitch(pane("left"))) &&
       (await noteSays(pane("right"), "Notes")),
   ),
 );
 await put("/docs/notes.html", pageHtml("Notes page"));
 step(
-  "…and coming back turns HTML on in both panes",
+  "…and coming back brings the switcher to both panes, HTML on",
   await poll(async () => (await enabled(seg("right", "HTML"))) && (await enabled(seg("left", "HTML")))),
 );
 
@@ -173,14 +169,13 @@ step(
   "the other document's page going takes its pane back to its note",
   await poll(
     async () =>
-      (await active(seg("right", "MD"))) &&
-      !(await enabled(seg("right", "HTML"))) &&
+      (await noSwitch(pane("right"))) &&
       (await shownPage(pane("right")).count()) === 0 &&
       (await noteSays(pane("right"), "Notes")),
   ),
 );
 await put("/docs/notes.html", pageHtml("Notes page"));
-step("…and its coming back turns that pane's HTML on", await poll(() => enabled(seg("right", "HTML"))));
+step("…and its coming back brings that pane's switcher, HTML on", await poll(() => enabled(seg("right", "HTML"))));
 await page.screenshot({ path: SHOTS + "pairs-split.png" });
 
 await browser.close();

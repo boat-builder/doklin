@@ -7728,6 +7728,14 @@ body.tree-dragging.tree-drag-invalid * {
   background: color-mix(in srgb, var(--warn) 12%, var(--sheet));
 }
 
+/* Over an html page from before custom views (the html that is left:
+   docs/custom-views-plan.md): the version banner's frame, untinted — it
+   says where such pages went, and nothing is wrong with this one. */
+.html-leaving {
+  background: var(--hover);
+  color: var(--text-2);
+}
+
 .version-banner-actions {
   display: flex;
   align-items: center;

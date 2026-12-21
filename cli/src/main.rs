@@ -128,7 +128,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "read",
-        usage: "doklin read <doc> [--md|--html|--view] [--clean] [-o <file>]",
+        usage: "doklin read <doc> [--view] [--clean] [-o <file>]",
         about: "Print a document's text. Its revision goes to stderr, for `write --if-rev`, and whether the note has a custom view. --clean leaves out comment markers. --view prints the note's custom view instead (doklin help views).",
         accepts: Accepts { values: &["output"], switches: &["md", "html", "view", "clean"] },
         run: commands::read,
@@ -163,7 +163,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "comment",
-        usage: "doklin comment <doc> --on \"<text>\" -m \"<comment>\" [--md|--html]\n       doklin comment rm <doc> <thread>",
+        usage: "doklin comment <doc> --on \"<text>\" -m \"<comment>\"\n       doklin comment rm <doc> <thread>",
         about: "Start a comment thread on some text of a document — or, with rm, remove a thread.",
         accepts: Accepts { values: &["on", "message"], switches: VERSION_FLAGS },
         run: commands::comment,
@@ -177,14 +177,14 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "write",
-        usage: "doklin write <doc> [--md|--html|--view] [--if-rev <n> | --force] [--from <file>]",
-        about: "Create a document, or replace one version of it, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
+        usage: "doklin write <doc> [--view] [--if-rev <n> | --force] [--from <file>]",
+        about: "Create a document, or replace its text, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
         accepts: Accepts { values: &["if-rev", "from"], switches: &["md", "html", "view", "force"] },
         run: commands::write,
     },
     Command {
         name: "edit",
-        usage: "doklin edit <doc> --find \"<old>\" --replace \"<new>\" [--all] [--md|--html|--view]",
+        usage: "doklin edit <doc> --find \"<old>\" --replace \"<new>\" [--all] [--view]",
         about: "Change part of a document, or of a note's custom view with --view. --find must occur exactly once, unless --all. Refused if the document changed while this ran.",
         accepts: Accepts { values: &["find", "replace"], switches: &["md", "html", "view", "all"] },
         run: commands::edit,
@@ -199,14 +199,14 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "mv",
         usage: "doklin mv <from> <to>",
-        about: "Move or rename a document (both versions and its comments) or a folder. A destination that is a folder or a section means into it. The links to it, and the links in it, are rewritten in the notes that hold them: the answer says in how many (links.rewritten), and --dry-run in how many it would be (links.left). Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
+        about: "Move or rename a document (with its comments and its custom view) or a folder. A destination that is a folder or a section means into it. The links to it, and the links in it, are rewritten in the notes that hold them: the answer says in how many (links.rewritten), and --dry-run in how many it would be (links.left). Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::mv,
     },
     Command {
         name: "rm",
-        usage: "doklin rm <doc> [--md|--html|--view]",
-        about: "Remove a document, with its comments and its public pages — or one version of it with --md or --html, never the last. doklin cannot bring back what it removed, and there is no undo here: only a person can restore it, in the Doklin app. Its Recently deleted lists the document for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash. So ask the person you work for before removing what you did not make, and look first with --dry-run. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin. --view removes only the note's custom view; the note stays as it is.",
+        usage: "doklin rm <doc> [--view]",
+        about: "Remove a document, with its comments, its custom view and its public pages — or, with --view, only its view. doklin cannot bring back what it removed, and there is no undo here: only a person can restore it, in the Doklin app. Its Recently deleted lists the document for 30 days when the app had saved a version of it, and a Mac that had synced it keeps a copy in its Trash. So ask the person you work for before removing what you did not make, and look first with --dry-run. A document that is itself shared is not removed here: its person deletes it, or leaves it, in Doklin. --view removes only the note's custom view; the note stays as it is.",
         accepts: Accepts { values: &[], switches: &["md", "html", "view"] },
         run: commands::rm,
     },

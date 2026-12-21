@@ -544,7 +544,7 @@ export async function locate(index: Index, path: string, flag: Version | null): 
   if (named.version === null && !asked && hasExtension(path) && !docExists(doc) && !(await index.isFolder(path))) {
     return new Refusal(
       400,
-      `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan, plan.md or plan.html. For a document really called "${basename(path)}", say which version: --md or --html.`,
+      `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan or plan.md. For a document really called "${basename(path)}", say --md.`,
     );
   }
 

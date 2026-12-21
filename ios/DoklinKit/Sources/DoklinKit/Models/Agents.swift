@@ -100,7 +100,7 @@ public enum AgentPrompt {
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         let expires = formatter.string(from: Date(timeIntervalSince1970: Double(expiresAt) / 1000)) + " UTC"
         return """
-        Doklin is a workspace of markdown and HTML documents. Its command line, `doklin`, lets you read, write, search, comment on and publish them over the network, with no copy of the folder.
+        Doklin is a workspace of Markdown documents. Its command line, `doklin`, lets you read, write, search, comment on and publish them over the network, with no copy of the folder.
 
         The first command below installs `doklin` (skip it if it is already installed). The second logs you in: \(domain) is the workspace's address, and the code after it works once and expires at \(expires).
 

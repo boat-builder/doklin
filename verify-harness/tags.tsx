@@ -389,6 +389,14 @@ window.__tags = {
     else views.set(path, text);
     for (const cb of listeners) cb({ path, part: "view" });
   },
+  // An html page from before custom views beside a note (null: it goes),
+  // the change heard.
+  writePage(path: string, html: string | null) {
+    const at = htmlOf(path);
+    if (html === null) files.delete(at);
+    else put(at, html);
+    for (const cb of listeners) cb({ path, part: "rendition", rendition: html === null ? null : at });
+  },
   // Another device changed a note: its text, and the change heard.
   external(path: string, text: string) {
     const f = files.get(path);

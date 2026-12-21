@@ -642,6 +642,7 @@ async function driveApp(name) {
   await page.waitForTimeout(800);
   const strays = answered.slice(from).filter((a) => !a.path.startsWith("/api/") && !a.path.startsWith("/app"));
   say("a picture the note names by a path is asked of nobody", strays.length === 0, strays.map((a) => a.path).join(", "));
+  say("a note with no html version has no MD/HTML switch", (await page.locator(".view-toggle").count()) === 0);
 
   await row("Projects/plan.md").click();
   await page.waitForFunction(() => /Ship it by June/.test(document.querySelector(".ProseMirror")?.innerText ?? ""), null, { timeout: 30_000 });
@@ -650,6 +651,26 @@ async function driveApp(name) {
   const rendered = await shown.locator("#rendered").innerText({ timeout: 20_000 }).catch((e) => `nothing: ${String(e).split("\n")[0]}`);
   say("an html document is shown, in the page that is served for it", rendered === "Rendered by hand." && (await page.getAttribute("iframe.html-preview", "src")) === "/app/frame", rendered);
   say("its own script runs there", (await shown.locator("body").getAttribute("data-ran").catch(() => null)) === "yes");
+  // An html version is from before custom views: the page says so, with a
+  // prompt that hands an agent its move to a view.
+  const leaving = page.locator('[data-testid="html-leaving"]');
+  await page.evaluate(() => {
+    window.__copied = null;
+    if (!navigator.clipboard) Object.defineProperty(navigator, "clipboard", { value: {}, configurable: true });
+    navigator.clipboard.writeText = async (text) => {
+      window.__copied = text;
+    };
+  });
+  const leavingWords = await leaving.locator(".version-banner-text").innerText().catch(() => "");
+  await page.locator('[data-testid="html-leaving-copy"]').click().catch(() => {});
+  const movePrompt = (await page.evaluate(() => window.__copied)) ?? "";
+  say(
+    "over the page: what became of html pages, and a prompt for an agent to move this one to a view",
+    leavingWords === "A designed page is now a custom view of its note. Your agent can move this HTML page to one." &&
+      movePrompt.includes("the page “plan” (Library/Projects/plan) is an html version from before custom views") &&
+      movePrompt.includes('doklin rm "Library/Projects/plan" --html'),
+    `${leavingWords} · ${movePrompt.slice(0, 120)}`,
+  );
   // The probe is this drive's own: a browser that refuses it may say so as
   // an error on the page, which is the answer wanted and not the app's trouble.
   const untroubled = trouble.length;
@@ -702,7 +723,7 @@ async function driveApp(name) {
   await row("Scratch.md").click();
   // By its heading: the engines share one worker, and the one driven before
   // this left the note rewritten.
-  await page.waitForFunction(() => /^\s*Scratch/.test(document.querySelector(".ProseMirror")?.innerText ?? ""), null, { timeout: 30_000 });
+  await page.waitForFunction(() => /^\s*Scratch/.test(document.querySelector(".ProseMirror h1")?.innerText ?? ""), null, { timeout: 30_000 });
   const scratch = await storedAt("Scratch.md");
   const rewritten = await other.ask("/api/web/doc?path=Scratch.md", { method: "PUT", body: JSON.stringify({ md: { text: `# Scratch\n\nRewritten elsewhere, seen from ${name}.\n`, ifRev: scratch.rev } }) });
   const arrived = await row(`Fresh from ${name}.md`).waitFor({ timeout: 80_000 }).then(() => true, () => false);

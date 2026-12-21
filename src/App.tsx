@@ -6861,20 +6861,27 @@ export default function App() {
     const forAgent =
       doc && !tab.missing && cloudForRoot && rel !== null ? agentPath(cloudForRoot, rel, false) : null;
     // A prompt for a view, for a note shown in a pane, whose view is known:
-    // to make one, or to change the one it has.
+    // to make one, or to change the one it has. A document that still has
+    // an html version from before views is handed its move to one instead
+    // (the html that is left: docs/custom-views-plan.md).
     const shownHere = tab.id === activeId || tab.id === split?.tabId;
     const viewText = viewTexts.get(tab.path);
+    const withHtml =
+      isHtmlPath(tab.path) || (shownHere && (tab.id === split?.tabId && split.doc ? split.doc.hasHtml : hasHtml));
+    const prompt: ContextMenuItem | null = !forAgent
+      ? null
+      : shownHere && viewText !== undefined
+        ? { label: viewWords.COPY_CHANGE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("change", tabLabel(tab), forAgent)) }
+        : withHtml
+          ? { label: viewWords.COPY_MOVE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("move", tabLabel(tab), forAgent)) }
+          : shownHere
+            ? { label: viewWords.COPY_MAKE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("make", tabLabel(tab), forAgent)) }
+            : null;
     const copy: ContextMenuItem[] = forAgent
       ? [
           { label: "Copy link", onClick: () => void copyPageLink(tab.path) },
           { label: "Copy path", onClick: () => copyAgentPath(forAgent) },
-          ...(shownHere && !isHtmlPath(tab.path)
-            ? [
-                viewText === undefined
-                  ? { label: viewWords.COPY_MAKE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("make", tabLabel(tab), forAgent)) }
-                  : { label: viewWords.COPY_CHANGE_PROMPT, onClick: () => copyViewPrompt(viewWords.viewPrompt("change", tabLabel(tab), forAgent)) },
-              ]
-            : []),
+          ...(prompt ? [prompt] : []),
         ]
       : [];
     const more: ContextMenuItem[] = [];
@@ -7936,6 +7943,9 @@ export default function App() {
     const paneReadOnly = !focused || leasedHere;
     // The note's custom view, drawn unless this device shows it plain.
     const panePath = paneTab?.kind === "file" ? paneTab.path : null;
+    // The pane's document as `doklin` names it, where an agent can reach it.
+    const paneRel = panePath !== null && workspaceRoot ? relPathIn(workspaceRoot, panePath) : null;
+    const paneAgentPath = cloudForRoot && paneRel !== null ? agentPath(cloudForRoot, paneRel, false) : null;
     const paneViewText = panePath !== null ? viewTexts.get(panePath) : undefined;
     const paneDrawn =
       panePath !== null && paneViewText !== undefined ? { text: paneViewText, shown: !shownPlain.has(panePath) } : null;
@@ -7967,6 +7977,24 @@ export default function App() {
         )}
         {leasedHere && activeLease && showEditorHere && paneView === "md" && !previewHere && (
           <LeaseBanner lease={activeLease.lease} onTakeOver={takeOverActive} />
+        )}
+        {showHtmlHere && paneAgentPath && mayOn(cloudForRoot, "work") && (
+          // A page from before custom views, where the person can have it
+          // moved: what became of such pages, and a prompt for their agent
+          // (the html that is left: docs/custom-views-plan.md).
+          <div className="version-banner html-leaving" data-testid="html-leaving" role="note">
+            <span className="version-banner-text">{viewWords.HTML_LEAVING}</span>
+            <span className="version-banner-actions">
+              <button
+                className="version-banner-btn"
+                data-testid="html-leaving-copy"
+                title={viewWords.COPY_MOVE_PROMPT}
+                onClick={() => copyViewPrompt(viewWords.viewPrompt("move", tabLabel(paneTab!), paneAgentPath))}
+              >
+                {viewWords.COPY_MOVE_SHORT}
+              </button>
+            </span>
+          </div>
         )}
       </>
     );
@@ -8990,25 +9018,22 @@ function TrashIcon() {
 }
 
 // The MD/HTML segmented toggle (right end of the tab bar, and each pane
-// header in split mode). Both sides always render so the control reads the
-// same for every document; a side whose version doesn't exist on disk is
-// disabled. The optional hints re-title a disabled side when it's PINNED by
-// a same-document split rather than missing.
+// header in split mode), for a document that has an html version from
+// before custom views: a note with none has no switch (the html that is
+// left: docs/custom-views-plan.md). A page with no note shows its markdown
+// side disabled.
 function ViewToggle({
   view,
   hasMd,
   hasHtml,
   onSelect,
-  mdHint,
-  htmlHint,
 }: {
   view: DocView;
   hasMd: boolean;
   hasHtml: boolean;
   onSelect: (v: DocView) => void;
-  mdHint?: string;
-  htmlHint?: string;
 }) {
+  if (!hasHtml) return null;
   return (
     <div className="view-toggle" role="tablist" aria-label="Document view">
       <button
@@ -9016,7 +9041,7 @@ function ViewToggle({
         aria-selected={view === "md"}
         className={`view-toggle-seg ${view === "md" ? "is-active" : ""}`}
         disabled={!hasMd}
-        title={hasMd ? "Markdown" : mdHint ?? "No markdown version"}
+        title={hasMd ? "Markdown" : "No markdown version"}
         onClick={() => onSelect("md")}
       >
         MD
@@ -9025,8 +9050,7 @@ function ViewToggle({
         role="tab"
         aria-selected={view === "html"}
         className={`view-toggle-seg ${view === "html" ? "is-active" : ""}`}
-        disabled={!hasHtml}
-        title={hasHtml ? "HTML" : htmlHint ?? "No HTML version"}
+        title="HTML, from before custom views"
         onClick={() => onSelect("html")}
       >
         HTML
@@ -9036,7 +9060,7 @@ function ViewToggle({
 }
 
 // Slim header atop each pane in split mode: the document name, its MD/HTML
-// switcher, and a close-pane ✕. The focused pane is tinted — that's where
+// switcher where it has an html version, and a close-pane ✕. The focused pane is tinted — that's where
 // typing and find act.
 function PaneHeader({
   title,
@@ -9045,8 +9069,6 @@ function PaneHeader({
   view,
   hasMd,
   hasHtml,
-  mdHint,
-  htmlHint,
   toolSlotRef,
   viewSwitch,
   onSelectView,
@@ -9058,8 +9080,6 @@ function PaneHeader({
   view: DocView;
   hasMd: boolean;
   hasHtml: boolean;
-  mdHint?: string;
-  htmlHint?: string;
   toolSlotRef?: (el: HTMLDivElement | null) => void;
   // The pane's note's custom view switch, when it has a view.
   viewSwitch?: React.ReactNode;
@@ -9079,8 +9099,6 @@ function PaneHeader({
         hasMd={hasMd}
         hasHtml={hasHtml}
         onSelect={onSelectView}
-        mdHint={mdHint}
-        htmlHint={htmlHint}
       />
       <button
         className="pane-header-close"

@@ -42,6 +42,8 @@ final class ViewsTests: XCTestCase {
             "COPY_FIX_PROMPT": ViewWords.copyFixPrompt,
             "COPY_MAKE_PROMPT": ViewWords.copyMakePrompt,
             "REMOVE_VIEW": ViewWords.removeView,
+            "HTML_LEAVING": ViewWords.htmlLeaving,
+            "COPY_MOVE_PROMPT": ViewWords.copyMovePrompt,
             "PROMPT_COPIED": ViewWords.promptCopied,
             "REMOVE_VIEW_TITLE": ViewWords.removeViewTitle,
             "REMOVE_VIEW_CONFIRM": ViewWords.removeViewConfirm,
