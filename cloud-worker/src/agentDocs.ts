@@ -101,7 +101,6 @@ import { notesOn } from "./agentNotes";
 import { findDrive, searchForAgent } from "./agentDrive";
 import { asksSomething, driveAskOf } from "./driveTags";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
-import { placeOf, readPage } from "./htmlText";
 import { json, readJsonObject } from "./http";
 import { indexBeforeMove, linksAfterMove, movedAgain } from "./linkRewrite";
 import { moveNotes } from "./moves";
@@ -575,7 +574,7 @@ function versionToRead(at: Named, typed: string): { version: Version; entry: Ent
   const entry = version === "md" ? doc.md : doc.html;
   if (entry) return { version, entry };
   return version === "html"
-    ? new Refusal(404, `${doc.stem} has no html version — writing one with --html creates it`, { code: "no_html" })
+    ? new Refusal(404, `${doc.stem} has no html version`, { code: "no_html" })
     : new Refusal(404, `${doc.stem} has only an html version — writing one with --md adds a markdown version`, { code: "no_md" });
 }
 
@@ -839,6 +838,14 @@ export async function putView(c: Call): Promise<Response> {
   return json({ ...answer, created, ...(done.wrote ? {} : { written: false }) }, created && done.wrote ? 201 : 200);
 }
 
+/** What a write of an html version is told. The version is from before
+ *  custom views: it is read, shown, commented on and removed until its
+ *  document is moved to a view, and never written
+ *  (docs/custom-views-plan.md, *The html that is left*). `doklin` says the
+ *  same before it asks (`HTML_CLOSED`, cli/src/commands.rs): change both. */
+const HTML_CLOSED =
+  "Doklin no longer writes html versions — a designed page is now a custom view of its note (doklin help views), and doklin help html says what to do with the html that is here";
+
 /** Whom a write newly mentions or puts in a person tag, by the document's
  *  file: for who is told. */
 export type Told = { file: string; people: string[]; tagged: Tagged[] };
@@ -859,18 +866,20 @@ async function writeVersion(
   directory: () => Promise<DirectoryEntry[] | null>,
 ): Promise<Written | Refusal> {
   const { doc } = at;
-  let version: Version;
-  if (at.asked) version = at.asked;
-  else if (doc.md || !doc.html) version = "md";
-  else {
-    // The one place a default would do harm: markdown text replacing an html page.
+  // An html version is from before custom views: read, shown and removed,
+  // never written (docs/custom-views-plan.md, *The html that is left*).
+  if (at.asked === "html") return new Refusal(400, HTML_CLOSED, { code: "html_closed" });
+  if (!at.asked && !doc.md && doc.html) {
+    // The one place a default would do harm: text sent for an html page
+    // stored as the note beside it.
     return new Refusal(
       400,
-      `${doc.stem} has only an html version — say --html to replace it, or --md to add a markdown version beside it`,
+      `${doc.stem} has only an html version, which Doklin no longer writes — say --md to give it a note beside the page (doklin help html)`,
       { code: "html_only" },
     );
   }
-  const current = version === "md" ? doc.md : doc.html;
+  const version: Version = "md";
+  const current = doc.md;
   const label = `the ${VERSION_WORD[version]} version of ${doc.stem}`;
   const stale = checkRevision(pre, force, current, label);
   if (stale) {
@@ -889,13 +898,8 @@ async function writeVersion(
 
   // The version as it is now, when the write could take a comment's place from it.
   let now: string | null = "";
-  if (current && (version === "md" || doc.meta)) now = await tx.readText(current.fid);
+  if (current) now = await tx.readText(current.fid);
   if (now === null) return new Refusal(503, "its content has not finished syncing — try again in a moment");
-  if (version === "html") {
-    const lost = await anchorsKept(tx, doc, now, text);
-    if (lost) return lost;
-    return finish(tx, doc, version, current, target, bytes);
-  }
 
   // A note's links as a read showed them, which is what an agent sends back.
   const meta = doc.meta ? parseEntityMeta((await tx.readText(doc.meta.fid)) ?? "") : emptyMeta();
@@ -1117,45 +1121,6 @@ function markersKept(before: string, after: string, stem: string): Refusal | nul
     ...(gone.length > 0 ? { threads: ids(gone) } : {}),
     ...(added.length > 0 ? { added: ids(added) } : {}),
   });
-}
-
-/**
- * An html thread's place is words of the page, or a part of it found again by
- * its tag and opening words (`placeOf`, htmlText.ts). A write may not leave a
- * thread with less of its place than the file had: its words gone, or its
- * part. Words reworded a little are still its words, as a marker in markdown
- * may move with its words. A thread the file had no place for already is not
- * this write's doing.
- */
-async function anchorsKept(tx: Tx, doc: Doc, before: string, after: string): Promise<Refusal | null> {
-  if (!doc.meta) return null;
-  const threads = parseEntityMeta((await tx.readText(doc.meta.fid)) ?? "").hthreads;
-  if (threads.length === 0) return null;
-  const was = readPage(before);
-  const now = readPage(after);
-  const gone = threads.flatMap((t) => {
-    const had = placeOf(was, t.anchor).level;
-    return placeOf(now, t.anchor).level < had ? [{ thread: t, words: had === 2 }] : [];
-  });
-  if (gone.length === 0) return null;
-  const names = gone.map(({ thread: t, words }) => {
-    if (words) return `the words comment #${t.id} is on (${quoted(t.anchor.quote ?? "")})`;
-    const id = t.anchor.ids?.[0] && t.anchor.text === "" ? ` id="${t.anchor.ids[0]}"` : "";
-    return `the <${t.anchor.tag}${id}> comment #${t.id} is on${t.anchor.text === "" ? "" : ` (${quoted(t.anchor.text)})`}`;
-  });
-  const keep =
-    gone.length > 1
-      ? "keep them"
-      : gone[0].words
-        ? "keep those words"
-        : gone[0].thread.anchor.text === ""
-          ? "keep that element and its id"
-          : "keep that element and its opening words";
-  return new Refusal(
-    400,
-    `this write would take away ${andList(names)} — ${keep}, or remove the thread first with ${commentRm(doc.stem, gone.length === 1 ? gone[0].thread.id : "<thread>")}`,
-    { code: "comments", threads: gone.map((g) => g.thread.id) },
-  );
 }
 
 /* ---------- Removing ---------- */
