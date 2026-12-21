@@ -5,7 +5,8 @@
 // holding its comment threads (src/metaFile.ts), and `plan.view`, the note's
 // custom view (docs/views.md). The app has always treated them as one thing.
 // Here that becomes the only view an agent gets: one name, up to two
-// *versions* — markdown and html — and never the sidecar or the view's file. Doklin
+// *versions* — markdown and html — and never the sidecar; a note's view is
+// asked for by the note's name and `view=1`, never by its file's. Doklin
 // syncs one file more (`syncs`, layout.ts): a folder's `boards.json`
 // (src/boards.ts), which only the apps read. To an agent a board folder is
 // notes with tags: no listing names the file, and it has no document's name,
@@ -22,7 +23,7 @@ import type { ManifestFile, PublicEntry } from "./manifest";
 import { shownPath, storedPath, type At } from "./mount";
 import { MD_EXT_RE, basename, dirOf, isHtmlPath } from "./workspace";
 import { isBoardsFile } from "../../src/boards";
-import { META_SUFFIX, VIEW_SUFFIX, isDocumentPart } from "../../src/metaFile";
+import { META_SUFFIX, VIEW_SUFFIX, isDocumentPart, partSuffixOf } from "../../src/metaFile";
 import { factsOf, type DocFacts } from "../../src/tags";
 
 export type Version = "md" | "html";
@@ -62,7 +63,7 @@ export function pathProblem(path: string): string | null {
   if (path.toLowerCase().endsWith(META_SUFFIX)) {
     return "that file is where Doklin keeps a document's comments — read and write them with the comments commands";
   }
-  if (path.toLowerCase().endsWith(VIEW_SUFFIX)) return "that file is where Doklin keeps a note's custom view";
+  if (path.toLowerCase().endsWith(VIEW_SUFFIX)) return "that file is a note's custom view — name the note, and ask for its view: --view";
   return null;
 }
 
@@ -582,12 +583,19 @@ export type VersionInfo = {
   madeBy: string | null;
 };
 
+/** A note's custom view, as a listing or `info` says it: its file, and
+ *  whether it fits the note where that is known (`fitOf`, src/viewFit.ts) —
+ *  `info` with what does not, a listing from the search index (search.ts). */
+export type ViewInfo = VersionInfo & { fits?: boolean; problems?: string[] };
+
 export type DocRow = {
   path: string;
   md?: VersionInfo;
   html?: VersionInfo;
   /** The html version is older than the markdown it was made from. */
   htmlBehind?: true;
+  /** The note's custom view: only a note with markdown has one. */
+  view?: ViewInfo;
 } & DocFacts;
 
 export type Listing = { dir: string; folders: string[]; documents: DocRow[] };
@@ -636,6 +644,7 @@ export function docRow(doc: Doc): DocRow {
     ...(doc.md ? { md: versionInfo(doc.md) } : {}),
     ...(doc.html ? { html: versionInfo(doc.html) } : {}),
     ...(htmlBehind(doc) ? { htmlBehind: true as const } : {}),
+    ...(doc.md && doc.view ? { view: versionInfo(doc.view) } : {}),
     ...factsOfDoc(doc),
   };
 }
@@ -691,6 +700,8 @@ async function listed(index: Index, dir: string, deep: boolean, entries: readonl
   // six lookups a row, most of what a listing cost.
   const docs = new Map<string, { stem: string; mds: Map<string, Entry>; html: Entry | null } | null>();
   const others = new Map<string, string>();
+  // Each note's view, by its stem lower-cased: a part, never a row.
+  const views = new Map<string, Entry>();
 
   for (const entry of entries) {
     const { file } = entry;
@@ -711,7 +722,10 @@ async function listed(index: Index, dir: string, deep: boolean, entries: readonl
       for (let i = missing.length - 1; i >= 0; i -= 1) folders.set(missing[i].toLowerCase(), missing[i]);
       if (!deep) continue;
     }
-    if (isDocumentPart(path)) continue;
+    if (isDocumentPart(path)) {
+      if (partSuffixOf(path) === VIEW_SUFFIX) views.set(path.slice(0, -VIEW_SUFFIX.length).toLowerCase(), entry);
+      continue;
+    }
 
     const { stem, version } = nameOf(file.path);
     const key = stem.toLowerCase();
@@ -745,7 +759,9 @@ async function listed(index: Index, dir: string, deep: boolean, entries: readonl
       continue;
     }
     const known = mds[0] ?? found.html;
-    documents.push(docRow({ stem: known ? nameOf(known.file.path).stem : found.stem, md: mds[0] ?? null, mds, html: found.html, meta: null, view: null }));
+    documents.push(
+      docRow({ stem: known ? nameOf(known.file.path).stem : found.stem, md: mds[0] ?? null, mds, html: found.html, meta: null, view: views.get(key) ?? null }),
+    );
   }
   return {
     dir,

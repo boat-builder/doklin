@@ -505,7 +505,7 @@ await check("help: the overview lists every command; each topic and each command
     "the overview says only documents sync": /Doklin syncs markdown and html documents; any other file in\nthe folder stays on the device it is on\./.test(overview.out),
   };
   for (const name of COMMANDS) facts[`the overview lists ${name}`] = new RegExp(`^  ${name}\\b`, "m").test(overview.out);
-  for (const [topic, headline] of [["documents", "DOCUMENTS"], ["comments", "COMMENTS"], ["tags", "TAGS"], ["publishing", "PUBLISHING"], ["sections", "SECTIONS"], ["drawings", "DRAWINGS"], ["tables", "TABLES"], ["agent", "FOR AN AGENT"]]) {
+  for (const [topic, headline] of [["documents", "DOCUMENTS"], ["comments", "COMMENTS"], ["tags", "TAGS"], ["publishing", "PUBLISHING"], ["sections", "SECTIONS"], ["drawings", "DRAWINGS"], ["tables", "TABLES"], ["views", "VIEWS"], ["agent", "FOR AN AGENT"]]) {
     const r = await doklin(nobody, ["help", topic]);
     facts[`help ${topic}`] = r.code === 0 && r.out.startsWith(headline) && overview.out.includes(`doklin help ${topic}`);
   }
@@ -1148,6 +1148,38 @@ await check("html is behind: changing the markdown of a document that has an htm
   };
 });
 
+
+await check("a custom view: written, read, edited and removed by the note's name with --view; refused only when Doklin cannot read it; every write of the note says whether it still fits, and so do ls and info", async () => {
+  const NOTE = "Plan.\n\n## Weekly\n\n- one\n- two\n";
+  const VIEW = '<view v="1">\n<style>.note h2 { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
+  const note = await doklin(editorBox, ["write", "Library/Views/Plan"], { input: NOTE });
+  const unread = await doklin(editorBox, ["write", "Library/Views/Plan", "--view"], { input: '<view v="2"></view>' });
+  const made = await doklin(editorBox, ["write", "Library/Views/Plan", "--view"], { input: VIEW });
+  const read = await doklin(editorBox, ["read", "Library/Views/Plan", "--view"]);
+  const readNote = await doklin(editorBox, ["read", "Library/Views/Plan"]);
+  const both = await doklin(editorBox, ["read", "Library/Views/Plan", "--view", "--md"]);
+  const kept = await doklin(editorBox, ["edit", "Library/Views/Plan", "--find", "- two", "--replace", "- two\n- three"]);
+  const broke = await doklin(editorBox, ["edit", "Library/Views/Plan", "--find", "## Weekly", "--replace", "Weekly:"]);
+  const info = (await doklin(editorBox, ["info", "Library/Views/Plan"])).json;
+  const fixed = await doklin(editorBox, ["edit", "Library/Views/Plan", "--view", "--find", '<toggle for="section.level-2"/>\n', "--replace", ""]);
+  const row = (await doklin(editorBox, ["ls", "Library/Views"])).json.documents.find((d) => d.path === "Library/Views/Plan");
+  const gone = await doklin(editorBox, ["rm", "Library/Views/Plan", "--view"]);
+  const after = await doklin(editorBox, ["read", "Library/Views/Plan", "--view"]);
+  return {
+    "the note": note.code === 0,
+    "a view Doklin cannot read is refused, with the reader's sentence": refused(unread, 2),
+    "written beside its note, and said to fit": made.code === 0 && made.json.kind === "view" && made.json.created === true && made.json.fits === true,
+    "read by the note's name": read.code === 0 && read.out === VIEW && read.meta.kind === "view" && read.meta.rev === 1,
+    "a read of the note says it has one": readNote.code === 0 && readNote.meta.view === true,
+    "--view with --md is bad usage": refused(both, 2, /say --view alone/),
+    "a write of the note that keeps it says it still fits": kept.code === 0 && kept.json.view?.fits === true,
+    "one that breaks it is stored, and says what no longer fits": broke.code === 0 && broke.json.view?.fits === false && broke.json.view.problems.length === 1,
+    "info says what no longer fits": info.view?.fits === false && info.view.problems.length === 1,
+    "edit --view changes the view": fixed.code === 0 && fixed.json.kind === "view" && fixed.json.rev === 2 && fixed.json.fits === true,
+    "ls says it": row?.view?.file === "Plan.view",
+    "rm --view takes the view alone": gone.code === 0 && gone.json.kind === "view" && refused(after, 3, /has no custom view/),
+  };
+});
 
 /* ====================================================================== */
 /* 5 — comments                                                           */
@@ -2596,6 +2628,9 @@ await check("a worker that is behind: a route it does not know, or a method, is 
   const read = await doklin(behindBox, ["read", "Library/Home"]);
   const tags = await doklin(behindBox, ["tags"]);
   const drive = await doklin(behindBox, ["drive", "ls", "Library"]);
+  const fromView = behind.asked.length;
+  const view = await doklin(behindBox, ["write", "Library/Home", "--view", "--force"], { input: '<view v="1">\n</view>\n' });
+  const viewAsked = behind.asked.slice(fromView);
   return {
     "login and whoami work": login.code === 0 && whoami.code === 0 && whoami.json.agent.name === "Old bot",
     "a route the worker does not know is exit 7, and says whose worker": refused(search, 7, new RegExp(`the worker on localhost:${behindPort} is too old for this command`)),
@@ -2604,6 +2639,7 @@ await check("a worker that is behind: a route it does not know, or a method, is 
     "a method it does not know": refused(read, 7, /too old/),
     "tags too": refused(tags, 7, /too old/),
     "a worker without the Drive: drive is exit 7 too": refused(drive, 7, /too old/),
+    "a worker from before views: --view is exit 7, and never a write of the note": refused(view, 7, /too old/) && same(viewAsked, ["PUT view"]),
   };
 });
 

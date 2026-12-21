@@ -30,6 +30,7 @@
 //
 //   read       GET    /api/agent/tree?dir=&deep=1[&where=][&after=]
 //              GET    /api/agent/doc?path=&v=[&clean=1][&info=1]
+//              GET    /api/agent/view?path=         a note's custom view
 //              GET    /api/agent/comments?path=
 //              GET    /api/agent/search?q=&dir=&limit=[&where=][&after=]
 //              GET    /api/agent/find?workspace=&space=&file=[&v=]   a Drive file (`d-`) too: agentDrive.ts
@@ -38,6 +39,8 @@
 //              GET    /api/agent/tags
 //   edit       PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //              DELETE /api/agent/doc?path=&v=[&dry=1]
+//              PUT    /api/agent/view?path=[&force=1][&dry=1]     if-rev: <n> | *
+//              DELETE /api/agent/view?path=[&dry=1]
 //              POST   /api/agent/move               {from, to, dryRun?, wait?}: with `wait`, 202 while the
 //                                                   index of links is read up first, nothing moved (linkRewrite.ts)
 //              POST   /api/agent/links              {from, to, kind, after?}: the links around a move
@@ -78,7 +81,7 @@
 
 import { inSection, refuse, type AgentCaller, type Call } from "./agentCall";
 import { deleteComment, getComments, postComment } from "./agentComments";
-import { deleteDoc, getDoc, getFind, getSearch, getTree, postMove, putDoc } from "./agentDocs";
+import { deleteDoc, deleteView, getDoc, getFind, getSearch, getTree, getView, postMove, putDoc, putView } from "./agentDocs";
 import { getLinks, postLinks } from "./agentLinks";
 import { deletePage, getPages, putPage } from "./agentPages";
 import { getTags, postTag, postTags } from "./agentTags";
@@ -175,6 +178,7 @@ const ROUTES: Record<string, Partial<Record<string, [Scope, Handler, PathIn]>>> 
   tree: { GET: ["read", getTree, "self"] },
   find: { GET: ["read", getFind, "self"] },
   doc: { GET: ["read", getDoc, "query"], PUT: ["edit", putDoc, "query"], DELETE: ["edit", deleteDoc, "query"] },
+  view: { GET: ["read", getView, "query"], PUT: ["edit", putView, "query"], DELETE: ["edit", deleteView, "query"] },
   move: { POST: ["edit", postMove, "self"] },
   comments: {
     GET: ["read", getComments, "query"],

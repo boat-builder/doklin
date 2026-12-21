@@ -507,9 +507,11 @@ GET    me     {agent: {id, name, kind}, person: {id, name}|null, scopes, section
        a workspace agent's `person` is null
 read:
 GET tree?dir=&deep=1[&where=][&today=][&zone=][&after=]  {dir, folders, documents: [{path, md?, html?, htmlBehind?,
-    tags?: [{name, value, known}], created, createdBy, createdByName?, edited, editedBy,
-    editedByName?} | {path, shared: true}], tagsBehind?, next?}; a version is {file, rev, size,
-    changed, by, made?, madeBy?}; created the earlier making of its versions, edited the later
+    view?, tags?: [{name, value, known}], created, createdBy, createdByName?, edited, editedBy,
+    editedByName?} | {path, shared: true}], tagsBehind?, fitBehind?, next?}; a version is {file, rev, size,
+    changed, by, made?, madeBy?}; view, a note's custom view, is one too, with fits as the search
+    index last read it (search_text.misfit; none when not read, fitBehind when the index is
+    behind); created the earlier making of its versions, edited the later
     change (null each when none says); a listing that is not deep names a shared document, and no
     more; 404 empty. where=name:value | name:<op>value | name (repeatable, ≤ 8, listed names; op !=
     for any tag, < <= > >= for a date tag's day or a Created or Edited time; a person tag's, Created
@@ -518,10 +520,14 @@ GET tree?dir=&deep=1[&where=][&today=][&zone=][&after=]  {dir, folders, document
     on today=YYYY-MM-DD, else UTC's; a day against Created or Edited is that whole day in zone=, an
     IANA name, else UTC); 202 {indexing, pending} while the index catches up
 GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -path, -file, -rev,
-    -version, -html-behind: 1; values percent-encoded. clean=1 strips markers; info=1 → JSON
-    row + {kind, comments, tags?, public?, linkTo: {workspace, space, file}}, byName, the facts
-    as tree's, named. Markdown with link
+    -version, -html-behind: 1, -view: 1 (a note with a custom view); values percent-encoded.
+    clean=1 strips markers; info=1 → JSON row + {kind, comments, tags?, public?, linkTo:
+    {workspace, space, file}}, byName, the facts as tree's, named; view: {…version, fits,
+    problems}, both read now. Markdown with link
     records: each such link where its document is now, as this agent's person can open it
+GET view?path=  a note's custom view, by the note's name: bytes + x-doklin-kind: view, -path (the
+    note's), -file, -rev; 404 no_view; 400 for a document with no markdown (no_md). A route of its
+    own, so a worker from before views is a 404 (too old), never a write over the note
 GET comments?path=  {path, threads: [{id, version, on, line?|tag?, orphaned?, comments: [{author, at, body,
     links?}]}]}; body as it was written; links: what each link to a document in it opens now, as
     `links`'s from: [{words, path} | {words, closed: true}]
@@ -551,7 +557,12 @@ PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → 
        mentions, by name; newMentions: those of them who are told; notMentions: [{name, why}],
        each `@` and name that is nobody's (two people of the name, somebody removed, an agent);
        notes: sentences on what the text does in Doklin that its markdown doesn't say
-       (cloud-people-agents.md, *Notes on a write*)
+       (cloud-people-agents.md, *Notes on a write*); view: {fits, problems} for a note with a
+       custom view, its fit to the text written (`fitOf`)
+PUT    view?path=[&force=1][&dry=1]  a note's custom view, beside it → {kind: view, path, file,
+       rev, size, created, unchanged?, fits, problems}; 400 {code: view} with the reader's
+       sentence when Doklin cannot read it; one that does not fit is stored. Revisions as doc's
+DELETE view?path=[&dry=1]  the view alone → {kind: view, path}; 404 when there is none
 DELETE doc?path=&v=[&dry=1]  document, or one version → {kind, path, versions, unpublished?, threadsRemoved?};
        unpublished: the addresses of its pages, which went with it (a version's page moves to the other)
        409 {code: "shared"} a shared document whole: it is its owner's to delete
@@ -991,8 +1002,10 @@ leases       ((space_id, path) PK, path lowercased, device_id, member_id, device
 agents       (id a-…, name, scopes, created_at, last_used_at, member_id)
 agent_codes  (hash PK, id c-…, agent_id → agents CASCADE, created_at, expires_at)
 agent_tokens (hash PK, id t-…, agent_id → agents CASCADE, host, created_at)
-search_text  ((space_id, fid) PK, signature, folded)  space_id '' = shared; md file id, else html;
-             signature = what the row (and its links and tags) was read from; folded NULL past 1 MB
+search_text  ((space_id, fid) PK, signature, folded, misfit)  space_id '' = shared; md file id, else html;
+             signature = what the row (and its links and tags) was read from, a note's view's hash
+             last where it has one; folded NULL past 1 MB; misfit 1 when the note's view no longer
+             fits it, 0 when it does, NULL with no view (or past 1 MB)
              a Drive file's (`d-`, signature NULL): its name and description, the Drive's to write
 search_at    (space_id PK, seq, walk, walked)  the number the mirror is current at; while a walk
              over every file goes on, the path key it reached and the files it passed

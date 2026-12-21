@@ -55,7 +55,10 @@
 // first: a link with no record is in it by the path it had when its note
 // was read, which a move makes a path to nowhere. And the `tags`
 // index: each note's frontmatter pairs (`pairsOf`), so a search or a listing
-// narrows by `status:Doing` in one query (`taggedIn`, `pairsIn`).
+// narrows by `status:Doing` in one query (`taggedIn`, `pairsIn`). And, for a
+// note with a custom view, whether the view still fits it
+// (`search_text.misfit`, `fitOf` in src/viewFit.ts), so a listing says which
+// no longer do without reading a note (`misfitsIn`).
 //
 // Trap: both tables hold a Drive file's rows too, under its `d-` id — its
 // tags themselves, and its name and description (driveTags.ts) — which no
@@ -75,11 +78,12 @@ import { ensureSchema, withDb } from "./schema";
 import { MAX_SECTIONS_READ, sharedEnv, spaceOf, type Where } from "./spaces";
 import { basename, isHtmlPath, isMarkdownPath, openWorkspace, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
-import { linkKey, linksInWords } from "../../src/docLinks";
+import { documentName, linkKey, linksInWords } from "../../src/docLinks";
 import { foldName } from "../../src/docPeople";
-import { META_SUFFIX, parseEntityMeta } from "../../src/metaFile";
+import { META_SUFFIX, VIEW_SUFFIX, parseEntityMeta, partSuffixOf } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
 import { autoKindNamed, factsHold, factsOf, keyedLines, valueHolds, type DocFacts, type TagFilter } from "../../src/tags";
+import { fitOf } from "../../src/viewFit";
 
 /** A document whose text and comments together pass this is not mirrored —
  *  D1 holds a row of two megabytes at most — and is listed as not searchable. */
@@ -125,8 +129,11 @@ export type Known = ReadonlyMap<string, string>;
 const NOTHING_KNOWN: Known = new Map();
 
 /** One document as search sees it: keyed by its markdown file, or by its
- *  html when it has no markdown. */
-type Searchable = { text: Entry; meta: Entry | null; signature: string };
+ *  html when it has no markdown. A note's view is read only to say whether
+ *  it fits, and is in the signature only where there is one, with the
+ *  note's name (the title the view sees: a rename can change whether it
+ *  fits). A note with none is read from what it was before views were. */
+type Searchable = { text: Entry; meta: Entry | null; view: Entry | null; signature: string };
 
 const isDocumentPath = (path: string): boolean => isMarkdownPath(path) || isHtmlPath(path);
 
@@ -140,7 +147,7 @@ async function documentsAmong(index: Index, fids: Iterable<string>): Promise<Map
   const entries = (await index.files([...new Set(fids)])).filter((e): e is Entry => e !== null && isDocumentPath(e.file.path));
   const asked = entries.flatMap((e) => {
     const { stem } = nameOf(e.file.path);
-    return [`${stem}${META_SUFFIX}`, ...(isMarkdownPath(e.file.path) ? [] : MD_EXTENSIONS.map((ext) => `${stem}.${ext}`))];
+    return [`${stem}${META_SUFFIX}`, ...(isMarkdownPath(e.file.path) ? [`${stem}${VIEW_SUFFIX}`] : MD_EXTENSIONS.map((ext) => `${stem}.${ext}`))];
   });
   const near = await index.atAll(asked);
   const out = new Map<string, Searchable>();
@@ -148,18 +155,22 @@ async function documentsAmong(index: Index, fids: Iterable<string>): Promise<Map
   for (const e of entries) {
     const meta = near[at++];
     let rendition = false;
-    if (!isMarkdownPath(e.file.path)) for (const _ of MD_EXTENSIONS) rendition = near[at++] !== null || rendition;
-    if (!rendition) out.set(e.fid, { text: e, meta, signature: `${READ_FOR}.${e.file.hash}.${meta?.file.hash ?? ""}` });
+    let view: Entry | null = null;
+    if (isMarkdownPath(e.file.path)) view = near[at++];
+    else for (const _ of MD_EXTENSIONS) rendition = near[at++] !== null || rendition;
+    const signature = `${READ_FOR}.${e.file.hash}.${meta?.file.hash ?? ""}${view ? `.${view.file.hash}.${documentName(e.file.path)}` : ""}`;
+    if (!rendition) out.set(e.fid, { text: e, meta, view, signature });
   }
   return out;
 }
 
 /** The files at the names of the documents a file at each of `paths` is
- *  part of — its own, or its sidecar's note — in `index`: what a change to
- *  them may have changed for search. */
+ *  part of — its own, or its sidecar's or its view's note — in `index`: what
+ *  a change to them may have changed for search. */
 async function documentsNear(index: Index, paths: readonly string[]): Promise<string[]> {
   const names = paths.flatMap((path) => {
-    const stem = path.toLowerCase().endsWith(META_SUFFIX) ? path.slice(0, -META_SUFFIX.length) : nameOf(path).stem;
+    const part = partSuffixOf(path);
+    const stem = part ? path.slice(0, -part.length) : nameOf(path).stem;
     return [...MD_EXTENSIONS.map((ext) => `${stem}.${ext}`), `${stem}.html`];
   });
   return (await index.atAll(names)).flatMap((e) => (e ? [e.fid] : []));
@@ -196,6 +207,9 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T
   );
   return out;
 }
+
+/** The bytes a document is read from: its text, its comments, its view. */
+const sizeOf = (w: Searchable): number => w.text.file.size + (w.meta?.file.size ?? 0) + (w.view?.file.size ?? 0);
 
 const blobText = async (env: Env, e: Entry): Promise<string | null> => {
   const obj = await env.DATA.get(blobKey(e.fid, e.file.hash));
@@ -468,9 +482,9 @@ async function mirrorRound(
   let bytes = 0;
   for (const item of stale) {
     const w = item[1];
-    const size = w.text.file.size + (w.meta?.file.size ?? 0);
+    const size = sizeOf(w);
     const tooLarge = size > MAX_MIRRORED_BYTES;
-    const cost = tooLarge ? 0 : [w.text, w.meta].filter((e) => e !== null && !known.has(blobKey(e.fid, e.file.hash))).length;
+    const cost = tooLarge ? 0 : [w.text, w.meta, w.view].filter((e) => e !== null && !known.has(blobKey(e.fid, e.file.hash))).length;
     if (round.length > 0 && (reads + cost > maxReads || bytes + (tooLarge ? 0 : size) > CATCH_UP_BYTES)) break;
     reads += cost;
     bytes += tooLarge ? 0 : size;
@@ -479,17 +493,18 @@ async function mirrorRound(
 
   const context = round.some(([, w]) => isMarkdownPath(w.text.file.path)) ? await around() : { library: null, workspace: null };
   const texts = await mapLimited(round, READ_CONCURRENCY, async ([fid, w]) => {
-    if (w.text.file.size + (w.meta?.file.size ?? 0) > MAX_MIRRORED_BYTES) {
-      return { fid, w, text: null as string | null, named: null as Named | null, pairs: [] as Pair[] };
+    if (sizeOf(w) > MAX_MIRRORED_BYTES) {
+      return { fid, w, text: null as string | null, named: null as Named | null, pairs: [] as Pair[], misfit: null as number | null };
     }
     const held = (e: Entry): Promise<string | null> => {
       const have = known.get(blobKey(e.fid, e.file.hash));
       return have === undefined ? blobText(env, e) : Promise.resolve(have);
     };
-    const [text, metaText] = await Promise.all([held(w.text), w.meta ? held(w.meta) : Promise.resolve(null)]);
+    const none = Promise.resolve(null);
+    const [text, metaText, viewText] = await Promise.all([held(w.text), w.meta ? held(w.meta) : none, w.view ? held(w.view) : none]);
     // A blob that is not there yet is a sync still in flight: leave the row
     // stale, and the next catch-up reads it.
-    if (text === null) return null;
+    if (text === null || (w.view && viewText === null)) return null;
     const path = w.text.file.path;
     const md = isMarkdownPath(path);
     return {
@@ -498,6 +513,7 @@ async function mirrorRound(
       text: folded(path, text, metaText),
       named: md ? namedBy(space, top, path, text, metaText, context.workspace) : null,
       pairs: md ? pairsOf(text, metaText) : [],
+      misfit: md && viewText !== null ? (fitOf(viewText, text, documentName(path)).length > 0 ? 1 : 0) : null,
     };
   });
   const got = texts.filter((t): t is NonNullable<typeof t> => t !== null);
@@ -512,8 +528,8 @@ async function mirrorRound(
   for (const row of got) {
     statements.push(
       db
-        .prepare("INSERT OR REPLACE INTO search_text (space_id, fid, signature, folded) VALUES (?, ?, ?, ?)")
-        .bind(space, row.fid, row.w.signature, row.text),
+        .prepare("INSERT OR REPLACE INTO search_text (space_id, fid, signature, folded, misfit) VALUES (?, ?, ?, ?, ?)")
+        .bind(space, row.fid, row.w.signature, row.text, row.misfit),
     );
   }
   // A note gone links to nothing and holds nothing; what a note read again
@@ -875,6 +891,42 @@ export async function pairsIn(
       }
     }
     return { pairs, behind };
+  });
+}
+
+/**
+ * Which of the notes `keys` (`<space>/<fid>`, in the sections `open`) have
+ * a custom view that no longer fits them, as the index last read them: true
+ * where it fits, false where it does not, nothing where it has not been
+ * read with its view. `behind` as `pairsIn` says it. Null when the database
+ * cannot answer.
+ */
+export async function misfitsIn(
+  env: Env,
+  open: readonly OpenSection[],
+  keys: readonly string[],
+): Promise<{ fits: Map<string, boolean>; behind: boolean } | null> {
+  if (open.length === 0 || keys.length === 0) return { fits: new Map(), behind: false };
+  return withDb(env, async (db) => {
+    const states = await readStates(db, open.map((o) => o.section.space));
+    const behind = open.some((o) => !wholeAt(states.get(o.section.space), o.ws.seq));
+    const fits = new Map<string, boolean>();
+    // A question per section, on the rows' own key; the files as one list,
+    // since D1 binds at most a hundred values.
+    const bySpace = new Map<string, string[]>();
+    for (const key of keys) {
+      const cut = key.lastIndexOf("/");
+      const space = key.slice(0, cut);
+      bySpace.set(space, [...(bySpace.get(space) ?? []), key.slice(cut + 1)]);
+    }
+    for (const [space, fids] of bySpace) {
+      const { results } = await db
+        .prepare("SELECT fid, misfit FROM search_text WHERE space_id = ?1 AND fid IN (SELECT value FROM json_each(?2)) AND misfit IS NOT NULL")
+        .bind(space, JSON.stringify(fids))
+        .all<{ fid: string; misfit: number }>();
+      for (const r of results) fits.set(`${space}/${r.fid}`, r.misfit === 0);
+    }
+    return { fits, behind };
   });
 }
 

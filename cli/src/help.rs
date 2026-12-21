@@ -33,8 +33,8 @@ Getting in
 
 Reading
   ls [folder] [--deep]         what a folder holds            [--where tag=value] [--sort tag]
-  info <doc>                   a document's versions, tags, comments, link and public addresses
-  read <doc>                   a document's text              [--md|--html] [--clean] [-o file]
+  info <doc>                   a document's versions, view, tags, comments, link and public addresses
+  read <doc>                   a document's text              [--md|--html|--view] [--clean] [-o file]
   search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
                                [--where tag=value] [--docs | --drive] [--kind k] [--type ext]
   links <doc>                  what it links to, and what links to it   [--from|--to]
@@ -43,11 +43,11 @@ Reading
   published                    everything that is public
 
 Changing
-  write <doc>                  create or replace a document   [--md|--html] [--if-rev n|--force] [--from file]
-  edit <doc>                   change part of a document      --find "…" --replace "…" [--all]
+  write <doc>                  create or replace a document   [--md|--html|--view] [--if-rev n|--force] [--from file]
+  edit <doc>                   change part of a document      --find "…" --replace "…" [--all] [--view]
   tag <doc> <tag>=<value>…     set a document's tags; <tag>= removes one
   mv <from> <to>               move or rename a document or a folder
-  rm <doc>                     remove a document, or one version of it   [--md|--html]
+  rm <doc>                     remove a document, one version of it, or its view   [--md|--html|--view]
                                (only a person can restore it: doklin help rm)
   comment <doc>                start a comment thread         --on "…" -m "…"
   reply <doc> <thread>         answer a thread                -m "…"
@@ -89,6 +89,7 @@ More
   doklin help writing          how a document reads well: its name, sections, callouts
   doklin help tables           a table's colours, stripes and frozen header
   doklin help drawings         diagrams: how to draw one that reads well
+  doklin help views            a note's custom view: how it looks, and how to make one
   doklin help drive            the Drive: files that are not documents, and their versions
   doklin help agent            a short brief for an AI agent using this
   doklin help <command>
@@ -782,6 +783,100 @@ there, 4 not permitted, 5 a conflict (the file moved on, the name is taken,
 the thing is shared), 1 a file too large, a full Drive, or a download that
 arrived damaged and was not saved."#;
 
+const VIEWS: &str = r##"VIEWS
+
+A note can have one custom view: how its own structure looks and behaves, beside
+it. The note stays plain markdown and is the only text; the view only dresses it.
+Everyone sees the note in its view, and can switch to the plain note in one tap.
+Make one only when asked.
+
+  doklin read <doc> --view            the view
+  doklin write <doc> --view < v.view  create or replace it (--if-rev n, as a note)
+  doklin edit <doc> --view --find "…" --replace "…"
+  doklin rm <doc> --view              remove it; the note stays
+
+A view Doklin cannot read is refused, with the sentence that says why. Every write
+of a note that has a view, and of the view itself, answers whether the view still
+fits the note, and what does not; `ls` and `info` say "custom view, no longer
+fits". Nothing is refused for that: fix the note or the view.
+
+THE NOTE'S STRUCTURE
+
+A view sees the note as Doklin draws it, from its markdown:
+
+  the note                          .note
+  its title, the document's name    .title, first in every note
+  its tags                          .tags, holding a .tag for each tag shown
+                                      (its name, a space, its value)
+  blocks before the first heading   header
+  a heading and what follows it,    section.level-N, holding hN and .body;
+    up to one of its level or higher  deeper headings nest in the body
+  paragraph, rule, code             p, hr, pre
+  list, item, task item             ul or ol, li, li.task with data-checked
+  quote, callout (> [!TIP])         blockquote, .callout.callout-tip > .callout-body
+  drawing or diagram                figure
+  table                             .table, then table, tr, th (first row), td
+  inside a block                    strong, em, del, code, a, img, br
+
+Every note has its title and tags there, viewed or plain: a view restyles them as
+it does the rest. A public page shows no tags. The only thing a view adds to
+markdown is a name for a block, on the line above it, alone:
+
+  <!-- part: stats -->
+  - 42% finish onboarding
+
+The name (a-z, digits and -, starting with a letter) becomes a class on that
+block, .stats; above a heading it names the whole section.
+
+THE FILE
+
+  <view v="1">
+  <style> .note section.level-2 { … } </style>
+  <tabs for="section.plan"/>
+  <toggle for="section.faq section" start="closed"/>
+  <values for=".weekly"/>
+  <expect for=".stats li" max-words="5" max-items="4"/>
+  <island for=".weekly" place="below"><style>…</style> markup <script>…</script></island>
+  </view>
+
+  <style>   plain CSS for the note. One, at most.
+  tabs      the sections under each section it picks become tabs
+  toggle    the sections it picks open and close; start="closed" starts them shut
+  values    a table's or a list's numbers become --n, with --max, --min and --sum
+            of its column, so CSS can draw bars
+  expect    what the layout holds: max-words for a block, max-items for a list
+  island    a sealed frame that draws the block or section from its data, with
+            a script: above it, below it, or instead of it
+
+At most 256 KB. Comments may go between elements; nothing else outside them.
+
+Selectors, in rules and in the stylesheet: the structure's tags and classes, part
+names, data-checked, data-active, data-open and data-value (set as a view is
+drawn), :not() :is() :where(), the structural pseudo-classes and combinators.
+Not: ids, :has(), html, body, :root, escapes. In a list, a table and the tags
+Doklin draws wrappers of its own, so reach li, tr, th, td, table and .tag with a
+space, never >, + or ~, and never ask where an li, tr, table or .tag stands; a td
+or th may (its position is its column). An -of-type pseudo-class needs a tag
+before it (p:first-of-type). .note only starts a selector. A rule never picks the
+tags; only expect may pick the title.
+
+The stylesheet is checked once, when the view is read: no !important, no
+nesting, no < anywhere, no at-rule but @media, @container, @supports and
+@keyframes, and nothing that loads: url() holds only data: or a #fragment. Doklin
+scopes every selector to the note, and the note's box clips what is drawn.
+
+HOW A VIEW READS WELL
+
+  · Write the note first, as a good plain note. The view only dresses it.
+  · Style kinds, not instances: a new section, item or row must look right with
+    no change to the view.
+  · Style the structure first; name a part only for what it can't pick.
+  · Keep the reading order the note's order.
+  · Never hide the note's words. Use tabs or a toggle.
+  · A script only for what CSS cannot draw, and only in an island.
+  · Say what the layout can hold with expect.
+  · Make it work at 390 px wide."##;
+
 const AGENT: &str = r#"FOR AN AGENT
 
 You are working in a Doklin workspace: documents that people write and review in
@@ -862,6 +957,9 @@ What matters here
     (doklin help publishing).
   · A diagram is a ```svg drawing you place by hand, in the theme's colours —
     follow doklin help drawings, and it reads like the rest of the document.
+  · A note can have a custom view: how it looks, beside it. `read` says when it
+    has one, and the answer to a write when the view no longer fits; then fix
+    the note or the view. Make one only when asked (doklin help views).
   · A document's name is its title: name a new one the way a title reads
     ("My files/Launch plan"), and don't open its text with a # line, which is a
     second title under it (doklin help writing).
@@ -914,10 +1012,11 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         "drawings" | "drawing" | "diagrams" | "diagram" => DRAWINGS,
         "writing" | "callouts" | "callout" => WRITING,
         "tables" | "table" | "colours" | "colors" | "colour" | "color" => TABLES,
+        "views" | "view" => VIEWS,
         name => {
             let Some(found) = COMMANDS.iter().find(|c| c.name == name) else {
                 return Err(Failure::usage(format!(
-                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, drive, agent, or a command's name",
+                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, views, drive, agent, or a command's name",
                     name
                 )));
             };
@@ -942,13 +1041,13 @@ pub fn command(command: &Command) {
 fn options_of(command: &str) -> &'static str {
     match command {
         "read" => {
-            "  --md, --html   which version (default: the markdown; the html when that is all there is)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
+            "  --md, --html   which version (default: the markdown; the html when that is all there is)\n  --view         the note's custom view instead (doklin help views)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
         }
         "write" => {
-            "  --md, --html   which version (default: markdown; an html-only document needs one said)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --dry-run      say what would happen"
+            "  --md, --html   which version (default: markdown; an html-only document needs one said)\n  --view         the note's custom view instead (doklin help views)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --dry-run      say what would happen"
         }
         "edit" => {
-            "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --md, --html   which version\n  --dry-run      say what would happen"
+            "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --md, --html   which version\n  --view         the note's custom view instead\n  --dry-run      say what would happen"
         }
         "comment" => {
             "  --on \"…\"       the words the thread is on (doklin help comments)\n  -m \"…\"         the comment\n  --md, --html   which version the words are in (default: the markdown, or the one the name's extension picks)"
@@ -972,7 +1071,7 @@ fn options_of(command: &str) -> &'static str {
         "drive tag" => "  <tag>=<value>  a value the tag lists, as doklin tag takes it (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
         "drive describe" => "  -m \"…\"         what the file is; -m \"\" clears it\n  --dry-run      say what would happen",
         "drive resolve" => "  --reopen       make a resolved thread open again\n  --dry-run      say what would happen",
-        "rm" => "  --md, --html   remove one version, keeping the other and the document\n  --dry-run      say what would happen",
+        "rm" => "  --md, --html   remove one version, keeping the other and the document\n  --view         remove the note's custom view; the note stays\n  --dry-run      say what would happen",
         _ => "",
     }
 }
@@ -1021,6 +1120,26 @@ mod tests {
         for of in frozen {
             assert!(TABLES.contains(&format!("  freeze: {} ", of)), "the topic says freeze: {}", of);
         }
+    }
+
+    /// The elements a view file holds (`ATTRS`, src/viewFile.ts) and the
+    /// structure's classes (`STRUCTURE_CLASS`, src/viewSelector.ts), as the
+    /// views topic says them.
+    #[test]
+    fn the_views_topic_says_every_element_of_the_file_and_every_structure_class() {
+        let file = include_str!("../../src/viewFile.ts");
+        let start = file.find("const ATTRS").expect("src/viewFile.ts lists the elements a view holds");
+        let body = &file[start..file[start..].find("};").unwrap() + start];
+        let elements: Vec<&str> = body.lines().filter_map(|l| l.trim().split_once(':').map(|(name, _)| name.trim())).filter(|n| n.chars().all(|c| c.is_ascii_lowercase())).collect();
+        assert!(elements.len() >= 5, "{:?}", elements);
+        for element in elements {
+            assert!(VIEWS.contains(&format!("<{} for=", element)), "the views topic shows <{}>", element);
+        }
+        for class in ["note", "title", "tags", "tag", "body", "table", "task", "callout", "callout-tip", "callout-body", "level-"] {
+            assert!(VIEWS.contains(&format!(".{}", class)), "the views topic names .{}", class);
+        }
+        let selector = include_str!("../../src/viewSelector.ts");
+        assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
     }
 
     #[test]

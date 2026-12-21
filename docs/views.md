@@ -37,7 +37,9 @@ three**) and is one of its document's files everywhere a document is:
   it as `view` (its text, unread; null when there is none), `view` reads it
   alone, `onChange` says `view` when it is written, made or removed
   (`changeOf`), and `removeView` takes it away (a browser:
-  `DELETE /api/web/view`). No app writes a view: an agent does.
+  `DELETE /api/web/view`). No app writes a view: an agent does, with
+  `--view` (`doklin help views`, which says this file's format in an agent's
+  words: **change both**).
 
 ## The structure a view sees
 
@@ -182,9 +184,12 @@ are Doklin's own, for the look it gives tabs and toggles.
 ## The fit check
 
 `fitOf(viewText, note, title)` answers every Markdown write of a note with
-a view and is the app's "no longer fits" dot, so they always agree. It
-never draws: one pass over the outline. It reports, one sentence each, never
-twice:
+a view and is the app's "no longer fits" dot, so they always agree. An
+agent hears it from the write that caused it, a view's own write, and
+`doklin info`; a listing says it as the search index last read the two
+(`search_text.misfit`, [cloud-people-agents.md](cloud-people-agents.md)
+*Document API*). It never draws: one pass over the outline. It reports,
+one sentence each, never twice:
 
 - The reader's refusal, when the view cannot be read.
 - A part's comment that is wrong (see Parts).

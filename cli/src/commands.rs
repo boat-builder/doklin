@@ -163,6 +163,18 @@ fn version_flag(args: &Args) -> Result<Option<&'static str>, Failure> {
     }
 }
 
+/// Whether `--view` asks for a note's custom view — a refusal beside
+/// `--md` or `--html`: a view is its note's, not one of its versions.
+fn view_flag(args: &Args) -> Result<bool, Failure> {
+    if !args.has("view") {
+        return Ok(false);
+    }
+    if args.has("md") || args.has("html") {
+        return Err(Failure::usage("a custom view is its note's, not one of its versions — say --view alone"));
+    }
+    Ok(true)
+}
+
 /// What may be done, in words: "read, comment and edit".
 fn may(scopes: &[String]) -> String {
     list(scopes)
@@ -340,7 +352,8 @@ fn whoami_words(v: &Value, domain: &str) -> String {
 
 /* ---------- ls, info, read ---------- */
 
-/// A document row's versions in brackets: `[md · html, html is behind]`.
+/// A document row's versions in brackets, and its custom view:
+/// `[md · html, html is behind, custom view, no longer fits]`.
 fn versions_of(row: &Value) -> String {
     let mut have = Vec::new();
     if row.get("md").is_some() {
@@ -350,7 +363,17 @@ fn versions_of(row: &Value) -> String {
         have.push("html");
     }
     let behind = if row.get("htmlBehind").is_some() { ", html is behind" } else { "" };
-    format!("[{}{}]", have.join(" · "), behind)
+    format!("[{}{}{}]", have.join(" · "), behind, view_words(row))
+}
+
+/// `, custom view` — and `, no longer fits` where the domain knows that it
+/// doesn't: a listing says what its index last read (`fitBehind`).
+fn view_words(row: &Value) -> &'static str {
+    match row.get("view") {
+        None => "",
+        Some(view) if view.get("fits").and_then(Value::as_bool) == Some(false) => ", custom view, no longer fits",
+        Some(_) => ", custom view",
+    }
 }
 
 /// How `--where` compares a tag with a value, longest first: `due<=friday`
@@ -664,8 +687,16 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         if lines.is_empty() {
             lines.push(if wheres.is_empty() { "Nothing here yet.".to_string() } else { format!("No document here has {}.", where_words(&v)) });
         }
-        if v.get("tagsBehind").is_some() {
-            lines.push("Tags may be behind: Doklin's index hasn't read the latest changes yet. --where waits for it.".to_string());
+        match (v.get("tagsBehind").is_some(), v.get("fitBehind").is_some()) {
+            (true, true) => lines.push(
+                "Tags, and whether each custom view still fits, may be behind: Doklin's index hasn't read the latest changes yet. --where waits for it, and `doklin info` reads the note."
+                    .to_string(),
+            ),
+            (true, false) => lines.push("Tags may be behind: Doklin's index hasn't read the latest changes yet. --where waits for it.".to_string()),
+            (false, true) => lines.push(
+                "Whether each custom view still fits may be behind: Doklin's index hasn't read the latest changes yet. `doklin info` reads the note.".to_string(),
+            ),
+            (false, false) => {}
         }
         lines.join("\n")
     });
@@ -707,6 +738,10 @@ pub fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             let behind = if v.get("htmlBehind").is_some() { "   (made from an older text than the markdown)" } else { "" };
             lines.push(format!("{}{}", version_line("html", html), behind));
         }
+        if let Some(view) = v.get("view") {
+            lines.push(version_line("view", view));
+            lines.extend(fit_lines(view).into_iter().map(|line| format!("  {:<9} {}", "", line)));
+        }
         let threads = v["comments"].as_u64().unwrap_or(0) as usize;
         lines.push(format!("  {:<9} {}", "comments", if threads == 0 { "none".to_string() } else { plural(threads, "thread", "threads") }));
         if let Some(tags) = tags_of(&v) {
@@ -724,6 +759,19 @@ pub fn info(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Whether a view fits its note, in lines: that it does, or that it no
+/// longer does and each thing that doesn't, as the domain says them. Nothing
+/// where the domain could not tell.
+fn fit_lines(view: &Value) -> Vec<String> {
+    match view.get("fits").and_then(Value::as_bool) {
+        Some(true) => vec!["fits the note".to_string()],
+        Some(false) => std::iter::once("no longer fits the note:".to_string())
+            .chain(strings(&view["problems"]).into_iter().map(|p| format!("- {}", p)))
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 /// What a read answered about the content, from its headers.
 fn read_meta(reply: &Reply) -> Value {
     let mut meta = json!({
@@ -738,6 +786,9 @@ fn read_meta(reply: &Reply) -> Value {
     if reply.header("x-doklin-html-behind").is_some() {
         meta["htmlBehind"] = json!(true);
     }
+    if reply.header("x-doklin-view").is_some() {
+        meta["view"] = json!(true);
+    }
     meta
 }
 
@@ -745,15 +796,15 @@ pub fn read(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin read <doc>")?;
     args.at_most(1)?;
     let version = version_flag(args)?;
+    let view = view_flag(args)?;
     let s = session(ctx)?;
+    let part = if view { Part::View } else { Part::Version(version) };
     let mut query = vec![("path", path)];
-    if let Some(v) = version {
-        query.push(("v", v));
-    }
+    query.extend(part.query());
     if args.has("clean") {
         query.push(("clean", "1"));
     }
-    let reply = s.client.send("GET", "doc", &query, &[], None)?;
+    let reply = s.client.send("GET", part.route(), &query, &[], None)?;
     let meta = read_meta(&reply);
 
     // The content goes to stdout — or the file asked for — and what is known
@@ -768,14 +819,24 @@ pub fn read(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     if ctx.json {
         eprintln!("{}", meta);
     } else {
-        let what = match meta.get("version").and_then(Value::as_str) {
-            Some(v) => format!("{} · {}", text(&meta, "path"), version_word(v)),
-            None => text(&meta, "path").to_string(),
-        };
-        let behind = if meta.get("htmlBehind").is_some() { " · its html version is behind this text" } else { "" };
-        eprintln!("{} · revision {}{}", what, meta["rev"], behind);
+        eprintln!("{}", read_words(&meta));
     }
     Ok(())
+}
+
+/// The line a read says on stderr: what it read, its revision, and what
+/// else there is to know about it.
+fn read_words(meta: &Value) -> String {
+    if text(meta, "kind") == "view" {
+        return format!("{} · its custom view · revision {}", text(meta, "path"), meta["rev"]);
+    }
+    let what = match meta.get("version").and_then(Value::as_str) {
+        Some(v) => format!("{} · {}", text(meta, "path"), version_word(v)),
+        None => text(meta, "path").to_string(),
+    };
+    let behind = if meta.get("htmlBehind").is_some() { " · its html version is behind this text" } else { "" };
+    let view = if meta.get("view").is_some() { " · it has a custom view: doklin read --view shows it (doklin help views)" } else { "" };
+    format!("{} · revision {}{}{}", what, meta["rev"], behind, view)
 }
 
 /* ---------- write, edit, mv, rm ---------- */
@@ -810,9 +871,49 @@ fn wrote_words(v: &Value, dry: bool) -> String {
     if v.get("htmlBehind").is_some() {
         out.push_str("\nIts html version is now behind: it was made from an older text. Rewrite it with --html, or remove it with `doklin rm --html`.");
     }
+    if let Some(view) = v.get("view") {
+        let (fits, misfits) = if dry {
+            ("Its custom view would still fit.", "Its custom view would no longer fit:")
+        } else {
+            ("Its custom view still fits.", "Its custom view no longer fits:")
+        };
+        out.push_str(&fit_words(view, fits, misfits));
+    }
     out.push_str(&mention_words(v, dry));
     out.push_str(&note_words(v));
     out
+}
+
+/// Whether a view fits its note, as a write's answer says it, on lines of
+/// its own after the first: `fits`, or `misfits` and what does not fit, a
+/// line each.
+fn fit_words(fit: &Value, fits: &str, misfits: &str) -> String {
+    if fit.get("fits").and_then(Value::as_bool) != Some(false) {
+        return format!("\n{}", fits);
+    }
+    let mut out = format!("\n{}", misfits);
+    for problem in strings(&fit["problems"]) {
+        out.push_str(&format!("\n- {}", problem));
+    }
+    out
+}
+
+/// The sentence for what a write of a view did, and whether the view fits
+/// its note.
+fn wrote_view_words(v: &Value, dry: bool) -> String {
+    let what = format!("the custom view of {}", text(v, "path"));
+    let first = if v.get("unchanged").is_some() {
+        format!("{} already says exactly that — nothing was written.", capitalize(&what))
+    } else {
+        match (dry, v["created"].as_bool().unwrap_or(false)) {
+            (true, true) => format!("Would create {}.", what),
+            (true, false) => format!("Would replace {}, making it revision {}.", what, v["rev"]),
+            (false, true) => format!("Created {} — revision {}.", what, v["rev"]),
+            (false, false) => format!("Wrote {} — revision {}.", what, v["rev"]),
+        }
+    };
+    let (fits, misfits) = if dry { ("It would fit the note.", "It would not fit the note:") } else { ("It fits the note.", "It does not fit the note:") };
+    format!("{}{}", first, fit_words(v, fits, misfits))
 }
 
 /// What a markdown write's answer notes of its text, each on a line of its
@@ -875,21 +976,47 @@ fn capitalize(s: &str) -> String {
     }
 }
 
+/// What of a document a read or a write is of: a version — the one the
+/// domain picks when none is said — or the note's custom view.
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    Version(Option<&'a str>),
+    View,
+}
+
+impl<'a> Part<'a> {
+    /// The route that answers it: a view has its own, so a worker from
+    /// before views says it is too old (exit 7) rather than taking the view
+    /// for the note's text.
+    fn route(self) -> &'static str {
+        match self {
+            Part::Version(_) => "doc",
+            Part::View => "view",
+        }
+    }
+
+    /// What the query adds to say it.
+    fn query(self) -> Option<(&'static str, &'a str)> {
+        match self {
+            Part::Version(Some(v)) => Some(("v", v)),
+            Part::Version(None) | Part::View => None,
+        }
+    }
+}
+
 /// PUT new content. `if_rev` is the revision it replaces; without one the
 /// worker refuses to replace anything unless `force`.
 fn put_content(
     s: &Session,
     ctx: &Ctx,
     path: &str,
-    version: Option<&str>,
+    part: Part,
     if_rev: Option<&str>,
     force: bool,
     bytes: &[u8],
 ) -> Result<Value, Failure> {
     let mut query = vec![("path", path)];
-    if let Some(v) = version {
-        query.push(("v", v));
-    }
+    query.extend(part.query());
     if force {
         query.push(("force", "1"));
     }
@@ -897,13 +1024,14 @@ fn put_content(
         query.push(("dry", "1"));
     }
     let headers: Vec<(&str, &str)> = if_rev.map(|r| ("if-rev", r)).into_iter().collect();
-    s.client.send("PUT", "doc", &query, &headers, Some(Body::Bytes(bytes)))?.json()
+    s.client.send("PUT", part.route(), &query, &headers, Some(Body::Bytes(bytes)))?.json()
 }
 
 pub fn write(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin write <doc>")?;
     args.at_most(1)?;
     let version = version_flag(args)?;
+    let view = view_flag(args)?;
     let if_rev = args.value("if-rev");
     if let Some(rev) = if_rev {
         if rev.is_empty() || !rev.bytes().all(|b| b.is_ascii_digit()) {
@@ -912,8 +1040,9 @@ pub fn write(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     }
     let bytes = incoming(args)?;
     let s = session(ctx)?;
-    let v = put_content(&s, ctx, path, version, if_rev, args.has("force"), &bytes)?;
-    ctx.answer(&v, || wrote_words(&v, ctx.dry_run));
+    let part = if view { Part::View } else { Part::Version(version) };
+    let v = put_content(&s, ctx, path, part, if_rev, args.has("force"), &bytes)?;
+    ctx.answer(&v, || if view { wrote_view_words(&v, ctx.dry_run) } else { wrote_words(&v, ctx.dry_run) });
     Ok(())
 }
 
@@ -921,19 +1050,20 @@ pub fn edit(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin edit <doc> --find \"…\" --replace \"…\"")?;
     args.at_most(1)?;
     let version = version_flag(args)?;
+    let view = view_flag(args)?;
     let find = args.value("find").filter(|f| !f.is_empty()).ok_or_else(|| Failure::usage("say what to change with --find \"…\""))?;
     let replace = args.value("replace").ok_or_else(|| Failure::usage("say what to put there with --replace \"…\" (it may be empty)"))?;
     let s = session(ctx)?;
 
     // A read and a conditional write: the write names the revision that was
     // read, so a change made in between is refused rather than overwritten.
+    let asked = if view { Part::View } else { Part::Version(version) };
     let mut query = vec![("path", path)];
-    if let Some(v) = version {
-        query.push(("v", v));
-    }
-    let reply = s.client.send("GET", "doc", &query, &[], None)?;
+    query.extend(asked.query());
+    let reply = s.client.send("GET", asked.route(), &query, &[], None)?;
     let meta = read_meta(&reply);
     let name = match meta.get("version").and_then(Value::as_str) {
+        _ if view => format!("the custom view of {}", text(&meta, "path")),
         Some(v) => format!("the {} version of {}", version_word(v), text(&meta, "path")),
         None => text(&meta, "path").to_string(),
     };
@@ -950,13 +1080,14 @@ pub fn edit(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     }
     let after = before.replace(find, replace);
     let rev = meta["rev"].to_string();
-    let v = put_content(&s, ctx, path, meta.get("version").and_then(Value::as_str), Some(&rev), false, after.as_bytes())?;
+    let part = if view { Part::View } else { Part::Version(meta.get("version").and_then(Value::as_str)) };
+    let v = put_content(&s, ctx, path, part, Some(&rev), false, after.as_bytes())?;
     ctx.answer(&v, || {
         let places = plural(count, "place", "places");
         if ctx.dry_run {
             format!("Would change {} in {}, making it revision {}.", places, name, v["rev"])
         } else {
-            let tail = wrote_words(&v, false);
+            let tail = if view { wrote_view_words(&v, false) } else { wrote_words(&v, false) };
             // The first line of that says "Wrote …"; this command's own word is "changed".
             let rest = tail.split_once('\n').map(|(_, rest)| format!("\n{}", rest)).unwrap_or_default();
             format!("Changed {} in {} — revision {}.{}", places, name, v["rev"], rest)
@@ -1173,15 +1304,19 @@ pub fn rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin rm <doc>")?;
     args.at_most(1)?;
     let version = version_flag(args)?;
+    let view = view_flag(args)?;
     let s = session(ctx)?;
     let mut query = vec![("path", path)];
-    if let Some(v) = version {
-        query.push(("v", v));
-    }
+    let part = if view { Part::View } else { Part::Version(version) };
+    query.extend(part.query());
     if ctx.dry_run {
         query.push(("dry", "1"));
     }
-    let mut v = s.client.send("DELETE", "doc", &query, &[], None)?.json()?;
+    let mut v = s.client.send("DELETE", part.route(), &query, &[], None)?.json()?;
+    if view {
+        ctx.answer(&v, || removed_view_words(&v, ctx.dry_run));
+        return Ok(());
+    }
     // What was removed is nothing this command line reads again; who can
     // bring it back is said here, to an agent as much as to a person.
     if !ctx.dry_run {
@@ -1222,6 +1357,16 @@ fn removed_words(v: &Value, version: Option<&str>, dry: bool) -> String {
     out.push('\n');
     out.push_str(if dry { RESTORE_DRY } else { RESTORE });
     out
+}
+
+/// What `rm --view` says it did. A Mac's Recently deleted brings a view
+/// back as it does any file of a note.
+fn removed_view_words(v: &Value, dry: bool) -> String {
+    format!(
+        "{} the custom view of {}. The note stays as it is, and shows as a plain note.",
+        if dry { "Would remove" } else { "Removed" },
+        text(v, "path")
+    )
 }
 
 /* ---------- publish, unpublish, published ---------- */
@@ -2103,5 +2248,44 @@ mod tests {
         );
         let quiet = json!({ "path": "My files/plan", "version": "md", "rev": 2, "created": false });
         assert_eq!(wrote_words(&quiet, false), "Wrote the markdown version of My files/plan — revision 2.");
+    }
+
+    #[test]
+    fn a_notes_custom_view_is_said_where_it_is_read_written_listed_and_removed() {
+        // A write of the note says whether its view still fits, before its other lines.
+        let misfit = json!({
+            "path": "Library/plan", "version": "md", "rev": 9, "created": false,
+            "view": { "fits": false, "problems": ["<tabs for=\"section.plan\"> matches nothing in the note."] },
+            "notes": ["A table here can take colours."],
+        });
+        assert_eq!(
+            wrote_words(&misfit, false),
+            "Wrote the markdown version of Library/plan — revision 9.\nIts custom view no longer fits:\n- <tabs for=\"section.plan\"> matches nothing in the note.\nA table here can take colours."
+        );
+        let fits = json!({ "path": "Library/plan", "version": "md", "rev": 9, "created": false, "view": { "fits": true, "problems": [] } });
+        assert_eq!(wrote_words(&fits, true), "Would replace the markdown version of Library/plan, making it revision 9.\nIts custom view would still fit.");
+
+        // A write of the view says whether it fits.
+        let made = json!({ "kind": "view", "path": "Library/plan", "rev": 1, "created": true, "fits": true, "problems": [] });
+        assert_eq!(wrote_view_words(&made, false), "Created the custom view of Library/plan — revision 1.\nIt fits the note.");
+        let drift = json!({ "kind": "view", "path": "Library/plan", "rev": 2, "created": false, "fits": false, "problems": ["A", "B"] });
+        assert_eq!(wrote_view_words(&drift, false), "Wrote the custom view of Library/plan — revision 2.\nIt does not fit the note:\n- A\n- B");
+        let same = json!({ "kind": "view", "path": "Library/plan", "rev": 2, "created": false, "unchanged": true, "fits": true, "problems": [] });
+        assert_eq!(wrote_view_words(&same, false), "The custom view of Library/plan already says exactly that — nothing was written.\nIt fits the note.");
+
+        // A read says the note has one; a read of the view says it is one.
+        let note = json!({ "kind": "document", "path": "Library/plan", "version": "md", "rev": 4, "view": true });
+        assert_eq!(read_words(&note), "Library/plan · markdown · revision 4 · it has a custom view: doklin read --view shows it (doklin help views)");
+        let view = json!({ "kind": "view", "path": "Library/plan", "rev": 2 });
+        assert_eq!(read_words(&view), "Library/plan · its custom view · revision 2");
+
+        // A listing says it, and that it no longer fits where the index knows.
+        assert_eq!(versions_of(&json!({ "md": { "rev": 1 }, "view": { "rev": 1 } })), "[md, custom view]");
+        assert_eq!(versions_of(&json!({ "md": { "rev": 1 }, "view": { "rev": 1, "fits": true } })), "[md, custom view]");
+        assert_eq!(versions_of(&json!({ "md": { "rev": 1 }, "view": { "rev": 1, "fits": false } })), "[md, custom view, no longer fits]");
+        assert_eq!(fit_lines(&json!({ "fits": false, "problems": ["A"] })), vec!["no longer fits the note:", "- A"]);
+        assert!(fit_lines(&json!({ "rev": 1 })).is_empty(), "nothing where the domain could not tell");
+
+        assert_eq!(removed_view_words(&json!({ "kind": "view", "path": "Library/plan" }), false), "Removed the custom view of Library/plan. The note stays as it is, and shows as a plain note.");
     }
 }
