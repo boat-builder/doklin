@@ -1120,14 +1120,30 @@ struct DocumentView: View {
         if model.isNote || model.kind == .html {
             CopyItems(workspace: workspace, path: model.path)
         }
-        // A note with no view: an agent is handed the making of one.
-        if model.isNote, model.view == nil, let agentPath = workspace.agentPath(of: model.path, isFolder: false) {
-            Button {
-                copyPrompt(.make, agentPath: agentPath)
-            } label: {
-                Label(ViewWords.copyMakePrompt, systemImage: "wand.and.stars")
+        // A note with no view: an agent is handed the making of one. A
+        // document that still has an html page from before custom views is
+        // handed its move to a view instead, under what became of such
+        // pages (the html that is left: docs/custom-views-plan.md).
+        if model.view == nil, let agentPath = workspace.agentPath(of: model.path, isFolder: false) {
+            if model.html != nil {
+                Section {
+                    Button {
+                        copyPrompt(.move, agentPath: agentPath)
+                    } label: {
+                        Label(ViewWords.copyMovePrompt, systemImage: "wand.and.stars")
+                    }
+                    .accessibilityIdentifier("copy-move-prompt")
+                } header: {
+                    Text(ViewWords.htmlLeaving)
+                }
+            } else if model.isNote {
+                Button {
+                    copyPrompt(.make, agentPath: agentPath)
+                } label: {
+                    Label(ViewWords.copyMakePrompt, systemImage: "wand.and.stars")
+                }
+                .accessibilityIdentifier("copy-make-prompt")
             }
-            .accessibilityIdentifier("copy-make-prompt")
         }
         if let shareTarget {
             Button {

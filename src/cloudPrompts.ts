@@ -309,7 +309,7 @@ const WORKSPACE_SECTIONS =
 export function buildAgentLoginPrompt(i: AgentLoginPromptInput): string {
   // UTC and spelled out: the reader is on another machine, in no known zone.
   const expires = `${new Date(i.expiresAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-  return `Doklin is a workspace of markdown and HTML documents. Its command line, \`doklin\`, lets you read, write, search, comment on and publish them over the network, with no copy of the folder.
+  return `Doklin is a workspace of Markdown documents. Its command line, \`doklin\`, lets you read, write, search, comment on and publish them over the network, with no copy of the folder.
 
 The first command below installs \`doklin\` (skip it if it is already installed). The second logs you in: ${i.domain} is the workspace's address, and the code after it works once and expires at ${expires}.
 

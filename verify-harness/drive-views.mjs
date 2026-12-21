@@ -994,6 +994,47 @@ if (part("app")) {
     );
   }
 
+  // An html version from before custom views: the switch to it is there only
+  // while the note has one, the page says where such pages went, and the
+  // prompt on offer hands an agent its move to a view.
+  const LAUNCH = `${LIB}/Launch plan.md`;
+  const htmlSwitch = () => app.locator(".tab-bar .view-toggle");
+  const leaving = () => app.locator('[data-testid="html-leaving"]');
+  const moves = (text) =>
+    text.includes("the page “Launch plan” (Library/Launch plan) is an html version from before custom views. Move it to a custom view of its note.") &&
+    text.includes("doklin help html") &&
+    text.includes('doklin write "Library/Launch plan" --view') &&
+    text.includes('doklin rm "Library/Launch plan" --html');
+  check("a note with no html version has no MD/HTML switch", (await htmlSwitch().count()) === 0 && (await leaving().count()) === 0);
+  await app.evaluate((p) => window.__tags.writePage(p, "<!doctype html><html><body><h1>Launch, as a page</h1></body></html>"), LAUNCH);
+  await wait(async () => (await htmlSwitch().count()) === 1, "the MD/HTML switch");
+  check("one that has an html version has the switch, and the note stays in front, with nothing said over it", (await htmlSwitch().count()) === 1 && (await note().count()) === 1 && (await leaving().count()) === 0);
+  await app.locator(".tab.is-active").click({ button: "right" });
+  const offersMake = await menuItem("Copy a prompt for a view").count();
+  await menuItem("Copy a prompt to move this page to a view").click();
+  if (ENGINE === "chromium") {
+    const moved = await clipboard();
+    check("its tab offers a prompt to move the page to a view, in place of the one to make a view", offersMake === 0 && moves(moved), moved);
+  }
+  await htmlSwitch().locator('[role="tab"]', { hasText: "HTML" }).click();
+  await wait(async () => (await leaving().count()) === 1, "the words over the page");
+  check(
+    "over the page: what became of such pages, and that an agent can move this one",
+    (await leaving().locator(".version-banner-text").innerText()) === "A designed page is now a custom view of its note. Your agent can move this HTML page to one.",
+  );
+  await app.evaluate(() => navigator.clipboard.writeText("").catch(() => {}));
+  await app.locator('[data-testid="html-leaving-copy"]').click();
+  if (ENGINE === "chromium") {
+    const moved = await clipboard();
+    check("and its button copies the same prompt", moves(moved), moved);
+  }
+  await app.evaluate((p) => window.__tags.writePage(p, null), LAUNCH);
+  await wait(async () => (await htmlSwitch().count()) === 0 && (await note().count()) === 1, "the note alone again");
+  check("once the html version is gone the note is what shows, with no switch and nothing over it", (await htmlSwitch().count()) === 0 && (await leaving().count()) === 0 && (await note().count()) === 1);
+  await app.locator(".tab.is-active").click({ button: "right" });
+  check("and its tab offers the prompt to make a view again", (await menuItem("Copy a prompt for a view").count()) === 1 && (await menuItem("Copy a prompt to move this page to a view").count()) === 0);
+  await app.keyboard.press("Escape");
+
   await app.locator(`[data-tree-path="${GARDEN}"]`).click();
   await wait(async () => (await label()) === "Garden" && (await drawn()) === 2, "the garden drawn");
   check(

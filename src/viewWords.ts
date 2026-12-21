@@ -15,6 +15,12 @@ export const COPY_CHANGE_PROMPT = "Copy a prompt to change the view";
 export const COPY_FIX_PROMPT = "Copy a prompt to fix the view";
 export const COPY_MAKE_PROMPT = "Copy a prompt for a view";
 export const REMOVE_VIEW = "Remove the view…";
+/** Of a page from before custom views, which Doklin shows and no longer
+ *  writes (docs/custom-views-plan.md, "The html that is left"): said over
+ *  the page, with the prompt that hands its move to an agent. */
+export const HTML_LEAVING = "A designed page is now a custom view of its note. Your agent can move this HTML page to one.";
+export const COPY_MOVE_PROMPT = "Copy a prompt to move this page to a view";
+export const COPY_MOVE_SHORT = "Copy a prompt";
 export const PROMPT_COPIED = "Prompt copied. Paste it into your agent’s chat, and add what you want.";
 export const promptNotCopied = (why: string) => `Couldn’t copy the prompt: ${why}.`;
 
@@ -29,10 +35,10 @@ export const viewNotRemoved = (why: string) => `Couldn’t remove the view: ${wh
 
 const quoted = (path: string) => `"${path}"`;
 
-/** A prompt for an agent: make the note's view, change it, or fix what no
- *  longer fits (`problems`). `path` is the note as `doklin` names it,
- *  `name` as the person knows it. */
-export function viewPrompt(kind: "make" | "change" | "fix", name: string, path: string, problems: readonly string[] = []): string {
+/** A prompt for an agent: make the note's view, change it, fix what no
+ *  longer fits (`problems`), or move an html page from before views to one.
+ *  `path` is the note as `doklin` names it, `name` as the person knows it. */
+export function viewPrompt(kind: "make" | "change" | "fix" | "move", name: string, path: string, problems: readonly string[] = []): string {
   const doc = quoted(path);
   const read = `doklin read ${doc}`;
   const rules = "First run `doklin help views` and keep to it.";
@@ -62,6 +68,15 @@ export function viewPrompt(kind: "make" | "change" | "fix", name: string, path: 
         ...problems.map((p) => `- ${p}`),
         "",
         `${rules} Read the note and its view with \`${read}\` and \`${read} --view\`, then change the view, or the note's part names if those are what is wrong, until the write says the view fits. Keep the note's words as they are.`,
+        "",
+      ].join("\n");
+    case "move":
+      return [
+        `In my Doklin workspace, the page “${name}” (${path}) is an html version from before custom views. Move it to a custom view of its note.`,
+        "",
+        `First run \`doklin help html\` and \`doklin help views\` and keep to them: the note says everything the page says, in plain Markdown, and the view gives it the page's look. Write the view with \`doklin write ${doc} --view\` until the write says it fits the note. Keep the html version until I have seen the note in its view and said it can go, then remove it with \`doklin rm ${doc} --html\`.`,
+        "",
+        "If the page is no note's look (an app, a game, a file to hand out), say so before you change anything: it can be a file in the Drive instead.",
         "",
       ].join("\n");
   }

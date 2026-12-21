@@ -1747,7 +1747,7 @@ step(
     saveNeedsName &&
     addCall.args.name === "Grok bot" &&
     JSON.stringify(addCall.args.scopes) === JSON.stringify(["read", "edit"]) &&
-    prompt.startsWith("Doklin is a workspace of markdown and HTML documents.") &&
+    prompt.startsWith("Doklin is a workspace of Markdown documents.") &&
     promptLines.indexOf(INSTALL_LINE) > 0 &&
     promptLines.indexOf(LOGIN_1) === promptLines.indexOf(INSTALL_LINE) + 1 &&
     prompt.includes("notes.example.com is the workspace's address") &&

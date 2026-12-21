@@ -642,6 +642,9 @@
     "COPY_CHANGE_PROMPT": "Copy a prompt to change the view",
     "COPY_FIX_PROMPT": "Copy a prompt to fix the view",
     "COPY_MAKE_PROMPT": "Copy a prompt for a view",
+    "COPY_MOVE_PROMPT": "Copy a prompt to move this page to a view",
+    "COPY_MOVE_SHORT": "Copy a prompt",
+    "HTML_LEAVING": "A designed page is now a custom view of its note. Your agent can move this HTML page to one.",
     "PROMPT_COPIED": "Prompt copied. Paste it into your agent’s chat, and add what you want.",
     "REMOVE_VIEW": "Remove the view…",
     "REMOVE_VIEW_CONFIRM": "Remove view",
@@ -687,6 +690,13 @@
       "path": "Library/Plan",
       "problems": [],
       "prompt": "In my Doklin workspace, the custom view of the note “Plan” (Library/Plan) no longer fits the note:\n\nFirst run `doklin help views` and keep to it. Read the note and its view with `doklin read \"Library/Plan\"` and `doklin read \"Library/Plan\" --view`, then change the view, or the note's part names if those are what is wrong, until the write says the view fits. Keep the note's words as they are.\n"
+    },
+    {
+      "kind": "move",
+      "name": "Regatta poster",
+      "path": "Library/Events/Regatta poster",
+      "problems": [],
+      "prompt": "In my Doklin workspace, the page “Regatta poster” (Library/Events/Regatta poster) is an html version from before custom views. Move it to a custom view of its note.\n\nFirst run `doklin help html` and `doklin help views` and keep to them: the note says everything the page says, in plain Markdown, and the view gives it the page's look. Write the view with `doklin write \"Library/Events/Regatta poster\" --view` until the write says it fits the note. Keep the html version until I have seen the note in its view and said it can go, then remove it with `doklin rm \"Library/Events/Regatta poster\" --html`.\n\nIf the page is no note's look (an app, a game, a file to hand out), say so before you change anything: it can be a file in the Drive instead.\n"
     }
   ]
 }
