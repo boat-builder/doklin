@@ -1,6 +1,8 @@
 // What the apps say about a note's custom view (docs/views.md): its switch,
 // its menu, and the prompts that hand a view's making to an agent. The
-// iPhone says the same (ios/Doklin, PR 7 of the views: change both).
+// iPhone says the same (`ViewWords`, ios/DoklinKit/Sources/DoklinKit/Models/
+// Views.swift): change both. Both are held to the words and prompts in
+// verify-harness/views-fixture.json.
 
 /** The switch, by what a tap does. */
 export const SHOW_PLAIN = "Show the plain note";

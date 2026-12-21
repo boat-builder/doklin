@@ -1,7 +1,8 @@
 # Custom views — the build plan (not built)
 
 Not built past the format, the view in sync, agents' `--view`, the
-editor's sections, drawing and islands on the Mac and in a browser. Read only to
+editor's sections, drawing and islands on every app (the iPhone's in
+`ios.md`). Read only to
 build what is left; each pull request removes its part from this file, and
 the last one deletes it. The format is in `views.md`, the editor's
 sections, drawing and switch in `architecture.md` (*Custom views in the
@@ -14,14 +15,9 @@ merged until all are ready. Then the HTML files are moved out (see *Before
 the release*), the stack is merged from the bottom in one go, and one
 mandatory release ships every app and the worker together.
 
-## The spike to port from
+## What the spike found
 
-Branch `claude/project-thread-h0wa6c` (never merged) proves the iPhone's
-page: `view` on load in `src/ios-editor/main.ts`, and the driver
-`verify-harness/spike-views-phone.mjs`. Its parser, fold, drawing and
-islands are superseded by `src/viewFile.ts`, `src/viewSections.ts`,
-`src/viewDraw.ts` and `src/viewIslands.ts`. What it found, and each later
-pull request must keep:
+Each later pull request must keep:
 
 - **Specificity.** The app's CSS (0,3,1) beats a view's: scope a view by an
   id. Behaviours go under `.milkdown .ProseMirror.dk-viewed`, with
@@ -34,16 +30,6 @@ pull request must keep:
   by document position. Install a page listener in an awaited `evaluate`
   before `keyboard.type`. On a Mac, End does not move the caret
   (Meta+ArrowRight).
-
-## Pull request 7: iPhone and iPad
-
-A note with a view is read in the editor's web page, not the native reader
-(choosing the plain note goes back to it). More menu: the same entries and
-dot. Editing in place. Islands: the editor page's bundle carries
-`public/island.html` and gives its address as `islandPage`, and the page
-gets the Mac's `frame-src` meta policy (the page has none today), so an
-island cannot navigate itself out (`views.md`, *Islands*); needs iOS 26
-(Trusted Types). Simulator check on GitHub's macOS runner.
 
 ## Pull request 8: public pages
 

@@ -15,15 +15,38 @@
 // fetches: the app serves this page and the workspace's pictures itself, and
 // blocks every other load.
 //
-// Above the note is its title, the document's name (./title.ts): the page
-// hands a new one to the app, which renames the file. Under the title are
-// the note's tags, read from the block it holds (src/tags.ts), as the reader
-// shows them: shown here, never changed.
+// The note starts with its title, the document's name (./title.ts): the
+// page hands a new one to the app, which renames the file. Under the title
+// are the note's tags, read from the block it holds (src/tags.ts), as the
+// reader shows them: shown here, never changed. Both are the first children
+// of the editor, as in every note on a Mac (src/noteHead.ts), where a
+// custom view reaches them.
+//
+// A note with a custom view (docs/views.md) is drawn in it here, as on a
+// Mac (src/viewDraw.ts), while the app shows the view: the app reads such a
+// note in this page (`reading`), and Edit makes the same page editable, in
+// place. While it is read, the note takes no keys, its links are followed
+// by the app, a tap on a comment's words opens its thread, and a double tap
+// asks for Edit there. Its islands are drawn in island.html, which the app
+// serves beside this page.
 //
 // The bridge (change both sides with NoteEditor.swift):
 //   native → page   window.doklin.load({markdown, meta, note, name, documents,
 //                     recent, workspace, people, readers, shares, block,
-//                     prefix, naming, tags, drive})
+//                     prefix, naming, tags, drive, view, shown, reading})
+//                   window.doklin.edit(editable)  read → edited, in place:
+//                     the caret where a double tap asked for Edit, else at
+//                     the block at the top of the screen
+//                   window.doklin.read()  edited → read, in place
+//                   window.doklin.scrollTo(block, prefix)  that block (as
+//                     `load` takes it) at the top of the screen: the
+//                     outline, while the note is read
+//                   window.doklin.view(text, shown)  the note's view now
+//                     (null: it has none), and whether the app shows it
+//                   window.doklin.fit(view, note, name)  whether a view can
+//                     be read and what of it no longer fits the note (the
+//                     file as it is, named `name`): `{reads, problems}`,
+//                     with no note loaded (src/viewFit.ts)
 //                   window.doklin.head({head, tags})  the block is this now
 //                     (a tag set on another device while nothing in the
 //                     body changed): put back on every write from now on
@@ -95,7 +118,13 @@
 //                   Drive call, `DriveAsk` in ./drive.ts), {kind:
 //                   "driveShow", space, file, version, how, page} (show a
 //                   Drive file: `how` "viewer" or "folder"; `page` the page
-//                   a PDF's block was turned to, else null)
+//                   a PDF's block was turned to, else null). While the note
+//                   is read: {kind: "follow", href, closed} (a link tapped:
+//                   `closed`, one to a document this person can't open),
+//                   {kind: "thread", id} (a comment's words tapped), {kind:
+//                   "edit"} (a double tap: Edit, there), {kind: "top",
+//                   block, prefix} (the note's block at the top of the
+//                   screen, as `load` takes it, once scrolling stops)
 // `links` are the records the note's sidecar is to hold, `[id, file]` each;
 // `tables` the widths of its tables' columns, `{id, cols}` each.
 
@@ -156,6 +185,11 @@ import { focusSheet } from "../tableSheet";
 import { readTableWidths, type TableCols } from "../tableWidths";
 import { firstBlockPlugin } from "../blockClasses";
 import { configureSections, eachNoteBlock, viewSections } from "../viewSections";
+import { readView, type View } from "../viewFile";
+import { viewFit } from "../viewFit";
+import { showView, viewDrawPlugin, viewValuesPlugin } from "../viewDraw";
+import { noteHeadPlugin, noteHeadSlots, showHead } from "../noteHead";
+import { linkOpenPlugin, type LinkOpener } from "../linkOpen";
 import "../styles/views.css";
 import { asWritten, configureAsWritten } from "../asWritten";
 import { leaveTopPlugin } from "../leaveTop";
@@ -222,6 +256,14 @@ export type Load = {
   /** The workspace's Drive, as its links are told (`DriveHome`,
    *  src/driveLinks.ts); null where it has none to show. */
   drive: DriveHome | null;
+  /** The note's custom view: its `.view` file, as it is; null for none. */
+  view: string | null;
+  /** Whether the app shows the view rather than the plain note: it is
+   *  drawn when Doklin can read it. */
+  shown: boolean;
+  /** Read here, not edited: no keys, links followed, a double tap asks
+   *  for Edit (the bridge, above). */
+  reading: boolean;
 };
 
 /** The note as a write would hold it, and what its sidecar is to hold for
@@ -241,7 +283,11 @@ type Message =
   | { kind: "failed"; message: string }
   | { kind: "title"; title: string; left: boolean }
   | DriveAsk
-  | { kind: "driveShow"; space: string; file: string; version: number | null; how: "viewer" | "folder"; page: number | null };
+  | { kind: "driveShow"; space: string; file: string; version: number | null; how: "viewer" | "folder"; page: number | null }
+  | { kind: "follow"; href: string; closed: boolean }
+  | { kind: "thread"; id: string }
+  | { kind: "edit" }
+  | { kind: "top"; block: number; prefix: string };
 
 type Native = { postMessage(message: Message): void };
 
@@ -280,7 +326,32 @@ let links: LinkContext = NO_LINKS;
 /** The workspace's documents, as the app last listed them. */
 let listed: WorkspaceDocument[] = [];
 
-const title = makeTitle(document.getElementById("title") as HTMLElement, {
+/** The note is read here, not edited (`Load.reading`). */
+let reading = false;
+/** Where a double tap asked for Edit while the note was read: the caret
+ *  goes there, a place in the note or its title. */
+let editAt: number | "title" | null = null;
+
+/** The sealed page a view's islands are drawn in (src/viewIslands.ts): the
+ *  app serves it beside this one (vite.ios-editor.config.ts). */
+const ISLAND_PAGE = "/island.html";
+
+/** The view to draw: one Doklin can read, while the app shows it. */
+function drawnOf(text: string | null, shown: boolean): View | null {
+  if (!shown || text === null) return null;
+  const read = readView(text);
+  return read.ok ? read.view : null;
+}
+
+/** A link tapped while the note is read: the app follows it, as the
+ *  reader's links (an anchor in the note scrolls here, src/linkOpen.ts). */
+const followLink: LinkOpener = (href, link) => post({ kind: "follow", href, closed: link.closed });
+
+/** Where the note's title and its tags are drawn: the first two children of
+ *  every note's editor (src/noteHead.ts). */
+const slots = noteHeadSlots();
+
+const title = makeTitle(slots.title, {
   rename: (wanted, left) => post({ kind: "title", title: wanted, left }),
   enterBody: () => {
     const v = view();
@@ -295,8 +366,7 @@ const title = makeTitle(document.getElementById("title") as HTMLElement, {
  *  (ios/Doklin/TagsRow.swift): the name muted, then the value; one the list
  *  lacks, dashed. */
 function showTags() {
-  const row = document.getElementById("tags");
-  if (!row) return;
+  const row = slots.tags;
   row.replaceChildren(
     ...noteTags(head, tagList).map((tag) => {
       const chip = document.createElement("span");
@@ -452,8 +522,14 @@ async function load(input: Load): Promise<void> {
     // picker is the app's own, behind the + above the keyboard.
     editor.editor.use(driveEmbedPlugins(() => ({ notice: (message) => post({ kind: "notice", message, share: null }) })));
     // Part names, as on the Mac and after the same plugins
-    // (src/viewSections.ts).
+    // (src/viewSections.ts); the note's view drawn over its sections, its
+    // values, and its title and tags as its first children (src/viewDraw.ts,
+    // src/noteHead.ts).
     editor.editor.use(viewSections).config(configureSections);
+    editor.editor
+      .use(viewDrawPlugin(() => {}, () => ISLAND_PAGE))
+      .use(viewValuesPlugin)
+      .use(noteHeadPlugin);
     editor.editor.use(copyPlugin);
     editor.editor.config((ctx) => {
       configureLinkMark(ctx);
@@ -463,6 +539,9 @@ async function load(input: Load): Promise<void> {
       ctx.set(linkContextCtx.key, links);
       setNoteRecords(ctx, { links: meta?.links ?? [], people: meta?.people ?? [] });
     });
+    // A link is followed while the note is read; while it is edited, a tap
+    // on one puts the caret in its words.
+    editor.editor.use(linkOpenPlugin(() => (reading ? followLink : undefined)));
     // As on the Mac: typing in a table and selecting its cells, after the
     // links' clipboard rules (src/tables.ts).
     setUpTables(editor.editor, {
@@ -481,6 +560,8 @@ async function load(input: Load): Promise<void> {
       api.markdownUpdated((_ctx, markdown) => post({ kind: "changed", ...toDisk(markdown) }));
       api.selectionUpdated(() => report());
     });
+    reading = input.reading;
+    editAt = null;
     await editor.create();
     crepe = editor;
     // Every comment the note has must come out of the editor again: one
@@ -495,16 +576,29 @@ async function load(input: Load): Promise<void> {
       post({ kind: "failed", message: "Editing this note here would lose some of its comments, so it can only be read on this iPhone." });
       return;
     }
+    const v = view();
+    if (v) {
+      // Its sections folded and its view drawn while the app shows it, and
+      // its title and tags in it: the markdown is the same either way.
+      showView(v, drawnOf(input.view, input.shown));
+      showHead(v, slots);
+    }
     // The baseline: what the note reads as once the editor has it. Saving
     // is measured from this, so opening a note never rewrites it.
     post({ kind: "loaded", ...toDisk(editor.getMarkdown()) });
-    const v = view();
     if (v) {
-      // Named, so it is told apart from the title above it.
+      // Named, so it is told apart from the title in it.
       v.dom.setAttribute("aria-label", "Note");
       v.dom.addEventListener(CALLOUT_PICK_EVENT, (e) => openPicker(v, (e as CustomEvent<CalloutPickDetail>).detail));
+      readingTaps(v);
       panel = new TablePanelSession(editor.editor.ctx, v, (now) => post({ kind: "tablePanel", panel: now }));
-      if (input.naming) {
+      readsAs(v, reading);
+      if (reading) {
+        // Read: where the reader was, with no keyboard.
+        editor.setReadonly(true);
+        title.editable(false);
+        place(v, input.block, input.prefix);
+      } else if (input.naming) {
         title.focus(true);
       } else {
         place(v, input.block, input.prefix);
@@ -551,6 +645,121 @@ function place(v: EditorView, block: number | null, prefix: string | null) {
   }
 }
 
+/* ---------- A note read here ---------- */
+
+/** What the note is to VoiceOver: a text box while it is edited (Milkdown
+ *  makes the editor one), and while it is read a document, whose headings,
+ *  paragraphs and a view's tabs are read and moved through one by one. A
+ *  text box that takes no keys would be read as one field. */
+function readsAs(v: EditorView, read: boolean) {
+  v.dom.setAttribute("role", read ? "document" : "textbox");
+}
+
+/** What two taps make a double tap within: as long apart, and as far. */
+const DOUBLE_TAP_MS = 350;
+const DOUBLE_TAP_SLOP = 24;
+
+/** While the note is read: a tap on a comment's words opens its thread,
+ *  and a double tap asks for Edit where it was (`edit`). The reader's own
+ *  double tap, as ios/Doklin's reader has it. */
+function readingTaps(v: EditorView) {
+  let last: { at: number; x: number; y: number } | null = null;
+  v.dom.addEventListener("pointerup", (e) => {
+    if (!reading || !e.isPrimary) return;
+    const now = { at: e.timeStamp, x: e.clientX, y: e.clientY };
+    const twice =
+      last !== null && now.at - last.at < DOUBLE_TAP_MS && Math.abs(now.x - last.x) < DOUBLE_TAP_SLOP && Math.abs(now.y - last.y) < DOUBLE_TAP_SLOP;
+    last = twice ? null : now;
+    if (!twice) return;
+    // On the title: Edit with the caret in it, as the reader's title asks.
+    const target = e.target instanceof Node ? e.target : null;
+    editAt = target && slots.title.contains(target) ? "title" : (v.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? null);
+    post({ kind: "edit" });
+  });
+  v.dom.addEventListener("click", (e) => {
+    if (!reading) return;
+    const words = (e.target as HTMLElement | null)?.closest?.(".critic-anchor[data-comment-id]");
+    const id = words?.getAttribute("data-comment-id");
+    if (!id || words?.closest("a[href]")) return;
+    post({ kind: "thread", id });
+  });
+}
+
+/** The note's block at the top of the screen, counted as `place` counts
+ *  them, with what its text begins with; null when there is none. A block
+ *  the view hides (a tab not shown, a closed section's) is on no screen. */
+function topBlock(v: EditorView): { block: number; prefix: string; pos: number } | null {
+  let found: { block: number; prefix: string; pos: number } | null = null;
+  let index = 0;
+  eachNoteBlock(v.state.doc, (node, pos) => {
+    const dom = v.nodeDOM(pos);
+    if (dom instanceof HTMLElement && dom.getBoundingClientRect().bottom > 0 && dom.getClientRects().length > 0) {
+      found = { block: index, prefix: node.textContent.trim().slice(0, 40), pos };
+      return false;
+    }
+    index += 1;
+  });
+  return found;
+}
+
+// While the note is read, the app hears which block is at the top of the
+// screen once scrolling stops: the page is shown again there when it was
+// another note's meanwhile.
+let scrolled: number | null = null;
+window.addEventListener(
+  "scroll",
+  () => {
+    if (!reading) return;
+    if (scrolled !== null) window.clearTimeout(scrolled);
+    scrolled = window.setTimeout(() => {
+      scrolled = null;
+      const v = view();
+      const top = reading && v ? topBlock(v) : null;
+      if (top) post({ kind: "top", block: top.block, prefix: top.prefix });
+    }, 200);
+  },
+  { passive: true },
+);
+
+/** Read → edited, in place: the note takes keys when `editable` (no other
+ *  device holds it), with the caret where a double tap asked for Edit,
+ *  else at the start of the block at the top of the screen. The note does
+ *  not move. */
+function edit(editable: boolean) {
+  const v = view();
+  if (!crepe || !v) return;
+  reading = false;
+  readsAs(v, false);
+  crepe.setReadonly(!editable);
+  title.editable(editable);
+  const tapped = editAt;
+  editAt = null;
+  if (tapped === "title") {
+    if (editable) title.focus(false);
+    report();
+    return;
+  }
+  const top = tapped === null ? topBlock(v) : null;
+  const at = tapped ?? (top ? top.pos + 1 : null);
+  if (at !== null) {
+    const doc = v.state.doc;
+    v.dispatch(v.state.tr.setSelection(TextSelection.near(doc.resolve(Math.min(at, doc.content.size)))));
+  }
+  if (editable) v.focus();
+  report();
+}
+
+/** Edited → read, in place: the keyboard goes, and the note takes no keys. */
+function read() {
+  reading = true;
+  editAt = null;
+  (document.activeElement as HTMLElement | null)?.blur();
+  crepe?.setReadonly(true);
+  title.editable(false);
+  const v = view();
+  if (v) readsAs(v, true);
+}
+
 /** Tell the bar which marks and which kind of block the caret is in, and
  *  the selection menu whether words of the note are selected. */
 let reporting = false;
@@ -570,8 +779,9 @@ function report() {
         for (const mark of node.marks) marks.add(mark.type.name);
       });
     }
-    // Words selected in the title above are not the note's.
-    const selected = !selection.empty && v.dom.contains(document.activeElement);
+    // Words selected in the title are not the note's.
+    const active = document.activeElement;
+    const selected = !selection.empty && v.dom.contains(active) && !slots.title.contains(active);
     post({ kind: "selection", marks: [...marks], block: blockAt(v), selected, table: tableAt(v.state) });
   });
 }
@@ -830,6 +1040,11 @@ declare global {
       driveEvent: (name: string, payload: string) => void;
       insertDrive: (file: { url: string; name: string; form: "auto" | "link" }) => boolean;
       uploadFiles: (files: Staged[]) => boolean;
+      edit: (editable: boolean) => void;
+      read: () => void;
+      scrollTo: (block: number, prefix: string) => void;
+      view: (text: string | null, shown: boolean) => void;
+      fit: (text: string, note: string, name: string) => { reads: boolean; problems: string[] };
     };
   }
 }
@@ -847,8 +1062,24 @@ window.doklin = {
   command,
   markdown: () => (crepe ? toDisk(crepe.getMarkdown()) : null),
   editable: (on: boolean) => {
+    // A note read here takes no keys, whoever holds it.
+    if (reading) return;
     crepe?.setReadonly(!on);
     title.editable(on);
+  },
+  edit,
+  read,
+  scrollTo: (block, prefix) => {
+    const v = view();
+    if (v) place(v, block, prefix);
+  },
+  view: (text, shown) => {
+    const v = view();
+    if (v) showView(v, drawnOf(text, shown));
+  },
+  fit: (text, note, name) => {
+    const read = readView(text);
+    return read.ok ? { reads: true, problems: viewFit(read.view, note, name) } : { reads: false, problems: [read.problem] };
   },
   blur: () => (document.activeElement as HTMLElement | null)?.blur(),
   focus: () => {

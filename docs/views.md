@@ -200,7 +200,9 @@ it, or instead of it. Islands are drawn in the editor
 
 - **The page.** `public/island.html`, the same on every app: the Mac's
   window has it at `/island.html`, the browser at `/app/island`
-  (`Backend.islandPage`, `scripts/bundle-worker.mjs`). Never `srcdoc`: a
+  (`Backend.islandPage`, `scripts/bundle-worker.mjs`), the iPhone's editor
+  page at `/island.html` of its own scheme (`vite.ios-editor.config.ts`,
+  answered by `EditorFiles` with the browser's headers). Never `srcdoc`: a
   `srcdoc` frame is held to the page's own policy, which lets no script
   written into it run in the browser. Framed with `sandbox="allow-scripts"`
   alone, so it runs under an origin that is nobody's, with no storage and
@@ -213,8 +215,9 @@ it, or instead of it. Islands are drawn in the editor
   browser's `/app/island` adds `sandbox allow-scripts; frame-ancestors
   'self'` in its headers (`cloud-worker/web/_headers`).
 - **Navigation.** Where a frame may go is the policy of the page around
-  it, `frame-src`: `'self'` on `/app`, `'self' drive-page:` in the Mac's
-  `index.html` (the window's only policy). So an island cannot navigate
+  it, `frame-src`: `'self'` on `/app` and in the iPhone's editor page,
+  `'self' drive-page:` in the Mac's `index.html` (the window's only
+  policy). So an island cannot navigate
   itself to another site with its data.
 - **What it is told** (`postMessage`, `{ doklin: "island", type }`):
   `start` once, with the island's `style`, `markup` and `script` (markup

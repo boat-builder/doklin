@@ -72,7 +72,7 @@ Read a doc only when the change is in its area.
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 | Building agents in mentions and person tags (not built): an agent's inbox, `doklin inbox` | `docs/agent-mentions-plan.md` |
-| Building custom views (not built past the format, sync, `--view`, the editor's sections, drawing and islands on the Mac and in a browser): iPhone, public pages, removing HTML documents | `docs/custom-views-plan.md` |
+| Building custom views (not built past the format, sync, `--view`, the editor's sections, drawing and islands on every app): public pages, removing HTML documents | `docs/custom-views-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a
 change alters those; never add history, "as built" notes or test walkthroughs.

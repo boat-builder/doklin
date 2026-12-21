@@ -412,6 +412,65 @@ async function cyWasMentioned(path) {
   }
 }
 
+/** A note with a custom view (docs/views.md), as an agent leaves one through
+ *  doklin on a Mac: what ViewsUITests reads, switches, edits in place, and
+ *  takes the view of away. Its part `days` holds two sections, which the
+ *  view makes tabs. */
+const VIEWED_NOTE = `We ship on Friday.
+
+<!-- part: days -->
+## Days
+
+### Monday
+
+Freeze the build.
+
+### Friday
+
+Ship it.
+`;
+const VIEWED_VIEW = `<view v="1">
+<style>
+section.days { padding: 12px 14px; border-radius: 12px; background: var(--raised); }
+</style>
+<tabs for="section.days"/>
+</view>
+`;
+
+/** Sherin, on her Mac, puts files in Library as it puts them: their bytes,
+ *  then the change of its list with them in. */
+async function sherinPuts(files) {
+  const members = await (await fetch(`${WORKER}/api/auth/members`, { headers: asOwner })).json();
+  const sherin = members.members.find((m) => m.email === "sherin@example.com");
+  if (!sherin) throw new Error("Sherin is not among the workspace's people");
+  const held = await listOf(asOwner);
+  const added = {};
+  for (const [path, text] of Object.entries(files)) {
+    const bytes = Buffer.from(text, "utf8");
+    const fid = fidOf(path);
+    const hash = blobHash(bytes);
+    const put = await fetch(`${WORKER}/api/blobs/${fid}/${hash}`, { method: "PUT", headers: { ...asOwner, "content-type": "text/markdown" }, body: bytes });
+    if (put.status !== 200) throw new Error(`could not put ${path}: ${put.status} ${await put.text()}`);
+    added[fid] = { path, rev: 1, hash, size: bytes.length, mtime: Date.now(), by: sherin.id };
+  }
+  const change = changeFor(held, { files: { ...held.files, ...added }, tombstones: held.tombstones });
+  const res = await fetch(`${WORKER}/api/files`, { method: "POST", headers: asOwner, body: JSON.stringify(change) });
+  if (res.status !== 200) throw new Error(`could not list ${Object.keys(files).join(", ")}: ${res.status} ${await res.text()}`);
+}
+
+/** The note called `name` in Library, with its custom view beside it. */
+async function viewedNote(name) {
+  await sherinPuts({ [`${name}.md`]: VIEWED_NOTE, [`${name}.view`]: VIEWED_VIEW });
+  return `wrote ${name} and its view`;
+}
+
+/** Library's list holds a file at `path`, once what the iPhone did has
+ *  synced: a minute, then a sentence. */
+async function heldOnTheDomain(path) {
+  if (!(await eventually(() => onTheDomain(path)))) throw new Error(`the domain holds no ${path}`);
+  return `held ${path}`;
+}
+
 /** Whether Library's file list holds a file at `path`. */
 async function onTheDomain(path) {
   return Object.values((await listOf(asOwner)).files).some((file) => file.path === path);
@@ -528,6 +587,23 @@ const ON_THE_DOMAIN = {
     console.log("the tags the app made are on the domain");
     return true;
   },
+  // The note with a view, as the app left it: edited in its view, renamed
+  // and moved into Projects (its view along with it, which the journey asked
+  // of the domain as it went), and its view removed.
+  ViewsUITests: async () => {
+    const note = "Projects/Launch days.md";
+    const done = async () =>
+      ((await textOnTheDomain(note)) ?? "").includes("On time.") &&
+      !(await onTheDomain("Projects/Launch days.view")) &&
+      !(await onTheDomain("Launch week.md")) &&
+      !(await onTheDomain("Launch week.view"));
+    if (!(await eventually(done))) {
+      console.error(`the note with a view is not on the domain as the app left it:\n${await textOnTheDomain(note)}`);
+      return false;
+    }
+    console.log("the note with a view is on the domain as the app left it");
+    return true;
+  },
   // The table the app made, in the bytes a Mac writes (compact, as a table
   // made in the editor is): the column the panel moved left of the other and
   // made yellow (the colour is in its header cell), and what was typed once
@@ -580,7 +656,9 @@ async function eventually(check) {
  *    /mentions?name=<name> Cy mentioning Sherin in the note of the folder he shares with her.
  *    /read?id=<notification>&to=<address>&secret=<hex>
  *                          Sherin reading a notification on another device of hers: the word of
- *                          what is left that the relay was handed for her phone, as it opens it. */
+ *                          what is left that the relay was handed for her phone, as it opens it.
+ *    /viewed?name=<name>   a note in Library with a custom view, as an agent leaves one on her Mac.
+ *    /held?path=<rel>      whether Library holds a file at `path` on the domain, once synced. */
 async function serveAsks() {
   const server = createHttpServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -597,6 +675,8 @@ async function serveAsks() {
       "/pushed": () => pushedTo(url.searchParams.get("to") ?? "", url.searchParams.get("id") ?? "", url.searchParams.get("secret") ?? ""),
       "/mentions": () => cyMentionsSherin(url.searchParams.get("name") ?? ""),
       "/read": () => readElsewhere(url.searchParams.get("id") ?? "", url.searchParams.get("to") ?? "", url.searchParams.get("secret") ?? ""),
+      "/viewed": () => viewedNote(url.searchParams.get("name") ?? ""),
+      "/held": () => heldOnTheDomain(url.searchParams.get("path") ?? ""),
     };
     const asked = asks[url.pathname]?.() ?? Promise.reject(new Error(`nothing at ${url.pathname}`));
     asked.then(
