@@ -438,6 +438,9 @@ if (!WEBKIT) {
   await sleep(200);
   same("code selected in a block of code is the code, with no fence", (await clipboard())["text/plain"], "const a = 1;");
 
+  // Back in the note as a person comes back, by a click: the editor puts
+  // the selection it had back when it is focused, over one set by script.
+  await block("Ship the").click();
   await select("new");
   await page.keyboard.press(`${MOD}+c`);
   await block("Last paragraph.").click();

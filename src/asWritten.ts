@@ -44,8 +44,8 @@ import {
   schemaCtx,
   serializerCtx,
 } from "@milkdown/kit/core";
-import { bulletListSchema, orderedListSchema } from "@milkdown/kit/preset/commonmark";
-import { Fragment, Mark, type Node as ProseNode, type Schema } from "@milkdown/kit/prose/model";
+import { bulletListSchema, orderedListSchema, remarkMarker } from "@milkdown/kit/preset/commonmark";
+import { Fragment, Mark, type Node as ProseNode, type Schema, type TagParseRule } from "@milkdown/kit/prose/model";
 import { ParserState, SerializerState, type MarkdownNode } from "@milkdown/kit/transformer";
 import { $remark } from "@milkdown/kit/utils";
 import { defaultHandlers } from "mdast-util-to-markdown";
@@ -305,29 +305,40 @@ class WritingState extends SerializerState {
   constructor(schema: Schema) {
     super(schema);
     const next = this.next;
-    const one = (node: ProseNode) => {
+    /** What is being written into: blocks (the note, a list, a part) or a
+     *  block's own content. */
+    const blocks = () => {
       const top = this.top() as unknown as { type: string; children?: Md[] } | undefined;
-      if (!top || (top.type !== "root" && top.type !== "list" && top.type !== PART_MD)) {
-        next(node);
-        return;
-      }
-      const before = top.children?.length ?? 0;
+      return top && (top.type === "root" || top.type === "list" || top.type === PART_MD) ? top : undefined;
+    };
+    const one = (into: { children?: Md[] }, node: ProseNode) => {
+      const before = into.children?.length ?? 0;
       next(node);
-      const made = top.children ?? [];
+      const made = into.children ?? [];
       if (made.length === before + 1) made[before].data = { ...made[before].data, [MADE_OF]: node };
     };
     this.next = (nodes) => {
-      if (nodes instanceof Fragment) nodes.forEach(one);
-      else one(nodes);
+      const into = blocks();
+      // A block's content goes whole: a mark over several of its nodes (bold
+      // around a link) is written once, from the nodes beside each.
+      if (!into) next(nodes);
+      else if (nodes instanceof Fragment) nodes.forEach((node) => one(into, node));
+      else one(into, nodes);
       return this;
+    };
+    // The note's own blocks are written by `injectRoot`, past `next`.
+    this.injectRoot = (type, content, props) => {
+      this.openNode(type, undefined, props);
+      return this.next(content);
     };
   }
 
   static make(schema: Schema, remark: Parameters<SerializerState["toString"]>[0]) {
     const state = new WritingState(schema);
     return (doc: ProseNode) => {
-      state.run(doc);
-      return state.toString(remark);
+      const tree = state.run(doc).build() as unknown as Md;
+      markDollars(tree);
+      return remark.stringify(tree as never);
     };
   }
 }
@@ -455,7 +466,7 @@ const markerOf = (node: Md, text: string): string | undefined =>
 
 /** The note's first bullet list's marker, which a new list takes. */
 function noteBullet(node: Md): string | null {
-  if (node.type === "list" && node.ordered !== true && typeof node.bullet === "string" && BULLETS.has(node.bullet)) return node.bullet;
+  if (node.type === "list" && node.ordered !== true && typeof node.marker === "string" && BULLETS.has(node.marker)) return node.marker;
   for (const child of node.children ?? []) {
     const found = noteBullet(child);
     if (found) return found;
@@ -536,7 +547,7 @@ const writeList: Handle = (node, parent, state, info) => {
     marker = node.delimiter === ")" ? ")" : ".";
     state.options.bulletOrdered = marker;
   } else {
-    marker = typeof node.bullet === "string" && BULLETS.has(node.bullet) ? node.bullet : (state.options.bullet ?? "-");
+    marker = typeof node.marker === "string" && BULLETS.has(node.marker) ? node.marker : (state.options.bullet ?? "-");
     state.options.bullet = marker;
   }
   try {
@@ -575,7 +586,7 @@ function writeListNode(state: SerializerState, node: ProseNode, ordered: boolean
   state.openNode("list", undefined, {
     ordered,
     spread: loose,
-    ...(ordered ? { start: node.attrs.order ?? 1, delimiter: node.attrs.delimiter } : { bullet: node.attrs.bullet }),
+    ...(ordered ? { start: node.attrs.order ?? 1, delimiter: node.attrs.delimiter } : { marker: node.attrs.marker }),
   });
   state.next(node.content);
   const list = state.top() as unknown as { children?: Md[] };
@@ -583,8 +594,8 @@ function writeListNode(state: SerializerState, node: ProseNode, ordered: boolean
   state.closeNode();
 }
 
-/** The marker each list was written with, read off the file (Milkdown's
- *  own remarkMarker does the same for emphasis). */
+/** The marker each list was written with, read off the file into
+ *  Milkdown's own `marker` and `delimiter` (`listMarkersFromFile`). */
 const listMarkers = $remark("dkListMarkers", () => () => (tree: unknown, file: { value?: unknown }) => {
   const text = String(file.value ?? "");
   if (!placedIn(tree as Md, text)) return;
@@ -595,13 +606,37 @@ const listMarkers = $remark("dkListMarkers", () => () => (tree: unknown, file: {
         if (node.ordered === true) {
           const delimiter = /^\d{1,9}([.)])/.exec(text.slice(at, at + 11))?.[1];
           if (delimiter) node.delimiter = delimiter;
-        } else if (BULLETS.has(text.charAt(at))) node.bullet = text.charAt(at);
+        } else if (BULLETS.has(text.charAt(at))) node.marker = text.charAt(at);
       }
     }
     node.children?.forEach(walk);
   };
   walk(tree as Md);
 });
+
+/** A list's marker comes from its file alone. Milkdown would also keep the
+ *  one typed to start a list (`* `) and one a paste brings through the page
+ *  (`data-marker`); here a list made in the editor, typed or pasted, takes
+ *  the note's spelling. */
+function listMarkersFromFile(ctx: Ctx): void {
+  ctx.update(remarkMarker.options.key, (prev) => ({ ...prev, list: false }));
+  const fromPage = (rules: readonly TagParseRule[] | undefined, attr: string) =>
+    rules?.map((rule) => ({
+      ...rule,
+      getAttrs: (dom: HTMLElement) => {
+        const attrs = rule.getAttrs ? rule.getAttrs(dom) : null;
+        return attrs === false ? false : { ...attrs, [attr]: null };
+      },
+    }));
+  ctx.update(bulletListSchema.key, (prev) => (c) => {
+    const base = prev(c);
+    return { ...base, parseDOM: fromPage(base.parseDOM as TagParseRule[] | undefined, "marker") };
+  });
+  ctx.update(orderedListSchema.key, (prev) => (c) => {
+    const base = prev(c);
+    return { ...base, parseDOM: fromPage(base.parseDOM as TagParseRule[] | undefined, "delimiter") };
+  });
+}
 
 /* ---------- Tables ---------- */
 
@@ -646,6 +681,7 @@ const writeTable: Handle = (node, parent, state, info) => {
 
 const WORD = /[\p{L}\p{N}]/u;
 const SPACE = /[ \t]/;
+const DIGIT = /[0-9]/;
 const ENTITY = /^(?:#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/;
 const ENTITY_SO_FAR = /^(?:#[0-9]{0,7}|#[xX][0-9a-fA-F]{0,6}|[A-Za-z][A-Za-z0-9]{0,31})$/;
 
@@ -658,10 +694,13 @@ const ENTITY_SO_FAR = /^(?:#[0-9]{0,7}|#[xX][0-9a-fA-F]{0,6}|[A-Za-z][A-Za-z0-9]
  * before `[` closed by a `]` with no other bracket between them that is
  * no footnote or task's box and is followed by none of `(`, `[`, `:`
  * (`[1]`, `[TODO]`: no definition is ever written, see `markReferences`,
- * so such brackets make no link).
- * `before` and `after` are the characters around the text.
+ * so such brackets make no link), and, where `dollars` (`markDollars`),
+ * before a `$` with no `$` beside it that has a space or nothing before it,
+ * or a digit after it (`$5`, `($3)`, `US$4`: the editor reads `$…$` as a
+ * formula only when its closing `$` has neither, so a `$` like these never
+ * closes one). `before` and `after` are the characters around the text.
  */
-export function needless(value: string, before: string, after: string): string {
+export function needless(value: string, before: string, after: string, dollars: boolean): string {
   if (!value.includes("\\")) return value;
   let out = "";
   for (let i = 0; i < value.length; i++) {
@@ -680,11 +719,46 @@ export function needless(value: string, before: string, after: string): string {
       const rest = value.slice(i + 2);
       drop = !ENTITY.test(rest) && !ENTITY_SO_FAR.test(rest);
     } else if (next === "[") drop = plainBrackets(value, i + 1, after);
+    else if (next === "$") {
+      const lone = prev !== "$" && following !== "$" && !(following === "\\" && value[i + 3] === "$");
+      drop = dollars && lone && (prev === "" || /\s/.test(prev) || DIGIT.test(following));
+    }
     out += drop ? next : ch + next;
     i++;
   }
   return out;
 }
+
+/** The blocks of words whose every `$` is in their text: no formula, and no
+ *  `$` in code, html, a link's address or a comment. A `$` written bare can
+ *  only start a formula with another `$` after it, and there a bare one
+ *  that never closes a formula (`needless`) makes it text, taking the other
+ *  `$` with it; with no `$` but bare ones and escaped ones, nothing is lost.
+ *  Their text nodes say so (`DOLLARS`). */
+const DOLLARS = "dkDollarsBare";
+const WORDS_BLOCKS = new Set(["paragraph", "heading", "tableCell"]);
+const OWN_FIELDS = new Set(["type", "children", "position", "data"]);
+
+function markDollars(node: Md): void {
+  if (!WORDS_BLOCKS.has(node.type)) {
+    node.children?.forEach(markDollars);
+    return;
+  }
+  const texts: Md[] = [];
+  let other = false;
+  const walk = (parent: Md) => {
+    for (const child of parent.children ?? []) {
+      if (child.type === "text") texts.push(child);
+      else if (child.type === "inlineMath" || saysDollar(child)) other = true;
+      walk(child);
+    }
+  };
+  walk(node);
+  if (!other) for (const text of texts) text.data = { ...text.data, [DOLLARS]: true };
+}
+
+const saysDollar = (node: Md) =>
+  Object.entries(node).some(([field, value]) => !OWN_FIELDS.has(field) && JSON.stringify(value ?? "").includes("$"));
 
 /** Whether the `[` at `value[at]` is closed by a `]` with no other bracket
  *  between, escaped or not, and is no footnote (`[^`), no task's box
@@ -747,37 +821,14 @@ export const asWritten: MilkdownPlugin[] = [...listMarkers, states];
 /** .config() entry: lists that keep their marker and tightness, and the
  *  writers above. */
 export function configureAsWritten(ctx: Ctx): void {
+  listMarkersFromFile(ctx);
   ctx.update(bulletListSchema.key, (prev) => (c) => {
     const base = prev(c);
-    return {
-      ...base,
-      attrs: { ...base.attrs, bullet: { default: "" } },
-      parseMarkdown: {
-        match: base.parseMarkdown.match,
-        runner: (state, node, type) => {
-          const spreadSaid = node.spread != null ? `${node.spread}` : "false";
-          state.openNode(type, { spread: spreadSaid, bullet: typeof node.bullet === "string" ? node.bullet : "" });
-          state.next(node.children as MarkdownNode[]).closeNode();
-        },
-      },
-      toMarkdown: { match: base.toMarkdown.match, runner: (state, node) => writeListNode(state, node, false) },
-    };
+    return { ...base, toMarkdown: { match: base.toMarkdown.match, runner: (state, node) => writeListNode(state, node, false) } };
   });
   ctx.update(orderedListSchema.key, (prev) => (c) => {
     const base = prev(c);
-    return {
-      ...base,
-      attrs: { ...base.attrs, delimiter: { default: "" } },
-      parseMarkdown: {
-        match: base.parseMarkdown.match,
-        runner: (state, node, type) => {
-          const spreadSaid = node.spread != null ? `${node.spread}` : "true";
-          state.openNode(type, { spread: spreadSaid, order: node.start ?? 1, delimiter: typeof node.delimiter === "string" ? node.delimiter : "" });
-          state.next(node.children as MarkdownNode[]).closeNode();
-        },
-      },
-      toMarkdown: { match: base.toMarkdown.match, runner: (state, node) => writeListNode(state, node, true) },
-    };
+    return { ...base, toMarkdown: { match: base.toMarkdown.match, runner: (state, node) => writeListNode(state, node, true) } };
   });
   ctx.update(remarkStringifyOptionsCtx, (prev) => {
     const text = (prev.handlers as Record<string, Handle> | undefined)?.text ?? (defaultHandlers.text as unknown as Handle);
@@ -788,7 +839,7 @@ export function configureAsWritten(ctx: Ctx): void {
       handlers: {
         ...prev.handlers,
         text: ((node: Md, parent: Md | undefined, state: State, info: Info) =>
-          needless(text(node, parent, state, info), info.before, info.after)) as never,
+          needless(text(node, parent, state, info), info.before, info.after, node.data?.[DOLLARS] === true)) as never,
         list: writeList as never,
         table: writeTable as never,
         [KEPT_ITEM]: ((node: Md) => String(node.value)) as never,

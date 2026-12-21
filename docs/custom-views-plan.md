@@ -100,5 +100,4 @@ document.
 
 ## After pull request 9
 
-The editor moves to Milkdown 7.26, by a plan of its own. Then this file,
-the plan document and the mock-up are deleted.
+This file, the plan document and the mock-up are deleted.
