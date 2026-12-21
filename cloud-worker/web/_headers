@@ -16,6 +16,8 @@
   Cache-Control: public, max-age=31536000, immutable
 /__web/:tag/tables.js
   Cache-Control: public, max-age=31536000, immutable
+/__web/:tag/views.js
+  Cache-Control: public, max-age=31536000, immutable
 
 # Addressed by name: kept a week.
 /__web/fonts/*

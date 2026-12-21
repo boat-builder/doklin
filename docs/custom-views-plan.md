@@ -2,13 +2,12 @@
 
 Not built past the format, the view in sync, agents' `--view`, the
 editor's sections, drawing and islands on every app (the iPhone's in
-`ios.md`). Read only to
-build what is left; each pull request removes its part from this file, and
-the last one deletes it. The format is in `views.md`, the editor's
-sections, drawing and switch in `architecture.md` (*Custom views in the
-editor*). The approved design (with Sherin's decisions, the safety
-table and the migration list) is the plan document Sherin reviews; this
-file holds what building takes.
+`ios.md`) and public pages. Read only to build what is left; each pull
+request removes its part from this file, and the last one deletes it. The
+format is in `views.md`, the editor's sections, drawing and switch in
+`architecture.md` (*Custom views in the editor*). The approved design
+(with Sherin's decisions, the safety table and the migration list) is the
+plan document Sherin reviews; this file holds what building takes.
 
 The build is one stack of pull requests, each on the one before, none
 merged until all are ready. Then the HTML files are moved out (see *Before
@@ -30,12 +29,6 @@ Each later pull request must keep:
   by document position. Install a page listener in an awaited `evaluate`
   before `keyboard.type`. On a Mac, End does not move the caret
   (Meta+ArrowRight).
-
-## Pull request 8: public pages
-
-The worker renders the outline from the Markdown, applies `viewCss` and the
-page's existing script for tabs and toggles. Islands stay off on public
-pages until each app's guard is proven there. Visitors get no switch.
 
 ## Pull request 9: HTML removal
 

@@ -6,8 +6,8 @@
 // (src/flowchart/). It runs in the reader's browser and not on the worker: a
 // layout costs more processor time than one request may spend there.
 //
-// It is one of the two scripts a public page runs (tables-entry.ts is the
-// other): the page's policy names their addresses
+// It is one of the three scripts a public page runs (tables-entry.ts and
+// views-entry.ts are the others): the page's policy names their addresses
 // (cloud-worker/src/public.ts) and refuses every script written into a
 // page. So whatever a page needs done in the browser is done in a module
 // here, on the pages that need it.
@@ -18,13 +18,15 @@ import { FRAME, layoutFlowchart, sceneSvg } from "../../src/flowchart/index";
 const NARROW = 520;
 
 // Each flowchart's code block (the worker marks them, src/render.ts) and the
-// figure that takes its place. A source that does not parse keeps its plain
-// code block, and without JavaScript the page still shows every source.
+// figure that takes its place, with the block's classes: in a note drawn in
+// a view, a part's name is one. A source that does not parse keeps its
+// plain code block, and without JavaScript the page still shows every
+// source.
 const spots = [...document.querySelectorAll("pre[data-dk-flowchart] > code")].flatMap((code) => {
   const pre = code.parentElement;
   if (!pre) return [];
   const figure = document.createElement("figure");
-  figure.className = "dk-flowchart";
+  figure.className = ["dk-flowchart", ...pre.classList].join(" ");
   return [{ source: code.textContent ?? "", pre, figure }];
 });
 

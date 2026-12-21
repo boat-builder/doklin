@@ -29,7 +29,7 @@ import { withAssets } from "./assets.mjs";
 import { FakeCache, FakeR2 } from "./fake-r2.mjs";
 import { FakeD1, brokenD1, reads } from "./fake-d1.mjs";
 import { FakeImages, FakeMedia } from "./fake-media.mjs";
-import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, WIDE_TABLE, changeFor, fidOf, readList, same, seedThroughApi } from "./seed.mjs";
+import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, VIEW_SEED_FILES, WIDE_TABLE, changeFor, fidOf, readList, same, seedThroughApi } from "./seed.mjs";
 
 /* ---------- The worker under test: compiled from src/, or a bundle ---------- */
 
@@ -3377,9 +3377,18 @@ async function webDirectory(fonts) {
   assert.equal(tables.headers.get("x-content-type-options"), "nosniff");
   assert.ok(tables.text.includes(".dk-table-block") && tables.text.includes("dk-table-over"), "it finds the blocks the worker draws tables in, and lays the header's copy over each");
   assert.ok(!tables.text.includes("layoutFlowchart") && tables.bytes.length < 8000, "by itself: a page with a table fetches nothing of the flowcharts");
-  assert.equal(createHash("sha256").update(module.bytes).update(tables.bytes).digest("hex").slice(0, 12), tag, "the tag is the hash of the two modules");
+  const views = await pub(`/__web/${tag}/views.js`);
+  assert.equal(views.status, 200);
+  assert.match(views.headers.get("content-type"), /javascript/);
+  assert.equal(views.headers.get("cache-control"), "public, max-age=31536000, immutable", "one Cache-Control rule matches");
+  assert.equal(views.headers.get("x-robots-tag"), "noindex");
+  assert.equal(views.headers.get("x-content-type-options"), "nosniff");
+  assert.ok(views.text.includes("dk-note") && views.text.includes("until-found"), "it finds the note the worker draws in its view, and hides what is not shown until found");
+  assert.ok(!views.text.includes("layoutFlowchart") && views.bytes.length < 8000, "by itself");
+  assert.equal(createHash("sha256").update(module.bytes).update(tables.bytes).update(views.bytes).digest("hex").slice(0, 12), tag, "the tag is the hash of the three modules");
   assert.equal((await pub("/__web/abc123/flowchart.js")).status, 404, "another tag names nothing");
   assert.equal((await pub("/__web/abc123/tables.js")).status, 404);
+  assert.equal((await pub("/__web/abc123/views.js")).status, 404);
 
   // The fonts the app bundles, byte for byte.
   for (const [family, file] of fonts) {
@@ -3482,7 +3491,7 @@ await test(`public: the landing page; robots, icons, the OG image, fonts and the
     ["literata", "literata-latin-opsz-italic.woff2"],
     ["roboto-mono", "roboto-mono-latin-ext-wght-normal.woff2"],
   ];
-  const assetPaths = ["/robots.txt", "/favicon.ico", "/apple-touch-icon.png", "/og.png", "/__web/abc123/flowchart.js", "/__web/abc123/tables.js", ...fonts.map(([, f]) => `/__web/fonts/${f}`)];
+  const assetPaths = ["/robots.txt", "/favicon.ico", "/apple-touch-icon.png", "/og.png", "/__web/abc123/flowchart.js", "/__web/abc123/tables.js", "/__web/abc123/views.js", ...fonts.map(([, f]) => `/__web/fonts/${f}`)];
   // What reaches the worker at those paths names nothing: the web directory
   // answers them on a domain, and the worker 404s without reading the bucket.
   const noBucket = { ...env, DATA: new Proxy({}, { get: () => () => { throw new Error("the bucket was read"); } }) };
@@ -3715,8 +3724,8 @@ await test("public: column widths come from the meta sidecar under the app's own
   // inside a list, stay quotes, as GitHub shows them.
   const ideas = await pub("/ideas");
   assert.ok(
-    ideas.text.includes('<div class="callout callout-warning" role="note"><p class="callout-title"><svg class="callout-icon"') &&
-      ideas.text.includes('Warning</p><div class="callout-body"><p>Both need <em>fuel</em>.</p>'),
+    ideas.text.includes('<div class="callout callout-warning" role="note"><div class="callout-title"><svg class="callout-icon"') &&
+      ideas.text.includes('Warning</div><div class="callout-body"><p>Both need <em>fuel</em>.</p>'),
     "a callout: its title, then its body without the marker",
   );
   assert.ok(ideas.text.includes('<div class="callout callout-note" role="note">') && ideas.text.includes("<p>A marker in lowercase.</p>"), "a marker in any case");
@@ -3728,11 +3737,11 @@ await test("public: column widths come from the meta sidecar under the app's own
   assert.ok(ideas.text.includes(".doc .callout {"), "the page carries the callout look");
 });
 
-await test("public: every page the worker draws goes out under the page policy, which runs the page's two modules and nothing written into a note; an html document keeps its sandbox; every answer is nosniff", async () => {
+await test("public: every page the worker draws goes out under the page policy, which runs the page's three modules and nothing written into a note; an html document keeps its sandbox; every answer is nosniff", async () => {
   const policy = (origin) =>
     [
       "default-src 'none'",
-      `script-src ${origin}/__web/${webTag}/flowchart.js ${origin}/__web/${webTag}/tables.js`,
+      `script-src ${origin}/__web/${webTag}/flowchart.js ${origin}/__web/${webTag}/tables.js ${origin}/__web/${webTag}/views.js`,
       "style-src 'unsafe-inline'",
       "img-src * data:",
       "media-src *",
@@ -11310,6 +11319,139 @@ await test("views: an agent reads, writes and removes a note's view by the note'
   const write = await api(docUrl("Library/Views/Plan"), { method: "PUT", body: NOTE, headers: { "if-rev": "3" } });
   assert.deepEqual([write.status, write.json.view], [200, undefined]);
   assert.deepEqual([(await fitOf()).documents.find((d) => d.path === "Library/Views/Plan").view], [undefined]);
+});
+
+/**
+ * The structure a page draws a note in a view with, written as
+ * verify-harness/views-fixture.json writes an outline: `tag.class(children)`
+ * for the note's blocks. What the page draws around a block for its own
+ * look (a table's scroller, `thead`, a callout's title, its own `dk-`
+ * classes) and what is inside a block (its words and marks, a figure's
+ * picture) are left out.
+ */
+function structureOf(html) {
+  const BLOCKS = new Set(["div", "header", "section", "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "blockquote", "pre", "figure", "hr", "table", "tr", "th", "td"]);
+  const AROUND = new Set(["thead", "tbody"]);
+  const VOID = new Set(["hr", "br", "img", "input", "col", "wbr", "source"]);
+  const start = html.indexOf('<div class="note" id="dk-note">');
+  assert.ok(start >= 0, "drawn in its view");
+  const root = { name: "", children: [] };
+  // Each open element: the node its children go in, or null when it is left out with all it holds.
+  const open = [root];
+  const tags = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
+  tags.lastIndex = start;
+  for (let m; (m = tags.exec(html)); ) {
+    if (!m[2]) continue;
+    const [, closing, name, attrs, selfClosing] = m;
+    const tag = name.toLowerCase();
+    if (closing) {
+      open.pop();
+      if (open.length === 1) break;
+      continue;
+    }
+    // An element with no end (a rule, a picture, an SVG shape) holds nothing.
+    const ends = !VOID.has(tag) && !selfClosing;
+    const classes = (/\sclass="([^"]*)"/.exec(attrs)?.[1] ?? "").split(/\s+/).filter((c) => c && !c.startsWith("dk-"));
+    const holder = open[open.length - 1];
+    let next = null;
+    if (holder === null || !(BLOCKS.has(tag) || AROUND.has(tag)) || classes.includes("callout-title")) next = null;
+    else if (AROUND.has(tag) || (tag === "div" && classes.length === 0)) next = holder;
+    else {
+      next = { name: [tag, ...classes].join("."), children: [] };
+      holder.children.push(next);
+    }
+    // A figure is a block whose insides are its picture's (or the source of one that doesn't parse).
+    if (ends) open.push(tag === "figure" ? null : next);
+  }
+  const tree = (n) => n.name + (n.children.length ? `(${n.children.map(tree).join(",")})` : "");
+  return tree(root.children[0]);
+}
+
+await test("views: a published note with a custom view is drawn in the structure every app draws (views-fixture.json), the view's stylesheet scoped to it, its tabs, toggles and values as they start, and no island; with a view Doklin cannot read, or none, a plain page", async () => {
+  const fx = JSON.parse(readFileSync(path.join(workerDir, "..", "verify-harness", "views-fixture.json"), "utf8"));
+  const files = { ...VIEW_SEED_FILES };
+  fx.outline.forEach((c, i) => {
+    files[`Outline/case ${i}.md`] = c.note;
+    files[`Outline/case ${i}.view`] = '<view v="1">\n</view>\n';
+  });
+  await freshWorkspace(files);
+  const api = as(await addAgent("Publisher", ["edit", "publish"]));
+  const publish = async (p, slug) => {
+    const res = await api("/api/agent/pages", { method: "PUT", body: { path: p, slug } });
+    assert.equal(res.status, 201, res.text);
+  };
+
+  // Every whole note of the shared cases is the outline they pin.
+  for (const [i, c] of fx.outline.entries()) {
+    await publish(`Library/Outline/case ${i}`, `case-${i}`);
+    const page = await pub(`/case-${i}`);
+    assert.equal(page.status, 200);
+    const drawn = structureOf(page.text);
+    assert.equal(drawn, c.tree, `${c.name}: drawn ${drawn}`);
+  }
+
+  await publish("Library/Launch plan", "plan");
+  await publish("Library/Unread view", "unread");
+  await publish("Library/Plain", "plain");
+  const plan = await pub("/plan");
+  assert.equal(plan.status, 200);
+  const t = plan.text;
+  assert.ok(
+    t.includes('<div class="note" id="dk-note"><div class="title" role="heading" aria-level="1">Launch plan</div><div class="tags"></div>'),
+    "the note's box opens with its title, the document's name, and its tags, none on a page",
+  );
+  assert.ok(!/<h1[ >]/.test(t), "the title is the note's own, not a heading above it");
+  assert.ok(t.includes("<title>Launch plan</title>"));
+  // The view's stylesheet, scoped to the note's box, its animations named for the page.
+  assert.ok(t.includes("#dk-note .plan h3 { color: rgb(200, 0, 0); }"), t.match(/<style>#dk-note[\s\S]*?<\/style>/)?.[0]);
+  assert.ok(t.includes("@keyframes dk-note-rise {") && t.includes("animation: dk-note-rise 0.2s;"));
+  // Tabs: the plan's sections, the first one shown.
+  assert.ok(t.includes('<section class="level-2 plan" data-tabs>\n<h2>Plan</h2>'));
+  assert.ok(t.includes('<section class="level-3" data-active>\n<h3>Build</h3>') && t.includes('<section class="level-3">\n<h3>Test</h3>'));
+  // Toggles: the questions, closed as the view starts them.
+  assert.equal(t.match(/<section [^>]*data-toggle>/g)?.length, 2);
+  assert.ok(t.includes('<section class="level-3" data-toggle>\n<h3>Who decides the launch date?</h3>'));
+  assert.ok(!/<section [^>]*data-open/.test(t));
+  // Values: each cell of the table's body and each item of the list, with its column's or list's span.
+  assert.ok(t.includes('<div class="dk-table-block table weekly">'));
+  assert.ok(t.includes('<td style="--n:120;--max:1240;--min:120;--sum:1360" data-value="120">120</td>'), t.match(/<tbody>[\s\S]*?<\/tbody>/)?.[0]);
+  assert.ok(t.includes('<td style="--n:1240;--max:1240;--min:120;--sum:1360" data-value="1,240">1,240</td>'));
+  assert.ok(t.includes('<td data-value="n/a">n/a</td>') && t.includes('<td data-value="One">One</td>'), "words, no number");
+  assert.ok(t.includes("<th>Sign-ups</th>"), "the header row is read for no value");
+  assert.ok(t.includes('<ul class="stats">\n<li style="--n:42;--max:60;--min:42;--sum:102" data-value="42%"><p>42%</p>'), t.match(/<ul class="stats">[\s\S]*?<\/ul>/)?.[0]);
+  assert.ok(t.includes('<li style="--n:60;--max:60;--min:42;--sum:102" data-value="60%"><p>60%</p>\n<ul>\n<li><p>the target</p>'), "an item's words are its first block's");
+  assert.ok(t.includes("<li><p>nine weeks to launch, counted from the first of December</p>"), "words past 32 characters are no value");
+  // No island on a page: the block it would draw from is drawn as it is.
+  assert.ok(!t.includes("an island ran") && !t.includes("<iframe"));
+  // The module that lets a reader pick a tab and open a section, and the note read whole with scripts off.
+  assert.ok(t.includes(`<script type="module" src="/__web/${webTag}/views.js"></script>`));
+  assert.ok(t.includes("<noscript><style>"));
+  assert.ok(t.includes(`<script type="module" src="/__web/${webTag}/tables.js"></script>`), "a table in a view still keeps its header row in view");
+  assert.match(plan.headers.get("content-security-policy"), new RegExp(`script-src [^;]*/__web/${webTag}/views\\.js`));
+
+  // A view Doklin cannot read, or no view: a plain page, as before.
+  for (const [slug, words, title] of [
+    ["unread", "Words of a note whose view Doklin cannot read.", "<h1>Unread view</h1>"],
+    ["plain", "No view here.", "<h1>Plain</h1>"],
+  ]) {
+    const page = await pub(`/${slug}`);
+    assert.equal(page.status, 200);
+    assert.ok(page.text.includes(words) && page.text.includes(title), slug);
+    assert.ok(!page.text.includes("dk-note") && !page.text.includes("views.js") && !page.text.includes("<noscript>"), slug);
+  }
+
+  // A view changed on a Mac is the page's at once (a new list number, a new cache key); one removed leaves a plain page.
+  await macWrite((m, put) => {
+    put("Launch plan.view", '<view v="1">\n<style>.note .stats li { color: rgb(0, 0, 200); }</style>\n</view>\n');
+  });
+  const changed = await pub("/plan");
+  assert.ok(changed.text.includes("#dk-note .stats li { color: rgb(0, 0, 200); }") && !changed.text.includes("rgb(200, 0, 0)"));
+  assert.ok(!/<section [^>]*data-(tabs|toggle)/.test(changed.text) && !changed.text.includes("views.js") && !changed.text.includes("<noscript>"), "no tabs or toggles, no module");
+  await macWrite((m) => {
+    macRemove(m, "Launch plan.view");
+  });
+  const removed = await pub("/plan");
+  assert.ok(!removed.text.includes("dk-note") && removed.text.includes("<h1>Launch plan</h1>"), "drawn plain again");
 });
 
 await test("web: a document or a folder is copied to exactly where the browser said, every file of it a new one, in its section or in another", async () => {

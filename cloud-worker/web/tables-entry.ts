@@ -18,7 +18,7 @@
 // sideways with the table. With scripts off a table is read as it always
 // was.
 //
-// It is one of the two scripts a public page runs: the page's policy names
+// It is one of the three scripts a public page runs: the page's policy names
 // their addresses (cloud-worker/src/public.ts) and refuses every script
 // written into a page. Browser code: typechecked with the app, never bundled
 // into it.

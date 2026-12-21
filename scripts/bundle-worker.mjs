@@ -8,6 +8,7 @@
 //
 //   __web/<tag>/flowchart.js the standalone flowchart module (cloud-worker/web/flowchart-entry.ts)
 //   __web/<tag>/tables.js    the standalone tables module (cloud-worker/web/tables-entry.ts)
+//   __web/<tag>/views.js     the standalone views module (cloud-worker/web/views-entry.ts)
 //   __web/fonts/<file>       the fonts src/styles/fonts.css names, from src/assets/fonts/
 //   favicon.ico, apple-touch-icon.png   the app's own, from public/
 //   og.png, robots.txt, _headers        from cloud-worker/web/
@@ -18,7 +19,7 @@
 //   app/island.html          the page a custom view's island is drawn in (public/island.html),
 //                            served at /app/island
 //
-// The tag is a short content hash of the two modules, spliced into the
+// The tag is a short content hash of the three modules, spliced into the
 // worker (cloud-worker/src/assets.ts) so its pages ask for each module at
 // the path this build wrote it to.
 //
@@ -118,6 +119,12 @@ async function buildTablesModule() {
   return bundle(path.join(workerDir, "web", "tables-entry.ts"), "tables");
 }
 
+// The standalone views module (cloud-worker/web/views-entry.ts): what lets a
+// reader pick a tab or open a section of a note drawn in its custom view.
+async function buildViewsModule() {
+  return bundle(path.join(workerDir, "web", "views-entry.ts"), "views");
+}
+
 /**
  * The browser version of the app: the page at the repository's top
  * (app.html) and everything its script imports, built the way the Mac app's
@@ -167,8 +174,9 @@ function fontFiles() {
 
 /**
  * Write the web directory to `dir` (emptied first) and return its tag: the
- * content hash of the page's modules, the flowchart module's bytes and then
- * the tables module's. `app: false` leaves the browser version out.
+ * content hash of the page's modules, the flowchart module's bytes, then
+ * the tables module's, then the views module's. `app: false` leaves the
+ * browser version out.
  */
 export async function buildWeb(dir, { app = true } = {}) {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -181,9 +189,11 @@ export async function buildWeb(dir, { app = true } = {}) {
 
   const flowchart = await buildFlowchartModule();
   const tables = await buildTablesModule();
-  const tag = createHash("sha256").update(flowchart).update(tables).digest("hex").slice(0, 12);
+  const views = await buildViewsModule();
+  const tag = createHash("sha256").update(flowchart).update(tables).update(views).digest("hex").slice(0, 12);
   put(`__web/${tag}/flowchart.js`, flowchart);
   put(`__web/${tag}/tables.js`, tables);
+  put(`__web/${tag}/views.js`, views);
   for (const [family, file] of fontFiles()) {
     copy(`__web/fonts/${file}`, path.join(repoRoot, "src", "assets", "fonts", family, file));
   }

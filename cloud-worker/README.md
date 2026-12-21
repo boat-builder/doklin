@@ -832,7 +832,7 @@ anything else            404 page
 ```
 
 Every page above goes out under the page policy — `default-src 'none'`, scripts only
-from `<origin>/__web/<tag>/flowchart.js` and `<origin>/__web/<tag>/tables.js`, no forms, no `<base>`
+from `<origin>/__web/<tag>/flowchart.js`, `tables.js` and `views.js`, no forms, no `<base>`
 ([docs/cloud-publishing.md](../docs/cloud-publishing.md)) — except an html document,
 which keeps `sandbox allow-scripts allow-popups`. Every response of the worker's, the
 API's included, carries `X-Content-Type-Options: nosniff`.
@@ -842,8 +842,8 @@ the worker (free, uncounted; headers from its `_headers`, `cloud-worker/web/_hea
 
 ```
 /__web/<tag>/flowchart.js  immutable, content-tagged (the tag is spliced into the worker);
-/__web/<tag>/tables.js     the two scripts a public page runs, each named only on a page
-                           that needs it
+/__web/<tag>/tables.js     the three scripts a public page runs, each named only on a page
+/__web/<tag>/views.js      that needs it
 /__web/fonts/<file>      the app's bundled fonts, a week
 /og.png · /favicon.ico · /apple-touch-icon.png   a week
 /robots.txt

@@ -1,7 +1,8 @@
 // What a public URL resolves to, read from the synced tree and handed to the
 // renderer: a note (its blob, frontmatter left off, comments stripped, widths
 // and link records from its sidecar, links resolved against the public
-// map), or its html rendition framed or raw. Nothing else is served: a page
+// map, drawn in its custom view when it has one), or its html rendition
+// framed or raw. Nothing else is served: a page
 // shows one document (manifest.ts). public.ts decides which of these a
 // request means; render.ts turns the result into HTML.
 
@@ -11,11 +12,12 @@ import { notFoundPage } from "./static";
 import { STAMP, driveTargetsIn, pageDrive, readPageFiles, stampOf, type PageFile } from "./pageFiles";
 import type { PublicMap } from "./publicMap";
 import { deriveDescription, framedPageHtml, leadTitle, markdownHtml, notePageHtml, type LinkOutcome, type PageMeta } from "./render";
+import { pageView } from "./viewPage";
 import { basename, dirOf, htmlSiblingOf, isHtmlPath, isMarkdownPath, stemOf, type Located, type Workspace } from "./workspace";
 import { stripComments } from "../../src/criticMarkup";
 import { documentName, isNamedLink, linkKey, normalizePath } from "../../src/docLinks";
 import { splitFrontmatter } from "../../src/frontmatter";
-import type { LinkRecord } from "../../src/metaFile";
+import { viewFileOf, type LinkRecord } from "../../src/metaFile";
 import { pageLinkOf } from "../../src/pageLink";
 
 const HTML_HEADERS = {
@@ -61,7 +63,10 @@ export type NoteOptions = {
 /**
  * A published note. Leads with the html rendition when the workspace holds
  * one beside it (`<stem>.html`), the markdown otherwise or on ?v=md; an html
- * file published on its own is framed the same way, with no pill.
+ * file published on its own is framed the same way, with no pill. A note
+ * with a custom view (`<stem>.view`) Doklin can read is drawn in it, as the
+ * apps draw it (viewPage.ts); with none, or one it cannot read, as a plain
+ * page. A visitor has no switch between the two.
  */
 export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Promise<Response> {
   const { ws } = linked;
@@ -85,9 +90,10 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
   // The frontmatter is the business of agents and other tools, not of a
   // reader: a page leaves it off. Comments never leave the sidecar: only
   // their markers are in the file, and those go too.
-  const body = await noteBody(ws, loc);
-  if (body === null) return notFoundPage();
-  const sibling = await ws.fileAt(htmlSiblingOf(path));
+  const text = await ws.text(loc);
+  if (text === null) return notFoundPage();
+  const body = bodyOf(text);
+  const [sibling, viewFile] = await Promise.all([ws.fileAt(htmlSiblingOf(path)), ws.fileAt(viewFileOf(path))]);
   const hasHtml = sibling !== null;
 
   const lead = leadTitle(body);
@@ -99,17 +105,20 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
     return html(framedPageHtml({ meta, hasMd: true, rawUrl }));
   }
 
-  const sidecar = await ws.meta(stemOf(path));
+  const [sidecar, viewText] = await Promise.all([ws.meta(stemOf(path)), viewFile ? ws.text(viewFile) : null]);
+  const view = viewText === null ? null : pageView(viewText, text, stemName);
   const { links, prepare } = linkResolver(linked, dirOf(path), sidecar?.links ?? []);
   const targets = driveTargetsIn(body, linked.host, linked.workspace);
   const files = targets.length === 0 ? new Map<string, PageFile>() : await readPageFiles(await linked.db(), driveSpacesOf(ws), targets);
   const drive = pageDrive(files, linked.host, linked.workspace, o.pagePath);
-  const bodyHtml = await markdownHtml(body, { tcols: sidecar?.tcols ?? [], links, prepare, drive });
+  const bodyHtml = await markdownHtml(body, { tcols: sidecar?.tcols ?? [], links, prepare, drive, view });
   // The name above a note in the app is its file's, so a note seldom opens
   // with a heading of its own: the page draws its title there instead. One
-  // that does keeps its own, so the page never says it twice.
-  const heading = lead ? null : title;
-  const res = html(notePageHtml({ meta, hasHtml, heading, bodyHtml, webTag: WEB_TAG }));
+  // that does keeps its own, so the page never says it twice. In a view the
+  // title is always there, first in the note, and is the page's own title
+  // or the document's name, as in the apps.
+  const heading = view ? o.title?.trim() || stemName : lead ? null : title;
+  const res = html(notePageHtml({ meta, hasHtml, heading, bodyHtml, view, webTag: WEB_TAG }));
   const stamp = stampOf(targets, files);
   if (stamp !== null) res.headers.set(STAMP, stamp);
   return res;
@@ -120,8 +129,10 @@ export async function notePage(linked: Linked, loc: Located, o: NoteOptions): Pr
 export async function noteBody(ws: Workspace, loc: Located): Promise<string | null> {
   if (!isMarkdownPath(loc.file.path)) return null;
   const text = await ws.text(loc);
-  return text === null ? null : stripComments(splitFrontmatter(text).body);
+  return text === null ? null : bodyOf(text);
 }
+
+const bodyOf = (text: string): string => stripComments(splitFrontmatter(text).body);
 
 /** Resolve a link written inside a note (`./plan.md`, `../x/y.md`) to a workspace path, or null when it isn't one. */
 function relativeTarget(href: string, fromDir: string): { path: string; fragment: string } | null {

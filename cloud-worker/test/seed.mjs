@@ -188,8 +188,88 @@ export const SEED_PUBLIC = {
   diagram: { file: fidOf("Diagram.md"), by: SEED_BY, at: 1757000003000 },
 };
 
+/* ---------- Notes in custom views ----------
+
+   A workspace of its own for public pages of notes drawn in a view
+   (docs/views.md): the worker's tests publish it, and
+   `verify-harness/serve-worker.mjs --seed views` serves it for
+   drive-public-views.mjs. A note whose view makes tabs, sections that open
+   and close, and values of a table and a list; one whose view Doklin
+   cannot read; one with none. */
+
+export const VIEW_NOTE = `Ship the new onboarding to every workspace by March.
+
+<!-- part: stats -->
+- 42%
+- 60%
+  - the target
+- nine weeks to launch, counted from the first of December
+
+<!-- part: plan -->
+## Plan
+
+### Build
+
+Rebuild the first-run screens.
+
+### Test
+
+Run it with 200 new workspaces.
+
+## Sign-ups by week
+
+<!-- part: weekly -->
+| Week | Sign-ups |
+| --- | --- |
+| One | 120 |
+| Two | 1,240 |
+| Three | n/a |
+
+<!-- part: faq -->
+## Questions
+
+### Who decides the launch date?
+
+The product lead.
+
+### What if the test shows no gain?
+
+We keep today's flow.
+`;
+
+export const VIEW_FILE = `<view v="1">
+<!-- The plan's steps as tabs, the questions closed until opened, the numbers as bars. -->
+<style>
+.note .stats li { font-weight: 600; }
+.note .plan h3 { color: rgb(200, 0, 0); }
+.note .weekly td { background: linear-gradient(to right, rgba(0, 128, 0, 0.2) calc(var(--n, 0) / var(--max, 1) * 100%), transparent 0); }
+@keyframes rise { from { opacity: 0; } to { opacity: 1; } }
+.note .faq { animation: rise 0.2s; }
+</style>
+<tabs for="section.plan"/>
+<toggle for="section.faq section" start="closed"/>
+<values for=".weekly"/>
+<values for=".stats"/>
+<island for=".weekly" place="below"><script>document.title = "an island ran";</script></island>
+</view>
+`;
+
+export const VIEW_SEED_FILES = {
+  "Launch plan.md": VIEW_NOTE,
+  "Launch plan.view": VIEW_FILE,
+  "Unread view.md": "Words of a note whose view Doklin cannot read.\n",
+  "Unread view.view": '<view v="2"></view>\n',
+  "Plain.md": "# Plain\n\nNo view here.\n",
+};
+
+export const VIEW_SEED_PUBLIC = {
+  plan: { file: fidOf("Launch plan.md"), by: SEED_BY, at: 1757000004000 },
+  unread: { file: fidOf("Unread view.md"), by: SEED_BY, at: 1757000004000 },
+  plain: { file: fidOf("Plain.md"), by: SEED_BY, at: 1757000004000 },
+};
+
 const contentTypeOf = (path) =>
-  path.endsWith(".html") ? "text/html" : path.endsWith(".jsonl") ? "application/jsonl" : "text/markdown";
+  path.endsWith(".html") ? "text/html" : path.endsWith(".jsonl") ? "application/jsonl" : path.endsWith(".view") ? "text/plain" : "text/markdown";
 
 /** The list's files, by id, plus the blobs to upload for them. */
 export function seedManifestFiles(files = SEED_FILES) {
