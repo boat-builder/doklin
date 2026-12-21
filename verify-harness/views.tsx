@@ -3,7 +3,9 @@
 // same with a table of ?rows= rows under it), or the note in the hash;
 // ?draw=launch draws views-note.view over it (else a view with nothing in
 // it: the note is only folded), and ?values=backlog a values rule over the
-// big table too; ?view=0 mounts it with its view not shown;
+// big table too, ?islands=1 the islands (ISLANDS) too, drawn in
+// /island.html or the page ?island= names (none: no page); ?view=0 mounts
+// it with its view not shown;
 // ?theme=. window.__md is the live Markdown, window.__setView(shown) shows
 // the view or the plain note, window.__doc() is the editor's document as
 // JSON, window.__handle the editor's handle. window.__pick(selector) is
@@ -57,7 +59,67 @@ const doc =
       : NOTE;
 // ?values=name: a values rule over the block of that name, too.
 const values = params.get("values");
-const VIEW = params.get("draw") !== "launch" ? EMPTY : values ? LAUNCH.replace("</view>", `<values for=".${values}"/>\n</view>`) : LAUNCH;
+// Islands: bars above the weekly table (a bar's click puts the caret in
+// its cell), the stats list's items instead of the list, the questions'
+// words below their section, and the big table's rows counted (?doc=big).
+// Each writes what it was told on its body's data, for the driver to read.
+const ISLANDS = `
+<island for=".weekly" place="above">
+<style>.bar { height: 18px; margin: 2px 0; background: var(--accent); color: var(--on-fill); font: 12px var(--font-ui); cursor: pointer; }</style>
+<div id="bars"></div>
+<script>
+doklin.ready(({ data, width }) => {
+  const bars = document.getElementById("bars");
+  bars.replaceChildren();
+  const most = Math.max(...data.rows.map((row) => Number(row[1]) || 0), 1);
+  data.rows.forEach((row, i) => {
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    bar.textContent = row[0] + ": " + row[1];
+    bar.style.width = Math.round(((Number(row[1]) || 0) / most) * (width - 10)) + "px";
+    bar.addEventListener("click", () => doklin.select({ row: i, column: 1 }));
+    bars.append(bar);
+  });
+  document.body.dataset.calls = String(Number(document.body.dataset.calls || 0) + 1);
+  document.body.dataset.said = JSON.stringify({ data, width, text1: getComputedStyle(document.documentElement).getPropertyValue("--text-1").trim() });
+});
+</script>
+</island>
+<island for=".stats" place="instead">
+<ul id="items"></ul>
+<script>
+const list = document.getElementById("items");
+list.addEventListener("click", () => doklin.select({ item: 1 }));
+doklin.ready(({ data }) => {
+  list.replaceChildren(...data.items.map((item) => Object.assign(document.createElement("li"), { textContent: String(item) })));
+  document.body.dataset.calls = String(Number(document.body.dataset.calls || 0) + 1);
+  document.body.dataset.said = JSON.stringify({ data });
+});
+</script>
+</island>
+<island for=".backlog" place="below">
+<p id="count"></p>
+<script>
+doklin.ready(({ data }) => {
+  document.getElementById("count").textContent = data.rows.length + " rows";
+  document.body.dataset.calls = String(Number(document.body.dataset.calls || 0) + 1);
+});
+</script>
+</island>
+<island for="section.faq" place="below">
+<p id="words"></p>
+<script>
+doklin.ready(({ data }) => {
+  document.getElementById("words").textContent = data.heading + " (" + data.text.split(" ").length + " words)";
+  document.body.dataset.calls = String(Number(document.body.dataset.calls || 0) + 1);
+  document.body.dataset.said = JSON.stringify({ data });
+});
+</script>
+</island>
+`;
+const withValues = values ? LAUNCH.replace("</view>", `<values for=".${values}"/>\n</view>`) : LAUNCH;
+const VIEW = params.get("draw") !== "launch" ? EMPTY : params.get("islands") ? withValues.replace("</view>", `${ISLANDS}</view>`) : withValues;
+const ISLAND_PAGE = params.get("island") === "none" ? undefined : (params.get("island") ?? "/island.html");
 window.__in = doc;
 window.__md = doc;
 window.__ready = false;
@@ -89,6 +151,7 @@ function Page() {
               window.__ready = true;
             }}
             view={{ text: VIEW, shown }}
+            islandPage={ISLAND_PAGE}
             head={head}
           />
         </div>

@@ -5,7 +5,8 @@
 // stylesheet, scoped to this editor and written for its DOM
 // (src/viewEditorCss.ts), and attributes on the nodes its rules pick (tabs,
 // toggles, values), on named blocks (their part's class), on figures and on
-// tasks. The note's sections are the fold's (src/viewSections.ts): a view is
+// tasks; its islands are frames beside their blocks (src/viewIslands.ts).
+// The note's sections are the fold's (src/viewSections.ts): a view is
 // drawn only while the note is folded.
 //
 // What a rule picks is found by the view's own matcher (`selectAll`) in the
@@ -28,6 +29,8 @@ import { criticActiveKey } from "./criticPlugin";
 import { getSearchState, searchKey } from "./searchPlugin";
 import { FIGURE_CLASS, editorSelector } from "./viewEditorCss";
 import { viewCss, type View } from "./viewFile";
+import { islandStands } from "./viewFit";
+import { ISLAND_SOURCE, dropIslands, followIslands, islandWidget, type IslandRule } from "./viewIslands";
 import { BODY, LEAD, PART, SECTION, blockKindOf, isFolded, setFolded } from "./viewSections";
 import { selectAll, type ViewNode } from "./viewSelector";
 import { valueSpan, viewValue, type ViewValue } from "./viewValues";
@@ -37,8 +40,9 @@ type Matches = {
   tabs: (Found & { kids: number[] })[];
   toggles: (Found & { closed: boolean })[];
   values: Found[];
+  islands: (Found & { rule: IslandRule })[];
 };
-const NONE: Matches = { tabs: [], toggles: [], values: [] };
+const NONE: Matches = { tabs: [], toggles: [], values: [], islands: [] };
 
 type DrawState = {
   /** The view drawn, or null: none, or the note shown plain. */
@@ -48,6 +52,9 @@ type DrawState = {
   tabs: Record<string, number>;
   /** Each toggled section, open or closed, by its key; as `start` if none. */
   toggles: Record<string, boolean>;
+  /** The blocks islands stand in for that are shown, by the island's key:
+   *  one the caret, a find hit or a comment landed in. */
+  sources: Record<string, boolean>;
   decos: DecorationSet;
 };
 
@@ -121,12 +128,12 @@ export function outlineOf(doc: ProseNode): ViewNode {
 }
 
 function matchesOf(doc: ProseNode, view: View): Matches {
-  const rules = view.rules.filter((r) => r.kind === "tabs" || r.kind === "toggle" || r.kind === "values");
+  const rules = view.rules.filter((r) => r.kind !== "expect");
   if (!rules.length) return NONE;
   const root = outlineOf(doc);
-  const m: Matches = { tabs: [], toggles: [], values: [] };
+  const m: Matches = { tabs: [], toggles: [], values: [], islands: [] };
   view.rules.forEach((rule, r) => {
-    if (rule.kind !== "tabs" && rule.kind !== "toggle" && rule.kind !== "values") return;
+    if (rule.kind === "expect") return;
     selectAll(root, rule.selectors).forEach((picked, k) => {
       const pos = (picked as Placed).pos;
       const node = pos === undefined ? null : doc.nodeAt(pos);
@@ -144,6 +151,9 @@ function matchesOf(doc: ProseNode, view: View): Matches {
         if (tabs.length && !taken(m.tabs)) m.tabs.push({ key, pos, kids: tabs });
       } else if (rule.kind === "toggle" && name === SECTION && !taken(m.toggles)) m.toggles.push({ key, pos, closed: rule.start === "closed" });
       else if (rule.kind === "values" && (name === "table" || name === "bullet_list" || name === "ordered_list") && !taken(m.values)) m.values.push({ key, pos });
+      // Islands, one for each rule that picks a block (the fit check says
+      // where one cannot stand).
+      else if (rule.kind === "island" && islandStands(picked)) m.islands.push({ key, pos, rule });
     });
   });
   return m;
@@ -158,8 +168,9 @@ const holds = (doc: ProseNode, pos: number, at: number) => {
 const isOpen = (st: DrawState, t: Matches["toggles"][number]) => st.toggles[t.key] ?? !t.closed;
 
 /** Nothing a place in `at` is in stays hidden: the tab it is in is shown,
- *  a closed section it is under is opened. */
-function follow(st: DrawState, doc: ProseNode, at: number[]): DrawState {
+ *  a closed section it is under is opened, a block an island stands in for
+ *  is shown, until the caret (`moved`: it is in `at`) leaves it. */
+function follow(st: DrawState, doc: ProseNode, at: number[], moved: boolean): DrawState {
   let next = st;
   for (const t of st.matches.tabs) {
     for (const pos of at) {
@@ -173,14 +184,21 @@ function follow(st: DrawState, doc: ProseNode, at: number[]): DrawState {
     const bodyAt = t.pos + 1 + node.child(0).nodeSize;
     if (at.some((pos) => pos > bodyAt && holds(doc, t.pos, pos))) next = { ...next, toggles: { ...next.toggles, [t.key]: true } };
   }
+  for (const i of st.matches.islands) {
+    if (i.rule.place !== "instead") continue;
+    const was = next.sources[i.key] === true;
+    const shown = at.some((pos) => holds(doc, i.pos, pos)) || (was && !moved);
+    if (shown !== was) next = { ...next, sources: { ...next.sources, [i.key]: shown } };
+  }
   return next;
 }
 
 /* ---------- The decorations ---------- */
 
-/** Names, figures and tasks, wherever they stand, and the tabs and toggles:
- *  read again whenever a block changes (a table's insides are not walked). */
-function decorate(st: DrawState, doc: ProseNode): DecorationSet {
+/** Names, figures and tasks, wherever they stand, the tabs and toggles,
+ *  and the islands (drawn in `islandPage`): read again whenever a block
+ *  changes (a table's insides are not walked). */
+function decorate(st: DrawState, doc: ProseNode, islandPage: () => string | undefined): DecorationSet {
   const decos: Decoration[] = [];
   const node = (pos: number, attrs: Record<string, string>) => {
     const n = doc.nodeAt(pos);
@@ -208,6 +226,17 @@ function decorate(st: DrawState, doc: ProseNode): DecorationSet {
     decos.push(Decoration.widget(t.pos + holder.nodeSize - 2, (view) => addTabButton(view, t.key), { side: 1, key: `add:${t.key}`, ignoreSelection: true }));
   }
   for (const t of st.matches.toggles) node(t.pos, isOpen(st, t) ? { "data-toggle": "", "data-open": "" } : { "data-toggle": "" });
+  for (const i of st.matches.islands) {
+    const n = doc.nodeAt(i.pos);
+    if (!n) continue;
+    // Beside the block, outside its part's box where it is named; above
+    // keeps to what follows it, below to what is before it.
+    const boxed = doc.resolve(i.pos).parent.type.name === PART;
+    const below = i.rule.place === "below";
+    const at = below ? i.pos + n.nodeSize + (boxed ? 1 : 0) : i.pos - (boxed ? 1 : 0);
+    decos.push(islandWidget(at, below ? -1 : 1, i.key, i.rule, islandPage));
+    if (i.rule.place === "instead" && !st.sources[i.key]) node(i.pos, { [ISLAND_SOURCE]: "" });
+  }
   return DecorationSet.create(doc, decos);
 }
 
@@ -270,14 +299,16 @@ type Meta = { view?: View | null; tabs?: Record<string, number>; toggles?: Recor
 let editors = 0;
 
 /** The drawing, with `onMoved` told whenever what shows changes with no
- *  edit (a tab shown, a section opened or closed, the view on or off), so
- *  what lines up with the note (the comments' cards) follows. */
-export const viewDrawPlugin = (onMoved: () => void) => $prose(() => {
+ *  edit (a tab shown, a section opened or closed, a block an island stands
+ *  in for shown or hidden, the view on or off), so what lines up with the
+ *  note (the comments' cards) follows. Islands are drawn in the page
+ *  `islandPage` gives (`Backend.islandPage`); none: they say they can't be. */
+export const viewDrawPlugin = (onMoved: () => void, islandPage: () => string | undefined) => $prose(() => {
   const id = `dk-view-${++editors}`;
   return new Plugin<DrawState>({
     key: drawKey,
     state: {
-      init: () => ({ view: null, matches: NONE, tabs: {}, toggles: {}, decos: DecorationSet.empty }),
+      init: () => ({ view: null, matches: NONE, tabs: {}, toggles: {}, sources: {}, decos: DecorationSet.empty }),
       apply(tr, st, _old, state) {
         const meta = tr.getMeta(drawKey) as Meta | undefined;
         let next: DrawState = meta ? { ...st, ...meta } : st;
@@ -296,13 +327,15 @@ export const viewDrawPlugin = (onMoved: () => void) => $prose(() => {
               tabs: next.matches.tabs.map((t) => ({ ...map(t), kids: t.kids.map((k) => tr.mapping.map(k)) })),
               toggles: next.matches.toggles.map(map),
               values: next.matches.values.map(map),
+              islands: next.matches.islands.map(map),
             },
           };
         }
         // The caret, a find's hit when the find moves to it, and the words
         // of a comment made active (its card picked).
         const at: number[] = [];
-        if (tr.selectionSet || tr.docChanged || redraw) at.push(state.selection.head);
+        const moved = tr.selectionSet || tr.docChanged || redraw;
+        if (moved) at.push(state.selection.head);
         const search = tr.getMeta(searchKey) ? getSearchState(state) : undefined;
         const hit = search?.matches[search.current];
         if (hit) at.push(hit.from);
@@ -310,13 +343,13 @@ export const viewDrawPlugin = (onMoved: () => void) => $prose(() => {
         const words = active ? getThread(state, active)?.ranges[0] : undefined;
         if (words) at.push(words.from);
         if (at.length) {
-          const followed = follow(next, state.doc, at);
+          const followed = follow(next, state.doc, at, moved);
           if (followed !== next) {
             next = followed;
             redraw = true;
           }
         }
-        return { ...next, decos: redraw ? decorate(next, state.doc) : next.decos.map(tr.mapping, tr.doc) };
+        return { ...next, decos: redraw ? decorate(next, state.doc, islandPage) : next.decos.map(tr.mapping, tr.doc) };
       },
     },
     props: {
@@ -370,11 +403,13 @@ export const viewDrawPlugin = (onMoved: () => void) => $prose(() => {
           paint();
           const was = drawKey.getState(prev);
           const now = drawKey.getState(editor.state);
-          if (now?.view !== was?.view || now?.tabs !== was?.tabs || now?.toggles !== was?.toggles) onMoved();
+          followIslands(editor, now?.matches.islands ?? []);
+          if (now?.view !== was?.view || now?.tabs !== was?.tabs || now?.toggles !== was?.toggles || now?.sources !== was?.sources) onMoved();
         },
         destroy: () => {
           style.remove();
           editor.dom.parentElement?.classList.remove("dk-drawn");
+          dropIslands(editor);
         },
       };
     },

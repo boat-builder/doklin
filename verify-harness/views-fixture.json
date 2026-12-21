@@ -191,6 +191,32 @@
       "problem": "An <island>'s <script> and <style> take no attributes: write <script>…</script> with the code inside, and no island within an island."
     },
     {
+      "name": "a frame in an island's markup",
+      "view": "<view v=\"1\">\n<island for=\".weekly\"><iframe src=\"https://example.com\"></iframe><script>draw()</script></island>\n</view>\n",
+      "problem": "An <island>'s markup holds no <iframe>: an island is a frame that loads nothing, and draws with its script."
+    },
+    {
+      "name": "a stylesheet link in an island's markup",
+      "view": "<view v=\"1\">\n<island for=\".weekly\"><LINK rel=\"stylesheet\" href=\"x.css\"><script>draw()</script></island>\n</view>\n",
+      "problem": "An <island>'s markup holds no <link>: an island is a frame that loads nothing, and draws with its script."
+    },
+    {
+      "name": "a rule on an island",
+      "view": "<view v=\"1\">\n<expect for=\".island\" max-items=\"1\"/>\n</view>\n",
+      "problem": "for=\".island\" on <expect>: A rule's for=\"…\" picks blocks of the note, and an island is not one: the view draws it beside its block."
+    },
+    {
+      "name": "where an island stands",
+      "view": "<view v=\"1\">\n<style>\n.island:first-child { margin: 0; }\n</style>\n</view>\n",
+      "problem": "In the view's stylesheet: A view cannot ask where an island stands: it is drawn beside its block and counts among no blocks."
+    },
+    {
+      "name": "an island in a stylesheet",
+      "view": "<view v=\"1\">\n<style>\n.island { grid-column: 1 / -1; } section.level-2 > .island { margin: 0; }\n</style>\n</view>\n",
+      "ok": true,
+      "parts": []
+    },
+    {
       "name": "@import",
       "view": "<view v=\"1\">\n<style>\n@import url(https://example.com/a.css);\n</style>\n</view>\n",
       "problem": "A view's stylesheet cannot use @import."

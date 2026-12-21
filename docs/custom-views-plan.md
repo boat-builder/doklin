@@ -1,7 +1,7 @@
 # Custom views — the build plan (not built)
 
 Not built past the format, the view in sync, agents' `--view`, the
-editor's sections and drawing on the Mac and in a browser. Read only to
+editor's sections, drawing and islands on the Mac and in a browser. Read only to
 build what is left; each pull request removes its part from this file, and
 the last one deletes it. The format is in `views.md`, the editor's
 sections, drawing and switch in `architecture.md` (*Custom views in the
@@ -16,12 +16,12 @@ mandatory release ships every app and the worker together.
 
 ## The spike to port from
 
-Branch `claude/project-thread-h0wa6c` (never merged) proves islands and the
-iPhone's page: `src/viewIslands.ts`, `view` on load in
-`src/ios-editor/main.ts`, and drivers `verify-harness/spike-views-phone.mjs`,
-`spike-island.mjs`. Its parser, fold and drawing are superseded by
-`src/viewFile.ts`, `src/viewSections.ts` and `src/viewDraw.ts`. What it
-found, and each later pull request must keep:
+Branch `claude/project-thread-h0wa6c` (never merged) proves the iPhone's
+page: `view` on load in `src/ios-editor/main.ts`, and the driver
+`verify-harness/spike-views-phone.mjs`. Its parser, fold, drawing and
+islands are superseded by `src/viewFile.ts`, `src/viewSections.ts`,
+`src/viewDraw.ts` and `src/viewIslands.ts`. What it found, and each later
+pull request must keep:
 
 - **Specificity.** The app's CSS (0,3,1) beats a view's: scope a view by an
   id. Behaviours go under `.milkdown .ProseMirror.dk-viewed`, with
@@ -35,24 +35,15 @@ found, and each later pull request must keep:
   before `keyboard.type`. On a Mac, End does not move the caret
   (Meta+ArrowRight).
 
-## Pull request 6: islands
-
-A sealed same-origin page (`sandbox="allow-scripts"`, strict CSP, no
-`allow-same-origin`), fed its block's data and the theme; it can say only a
-height and "put the caret here". Trusted Types
-(`require-trusted-types-for 'script'; trusted-types doklin-island`) plus
-removing the RTC constructors close WebRTC, which CSP does not; a `srcdoc`
-child frame otherwise gets them back. A host page with no CSP (the Mac's
-Tauri window, the iPhone page) lets an island navigate itself out: refuse
-subframe navigations natively (wry's navigation handler sees every frame;
-on iPhone a `WKNavigationDelegate`).
-
 ## Pull request 7: iPhone and iPad
 
 A note with a view is read in the editor's web page, not the native reader
 (choosing the plain note goes back to it). More menu: the same entries and
-dot. Editing in place, islands with the navigation guard. Simulator check
-on GitHub's macOS runner.
+dot. Editing in place. Islands: the editor page's bundle carries
+`public/island.html` and gives its address as `islandPage`, and the page
+gets the Mac's `frame-src` meta policy (the page has none today), so an
+island cannot navigate itself out (`views.md`, *Islands*); needs iOS 26
+(Trusted Types). Simulator check on GitHub's macOS runner.
 
 ## Pull request 8: public pages
 

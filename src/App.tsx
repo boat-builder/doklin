@@ -8162,6 +8162,7 @@ export default function App() {
               onLeaveTop={focused && !leasedHere ? () => docTitleRef.current?.focus() : undefined}
               head={sheetHere ? null : headSlots[side]}
               view={paneDrawn}
+              islandPage={backend.islandPage}
             />
           )}
           {previewHere && versionPreview && versionStore && (

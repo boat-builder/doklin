@@ -1366,7 +1366,10 @@ client holds one icon per `kind` and one viewer per `view`.
   (`lib.rs`; the main one too, which tauri.conf.json leaves to the code with
   `create: false`), which hands the address to `open_external` and opens
   nothing in the app; the iPhone opens in Safari any move off the page. A
-  link with no target moves the frame itself on the Mac and the web. Trap:
+  link with no target moves the frame itself on the Mac and the web, and
+  only to the page's own kind of address: the window's `frame-src`
+  (`index.html`'s policy on the Mac, `_headers` on the web) refuses another
+  site there, as it does to a custom view's island. Trap:
   a page that keeps its state in `localStorage` or cookies finds none there
   and may stop; a page in several files finds only itself.
 - **`audio`**: the kind's tile, the name, and a player under it: play and

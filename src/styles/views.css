@@ -43,7 +43,7 @@
 .milkdown .ProseMirror.dk-viewed {
   align-content: start;
 }
-.milkdown .ProseMirror.dk-viewed > .ProseMirror-widget {
+.milkdown .ProseMirror.dk-viewed > .ProseMirror-widget:not(.dk-island) {
   position: absolute;
 }
 .milkdown.dk-drawn .milkdown-block-handle {
@@ -141,6 +141,37 @@
 }
 .milkdown .ProseMirror.dk-viewed[contenteditable="false"] .dk-add-tab {
   display: none;
+}
+
+/* Islands (viewIslands.ts): a frame beside its block, as wide as its box
+   and as tall as it says, under its page's own colour (none). A view's
+   `.island` places and sizes the box. A block an island stands in for is
+   hidden until the caret, a find or a comment is in it. */
+.milkdown .ProseMirror.dk-viewed .dk-island {
+  display: block;
+  min-width: 0;
+  margin: 0 0 0.75em;
+}
+.milkdown .ProseMirror.dk-viewed .dk-island > iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+.milkdown .ProseMirror.dk-viewed .dk-island[data-failed] > iframe {
+  display: none;
+}
+.milkdown .ProseMirror.dk-viewed .dk-island[data-failed]::after {
+  content: attr(data-failed);
+  display: block;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  color: var(--text-2);
+  font: 13px/1.4 var(--font-ui);
+}
+.milkdown .ProseMirror.dk-viewed [data-dk-island-source] {
+  display: none !important;
 }
 
 /* A list as a page has it: an item is an li with its marker, which a view

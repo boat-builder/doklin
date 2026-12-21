@@ -3397,12 +3397,13 @@ async function webDirectory(fonts) {
   }
 }
 
-await test(`the browser version: ${bundlePath ? "its page, scripts and frame page from the web directory, each under its own policy" : "nothing at /app from a source compile, and no page of the workspace's either"}`, async () => {
+await test(`the browser version: ${bundlePath ? "its page, scripts, frame page and island page from the web directory, each under its own policy" : "nothing at /app from a source compile, and no page of the workspace's either"}`, async () => {
   if (!webDir) {
     // No web directory: /app is nobody's. It is a reserved address, so the
     // worker does not take it for a page's either.
     assert.equal((await pub("/app")).status, 404);
     assert.equal((await pub("/app/frame")).status, 404);
+    assert.equal((await pub("/app/island")).status, 404);
     return;
   }
   const page = await pub("/app");
@@ -3447,6 +3448,19 @@ await test(`the browser version: ${bundlePath ? "its page, scripts and frame pag
   assert.equal(frame.headers.get("content-security-policy"), "sandbox allow-scripts allow-popups; frame-ancestors 'self'");
   assert.equal(frame.headers.get("cache-control"), "no-cache");
   assert.ok(frame.text.includes("frame-html") && frame.text.includes("frame-ready"), "it asks for the markup and becomes it");
+
+  // The page a view's island is drawn in: sandboxed with scripts alone, and
+  // its own policy in the page (the Mac's copy has no headers) refusing
+  // everything that loads or sends, and code made from text.
+  const island = await pub("/app/island");
+  assert.equal(island.status, 200);
+  assert.equal(island.headers.get("content-security-policy"), "sandbox allow-scripts; frame-ancestors 'self'");
+  assert.equal(island.headers.get("cache-control"), "no-cache");
+  assert.ok(island.text === readFileSync(path.join(workerDir, "..", "public", "island.html"), "utf8"), "the page the Mac app has");
+  const own = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(island.text)?.[1] ?? "";
+  for (const said of ["require-trusted-types-for 'script'", "trusted-types doklin-island", "default-src 'none'", "connect-src 'none'", "frame-src 'none'", "child-src 'none'", "worker-src 'none'", "form-action 'none'", "base-uri 'none'"]) {
+    assert.ok(own.split("; ").includes(said), said);
+  }
 });
 
 await test(`public: the landing page; robots, icons, the OG image, fonts and the page's modules (${bundlePath ? "from the web directory" : "404s: a source compile has no web directory"}); anything else a 404 page`, async () => {

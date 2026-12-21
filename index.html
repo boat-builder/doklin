@@ -2,6 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      The Mac window's one policy (tauri.conf.json has none): what its frames
+      may show, and so where a frame may navigate itself to. Its own pages
+      (a custom view's island, public/island.html) and a Drive HTML file
+      (drive-page:), nothing else: an island cannot carry its block's data
+      away. The browser's /app says the same (cloud-worker/web/_headers).
+    -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self' drive-page:" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />

@@ -23,11 +23,12 @@
 //     naming a tag is only what the structure has.
 //   - A paragraph holding one picture is Crepe's image block; a code block
 //     and a figure are Crepe's code block, a figure marked by the drawing.
-//   - Widgets (`.ProseMirror-widget`: the block handle's anchor, a tab's +;
-//     and Crepe's caret, which takes that class off, at the note's start)
-//     and a callout's head stand among blocks and are not counted: `+`
-//     steps over up to two widgets.
-//   - The title, the tags and a tag are the editor's own elements.
+//   - Widgets (`.ProseMirror-widget`: the block handle's anchor, a tab's +,
+//     an island's box; and Crepe's caret, which takes that class off, at
+//     the note's start) and a callout's head stand among blocks and are not
+//     counted: `+` steps over up to two widgets.
+//   - The title, the tags and a tag are the editor's own elements; so is
+//     an island's box, which the structure read off the Markdown has not.
 //
 // Specificity: what is added to a selector is wrapped in `:where()`, and
 // where two forms of one step are offered (`:is(a, b)`), the second never
@@ -43,6 +44,8 @@ export const FIGURE_CLASS = "dk-v-figure";
 export const TITLE_CLASS = "dk-note-title";
 export const TAGS_CLASS = "dk-note-tags";
 export const TAG_CLASS = "tag-chip";
+/** The box of an island (src/viewIslands.ts): the structure's `.island`. */
+export const ISLAND_CLASS = "dk-island";
 
 const WIDGET = ".ProseMirror-widget";
 /** Crepe's caret: a widget at the note's start whose class is its own. */
@@ -56,12 +59,12 @@ const ITEM = ".milkdown-list-item-block";
 const STRUCTURE =
   ":where(header, section, .body, h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, .callout, .callout-body, .milkdown-code-block, " +
   `.milkdown-image-block, .drive-embed, .${TABLE_BLOCK}, table, tr, th, td, hr, strong, em, del, code, a, img, br, .${TITLE_CLASS}, ` +
-  `.${TAGS_CLASS}, .${TAG_CLASS}):where(:not(td > p, th > p, .${TABLE_CELL_COPY} > p, .ProseMirror-trailingBreak))`;
+  `.${TAGS_CLASS}, .${TAG_CLASS}, .${ISLAND_CLASS}):where(:not(td > p, th > p, .${TABLE_CELL_COPY} > p, .ProseMirror-trailingBreak))`;
 /** What a position counts among: the blocks, not the editor's own. */
 const COUNTED = `:where(:not(${WIDGET}, ${CARET}, .callout-head))`;
 
 /** The structure's classes, as the editor's DOM spells them. */
-const CLASS: Record<string, string> = { table: TABLE_BLOCK, title: TITLE_CLASS, tags: TAGS_CLASS, tag: TAG_CLASS };
+const CLASS: Record<string, string> = { table: TABLE_BLOCK, title: TITLE_CLASS, tags: TAGS_CLASS, tag: TAG_CLASS, island: ISLAND_CLASS };
 
 /** Each kind the editor draws with elements of its own, as a list of what
  *  it can be there (for a position among a kind, `:nth-child(… of …)`). */
@@ -74,7 +77,7 @@ const KIND: Record<string, string> = {
 /** Kinds that can stand in a part's box: the note's own blocks. */
 const BOXED = new Set(["p", "ul", "ol", "blockquote", "pre", "figure", "hr"]);
 /** Classes only something that is never named has. */
-const NEVER_BOXED = /^(note|body|callout-body|title|tags|tag|task|level-[1-6])$/;
+const NEVER_BOXED = /^(note|body|callout-body|title|tags|tag|task|island|level-[1-6])$/;
 
 const POSITIONS = new Set(["first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type", "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type"]);
 const POINTER = new Set(["hover", "focus", "focus-within", "focus-visible", "active"]);
