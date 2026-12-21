@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Crepe } from "@milkdown/crepe";
+import { CrepeFeature, makeCrepe, type Crepe } from "./crepeParts";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
 import { commandsCtx, editorViewCtx, EditorStatus } from "@milkdown/kit/core";
 import {
@@ -784,18 +784,17 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   };
 
   useEditor((root) => {
-    const crepe = new Crepe({
+    // A table is this app's own (tables.ts), from its frame to its entry in
+    // the slash menu below: crepeParts.ts has no table.
+    const crepe = makeCrepe({
       root,
       defaultValue: initialMarkdown,
-      // A table is this app's own (tables.ts), from its frame to its entry
-      // in the slash menu below.
-      features: { [Crepe.Feature.Table]: false },
       featureConfigs: {
         // Syntax colours from the theme's tokens instead of One Dark
         // (codeTheme.ts); a scrollbar only under code wider than its block
         // (codeScroll.ts).
-        [Crepe.Feature.CodeMirror]: { theme: codeTheme, extensions: [codeScroll] },
-        [Crepe.Feature.ImageBlock]: { proxyDomURL: pictureAddress },
+        [CrepeFeature.CodeMirror]: { theme: codeTheme, extensions: [codeScroll] },
+        [CrepeFeature.ImageBlock]: { proxyDomURL: pictureAddress },
         placeholder: {
           text: "Type / for commands…",
           mode: "doc",
@@ -804,6 +803,20 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           // Add a "Comment" button to the selection toolbar (its own group so we
           // don't depend on a built-in group key).
           buildToolbar: (builder) => {
+            // The toolbar draws its buttons again at every change of the
+            // selection, shown or not, and a button's state looks at every
+            // range selected: 0.8 s more to select a whole 12,000-cell sheet.
+            // It shows only on selected text, so a state is worked out only
+            // then.
+            for (const group of builder.build()) {
+              for (const item of group.items) {
+                const active = item.active;
+                item.active = (ctx) => {
+                  const { selection } = ctx.get(editorViewCtx).state;
+                  return selection instanceof TextSelection && !selection.empty && active(ctx);
+                };
+              }
+            }
             builder.addGroup("critic-markup", "Comment").addItem("comment", {
               icon: commentIcon,
               active: () => false,

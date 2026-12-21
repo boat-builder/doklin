@@ -156,10 +156,24 @@ Plain: snake_case, 2 * 3, AT&T, [1], [TODO] and a [b] c.
 
 [Starts] a line, [snake_case] too.
 
-Needed: \*not emphasis\*, [link]\(y), \[^n], \[ ] box, a\_ and 2\*3.
+Money: costs $5, the shade $10, ($3), US$4 and 5 $ each.
+
+Needed: \*not emphasis\*, [link]\(y), \[^n], \[ ] box, a\_, 2\*3 and x\$y\$z.
+
+Maths: $x^2$ costs \$5.
 
 - [TODO] in an item
 - \[x] not a task
+`;
+
+// Marks over more than one piece of text: written once, around them all.
+const MARKS = `# Marks
+
+Bold: **the plan [in the doc](https://example.com/doc) for this week** here.
+
+Italic: *very **important** stuff* here.
+
+Struck: ~~gone [link](https://example.com/x) too~~ here.
 `;
 
 const PLAIN = `# Plain
@@ -167,7 +181,7 @@ const PLAIN = `# Plain
 No lists here.
 `;
 
-const NOTES: Record<string, string> = { agent: AGENT, app: APP, varied: VARIED, moved: MOVED, pair: PAIR, escapes: ESCAPES, plain: PLAIN };
+const NOTES: Record<string, string> = { agent: AGENT, app: APP, varied: VARIED, moved: MOVED, pair: PAIR, escapes: ESCAPES, marks: MARKS, plain: PLAIN };
 
 const DOCS: WorkspaceDocument[] = [
   { path: "Library/Notes/links.md", fileId: "f-links", section: null },

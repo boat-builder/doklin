@@ -4,9 +4,9 @@
 // the Mac's and the browser's) and the iPhone's (src/ios-editor/):
 //   - a note of lists closed in the frame it was drawn in, or in the frame
 //     an item was added to it, leaves no page error (a list item puts the
-//     selection back a frame after it is drawn: the components patch);
+//     selection back a frame after it is drawn);
 //   - an editor closed within 200ms of an edit leaves no page error (the
-//     change report waits that long: the plugin-listener patch);
+//     change report waits that long);
 //   - the last editor still holds the note and takes typing.
 // Needs a vite dev server for THIS tree (PORT, default 1420).
 //   ENGINE=webkit   run in WebKit (on a Mac)

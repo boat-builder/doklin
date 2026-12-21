@@ -11,8 +11,12 @@
 //     back byte for byte, in a paragraph, a table or a list;
 //   - fresh writes keep the note's spelling: a padded table stays padded, a
 //     loose `*` list loose, a new list takes the note's first list's
-//     marker (`-` in a note with none), no `snake\_case`, `2 \* 3`, `AT\&T`;
-//   - an edited line keeps only the backslashes the Markdown needs;
+//     marker (`-` in a note with none) however it was started, no
+//     `snake\_case`, `2 \* 3`, `AT\&T`;
+//   - an edited line keeps only the backslashes the Markdown needs, a
+//     price's `$` bare where no formula can take it;
+//   - an edited line keeps bold around a link, italic around bold, a
+//     strike around a link written once, as read;
 //   - Markdown pasted in is written in the note's spelling (the editor
 //     reads a paste through the page, so it is never as pasted);
 //   - two lists brought together stay two lists;
@@ -102,7 +106,7 @@ const diffIs = (name, want, got, lines) => same(name, diff(want, got).join("\n")
 
 /* ---------- Opening writes the file back as it was ---------- */
 
-for (const note of ["agent", "app", "varied", "moved", "pair", "escapes", "plain"]) {
+for (const note of ["agent", "app", "varied", "moved", "pair", "escapes", "marks", "plain"]) {
   const source = await open(note);
   const got = await md();
   if (note === "varied" || note === "moved" || note === "pair") continue; // below
@@ -219,6 +223,15 @@ for (const note of ["agent", "app", "varied", "moved", "pair", "escapes", "plain
   same("plain: a new list in a note with none is a `-` list", now, `${source.trimEnd()}\n\n- first\n`);
 }
 
+{
+  const source = await open("plain");
+  await endOf("No lists here");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("* starred");
+  const now = await changed(source);
+  same("plain: a list started with `* ` takes the note's spelling too", now, `${source.trimEnd()}\n\n- starred\n`);
+}
+
 /* ---------- Links and references ---------- */
 
 {
@@ -282,10 +295,15 @@ The end.
 {
   const source = await open("escapes");
   let was = source;
+  const formulas = (words) => page.locator(`${EDITOR} p`).filter({ hasText: words }).locator("[data-type=math_inline]").count();
+  step("escapes: no formula is read between two prices", (await formulas("Money:")) === 0);
+  step("escapes: a formula is read as one", (await formulas("Maths:")) === 1);
   for (const [words, tag] of [
     ["Plain:", "p"],
     ["Starts", "p"],
+    ["Money:", "p"],
     ["Needed:", "p"],
+    ["Maths:", "p"],
     ["in an item", "p"],
     ["not a task", "p"],
   ]) {
@@ -294,6 +312,20 @@ The end.
     const now = await changed(was);
     const line = was.split("\n").find((l) => l.includes(words));
     diffIs(`escapes: "${line}" edited keeps its spelling`, was, now, [`-${line}`, `+${line}!`]);
+    was = now;
+  }
+}
+
+/* ---------- A mark over several pieces of text is written once ---------- */
+
+{
+  let was = await open("marks");
+  for (const words of ["Bold:", "Italic:", "Struck:"]) {
+    await endOf(words, "p");
+    await page.keyboard.type("!");
+    const now = await changed(was);
+    const line = was.split("\n").find((l) => l.startsWith(words));
+    diffIs(`marks: "${line}" edited keeps its marks whole`, was, now, [`-${line}`, `+${line}!`]);
     was = now;
   }
 }

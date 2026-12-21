@@ -128,7 +128,7 @@
 // `links` are the records the note's sidecar is to hold, `[id, file]` each;
 // `tables` the widths of its tables' columns, `{id, cols}` each.
 
-import { Crepe } from "@milkdown/crepe";
+import { CrepeFeature, makeCrepe, type Crepe } from "../crepeParts";
 import { commandsCtx, editorViewCtx } from "@milkdown/kit/core";
 import { codeBlockConfig, CodeMirrorBlock } from "@milkdown/kit/component/code-block";
 import {
@@ -470,21 +470,18 @@ async function load(input: Load): Promise<void> {
       shares: new Map(Object.entries(input.shares)),
     });
     title.load(input.name);
-    const editor = new Crepe({
+    const editor = makeCrepe({
       root,
       defaultValue: expandMarkdown(fm.body, threads).md,
       // The phone's own bar does what the Mac's floating toolbar and block
-      // handle do; what the document is read and written as is the same.
+      // handle do; what the document is read and written as is the same. A
+      // table is the app's own, as on the Mac (src/tables.ts).
       features: {
-        [Crepe.Feature.Toolbar]: false,
-        [Crepe.Feature.BlockEdit]: false,
-        [Crepe.Feature.TopBar]: false,
-        [Crepe.Feature.AI]: false,
-        // A table is the app's own, as on the Mac (src/tables.ts).
-        [Crepe.Feature.Table]: false,
+        [CrepeFeature.Toolbar]: false,
+        [CrepeFeature.BlockEdit]: false,
       },
       featureConfigs: {
-        [Crepe.Feature.CodeMirror]: { theme: codeTheme, extensions: [codeScroll] },
+        [CrepeFeature.CodeMirror]: { theme: codeTheme, extensions: [codeScroll] },
         placeholder: { text: "Write something…", mode: "doc" },
       },
     });
