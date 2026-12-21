@@ -6,7 +6,7 @@
 // menu an item opens, the row of choices and a panel of the caller's own
 // are for.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useDismiss } from "./dismiss";
 
 /** One of the choices an item offers in a row, the current one marked. */
@@ -53,6 +53,7 @@ export default function ContextMenu({
   y,
   groups,
   onClose,
+  trigger,
 }: {
   x: number;
   y: number;
@@ -60,10 +61,12 @@ export default function ContextMenu({
   // caller can leave out what a target doesn't offer.
   groups: ContextMenuItem[][];
   onClose: () => void;
+  // The button that opens and closes the menu: a press on it is its own.
+  trigger?: RefObject<HTMLElement | null>;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
 
-  useDismiss(onClose, menuRef);
+  useDismiss(onClose, menuRef, true, trigger ?? null);
 
   // Placed before the first paint, from the size it turned out to have: on
   // screen when asked for near the window's bottom or right edge.

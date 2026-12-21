@@ -3,9 +3,12 @@
 // (src/viewSections.ts). The Markdown stays byte for byte what it was,
 // the keys at a section's edge, undo, comments, find and callouts act as
 // in the plain note, and typing in a long note costs what it costs plain.
+// A view drawn (src/viewDraw.ts, src/viewEditorCss.ts): its selectors pick
+// in the editor what the view's matcher picks in the structure, and tabs,
+// toggles and values are drawn and follow the caret, a find and typing.
 //
 //   ENGINE=chromium|webkit PORT=1420 node verify-harness/drive-views.mjs
-//   PART=edits | PART=time   (the checks alone, or the timing alone)
+//   PART=edits | PART=draw | PART=time | PART=app   (one part alone)
 //
 // Needs the harness's vite server (CLAUDE.md). WebKit's run is the one that
 // matters for the Mac and the iPhone; Chromium's for the browser.
@@ -15,6 +18,8 @@ const ENGINE = process.env.ENGINE ?? "chromium";
 const PORT = process.env.PORT ?? "1420";
 const ORIGIN = process.env.HARNESS_ORIGIN ?? `http://localhost:${PORT}`;
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
+// End does not move the caret in a Mac's WebKit; Cmd+Right does.
+const LINE_END = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
 const browser = await (ENGINE === "webkit" ? webkit : chromium).launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 1600 } });
 const errors = [];
@@ -118,7 +123,9 @@ async function undoTo(to) {
   return n;
 }
 
-if (process.env.PART !== "time") {
+const part = (name) => !process.env.PART || process.env.PART === name;
+
+if (part("edits")) {
   /* ---------- Part names in a plain note ---------- */
 
   await load("?view=0");
@@ -314,7 +321,7 @@ if (process.env.PART !== "time") {
   });
   await parity("Enter in the middle of a heading", async () => {
     await caret("B", 0);
-    await press("End");
+    await press(LINE_END);
     await press("ArrowLeft");
     await press("Enter");
   });
@@ -398,12 +405,332 @@ if (process.env.PART !== "time") {
   check(`find finds as much folded as flat (${viewedHits} vs ${plainHits})`, viewedHits > 0 && viewedHits === plainHits);
 }
 
+/* ---------- A view drawn ---------- */
+
+if (part("draw")) {
+  // Every block the structure has, as views-note.md lacks.
+  const KITCHEN = [
+    "Intro words.",
+    "",
+    "<!-- part: todo -->",
+    "- [ ] first task",
+    "- [x] done task",
+    "",
+    "## Notes",
+    "",
+    "> A quote",
+    "",
+    "> [!TIP]",
+    "> A tip",
+    "",
+    "<!-- part: code -->",
+    "```js",
+    "let a = 1;",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A --> B",
+    "```",
+    "",
+    "---",
+    "",
+    "<!-- part: closing -->",
+    "Last words.",
+    "",
+    "### Deeper",
+    "",
+    "1. one",
+    "2. two",
+    "",
+    "- loose one",
+    "",
+    "  with more",
+    "",
+    "- loose two",
+    "",
+  ].join("\n");
+  const picks = async (selectors) => {
+    for (const selector of selectors) {
+      const r = await page.evaluate((s) => window.__pick(s), selector);
+      if (typeof r === "string") check(`"${selector}" is read`, false, r);
+      else check(`"${selector}" picks in the editor what it picks in the structure (${r.want.length})`, r.want.join() === r.got.join(), `structure: ${r.want.join(" ")}\n      editor:    ${r.got.join(" ")}`);
+    }
+  };
+
+  // Folded with a view that has no stylesheet, a note looks as it does plain.
+  const tops = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll(".ProseMirror :is(h1, h2, h3, p, hr, blockquote, li, table, .milkdown-code-block, .callout)")]
+        .map((e) => `${e.tagName}:${Math.round(e.getBoundingClientRect().top)}`)
+        .join(" "),
+    );
+  // Read once nothing moves: a diagram is drawn a beat after the note.
+  const steadyTops = async () => {
+    let was = await tops();
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(150);
+      const now = await tops();
+      if (now === was) return now;
+      was = now;
+    }
+    return was;
+  };
+  for (const [name, note] of [["the Launch plan", ""], ["a note with every kind of block", KITCHEN]]) {
+    await load("?view=0", note);
+    const plainTops = await steadyTops();
+    await load("", note);
+    const foldedTops = await steadyTops();
+    check(`${name} folded, with no stylesheet, has every block where it is plain`, plainTops === foldedTops, `${plainTops}\n      ${foldedTops}`);
+  }
+
+  await load("?draw=launch");
+  const outlines = await page.evaluate(() => window.__outlines());
+  check("the structure read off the editor is the one read off the Markdown", outlines.editor === outlines.markdown, `${outlines.editor}\n      ${outlines.markdown}`);
+  await picks([
+    "section", "section.level-2", "section.level-3", "header", "header > p", "header p", "header > *", "header > :last-child",
+    "header > p + *", "p + ul", "p + .stats", "header > .stats", "header > ul:last-child", "header > :nth-child(2)",
+    ".body", ".body > p", ".body > :first-child", ".body > :last-child", ".body > :not(p)", ".body > .table:first-child",
+    "section > h2", "h2 + .body", "h3 ~ .body", "h2 + .body > .weekly", ".body > .weekly:only-child", ".body > .table",
+    ".stats", "ul.stats", ".stats li", ".stats > *", ".stats > * + *", ".stats :not(.task)", ".stats p", "li", "ul", "li p",
+    ".weekly", ".table", ".weekly table", ".weekly > *", ".weekly > :first-child", ".weekly td", ".weekly th",
+    ".weekly td:last-child", ".weekly td:first-child", ".weekly tr", ".weekly *",
+    "section.phases", ".phases section", ".phases > .body > section", ".phases > .body > section:first-child",
+    ".phases > .body > section:nth-child(2)", ".phases > .body > section:last-of-type", ".faq section + section",
+    ".faq section ~ section", "section + section", "header + section", "h2:first-child", "p:first-of-type", "*",
+    ".title", ".tags", ".note > *", ".note > :first-child", ".note > :nth-child(2)", ".title + .tags", ".tags + *", ".tags ~ section",
+    ".note > :not(.title, .tags)", ":not(.title)",
+  ]);
+
+  await load("?draw=launch", KITCHEN);
+  await picks([
+    "li.task", 'li[data-checked="true"]', ".todo li", ".todo .task", ".todo > .task", ".todo > :not(.task)", "blockquote",
+    "blockquote > p", "blockquote p", ".callout", ".callout-tip", ".callout-body", ".callout > .callout-body",
+    ".callout-body > p", ".callout > *", "pre", "figure", "pre + figure", ".code + figure", "figure + hr", "hr + p",
+    "hr + .closing", "hr ~ p", ".code", ".closing + section", "p:first-of-type", "p:last-of-type", "pre:first-of-type",
+    "figure:only-of-type", ".body > :nth-child(3)", ".body > :nth-last-child(2)", ".body > p:only-of-type", "ol", "ol li",
+    "ol li p", "section section", ":is(pre, figure)", ".body > :is(pre, .code)", "ul li", "li p + p", "header > .todo",
+    "header > :last-child", "*",
+  ]);
+
+  /* The Launch plan drawn. */
+  await load("?draw=launch&view=0");
+  await flush();
+  const plainMd = await md();
+  await load("?draw=launch");
+  await flush();
+  check("drawing writes the Markdown byte for byte as the plain note", (await md()) === plainMd);
+  const look = await page.evaluate(() => {
+    const root = document.querySelector(".ProseMirror");
+    const card = (words) => [...root.querySelectorAll("section.level-2")].find((x) => x.querySelector("h2").textContent === words).getBoundingClientRect();
+    const style = document.querySelector("style[data-dk-view]")?.textContent ?? "";
+    return {
+      id: root.id,
+      scoped: style.includes(`#${root.id}`) && !/^\s*section/m.test(style),
+      side: Math.round(card("Goals").top) === Math.round(card("Sign-ups by week").top) && card("Goals").left < card("Sign-ups by week").left,
+      handle: getComputedStyle(document.querySelector(".milkdown-block-handle") ?? document.body).display,
+    };
+  });
+  check("the view's stylesheet is in the page, scoped to this editor", look.id.startsWith("dk-view-") && look.scoped, JSON.stringify(look));
+  check("…and lays the note out: two cards side by side", look.side, JSON.stringify(look));
+  check("the block handle is not shown in a drawn note", look.handle === "none", look.handle);
+
+  const tabs = () =>
+    page.evaluate(() => {
+      const holder = document.querySelector(".ProseMirror section.phases");
+      return {
+        tabs: holder?.hasAttribute("data-tabs"),
+        active: [...holder.querySelectorAll(":scope > .body > section")].map((x) => (x.hasAttribute("data-active") ? "*" : "") + x.querySelector("h3").textContent).join(" "),
+        shown: [...holder.querySelectorAll(":scope > .body > section > .body")].map((x) => getComputedStyle(x).display !== "none"),
+        add: !!holder.querySelector(":scope > .body > .dk-add-tab"),
+      };
+    });
+  let t = await tabs();
+  check("tabs: the first is shown, the others' bodies hidden", t.tabs && t.active === "*Build Test Launch" && t.shown.join() === "true,false,false", JSON.stringify(t));
+  check("…with a + after them", t.add);
+  await page.locator(".ProseMirror section.phases h3", { hasText: "Test" }).click();
+  await page.waitForTimeout(150);
+  t = await tabs();
+  check("a click on a tab's label shows it", t.active === "Build *Test Launch" && t.shown.join() === "false,true,false", JSON.stringify(t));
+  await page.evaluate(() => window.__handle.current.setSearch("three waves", false));
+  await page.waitForTimeout(200);
+  t = await tabs();
+  check("a find's hit in a hidden tab shows that tab", t.active === "Build Test *Launch", JSON.stringify(t));
+  await page.evaluate(() => window.__handle.current.clearSearch());
+
+  const faq = () => page.evaluate(() => [...document.querySelectorAll(".ProseMirror section.faq > .body > section")].map((x) => `${x.hasAttribute("data-toggle") ? "t" : ""}${x.hasAttribute("data-open") ? "o" : ""}:${getComputedStyle(x.querySelector(":scope > .body")).display !== "none"}`).join(" "));
+  check("toggles start closed, as the view says", (await faq()) === "t:false t:false", await faq());
+  const chevron = await page.evaluate(() => {
+    const h = document.querySelector(".ProseMirror section.faq > .body > section > h3");
+    const r = h.getBoundingClientRect();
+    return { x: r.left + 10, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  check("a click on the chevron opens the section", (await faq()) === "to:true t:false", await faq());
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  check("…and closes it again", (await faq()) === "t:false t:false", await faq());
+  await page.evaluate(() => window.__handle.current.setSearch("shorter tour", false));
+  await page.waitForTimeout(200);
+  check("a find's hit in a closed section opens it", (await faq()) === "t:false to:true", await faq());
+  await page.evaluate(() => window.__handle.current.clearSearch());
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  await caret("after the test results are in");
+  await type(" Soon.");
+  await page.mouse.click(chevron.x, chevron.y);
+  await page.waitForTimeout(150);
+  check("closing a section with the caret in it moves the caret out", (await faq()).startsWith("t:false"), await faq());
+  await press(`${MOD}+z`);
+  await page.waitForTimeout(150);
+  check("undo going back into a closed section opens it", (await faq()).startsWith("to:true"), await faq());
+
+  /* Comments on words the view hides: the card waits by what shows, and
+     picking it shows the words. */
+  const comment = async (words, body) => {
+    await caret(words, 0);
+    await page.keyboard.down("Shift");
+    for (let i = 0; i < words.length; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.up("Shift");
+    await page.evaluate(() => window.__handle.current.commentSelection());
+    await page.waitForTimeout(300);
+    await page.keyboard.type(body);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.waitForTimeout(300);
+  };
+  // Each made on words in sight (a caret can't stand in hidden words in
+  // WebKit), then hidden again below.
+  await page.locator(".ProseMirror section.phases h3", { hasText: "Launch" }).click();
+  await page.waitForTimeout(150);
+  await comment("three waves", "Why three?");
+  const opener = await page.evaluate(() => {
+    const section = document.querySelectorAll(".ProseMirror section.faq > .body > section")[1];
+    if (section.hasAttribute("data-open")) return null;
+    const r = section.querySelector(":scope > h3").getBoundingClientRect();
+    return { x: r.left + 10, y: r.top + r.height / 2 };
+  });
+  if (opener) await page.mouse.click(opener.x, opener.y);
+  await page.waitForTimeout(150);
+  await comment("shorter tour", "How short?");
+  // The caret to the first tab: a click right after a card's box lost
+  // its focus by script would only bring the focus back.
+  await caret("Build", 0, ".ProseMirror section.phases");
+  await page.waitForTimeout(150);
+  // Close the open sections, each chevron found where it is now.
+  for (let i = 0; i < 2; i++) {
+    const at = await page.evaluate((i) => {
+      const section = document.querySelectorAll(".ProseMirror section.faq > .body > section")[i];
+      if (!section.hasAttribute("data-open")) return null;
+      const r = section.querySelector(":scope > h3").getBoundingClientRect();
+      return { x: r.left + 10, y: r.top + r.height / 2 };
+    }, i);
+    if (at) await page.mouse.click(at.x, at.y);
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(400);
+  const cards = () =>
+    page.evaluate(() => {
+      const top = (el) => Math.round(el.getBoundingClientRect().top);
+      const card = (words) => [...document.querySelectorAll(".comment-card")].find((c) => c.textContent.includes(words));
+      const label = document.querySelectorAll(".ProseMirror section.phases > .body > section > h3")[2];
+      const asked = document.querySelectorAll(".ProseMirror section.faq > .body > section")[1];
+      return {
+        waves: top(card("Why three?")) - top(label),
+        tour: top(card("How short?")) - top(asked),
+      };
+    });
+  t = await tabs();
+  const hidden = await cards();
+  check(
+    "a comment in a hidden tab or a closed section: its card lines up with the tab's label and the heading",
+    t.active === "*Build Test Launch" && (await faq()) === "t:false t:false" && Math.abs(hidden.waves) <= 2 && Math.abs(hidden.tour) <= 2,
+    JSON.stringify({ ...hidden, active: t.active, faq: await faq() }),
+  );
+  await page.locator(".comment-card", { hasText: "Why three?" }).click();
+  await page.waitForTimeout(300);
+  t = await tabs();
+  check("picking its card shows the tab", t.active === "Build Test *Launch", JSON.stringify(t));
+  await page.locator(".comment-card", { hasText: "How short?" }).click();
+  await page.waitForTimeout(300);
+  const shown = await page.evaluate(() => {
+    const words = [...document.querySelectorAll(".ProseMirror section.faq p")].find((p) => p.textContent.includes("shorter tour"));
+    const r = words.getBoundingClientRect();
+    return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight;
+  });
+  check("…and opens the closed section, its words in sight", (await faq()) === "t:false to:true" && shown, await faq());
+
+  const values = () =>
+    page.evaluate(() => {
+      const table = document.querySelector(".ProseMirror .weekly");
+      const cells = [...table.querySelectorAll("td")].map((td) => {
+        const s = getComputedStyle(td);
+        return [td.dataset.value ?? "", s.getPropertyValue("--n").trim(), s.getPropertyValue("--max").trim(), s.getPropertyValue("--min").trim(), s.getPropertyValue("--sum").trim()].join("/");
+      });
+      return { cells, head: [...table.querySelectorAll("th")].map((th) => th.dataset.value ?? "-").join() };
+    });
+  let v = await values();
+  check(
+    "values: each cell's words and number, with its column's span",
+    v.cells.join(" ") === "Week 1//// 120/120/240/120/690 Week 2//// 180/180/240/120/690 Week 3//// 150/150/240/120/690 Week 4//// 240/240/240/120/690",
+    v.cells.join(" "),
+  );
+  check("…the header row is not read", v.head === "-,-", v.head);
+  await caret("240");
+  await type("0");
+  v = await values();
+  check("typing a new largest number: the whole column takes it", v.cells[7] === "2400/2400/2400/120/2850" && v.cells[1] === "120/120/2400/120/2850", v.cells.join(" "));
+  await press("Backspace");
+  await caret("Week 4");
+  await type("!");
+  v = await values();
+  check("typing words: the cell's value", v.cells[6] === "Week 4!////" && v.cells[7] === "240/240/240/120/690", v.cells.join(" "));
+  await flush();
+  check("…in the Markdown as typed", /\| Week 4! +\| 240 +\|/.test(await md()), await md());
+
+  await page.locator(".ProseMirror section.phases .dk-add-tab").dispatchEvent("mousedown");
+  await page.waitForTimeout(150);
+  await type("Review");
+  await flush();
+  t = await tabs();
+  check("the + adds a tab, shown, its label to type", t.active === "Build Test Launch *Review", JSON.stringify(t));
+  check("…a heading in the Markdown, and nothing else", (await md()).includes("a week apart.\n\n### Review\n\n<!-- part: faq -->"), (await md()).slice(-600));
+
+  await setView(false);
+  const plainLook = await page.evaluate(() => ({
+    id: document.querySelector(".ProseMirror").id,
+    style: document.querySelector("style[data-dk-view]")?.textContent ?? "",
+    tabs: document.querySelectorAll("[data-tabs], [data-toggle], [data-value]").length,
+    handle: document.querySelector(".milkdown")?.classList.contains("dk-drawn"),
+  }));
+  check("the plain note: nothing of the view is left", plainLook.id === "" && plainLook.style === "" && plainLook.tabs === 0 && !plainLook.handle, JSON.stringify(plainLook));
+  await setView(true);
+  check("the view drawn again", await page.evaluate(() => !!document.querySelector(".ProseMirror section.phases[data-tabs]")));
+}
+
 /* ---------- A long note ---------- */
 
-if (process.env.PART !== "edits") {
+if (part("time")) {
+  // The caret put after `where` by a click, as a person would: a caret
+  // set by script at a cell's end types into the next row in WebKit.
+  async function clickAfter(where) {
+    await caretAfterFound(where);
+    await page.evaluate(() => getSelection().anchorNode.parentElement.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(300);
+    await caret(where);
+    const at = await page.evaluate(() => {
+      const { anchorNode, anchorOffset } = getSelection();
+      const last = document.createRange();
+      last.setStart(anchorNode, anchorOffset - 1);
+      last.setEnd(anchorNode, anchorOffset);
+      const box = last.getBoundingClientRect();
+      return { x: box.right - 1, y: box.top + box.height / 2 };
+    });
+    await page.mouse.click(at.x, at.y);
+  }
   async function timeTyping(query, where) {
     await load(query);
-    await caretAfterFound(where);
+    await clickAfter(where);
     await page.waitForTimeout(400);
     // From the key going down to the frame after it is drawn (as measure-table.mjs).
     const took = [];
@@ -471,6 +798,115 @@ if (process.env.PART !== "edits") {
       }),
   );
   times.push(`showing the view of the ${rows}-row note: ${foldTime.toFixed(0)} ms to the next frame`);
+}
+
+/* ---------- The app: a note's view and its switch (tags.html) ---------- */
+if (part("app")) {
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    permissions: ENGINE === "chromium" ? ["clipboard-read", "clipboard-write"] : [],
+  });
+  const app = await ctx.newPage();
+  app.on("pageerror", (e) => errors.push(e.message));
+  const LIB = "/Team notes/Library";
+  const GARDEN = `${LIB}/Garden.md`;
+  const pane = () => app.locator(".editor-pane.is-focused");
+  const note = () => pane().locator(".ProseMirror");
+  const sw = () => app.locator('.tab-bar [data-testid="note-view-switch"]');
+  const toggle = () => sw().locator(".note-view-toggle");
+  const label = () => app.locator(".tab.is-active .tab-label").innerText();
+  const wait = async (fn, what) => {
+    for (let i = 0; i < 60; i++) {
+      if (await fn().catch(() => false)) return true;
+      await app.waitForTimeout(100);
+    }
+    console.log(`      (waited for ${what})`);
+    return false;
+  };
+  const drawn = () => note().evaluate((el) => el.id.startsWith("dk-view-") && el.querySelectorAll("section[data-toggle]").length);
+  const clipboard = () => app.evaluate(() => navigator.clipboard.readText());
+  const menuItem = (text) => app.locator(".tree-context-menu [role=menuitem]", { hasText: text });
+
+  await app.goto(`${ORIGIN}/verify-harness/tags.html`);
+  await wait(async () => (await label()) === "Launch plan" && (await note().count()) === 1, "the launch plan");
+  await app.waitForTimeout(300);
+  check("a note with no view has no switch", (await sw().count()) === 0);
+  await app.locator(".tab.is-active").click({ button: "right" });
+  await menuItem("Copy a prompt for a view").click();
+  if (ENGINE === "chromium") {
+    const made = await clipboard();
+    check(
+      "a note with none offers, on its tab, a prompt for an agent to make one, naming the note as doklin does",
+      made.includes("make a custom view for the note “Launch plan” (Library/Launch plan)") && made.includes('doklin write "Library/Launch plan" --view') && made.includes("doklin help views"),
+      made,
+    );
+  }
+
+  await app.locator(`[data-tree-path="${GARDEN}"]`).click();
+  await wait(async () => (await label()) === "Garden" && (await drawn()) === 2, "the garden drawn");
+  check(
+    "a note with a view opens drawn, its switch on, no dot",
+    (await drawn()) === 2 && (await toggle().getAttribute("aria-pressed")) === "true" && (await sw().locator(".note-view-dot").count()) === 0,
+  );
+  const before = await app.evaluate((p) => window.__tags.doc(p).text, GARDEN);
+  await toggle().click();
+  await wait(async () => (await drawn()) === false, "the plain note");
+  const plainStored = await app.evaluate(() => localStorage.getItem("doklin:notes-shown-plain"));
+  check(
+    "one tap shows the plain note, kept on this device, and writes nothing",
+    (await drawn()) === false &&
+      (await toggle().getAttribute("aria-pressed")) === "false" &&
+      JSON.parse(plainStored ?? "[]").includes(GARDEN) &&
+      (await app.evaluate((p) => window.__tags.doc(p).text, GARDEN)) === before,
+    plainStored,
+  );
+  await toggle().click();
+  await wait(async () => (await drawn()) === 2, "the view again");
+  check("and one more brings the view back", (await drawn()) === 2);
+
+  await sw().locator(".note-view-more").click();
+  await menuItem("Copy a prompt to change the view").click();
+  if (ENGINE === "chromium") {
+    const change = await clipboard();
+    check(
+      "its menu copies a prompt to change the view",
+      change.includes("change the custom view of the note “Garden” (Library/Garden)") && change.includes('doklin read "Library/Garden" --view'),
+      change,
+    );
+  }
+
+  // An agent writes a view that no longer fits: drawn as written, with the dot.
+  await app.evaluate((p) => window.__tags.writeView(p, `<view v="1">\n<toggle for=".nothing"/>\n</view>\n`), GARDEN);
+  await wait(async () => (await sw().locator(".note-view-dot").count()) === 1, "the dot");
+  check("a view written elsewhere is drawn at once, and the dot says it no longer fits", (await sw().locator(".note-view-dot").count()) === 1 && (await drawn()) === 0);
+  await sw().locator(".note-view-more").click();
+  await menuItem("Copy a prompt to fix the view").click();
+  if (ENGINE === "chromium") {
+    const fix = await clipboard();
+    check("then the menu copies a prompt to fix it, with what no longer fits", fix.includes("no longer fits the note:\n- ") && fix.includes(".nothing"), fix);
+  }
+  await app.evaluate((p) => window.__tags.writeView(p, `<view v="1">\n<toggle for="section.level-2"/>\n</view>\n`), GARDEN);
+  await wait(async () => (await sw().locator(".note-view-dot").count()) === 0 && (await drawn()) === 2, "the dot gone");
+  check("a view that fits again has no dot", (await sw().locator(".note-view-dot").count()) === 0 && (await drawn()) === 2);
+
+  // Removing it asks first.
+  await sw().locator(".note-view-more").click();
+  await menuItem("Remove the view").click();
+  await wait(async () => (await app.locator('[data-testid="question-prompt"]').count()) === 1, "the question");
+  await app.locator('[data-testid="question-no"]').click();
+  await app.waitForTimeout(200);
+  const kept = (await app.evaluate((p) => window.__tags.view(p), GARDEN)) !== null && (await sw().count()) === 1;
+  await sw().locator(".note-view-more").click();
+  await menuItem("Remove the view").click();
+  await wait(async () => (await app.locator('[data-testid="question-prompt"]').count()) === 1, "the question");
+  await app.locator('[data-testid="question-yes"]').click();
+  await wait(async () => (await sw().count()) === 0, "the switch gone");
+  check(
+    "removing the view asks first; Cancel keeps it, and Remove takes it away and shows the note plain",
+    kept && (await sw().count()) === 0 && (await drawn()) === false && (await app.evaluate((p) => window.__tags.view(p), GARDEN)) === null &&
+      (await app.evaluate((p) => window.__tags.doc(p).text, GARDEN)) === before,
+  );
+  await ctx.close();
 }
 
 console.log(`\ndrive-views (${ENGINE}): ${failed} failed`);

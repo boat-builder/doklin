@@ -19,7 +19,10 @@ import type { Node } from "@milkdown/kit/prose/model";
 import { Plugin } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
-import { PART } from "./viewSections";
+import { LEAD, PART, SECTION } from "./viewSections";
+
+/** What holds the note's first block as its own first child. */
+const HOLDS_FIRST = new Set([PART, LEAD, SECTION]);
 
 export const firstBlockPlugin = $prose(() => {
   // Kept for as long as the first block is the same node: so are its place
@@ -31,10 +34,18 @@ export const firstBlockPlugin = $prose(() => {
         const first = state.doc.firstChild;
         if (!first) return null;
         if (kept?.first !== first) {
-          const marks = [Decoration.node(0, first.nodeSize, { class: "dk-first-block" })];
           // A named block (viewSections.ts): its part is the first child,
-          // and the block in it is the first block too.
-          if (first.type.name === PART && first.firstChild) marks.push(Decoration.node(1, 1 + first.firstChild.nodeSize, { class: "dk-first-block" }));
+          // and the block in it is the first block too. In a folded note,
+          // so is the first block in the lead or the first section (its
+          // heading), and in a part there.
+          const marks: Decoration[] = [];
+          let node: Node | null = first;
+          for (let pos = 0; node; ) {
+            marks.push(Decoration.node(pos, pos + node.nodeSize, { class: "dk-first-block" }));
+            if (!HOLDS_FIRST.has(node.type.name)) break;
+            pos += 1;
+            node = node.firstChild;
+          }
           kept = { first, set: DecorationSet.create(state.doc, marks) };
         }
         return kept.set;

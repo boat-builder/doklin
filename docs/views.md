@@ -151,6 +151,12 @@ Plain CSS, checked once when the view is read. Refused:
   `cross-fade()`, `element()`, `image()`, `src()`, `expression()`;
   `behavior`, `-moz-binding`. A view loads nothing.
 
+Colour, type and corners come from the names `doklin help views` lists
+(`VIEWS`, `cli/src/help.rs`), so a view follows the reader's theme: its
+test checks each is defined for every theme in `src/styles/tokens.css`,
+and they are never renamed or removed. A literal colour is not refused;
+the help tells agents not to write one.
+
 `viewCss(view, scope)` writes it as a page puts it on: `.note` becomes
 `scope.selector`, every other selector is looked for inside it,
 `position: fixed` becomes `absolute`, and each `@keyframes` the view

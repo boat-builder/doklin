@@ -320,7 +320,8 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 ## The title
 
 - A document's title is its file name, without the extension (`docName`,
-  `src/tabs.ts`): drawn above the note (`src/DocTitle.tsx`), never part of
+  `src/tabs.ts`): drawn first in the note's editor (`src/DocTitle.tsx`, put
+  there by `src/noteHead.ts`: *Custom views in the editor*), never part of
   the markdown. A note doesn't open with a `# title` line; an agent's write
   that makes one open so is told, never refused or rewritten
   ([cloud-people-agents.md](cloud-people-agents.md) *Notes on a write*).
@@ -456,8 +457,8 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   pressed (`bar`), and `.html-view` ends where the bar begins. Both by the
   pane's column (below), which the list comes last in.
 - **The pane's scroller is a column** (`.editor-wrap`, a flex column): the
-  title, the tags and the list keep their own heights, and the note
-  (`[data-milkdown-root]`) or the page (`.html-view`) takes what is left,
+  list keeps its own height, and the note (`[data-milkdown-root]`, its
+  title and tags inside) or the page (`.html-view`) takes what is left,
   so a note shorter than its pane fills it. No height is measured and
   written back to the pane (see *No custom property set from script*,
   under the editor's rules). A box in the column that is centred by its
@@ -468,8 +469,9 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   scroller; `VersionPreview` puts its banner there through a portal
   (`bannerSlot`). The scroller's top is where a table keeps its header in
   view (`tablePane.ts`), in a note, a sheet and an old version alike.
-- The title, the tags and the list are the note's column: beside comment
-  cards (`.has-comments`) all three move left with the text. Beside the
+- The title, the tags (both in the editor) and the list are the note's
+  column: beside comment cards (`.has-comments`) all three move left with
+  the text. Beside the
   markers' lane (`.has-comment-lane`, below) nothing moves: the text's own
   right padding gives the lane back.
 
@@ -1416,7 +1418,7 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   the bridge can. So only a shortcut that is harmless when faked goes in
   `APP_SHORTCUTS`, and the app takes one only while the frame holds focus.
 
-## Custom views in the editor (`src/viewSections.ts`)
+## Custom views in the editor (`src/viewSections.ts`, `src/viewDraw.ts`, `src/noteHead.ts`)
 
 The format and the structure a view sees are in `views.md`.
 
@@ -1455,6 +1457,48 @@ The format and the structure a view sees are in `views.md`.
 - `viewSections` is used after every other Markdown reader: remark's
   transforms run in the order they are used, and a part wraps blocks the
   others made (callouts, drive embeds).
+- **The title and the tags are in every note's editor** (`src/noteHead.ts`),
+  viewed or plain, so a view styles them as the rest. They are two elements
+  the host owns (`noteHeadSlots`, one pair per pane side), put in at
+  position 0 as raw widgets, sides -3 and -2: a positive side would let a gap
+  cursor stand above the title, and text put in at 0 would go above them.
+  `stopEvent` and `ignoreSelection` keep the editor out of them, and
+  `tabIndex = -1` keeps a press in their blank space off the editor's root
+  (Enter would act on a hidden selection). App renders `DocTitle` and
+  `TagsRow` into them through portals.
+- **A head is in one editor at a time.** `showHead` takes it from the
+  editor that holds it before putting it in another: an editor being
+  replaced lives on, unmounted later than the next one is made, and two
+  editors redrawing the same elements take them from each other on every
+  update, without end. An editor lets its head go when it unmounts, and a
+  head is put in only by the editor its `Editor` made last.
+- **Crepe's theme reaches the head**: `.milkdown button` takes away a
+  button's border and ground, `.milkdown :focus-visible` its outline, and
+  the editor's text settings (`white-space: pre-wrap` and the like) are
+  inherited. App.css puts each back for the head, by a selector that
+  outweighs Crepe's; check a change there with the computed styles of the
+  head's elements against the same elements outside an editor. A selection
+  there takes the note's colour.
+- Crepe's caret (`.prosemirror-virtual-cursor`) is a widget at position 0,
+  among the head. The editor's form of a view's selectors
+  (`src/viewEditorCss.ts`) counts no widget among a block's siblings, and
+  its `+` steps over up to two.
+- **Drawing** (`src/viewDraw.ts`, on top of the fold): a part's name goes on
+  its block as a class by a node decoration, tabs and toggles keep which is
+  shown in the plugin's state, out of the history. What shows follows the
+  caret, a find's hit and a comment made active (its card picked). When what
+  shows changes with no edit, the plugin tells the editor (`onMoved`), and
+  the comment cards are placed again: the editor's root keeps its size
+  then, so no resize says so. A comment whose words are hidden has its card
+  by the nearest thing holding them that shows (the tab's label, the
+  section's heading).
+- **The view switch** (`src/NoteViewSwitch.tsx`, at the right of the tab
+  bar and in a split pane's header) is for a note with a view only. Shown
+  or plain is per note on each device, never synced (`src/viewChoice.ts`,
+  `doklin:notes-shown-plain`). Its dot is `fitOf` over the note as it
+  stands; its words and the prompts it copies are in `src/viewWords.ts`,
+  which the iPhone mirrors. App keeps each open note's view text and reads
+  it again on a `view` change.
 
 ## Where comment cards stand (`src/commentsRoom.ts`)
 

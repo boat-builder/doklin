@@ -1,14 +1,26 @@
 // The real Editor holding a note with a custom view, for drive-views.mjs.
 // ?doc=launch (views-note.md, the design's Launch plan) or ?doc=big (the
 // same with a table of ?rows= rows under it), or the note in the hash;
-// ?view=0 mounts it with its view not shown; ?theme=. window.__md is the
-// live Markdown, window.__setView(shown) shows the view or the plain note,
-// window.__doc() is the editor's document as JSON, window.__handle the
-// editor's handle.
+// ?draw=launch draws views-note.view over it (else a view with nothing in
+// it: the note is only folded), and ?values=backlog a values rule over the
+// big table too; ?view=0 mounts it with its view not shown;
+// ?theme=. window.__md is the live Markdown, window.__setView(shown) shows
+// the view or the plain note, window.__doc() is the editor's document as
+// JSON, window.__handle the editor's handle. window.__pick(selector) is
+// what a selector picks in the drawn editor, and what the view's matcher
+// picks in the structure; window.__outlines() the structure read off the
+// editor's document and off the Markdown.
 import { StrictMode, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import Editor, { type EditorHandle } from "../src/Editor";
+import { noteHeadSlots } from "../src/noteHead";
+import { outlineOf } from "../src/viewDraw";
+import { editorSelector } from "../src/viewEditorCss";
+import { noteOutline } from "../src/viewFit";
+import { readSelectors, selectAll, type ViewNode } from "../src/viewSelector";
 import NOTE from "./views-note.md?raw";
+import LAUNCH from "./views-note.view?raw";
 import "../src/App.css";
 import "./harness.css";
 
@@ -20,12 +32,13 @@ declare global {
     __doc: () => unknown;
     __handle: { current: EditorHandle | null };
     __ready: boolean;
+    __pick: (selector: string) => { want: string[]; got: string[]; css: string } | string;
+    __outlines: () => { editor: string; markdown: string };
   }
 }
 
-// Nothing in it is drawn yet: the note is folded while it is shown.
-const VIEW = '<view v="1">\n</view>\n';
-
+// A view with nothing in it: the note is only folded while it is shown.
+const EMPTY = '<view v="1">\n</view>\n';
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get("theme") ?? "light";
 
@@ -42,6 +55,9 @@ const doc =
     : location.hash.length > 1
       ? decodeURIComponent(location.hash.slice(1))
       : NOTE;
+// ?values=name: a values rule over the block of that name, too.
+const values = params.get("values");
+const VIEW = params.get("draw") !== "launch" ? EMPTY : values ? LAUNCH.replace("</view>", `<values for=".${values}"/>\n</view>`) : LAUNCH;
 window.__in = doc;
 window.__md = doc;
 window.__ready = false;
@@ -49,6 +65,13 @@ window.__ready = false;
 function Page() {
   const [shown, setShown] = useState(params.get("view") !== "0");
   const ref = useRef<EditorHandle>(null);
+  // The note's title, as the app draws it there; no tags, as the outline
+  // read off the Markdown has none.
+  const [head] = useState(() => {
+    const slots = noteHeadSlots();
+    slots.title.textContent = "Launch plan";
+    return slots;
+  });
   window.__setView = setShown;
   window.__doc = () => ref.current?.document();
   window.__handle = ref;
@@ -66,12 +89,114 @@ function Page() {
               window.__ready = true;
             }}
             view={{ text: VIEW, shown }}
+            head={head}
           />
         </div>
       </section>
     </div>
   );
 }
+
+/* ---------- What a selector picks ---------- */
+
+type Desc = { node?: ProseNode; mark?: unknown; dom: Node; posBefore: number };
+/** What the structure has inside a block: not a node of its own. */
+const INLINE = new Set(["STRONG", "EM", "DEL", "CODE", "A", "IMG", "BR"]);
+const descOf = (e: Node | null): Desc | undefined => (e as unknown as { pmViewDesc?: Desc } | null)?.pmViewDesc;
+
+const editorRoot = () => document.querySelector(".ProseMirror") as HTMLElement;
+
+/** A node of the structure as `kind@pos`: what it is, and where its node
+ *  stands in the editor's document. */
+const named = (tag: string, classes: string[], pos: number | undefined) => {
+  const kind = classes.find((c) => ["note", "title", "tags", "table", "callout", "callout-body", "body"].includes(c));
+  return `${tag}${kind ? "." + kind : ""}@${pos ?? "-"}`;
+};
+
+/** An element of the editor's DOM as the node of the structure it draws,
+ *  told by ProseMirror's own record of what each element draws. */
+function nameOf(e: Element): string {
+  const root = editorRoot();
+  if (e === root) return named("div", ["note"], undefined);
+  for (const kind of ["title", "tags"]) if (e.classList.contains(`dk-note-${kind}`)) return named("div", [kind], undefined);
+  let a: Element | null = e;
+  while (a && a !== root) {
+    const desc = descOf(a);
+    if (desc?.mark || (desc?.node?.isInline && INLINE.has(e.tagName))) return `inline:${e.tagName}`;
+    if (desc && !desc.node) return `widget:${e.tagName}.${e.className}`;
+    if (desc?.node && (desc.dom === a || a !== e)) {
+      const node = desc.node;
+      const pos = desc.posBefore;
+      const own = e === desc.dom;
+      switch (node.type.name) {
+        case "dk_lead":
+          return named("header", [], pos);
+        case "dk_section":
+          return named("section", [], pos);
+        case "dk_body":
+          return named("div", ["body"], pos);
+        case "dk_part":
+          return `part-box@${pos}`;
+        case "heading":
+          return named(`h${node.attrs.level}`, [], pos);
+        case "list_item":
+          return e.tagName === "LI" ? named("li", [], pos) : `item-wrapper@${pos}`;
+        case "table":
+          return own ? named("div", ["table"], pos) : e.tagName === "TABLE" ? named("table", [], pos) : `table-inside:${e.tagName}@${pos}`;
+        case "table_row":
+        case "table_header_row":
+          return named("tr", [], pos);
+        case "table_cell":
+          return named("td", [], pos);
+        case "table_header":
+          return named("th", [], pos);
+        case "callout":
+          return e.classList.contains("callout-body") ? named("div", ["callout-body"], pos) : own ? named("div", ["callout"], pos) : `callout-inside@${pos}`;
+        case "bullet_list":
+          return named("ul", [], pos);
+        case "ordered_list":
+          return named("ol", [], pos);
+        case "blockquote":
+          return named("blockquote", [], pos);
+        case "hr":
+          return named("hr", [], pos);
+        case "code_block":
+          return named(e.classList.contains("dk-v-figure") ? "figure" : "pre", [], pos);
+        default:
+          if (!own) return INLINE.has(e.tagName) ? `inline:${e.tagName}` : `inside:${e.tagName}@${pos}`;
+          return named(e.parentElement?.closest("td, th") ? "cell-p" : "p", [], pos);
+      }
+    }
+    a = a.parentElement;
+  }
+  return `outside:${e.tagName}`;
+}
+
+window.__pick = (selector) => {
+  const read = readSelectors(selector, "style");
+  if (!read.ok) return read.problem;
+  const root = editorRoot();
+  if (!root.id) return "the view is not drawn";
+  const doc = descOf(root)!.node!;
+  const want = selectAll(outlineOf(doc), read.list).map((n) => named(n.tag, n.classes, (n as ViewNode & { pos?: number }).pos));
+  const css = read.list.map((c) => editorSelector(c, `#${root.id}`)).join(", ");
+  // Words and marks inside a block are the structure's, and not in the
+  // outline the matcher reads.
+  const got = [...document.querySelectorAll(css)].map(nameOf).filter((n) => !n.startsWith("inline:"));
+  return { want: want.sort(), got: got.sort(), css };
+};
+
+const tree = (n: ViewNode): string =>
+  [n.tag, ...n.classes].join(".") +
+  Object.entries(n.attrs)
+    .map(([k, v]) => `[${k}=${v}]`)
+    .join("") +
+  (n.children.length ? `(${n.children.map(tree).join(",")})` : "");
+
+window.__outlines = () => ({
+  editor: tree(outlineOf(descOf(editorRoot())!.node!)),
+  markdown: tree(noteOutline(window.__md, "").root),
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

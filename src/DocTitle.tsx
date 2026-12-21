@@ -58,13 +58,28 @@ const DocTitle = forwardRef<DocTitleHandle, Props>(function DocTitle(
     setProblem(null);
   }, [name]);
 
+  // Asked for focus: taken once the field is on the page. The title stands
+  // in its note's editor (src/noteHead.ts), which may still be being made.
+  // A MutationObserver answers in the task that put the field there, before
+  // a key typed after it is taken; a ResizeObserver answers only at the
+  // next frame, and a key typed in between went nowhere.
   useEffect(() => {
     if (!focusNow || readOnly) return;
     const field = fieldRef.current;
     if (!field) return;
-    field.focus();
-    field.select();
-    callbacks.current.onFocused?.();
+    const take = () => {
+      field.focus();
+      field.select();
+      callbacks.current.onFocused?.();
+    };
+    if (field.isConnected) return take();
+    const shown = new MutationObserver(() => {
+      if (!field.isConnected) return;
+      shown.disconnect();
+      take();
+    });
+    shown.observe(document.documentElement, { childList: true, subtree: true });
+    return () => shown.disconnect();
   }, [focusNow, readOnly]);
 
   useImperativeHandle(ref, () => ({

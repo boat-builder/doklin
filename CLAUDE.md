@@ -56,7 +56,7 @@ Read a doc only when the change is in its area.
 
 | Area | Doc |
 |---|---|
-| App shell, `src/backend.ts`, `src/web/`, saving, tabs, windows, editor, frontmatter, mentions, the Notifications list, a note's sections and parts in the editor (`src/viewSections.ts`) | `docs/architecture.md` |
+| App shell, `src/backend.ts`, `src/web/`, saving, tabs, windows, editor, frontmatter, mentions, the Notifications list, a note's sections, parts, title and tags in the editor, drawing a view and its switch (`src/viewSections.ts`, `viewDraw.ts`, `noteHead.ts`) | `docs/architecture.md` |
 | `engine/` (not `versions/`), `src-tauri/src/engine.rs`, `src/cloud.ts`, sync | `docs/cloud.md` |
 | Publishing, public pages | `docs/cloud-publishing.md` |
 | The Drive (files that are not documents): its rules, tables, routes, `doklin drive`, uploads, replacing, sharing, file types, the apps' Drive and viewer, links, comments, tags, files in notes and on pages, the sweep | `docs/drive.md` |
@@ -72,7 +72,7 @@ Read a doc only when the change is in its area.
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 | Building agents in mentions and person tags (not built): an agent's inbox, `doklin inbox` | `docs/agent-mentions-plan.md` |
-| Building custom views (not built past the format, sync, `--view` and the editor's sections): drawing, islands, iPhone, public pages, removing HTML documents | `docs/custom-views-plan.md` |
+| Building custom views (not built past the format, sync, `--view`, the editor's sections and drawing on the Mac and in a browser): islands, iPhone, public pages, removing HTML documents | `docs/custom-views-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a
 change alters those; never add history, "as built" notes or test walkthroughs.
