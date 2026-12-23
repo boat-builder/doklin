@@ -1,6 +1,6 @@
 // What somebody is told: a row per person told, in D1 (`notifications`).
 //
-// Four kinds. `shared`: something was shared with them, or they were added
+// Five kinds. `shared`: something was shared with them, or they were added
 // to a private library, written by the people routes in the batch that puts
 // them on it (spaces.ts, driveShares.ts). One about a Drive share carries
 // its name and what it shares (`drive`), and a shared file's `d-` id
@@ -15,7 +15,10 @@
 // be gone or renamed by the time it is read. `unowned`: a private
 // library was left with nobody, written for the superadmin in the batch that
 // removed its last person from the workspace (`emptiedBy`, spaces.ts); its
-// actor is that person.
+// actor is that person. `integration`: what their connection with another
+// service brings in stopped arriving (integrations.ts), for a reason they
+// can put right, which the list says as it is now (`trouble`); its actor is
+// the integration, and it goes when that is put right.
 //
 // The rule: a notification shows only while its reader can open what it is
 // about. A row holds ids (the section, and for a mention the document's
@@ -35,7 +38,8 @@
 //
 // A phone whose app is closed is told as the row is written (push.ts):
 // whoever writes rows says which, and `pushAfter` sends them on. An
-// `unowned` one is in the superadmin's list and is never sent to a phone.
+// `unowned` one is in the superadmin's list and is never sent to a phone,
+// and neither is an `integration` one.
 // And when its person reads some somewhere else, it is told what is left
 // (`readAfter`).
 //
@@ -43,7 +47,7 @@
 // is a browser's `mentions`: its save says whom it mentions.
 //
 //   GET  /api/notifications[?before=<next>]   {notifications: [{id, kind, actor, space, file?,
-//                                             name?, drive?, tag?, at, read}], unread, next?}: 50 a page, newest
+//                                             name?, drive?, tag?, trouble?, at, read}], unread, next?}: 50 a page, newest
 //                                             first; `next` is the `before` of the page after;
 //                                             `unread` says 100 at most. A mention on a Drive file
 //                                             (`file` a `d-` id) says the file's name in `name`
@@ -66,7 +70,7 @@ import { pushAfter, pushTold, readAfter, type Told } from "./push";
 import { idsOf, withDb } from "./schema";
 import { listOpenSpaces } from "./spaces";
 import { DRIVE_MENTION, OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
-import type { Notification, NotificationsAnswer } from "./wire";
+import type { IntegrationTrouble, Notification, NotificationKind, NotificationsAnswer } from "./wire";
 import { MENTION_DOCS } from "../../src/docPeople";
 import { NAME_MAX } from "../../src/tags";
 
@@ -96,17 +100,22 @@ type Row = {
   drive: "folder" | "file" | null;
   /** A `tagged` one's tag. */
   tag: string | null;
+  /** An `integration` one: what its reader is to put right. */
+  trouble: IntegrationTrouble | null;
 };
+
+const KINDS: readonly string[] = ["mention", "tagged", "unowned", "integration"] satisfies NotificationKind[];
 
 const toNotification = (r: Row): Notification => ({
   id: r.id,
-  kind: r.kind === "mention" || r.kind === "tagged" || r.kind === "unowned" ? r.kind : "shared",
+  kind: KINDS.includes(r.kind) ? (r.kind as NotificationKind) : "shared",
   actor: r.actor,
   space: r.place,
   ...(r.file_id ? { file: r.file_id } : {}),
   ...(r.name !== null ? { name: r.name } : {}),
   ...(r.drive !== null ? { drive: r.drive } : {}),
   ...(r.kind === "tagged" && r.tag !== null ? { tag: r.tag } : {}),
+  ...(r.trouble !== null ? { trouble: r.trouble } : {}),
   at: Number(r.at),
   read: r.read_at !== null,
 });
@@ -137,7 +146,9 @@ async function listNotifications(
                                                   FROM drive_mounts m WHERE m.space_id = notifications.space_id) END AS drive,
                   CASE WHEN kind = 'unowned' OR (kind = 'shared' AND EXISTS (SELECT 1 FROM drive_mounts m WHERE m.space_id = notifications.space_id))
                        THEN (SELECT s.name FROM spaces s WHERE s.id = notifications.space_id)
-                       WHEN ${DRIVE_MENTION} THEN (SELECT f.name FROM drive_files f WHERE f.id = notifications.file_id) END AS name
+                       WHEN ${DRIVE_MENTION} THEN (SELECT f.name FROM drive_files f WHERE f.id = notifications.file_id) END AS name,
+                  CASE kind WHEN 'integration' THEN (SELECT c.trouble FROM connections c
+                                                      WHERE c.member_id = ?1 AND 'x-' || c.service = notifications.actor) END AS trouble
              FROM notifications
             WHERE member_id = ?1 AND ${SHOWN}${before ? " AND (at, id) < (?2, ?3)" : ""}
             ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}`,

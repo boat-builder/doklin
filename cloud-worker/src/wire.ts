@@ -7,6 +7,7 @@
 
 import type { Mount, PublicEntry } from "./manifest";
 import type { Action, PersonRole } from "./roles";
+import type { IntegrationId } from "../../src/integrations";
 import type { DocFacts, TagDef, TagFilter } from "../../src/tags";
 
 /** A row of a section's file list as a device reads it (`GET /api/files`,
@@ -184,7 +185,7 @@ export type LeaseEntry = {
  *  library. `mention`: they were mentioned in a document. `tagged`: they
  *  were put in a document's person tag. `unowned`: a private library was
  *  left with nobody, said to the superadmin. */
-export type NotificationKind = "shared" | "mention" | "tagged" | "unowned";
+export type NotificationKind = "shared" | "mention" | "tagged" | "unowned" | "integration";
 
 /**
  * One notification, as its reader is told it: ids, and no name of anything.
@@ -193,7 +194,8 @@ export type NotificationKind = "shared" | "mention" | "tagged" | "unowned";
 export type Notification = {
   id: string;
   kind: NotificationKind;
-  /** Who did it: a person's id, or an agent's. */
+  /** Who did it: a person's id, an agent's, or an `integration` one's
+   *  integration (`x-…`). */
   actor: string;
   /** What it is about: for `shared` the share or the private library, for
    *  `mention` and `tagged` the section the document is in ("" the shared
@@ -210,6 +212,8 @@ export type Notification = {
   file?: string;
   /** A `tagged` one's tag, by the name it had then. */
   tag?: string;
+  /** An `integration` one: why its notes stopped arriving. */
+  trouble?: IntegrationTrouble;
   at: number;
   read: boolean;
 };
@@ -300,9 +304,11 @@ export type LinksAnswer = { rewritten: number; left: number | null; next?: strin
 /* ---------- The answers ---------- */
 
 /** One row of the directory: a person, a personal agent with whose it is
- *  (`person`), or a workspace agent (`workspaceAgent`). `gone` is a person
- *  who was removed: still the name on what they wrote, and offered nowhere. */
-export type DirectoryEntry = { id: string; name: string; person?: string; workspaceAgent?: true; gone?: true };
+ *  (`person`), a workspace agent (`workspaceAgent`), or an integration
+ *  (`integration`), which `GET /api/meta` lists apart (`integrations`).
+ *  `gone` is a person who was removed: still the name on what they wrote,
+ *  and offered nowhere. */
+export type DirectoryEntry = { id: string; name: string; person?: string; workspaceAgent?: true; integration?: true; gone?: true };
 
 /** Who a credential is, and what it may do. An agent's is never told so
  *  here (it is answered on the document API alone): `agent` and a null
@@ -325,11 +331,75 @@ export type MetaAnswer = {
   you: Who;
   superadmin: { id: string; name: string } | null;
   people: DirectoryEntry[];
+  /** The integrations by the ids their notes are signed with, whether
+   *  anybody connected one or not. Apart from `people`: an app from before
+   *  there were any reads a row there that is no agent's as a person. */
+  integrations: { id: string; name: string }[];
   limits: Limits;
   /** Whether this domain tells phones whose app is closed (push.ts): the
    *  superadmin's to say, and true until they say otherwise. */
   push: boolean;
 };
+
+/** Why an integration's notes stopped arriving, for its person to put right:
+ *  the service takes its key no longer, its folder can't be opened, or the
+ *  section the folder is in holds all the documents it may. */
+export type IntegrationTrouble = "key" | "folder" | "full";
+
+/** One thing a service said is ready: a meeting. `in` is a note now,
+ *  `waiting` is on its way, `left` was left out. `title` is null for one
+ *  that was private, and for one the worker has not been able to read. */
+export type IntegrationItem = {
+  state: "in" | "waiting" | "left";
+  /** Not for one that is `in`. `private`: left out as the switch says;
+   *  `summary`: its summary is still being made; `down`: the service did not
+   *  give it. */
+  why?: "private" | "summary" | "down" | IntegrationTrouble;
+  title: string | null;
+  /** When it took place, or, until that is known, when it was said to be ready. */
+  at: number;
+  /** The note it became: its section ("" Library) and its file there. */
+  note?: { space: string; file: string };
+};
+
+/** Somebody's own connection, as they are shown it (integrations.ts). It is
+ *  made in three steps: the key (it exists), the folder (`folder`), and the
+ *  service's first signed call (`heardAt`). */
+export type Connection = {
+  service: IntegrationId;
+  /** The account, as the service names it: either may be "". */
+  account: { name: string; email: string };
+  madeAt: number;
+  /** Where its notes go: a section ("" Library) and a folder of it ("" its
+   *  top), which nobody may have made yet. */
+  folder: { space: string; dir: string } | null;
+  /** Whether private things are brought in too. */
+  private: boolean;
+  /** When the service last called, with its calls signed as they should be. */
+  heardAt: number | null;
+  /** Its last call was not: the signing secret there is another one, or none. */
+  unsigned: boolean;
+  trouble: IntegrationTrouble | null;
+  /** Since when. */
+  troubleAt: number | null;
+  /** How many things are on their way that can be asked for again now
+   *  (`POST …/catch-up`). */
+  waiting: number;
+  /** The last ones, newest first. */
+  recent: IntegrationItem[];
+};
+
+/** Somebody else's connection, as an owner is shown it. `folder` is null
+ *  while they have chosen none, and `hidden` when it is one the owner can't
+ *  open. */
+export type OthersConnection = { service: IntegrationId; member: string; madeAt: number; folder: { space: string; dir: string } | null; hidden?: true };
+
+/** `GET /api/integrations`: the caller's own, and to an owner the others'. */
+export type IntegrationsAnswer = { connections: Connection[]; others: OthersConnection[] };
+
+/** `GET /api/integrations/<service>/webhook`: what its person gives the
+ *  service, to call the domain by. */
+export type IntegrationWebhook = { url: string; secret: string };
 
 /** `GET /api/worker` (update.ts), the superadmin's: what this worker runs,
  *  whether it holds a Cloudflare token to update itself with, the latest

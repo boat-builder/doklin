@@ -151,6 +151,7 @@ import {
   type TagDef,
   type TagFilter,
 } from "../../src/tags";
+import { integrationBy } from "../../src/integrations";
 import { readView } from "../../src/viewFile";
 import { fitOf, viewFit } from "../../src/viewFit";
 
@@ -672,6 +673,10 @@ async function content(
     "x-doklin-file": headerText(entry.file.path),
     "x-doklin-rev": String(entry.file.rev),
   };
+  // What a note brought in from another service says is that service's word,
+  // and the word of whoever was heard there (integrations.ts).
+  const from = integrationBy(entry.file.madeBy);
+  if (from) headers["x-doklin-from"] = from.name;
   if (what.kind === "document") {
     headers["x-doklin-version"] = what.version;
     if (what.htmlBehind) headers["x-doklin-html-behind"] = "1";

@@ -34,6 +34,7 @@ import type { PersonRole } from "./roles";
 import { withDb } from "./schema";
 import { emptiedBy } from "./spaces";
 import type { DirectoryEntry } from "./wire";
+import { INTEGRATIONS } from "../../src/integrations";
 
 export type Member = {
   id: string;
@@ -227,14 +228,15 @@ export async function listMembers(env: Env): Promise<MemberWithDevices[] | null>
 
 /**
  * Everyone's id and display name, and nothing else — what a `by` in a
- * file list is read with. People first, then agents: an
+ * file list is read with. People first, then agents, then integrations: an
  * agent signs what it changes with its own `a-` id (agents.ts), and a Mac has
  * to be able to put a name to that as well — and, as `person`, whose agent
  * it is, so an app can say "Maya's Research agent" to everyone in the
  * workspace. A workspace agent is nobody's, and says so (`workspaceAgent`):
  * it is what a private library's people can put on it. A removed person is
  * still listed, as `gone`: what they wrote keeps their name, and they are
- * offered nowhere.
+ * offered nowhere. An integration (`integration`) is one Doklin knows,
+ * connected or not (src/integrations.ts).
  *
  * It is served by `GET /api/meta`, the route every engine already asks, so
  * putting a name to an id never costs a request of its own. The People list
@@ -252,15 +254,22 @@ export async function listDirectory(env: Env): Promise<DirectoryEntry[] | null> 
          ) ORDER BY kind, created_at, id`,
       )
       .all<{ id: string; name: string; person: string | null; gone: number; kind: number }>();
-    return results.map((r) => ({
-      id: r.id,
-      name: r.name,
-      ...(r.person ? { person: r.person } : {}),
-      ...(r.kind === 1 && !r.person ? { workspaceAgent: true as const } : {}),
-      ...(r.gone ? { gone: true as const } : {}),
-    }));
+    return [
+      ...results.map((r) => ({
+        id: r.id,
+        name: r.name,
+        ...(r.person ? { person: r.person } : {}),
+        ...(r.kind === 1 && !r.person ? { workspaceAgent: true as const } : {}),
+        ...(r.gone ? { gone: true as const } : {}),
+      })),
+      ...INTEGRATIONS.map(({ author, name }) => ({ id: author, name, integration: true as const })),
+    ];
   });
 }
+
+/** A row of the directory that is a person: no agent of either kind, and no
+ *  integration. */
+export const isPerson = (entry: DirectoryEntry): boolean => entry.person === undefined && !entry.workspaceAgent && !entry.integration;
 
 /** Who the superadmin is, by id and name — what `GET /api/meta` tells
  *  everyone, so the app can say whom to ask. Null when there is none yet, or
@@ -474,6 +483,10 @@ export async function removeMember(env: Env, id: string): Promise<true | Refusal
       db.prepare(`DELETE FROM leases WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM notifications WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM push_devices WHERE member_id = ? AND member_id ${here}`).bind(id),
+      // Their connections with other services: the keys go, and nothing more
+      // is brought in. The notes stay.
+      db.prepare(`DELETE FROM connections WHERE member_id = ? AND member_id ${here}`).bind(id),
+      db.prepare(`DELETE FROM connection_items WHERE member_id = ? AND member_id ${here}`).bind(id),
       // The Drive: what they had seen goes, and the links they made, and
       // their agents made, stop working. What they uploaded keeps their id.
       db.prepare(`DELETE FROM drive_seen WHERE member_id = ? AND member_id ${here}`).bind(id),

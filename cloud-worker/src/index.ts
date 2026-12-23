@@ -61,7 +61,8 @@ export default {
         (r.erased > 0 ? `; ${r.erased} deleted shares erased` : "") +
         (r.drive.purged + r.drive.uploads + r.drive.leftovers > 0
           ? `; Drive: ${r.drive.purged} deleted files purged, ${r.drive.uploads} uploads dropped, ${r.drive.leftovers} leftover objects removed`
-          : ""),
+          : "") +
+        (r.arrived > 0 ? `; ${r.arrived} that waited brought in` : ""),
     );
   },
 } satisfies ExportedHandler<Env>;

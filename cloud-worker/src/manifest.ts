@@ -14,6 +14,7 @@ import {
   AGENT_ID_RE,
   BLOB_HASH_RE,
   ID_RE,
+  INTEGRATION_ID_RE,
   MAX_DESC_LEN,
   MAX_FILE_BYTES,
   MAX_MANIFEST_FILES,
@@ -41,7 +42,8 @@ export type ManifestFile = {
   size: number;
   /** When its content last changed: a rename or a move is no change. */
   mtime?: number;
-  /** Who last changed its content: a member id, or an agent's. */
+  /** Who last changed its content: a member id, an agent's, or an
+   *  integration's. */
   by: string;
   /** When it was made and by whom: the domain's, from the file's first
    *  write (files.ts, `changeStatements`), and what no writer says. None
@@ -103,8 +105,10 @@ const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number
 const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const optionalText = (v: unknown, max: number): boolean =>
   v === undefined || (typeof v === "string" && v.length <= max);
-/** A `by`: the id of a person or an agent. */
-const isAuthor = (v: unknown): boolean => typeof v === "string" && (MEMBER_ID_RE.test(v) || AGENT_ID_RE.test(v));
+/** A `by`: the id of a person, an agent or an integration. A device sends an
+ *  integration's back when it moves a note one brought in. */
+const isAuthor = (v: unknown): boolean =>
+  typeof v === "string" && (MEMBER_ID_RE.test(v) || AGENT_ID_RE.test(v) || INTEGRATION_ID_RE.test(v));
 
 /** What a shared document's manifest is told when it would hold anything else. */
 export const ONE_DOCUMENT_SENTENCE = "a shared document's section holds that document and nothing else";
@@ -116,6 +120,9 @@ function documentStem(path: string): string {
   const dot = lower.lastIndexOf(".");
   return dot > 0 ? lower.slice(0, dot) : lower;
 }
+
+/** What a list past `MAX_MANIFEST_FILES` is told. */
+export const TOO_MANY_FILES = "too many files";
 
 /** What a manifest naming a file outside `syncs` is told. */
 const unsynced = (path: string): string => `${UNSYNCED_SENTENCE} — "${path}" is neither`;
@@ -142,7 +149,7 @@ const oneDocument = (paths: readonly string[]): boolean =>
 function validateFiles(files: unknown, of: ManifestOf): string | null {
   if (!isObject(files)) return "files must be an object";
   const ids = Object.keys(files);
-  if (ids.length > MAX_MANIFEST_FILES) return "too many files";
+  if (ids.length > MAX_MANIFEST_FILES) return TOO_MANY_FILES;
   const seenPaths = new Set<string>();
   for (const id of ids) {
     const f = files[id];
@@ -336,7 +343,7 @@ export const rowProblem = (id: string, now: { file: unknown } | { gone: unknown 
  */
 export function changeProblem(c: ChangeCheck, of: ManifestOf): ManifestProblem | null {
   const bad = (error: string): ManifestProblem => ({ status: 400, error });
-  if (c.size > MAX_MANIFEST_FILES) return bad("too many files");
+  if (c.size > MAX_MANIFEST_FILES) return bad(TOO_MANY_FILES);
   for (const [id, f] of c.files) {
     const problem = fileProblem(id, f);
     if (problem) return bad(problem);

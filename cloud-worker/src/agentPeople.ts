@@ -19,8 +19,9 @@
 // The write's answer says whom what was written mentions (`mentions`), who
 // of them is new (`newMentions`), and each `@` and name that is nobody's
 // mention, with why (`notMentions`): a name two people have, somebody
-// removed, an agent.
+// removed, an agent, an integration.
 
+import { isPerson } from "./members";
 import type { DirectoryEntry } from "./wire";
 import {
   countsOf,
@@ -71,9 +72,6 @@ export const mentionsBefore = (was: Said, list: readonly TagDef[]): Before => ({
   tagged: taggedPeople(was.md, list, was.meta.people),
 });
 
-/** A row of the directory that is a person, not an agent of either kind. */
-const isPerson = (entry: DirectoryEntry): boolean => entry.person === undefined && !entry.workspaceAgent;
-
 /** Why an `@` and each of these names (folded) mentions nobody, for the
  *  names `meant` does not hold. */
 function whyNot(directory: readonly DirectoryEntry[], meant: ReadonlyMap<string, string>): Map<string, string> {
@@ -82,7 +80,7 @@ function whyNot(directory: readonly DirectoryEntry[], meant: ReadonlyMap<string,
   for (const entry of directory) {
     const key = foldName(entry.name);
     if (key === "" || meant.has(key)) continue;
-    if (!isPerson(entry)) other.set(key, `${entry.name} is an agent, and only a person is mentioned.`);
+    if (!isPerson(entry)) other.set(key, `${entry.name} is an ${entry.integration ? "integration" : "agent"}, and only a person is mentioned.`);
     else if (entry.gone) other.set(key, `${entry.name} is no longer in this workspace.`);
     else here.set(key, [...(here.get(key) ?? []), entry]);
   }

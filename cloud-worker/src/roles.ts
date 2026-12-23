@@ -39,6 +39,12 @@ export type Action =
   | "agents.own"
   /** See everybody's agents, and remove any of them. */
   | "agents.manage"
+  /** Connect accounts of one's own with other services, change where what
+   *  they bring in goes, and disconnect them (integrations.ts). */
+  | "integrations.own"
+  /** See who connected what, and disconnect any of it: what somebody's
+   *  connection brings in lands in folders others read. */
+  | "integrations.manage"
   /** Add devices of one's own — another Mac, an iPhone — see them, and sign
    *  one out. Signing out somebody else's is `people.remove`. */
   | "devices.own"
@@ -66,6 +72,8 @@ const TABLE: Readonly<Record<Action, readonly PersonRole[]>> = {
   "people.roles": ["superadmin", "owner"],
   "agents.own": ["superadmin", "owner", "member"],
   "agents.manage": ["superadmin", "owner"],
+  "integrations.own": ["superadmin", "owner", "member"],
+  "integrations.manage": ["superadmin", "owner"],
   "devices.own": ["superadmin", "owner", "member"],
   "pages.manage": ["superadmin", "owner"],
   "libraries.recover": ["superadmin"],
