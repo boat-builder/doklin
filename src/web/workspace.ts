@@ -31,7 +31,7 @@
 import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { ManifestFile, Mount, PublicEntry } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
-import { notificationText } from "../../cloud-worker/src/notificationWords";
+import { integrationText, notificationText } from "../../cloud-worker/src/notificationWords";
 import type {
   FilesAnswer,
   Limits,
@@ -47,6 +47,7 @@ import type {
 import type { DocumentChange, TreeNode } from "../backend";
 import { factsOf, type DocFacts, type TagDef } from "../tags";
 import { isBoardsFile } from "../boards";
+import { integrationBy } from "../integrations";
 import type {
   CloudAppliedEvent,
   CloudConflictEvent,
@@ -1270,6 +1271,11 @@ export class Workspace {
       const abs = row.file === undefined ? null : this.pathOfFile(row.space, row.file);
       path = abs === null ? null : this.relOf(abs);
       name = path === null ? null : splitName(nameIn(path))[0];
+    }
+    if (row.kind === "integration") {
+      // About no place: the integration, and why it stopped (`Integrations`).
+      const by = integrationBy(row.actor)?.name ?? this.nameOf(row.actor);
+      return { id: row.id, kind: row.kind, actor: row.actor, by, text: integrationText(by, row.trouble ?? null), name, path, dir, section: null, library, drive, at: row.at, read: row.read };
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);

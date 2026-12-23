@@ -19,7 +19,7 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 - Loop catchers, right after `authenticate`: `DEVICE_LIMIT` (a person's device) and `AGENT_LIMIT` (an agent's machine), keyed by `tokenId`, numbers in `wrangler.toml`'s `[[ratelimits]]`. Over → `429 {error: "This device is sending too many requests — it will slow down by itself."}` + `Retry-After: 60`, before anything else is done (its `x-doklin-used` included). Approximate, a loop catcher only: the refused request has been counted against the account already. A binding the env lacks is not checked.
 - Bearer kinds (`src/auth.ts`): `OWNER_TOKEN` → **the key**, nobody's sign-in: `GET /api/meta` and `POST /api/auth/recover` only, `403` elsewhere (`handleKey`, `api.ts`). `dka_…` → `agent_tokens` → `agent`; `dkw_…` → a browser's sign-in, `401` as a bearer (*Browser version*); else `tokens` → the person's role, read every request: `superadmin` when the `superadmin` row names them, else `members.role` (`owner` | `member`).
 - **Ahead of the sign-in's read** (`runsAhead`, `src/api.ts`; `signedInAhead`, `src/auth.ts`): `GET /api/meta`, `GET|POST /api/poll`, `GET /api/files` and `GET /api/spaces/<id>/files` run on the caller as the isolate last read their sign-in (by the bearer's hash; never an agent's), while the request reads it again beside the route's own reads; the answer waits for that read and is sent only when it says the same, else the request goes the whole way (`authenticate`, then the route). So revoking, removing and a new role still land on the very next request. Such a route only reads, or writes only what its own batch finds the sign-in standing for (the beat's `guard_fail`, `src/presence.ts`); `x-doklin-used` is recorded once the read says it stands.
-- Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `pages.manage`, `usage.see`; the superadmin also `people.recover`, `libraries.recover` and `workspace.manage`.
+- Gating is `can(role, action)` over the one table in `src/roles.ts`: members hold `work`, `people.see`, `agents.own`, `integrations.own` and `devices.own`; owners also `people.invite`, `people.remove`, `people.roles`, `agents.manage`, `integrations.manage`, `pages.manage`, `usage.see`; the superadmin also `people.recover`, `libraries.recover` and `workspace.manage`.
 - Agent bearer off `/api/agent` → `403`; non-agent bearer on `/api/agent/*` → `403`. A browser's sign-in off `/api/web` and its few reads → `403`; anybody else's credential on `/api/web/*` → `403`. A route the role may not use → `403 {error}`, naming who may (`refusal`, `roles.ts`).
 - No bearer, matched on method and path exactly: `POST /api/auth/join`, `POST /api/agent/login`, `POST /api/web/session`. A join (an invite's code, or a device code) or a trade of the key (`recover`) is how a device gets its bearer; a browser's session takes the same codes.
 - No `DB` / D1 down: every bearer but the key → `503` (never `401`); `/api/meta` with the key still answers, `"d1": null`.
@@ -207,6 +207,10 @@ and so is a shared document that still holds no file a day after it was made (`e
 Before either, in the one batch that reads both, every notification written more than
 `NOTIFICATIONS_KEPT_MS` (90 days) ago is deleted, read or not.
 
+And before the sections, one thing a day that an integration could not bring in is tried
+again (`sweepConnections`; *Integrations*), when `BRING_IN_QUERIES` and `BRING_IN_CALLS` are
+left: the calls are the documents'.
+
 ## Spaces (`src/spaces.ts`, `src/mounts.ts`, `src/api.ts`)
 
 A space is one person's My files (`p-` + their member id's hex, kind `private`), a private
@@ -291,8 +295,8 @@ who cannot open its parent that would leave it without its document is `409`.
 ## Notifications (`src/notifications.ts`; any person, never an agent)
 
 ```
-GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|mention|tagged|unowned,
-     actor, space, file?, tag?, name?, at, read}], unread, next?}: the caller's, newest first, 50 a page;
+GET  /api/notifications[?before=<next>]  {notifications: [{id, kind: shared|mention|tagged|unowned|
+     integration, actor, space, file?, tag?, name?, trouble?, at, read}], unread, next?}: the caller's, newest first, 50 a page;
      `next` is the `before` of the page after; 400 a `before` that is no `next`
 POST /api/notifications/read  {ids: [id]} (≤ 100) | {all: true} → {unread}; another person's id
      marks nothing. Where it marked any, the caller's other phones are told what is left (*Push*)
@@ -316,6 +320,9 @@ POST /api/notifications/mentions  {items: [{space, file, people: [memberId], tag
   `spaces.ts`), `space` the library, `actor` that person. Its reader cannot open the library,
   so the answer names it (`name`, read from `spaces` as the list is read), and the row shows
   while the library still has nobody (`UNOWNED_SQL`): gone once it is taken over or erased.
+- `integration`: what the reader's connection brings in stopped arriving (*Integrations*).
+  `actor` is the integration's id, `space` "", and `trouble` why, read from `connections` as
+  the list is read. One row while it lasts; putting it right deletes it.
 - `mentions` writes a `mention` row for each person named who is here and can open `space`, and
   a `tagged` row for each person put in a tag: never the caller, and nothing for a `space` the
   caller cannot open (the answer is the same). The same person, actor, file, kind and tag again
@@ -353,14 +360,14 @@ DELETE /api/push  → 204: no longer, however often it is said
   what that answered (`idsOf`). Never by when they were written: two requests of one
   person's can read the same millisecond, and the later would send the earlier's row again.
   200 device rows a telling at most; a row read before it is sent is not sent.
-  An `unowned` row is never sent: it waits in the superadmin's list, and the relay has a line
-  for the three kinds alone.
+  An `unowned` and an `integration` row are never sent: they wait in their reader's list, and
+  the relay has a line for the three kinds alone.
 - **Best effort, never queued, never the request's failure.** What is not sent is in the
   list. `settings.push = off` (absent = on) sends nothing and keeps who signed up.
 - **What leaves the domain** is one `POST https://push.doklin.cc/v1/push` (`RELAY`;
   [relay/README.md](../relay/README.md), 40 a request, `later` tried once more):
   `{pushes: [{to: address, env, kind, id, sealed, key: keyId}]}`. No name, no workspace id,
-  no credential. Nothing else in this worker fetches another host.
+  no credential.
 - `sealed` = base64 of nonce (12) ‖ AES-256-GCM ciphertext ‖ tag (16), no associated data,
   under the row's `key`, of the JSON
   `{v: 1, id, ws, title, kind, space, file?, text, at, unread}`: `ws` and `title` the
@@ -392,6 +399,47 @@ DELETE /api/push  → 204: no longer, however often it is said
 - A mention's document is named from its section's list as it is when the row is sent,
   `MAX_SECTIONS_READ` sections a telling; past that, and for a file no list has, the
   sentence names the section.
+
+## Integrations (`src/integrations.ts`, `src/fireflies.ts`; `integrations.own`)
+
+What they are and their rules: [docs/cloud-people-agents.md](../docs/cloud-people-agents.md),
+*Integrations*. `<service>` is `fireflies`, the one there is (`src/integrations.ts`); any other `404`.
+
+```
+POST   /api/hooks/<hook>  no bearer; the service's call. 32 hex digits, minted here. 404 an
+       address that is nobody's; 413 past 64 KB; 429 a loop (`DEVICE_LIMIT`); 401 not signed
+       with the connection's secret (`X-Hub-Signature: sha256=<hex HMAC-SHA256 of the body>`).
+       200 heard, and done: a note, one there already, one left out, or nothing to do with a
+       note. 202 heard, and it waits here. 503 + Retry-After: to be sent again
+GET    /api/integrations  {connections: [Connection], others: [{service, member, madeAt,
+       folder|null, hidden?}]}: the caller's own; `others` to an owner, else []. `hidden`: the
+       owner can't open the folder, which is not said
+PUT    /api/integrations/<service>/key  {key} → {connection}: made, or its key replaced (the
+       address and the secret stay). 400 a key the service does not take, 503 it can't be reached
+PATCH  /api/integrations/<service>  {folder?: {space, dir}, private?, zone?} → {connection};
+       400 a path no note could have, 404 a section the caller can't open
+GET    /api/integrations/<service>/webhook  {url, secret}: what its person gives the service
+POST   /api/integrations/<service>/catch-up  → {connection}: the one that has waited longest is
+       brought in; asked again while `waiting` goes down
+DELETE /api/integrations/<service>  → 204; 404 not connected
+DELETE /api/integrations/<service>/<memberId>  → 204: an owner, anybody's (`integrations.manage`)
+```
+
+`Connection` (`src/wire.ts`) = {service, account: {name, email}, madeAt, folder|null, private,
+heardAt|null, unsigned, trouble: key|folder|full|null, troubleAt, waiting, recent: [{state:
+in|waiting|left, why?, title|null, at, note?: {space, file}}]}, `recent` the last ten, newest
+first. The key is in no answer. `unsigned`: the last call was signed with something else.
+
+- A call is answered once the meeting is a note or is waiting in a row, so nothing is lost of
+  one answered 2xx. A row is held (`claimed_until`, 60 s) by the request bringing it in; a
+  second call meanwhile is 503. The note's id is `f-` + 12 hex of sha256 of service, item and
+  section, so a request cut off after the commit, and two connections into one section, end at
+  one note.
+- A request brings one in: about 20 D1 queries, two bucket calls and one to the service.
+- `key` and `secret` are sealed (`src/seal.ts`: AES-256-GCM, bound to the row and column) with
+  `keys/seal`, made on first use.
+- This worker's requests to other hosts: Fireflies here, the push relay (*Push*), and
+  Cloudflare and GitHub for the superadmin (*Updating itself*, *The account's usage*).
 
 ## Every public address (`src/everyPage.ts`; `pages.manage`)
 
@@ -429,8 +477,8 @@ GET    /api/auth/members  any person; everyone not removed, with role (`superadm
 PATCH  /api/auth/members/<id>  {role: owner|member} → {member}; owner → member withdraws every
        pending invite
 DELETE /api/auth/members/<id>  the row stays with disabled = 1, role member; their invite, tokens,
-       presence, leases, notifications, push sign-ups, what was shared with them and agents go
-       (their My files stays); token hashes go to removed_tokens; removing an owner withdraws
+       presence, leases, notifications, push sign-ups, connections (*Integrations*), what was
+       shared with them and agents go (their My files stays); token hashes go to removed_tokens; removing an owner withdraws
        every pending invite
 POST   /api/auth/devices/code  anyone; {codeHash, expiresAt ≤ 24 h} → 201 {code: {id, createdAt, expiresAt}}:
        a code for a device of the caller's own, stored as their pending invite (replacing it) and
@@ -520,7 +568,8 @@ GET tree?dir=&deep=1[&where=][&today=][&zone=][&after=]  {dir, folders, document
     on today=YYYY-MM-DD, else UTC's; a day against Created or Edited is that whole day in zone=, an
     IANA name, else UTC); 202 {indexing, pending} while the index catches up
 GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -path, -file, -rev,
-    -version, -html-behind: 1, -view: 1 (a note with a custom view); values percent-encoded.
+    -version, -html-behind: 1, -view: 1 (a note with a custom view), -from (the service an
+    integration brought it in from, by name); values percent-encoded.
     clean=1 strips markers; info=1 → JSON row + {kind, comments, tags?, public?, linkTo:
     {workspace, space, file}}, byName, the facts as tree's, named; view: {…version, fits,
     problems}, both read now. Markdown with link
@@ -872,6 +921,7 @@ versions/index.json     {version, horizonDays, snapshots: [{id, ts, device, reas
 versions/snapshots/<id>.json.gz  id = <ts13>-<deviceId>; immutable
 versions/blobs/<hash>   gzip'd, FULL sha256; immutable
 spaces/<spaceId>/…      one space: blobs/, versions/ again, under its prefix
+keys/seal               32 random bytes, create-only: what `src/seal.ts` seals a row's secrets with
 manifest.json           on a domain bound before worker 63, under the section's prefix:
                         {"version":8}, which turns away a worker or app from before then; nothing
                         reads it
@@ -988,7 +1038,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   the sign-in's read*). The worker's tests count the waits (`waits`,
   `test/fake-d1.mjs`).
 
-## D1 (`src/schema.ts`, schema 23)
+## D1 (`src/schema.ts`, schema 26)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -1038,15 +1088,22 @@ mounts        ((space_id, id) PK, dir, rev, by_id, was)   where a share sits in 
 guard_fail    (stale, clash, full)      CHECK (= 0) each: a batch that finds a row moved on, a
                                         path taken or a cap passed inserts a 1, and fails whole;
                                         never holds a row
-notifications (id n-… minted by the table, member_id, kind shared|mention|tagged|unowned, actor,
-               space_id, file_id, tag, at, read_at)   member_id = whose it is to read; actor = a
-               member or an agent; space_id = the share or private library, or a mention's
+notifications (id n-… minted by the table, member_id, kind shared|mention|tagged|unowned|
+               integration, actor, space_id, file_id, tag, at, read_at)   member_id = whose it is
+               to read; actor = a member, an agent or an integration; space_id = the share or private library, or a mention's
                section ('' = shared); file_id = a mention's file, '' otherwise; tag = the
                person tag a `tagged` row puts its reader in, NULL otherwise; by (member_id,
                at, id), and the unread rows by (member_id, at, space_id)
 push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
                every route that ends a sign-in deletes its row, and a send joins `tokens`
+connections   ((member_id, service) PK, hook UNIQUE, secret, key, account_name, account_email,
+               space_id, dir, chosen_at, private, zone, made_at, heard_at, unsigned_at, trouble,
+               trouble_at)   a person's account with another service; secret and key sealed;
+               space_id NULL until a folder is chosen, '' Library
+connection_items ((member_id, service, item) PK, state waiting|in|left, why, title, at, told_at,
+               space_id, file_id, claimed_until)   what the service said is ready; space_id and
+               file_id = its note; by (member_id, service, told_at), the waiting ones by told_at
 settings      (key PK, value)           key plan: free | paid; key push: on | off, absent = on;
                                         keys cloudflare.account, cloudflare.script: where the
                                         worker found itself; release.latest; a wipe keeps it

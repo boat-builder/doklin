@@ -271,14 +271,18 @@ export async function listOpenSpaces(env: Env, auth: Auth): Promise<Space[] | nu
   return all === null ? null : all.filter((s) => s.deletedAt === undefined);
 }
 
-export async function readSpace(db: D1Database, auth: Auth, id: string): Promise<AnySpace | null> {
+/** Whom a section is opened as: a credential's person, or the one a row of
+ *  the worker's own is for (a connection's, integrations.ts). */
+type Asker = Pick<Auth, "memberId">;
+
+export async function readSpace(db: D1Database, auth: Asker, id: string): Promise<AnySpace | null> {
   const row = await spaceStatement(db, auth, id).first<SpaceRow>();
   return row ? toSpace(row) : null;
 }
 
 /** The statement behind `readSpace`: the gate's, for a read that goes to
  *  the database in the same trip (`opensList`). */
-export const spaceStatement = (db: D1Database, auth: Auth, id: string): D1PreparedStatement =>
+export const spaceStatement = (db: D1Database, auth: Asker, id: string): D1PreparedStatement =>
   db.prepare(ONE_SQL).bind(auth.memberId, id);
 
 /** What the gate makes of the space as the caller sees it. */
@@ -289,7 +293,7 @@ const gated = (space: AnySpace | null): AnySpace | "none" => (space && space.del
  * which is also the answer for a space that does not exist and for a deleted
  * one, so the three cannot be told apart; null when the database cannot say.
  */
-export async function openSpace(env: Env, auth: Auth, id: string): Promise<AnySpace | "none" | null> {
+export async function openSpace(env: Env, auth: Asker, id: string): Promise<AnySpace | "none" | null> {
   return withDb(env, async (db) => gated(await readSpace(db, auth, id)));
 }
 

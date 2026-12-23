@@ -16,7 +16,7 @@
 import type { Auth } from "./auth";
 import { Refusal, commit, type Committed } from "./commit";
 import type { Env } from "./env";
-import { listDirectory } from "./members";
+import { isPerson, listDirectory } from "./members";
 import { sharedEnv } from "./spaces";
 import type { DirectoryEntry } from "./wire";
 import { openWorkspace } from "./workspace";
@@ -137,9 +137,9 @@ export function listedFilters(filters: readonly TagFilter[], list: readonly TagD
   return out;
 }
 
-/** The people of the directory, removed ones too: no agent of either kind. */
+/** The people of the directory, removed ones too. */
 export const peopleOf = (directory: readonly DirectoryEntry[]): Person[] =>
-  directory.filter((e) => e.person === undefined && !e.workspaceAgent).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
+  directory.filter(isPerson).map((e) => ({ id: e.id, name: e.name, gone: e.gone === true }));
 
 /** The kinds of tag whose filters name somebody. */
 const NAMES_SOMEBODY = new Set(["person", "createdBy", "editedBy"]);
@@ -149,14 +149,14 @@ const NAMES_SOMEBODY = new Set(["person", "createdBy", "editedBy"]);
  * for (`personFilters`, src/tags.ts): `me` is the caller's person — a
  * personal agent's is the person it belongs to, and a workspace agent,
  * nobody's, has none — and a name the person who alone has it, or for
- * Created by and Edited by, the agent. The directory is read only when a
+ * Created by and Edited by, the agent or integration. The directory is read only when a
  * filter names somebody.
  */
 export async function withPersons(env: Env, auth: Auth, filters: TagFilter[], list: readonly TagDef[]): Promise<TagFilter[]> {
   if (!filters.some((f) => f.value !== null && NAMES_SOMEBODY.has(tagNamed(f.name, list)?.kind ?? ""))) return filters;
   const directory = (await listDirectory(env)) ?? [];
   const people = peopleOf(directory);
-  const agents = directory.filter((e) => e.person !== undefined || e.workspaceAgent).map((e) => ({ id: e.id, name: e.name, gone: false }));
+  const agents = directory.filter((e) => !isPerson(e)).map((e) => ({ id: e.id, name: e.name, gone: false }));
   const me = auth.agent?.workspace ? null : (people.find((p) => p.id === auth.memberId) ?? null);
   return personFilters(filters, list, people, me, agents);
 }
@@ -230,8 +230,8 @@ export function personRefusal(def: TagDef, name: string, directory: readonly Dir
       ? `${here.length} people here are called ${here[0].name}, so the name alone can't say which — a person picks them in Doklin`
       : key === "me"
         ? `"me" is no name — doklin tag writes your person's name for ${def.name}=me`
-        : named && (named.person !== undefined || named.workspaceAgent)
-          ? `${named.name} is an agent, and a person tag holds a person`
+        : named && !isPerson(named)
+          ? `${named.name} is an ${named.integration ? "integration" : "agent"}, and a person tag holds a person`
           : named?.gone
             ? `${named.name} is no longer in this workspace`
             : `nobody here is called "${name}"`;

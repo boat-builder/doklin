@@ -6,7 +6,7 @@
 // made you Owner of “logo.svg”"), are worded here, in the push, by the
 // engine and by the browser's list (`onFile`): change all.
 
-import type { NotificationKind } from "./wire";
+import type { IntegrationTrouble, NotificationKind } from "./wire";
 
 /**
  * What one says. `by` is who did it, in words. `name` is what it is about —
@@ -20,7 +20,7 @@ import type { NotificationKind } from "./wire";
  * is the file's.
  */
 export function notificationText(
-  kind: NotificationKind,
+  kind: Exclude<NotificationKind, "integration">,
   by: string,
   name: string | null,
   section: string | null,
@@ -50,4 +50,19 @@ export function notificationText(
   }
   if (name !== null) return `${by} mentioned you in “${name}”`;
   return section === null ? `${by} mentioned you in a document` : `${by} mentioned you in a document in ${section}`;
+}
+
+/** What an `integration` one says: why what `service` brings in stopped
+ *  arriving, and what its reader does about it. Null: it is settled since. */
+export function integrationText(service: string, trouble: IntegrationTrouble | null): string {
+  switch (trouble) {
+    case "key":
+      return `${service} no longer accepts your API key, so nothing new arrives. Paste a new key`;
+    case "folder":
+      return `The folder ${service} puts your notes in can't be opened. Choose another one`;
+    case "full":
+      return `The folder ${service} puts your notes in is full. Choose another one`;
+    default:
+      return `${service} stopped bringing in your notes for a while`;
+  }
 }

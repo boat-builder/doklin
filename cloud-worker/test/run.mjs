@@ -18,7 +18,7 @@
 // flowchart module then answer instead of 404ing.
 
 import assert from "node:assert/strict";
-import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -90,11 +90,13 @@ const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 25;
+const D1_SCHEMA = 26;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
   "agents",
+  "connection_items",
+  "connections",
   "drive_comments",
   "drive_files",
   "drive_folders",
@@ -1007,15 +1009,15 @@ await test("key: whoever trades a fresh one becomes the superadmin — the role'
 });
 
 await test("roles: a role is the person's — an owner makes another, and it lands on their very next request", async () => {
-  const AN_OWNER = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "usage.see"];
-  const EVERYTHING = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"];
+  const AN_OWNER = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "integrations.own", "integrations.manage", "devices.own", "pages.manage", "usage.see"];
+  const EVERYTHING = ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "integrations.own", "integrations.manage", "devices.own", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"];
   const role = (id, to, token = OWNER) =>
     call(`/api/auth/members/${id}`, { method: "PATCH", token, body: { role: to } });
   const superadmin = (await call("/api/auth/members", { token: OWNER })).json.members.find((m) => m.role === "superadmin");
 
   // What each role may do is one table, and the probe answers the caller's
   // row of it — the same answer every gated route below is decided by.
-  assert.deepEqual((await call("/api/meta", { token: MEMBER })).json.you.can, ["work", "people.see", "agents.own", "devices.own"]);
+  assert.deepEqual((await call("/api/meta", { token: MEMBER })).json.you.can, ["work", "people.see", "agents.own", "integrations.own", "devices.own"]);
   assert.deepEqual((await call("/api/meta", { token: OWNER })).json.you.can, EVERYTHING);
 
   assert.equal((await role(ALICE.id, "owner", MEMBER)).status, 403, "a member cannot make an owner — themselves least of all");
@@ -16593,6 +16595,604 @@ await test("drive pages: a published page shows the Drive files its note names, 
   // Unpublished, nothing of it is served.
   assert.equal((await api("/api/agent/pages?slug=shown-files", { method: "DELETE" })).status, 200);
   assert.equal((await pub(`/shown-files/f/${song.id}/1/song.mp3`)).status, 404);
+});
+
+/* ---------- Integrations ---------- */
+
+/** What Fireflies says of a meeting (its API's `transcript`), `more` over it. */
+const meetingOf = (title, more = {}) => ({
+  title,
+  date: Date.parse("2026-12-23T20:30:00Z"),
+  duration: 42.4,
+  privacy: "link",
+  transcript_url: "https://app.fireflies.ai/view/weekly::M1",
+  speakers: [{ name: "Maya" }, { name: "Speaker 2" }],
+  meeting_attendees: [{ displayName: "Omar" }, { displayName: null, name: "nitin@example.com" }],
+  sentences: [
+    { speaker_name: "Maya", text: "Good morning.", start_time: 1.2 },
+    { speaker_name: "Maya", text: "Shall we start?", start_time: 3 },
+    { speaker_name: "Omar", text: "Yes.", start_time: 65 },
+  ],
+  summary: { overview: "- **Launch:** agreed for the 4th.\n- Omar writes the notes.", short_summary: "", action_items: "**Omar**\nWrite the release notes (12:10)" },
+  meeting_info: { summary_status: "processed" },
+  ...more,
+});
+const noSummary = { summary: { overview: null, short_summary: null, action_items: null }, meeting_info: { summary_status: "processing" } };
+
+/**
+ * A domain of its own, in an isolate of its own, whose worker reaches a
+ * Fireflies that holds `ff.meetings` and takes `ff.keys`, for the length of
+ * `fn`. `connect` sets one up the way the three steps do; `tell` is
+ * Fireflies' call, signed.
+ */
+async function withFireflies(tag, fn) {
+  const isolate = await anotherIsolate(`fireflies-${tag}`);
+  const [bucket, base] = [new FakeR2(), new FakeD1()];
+  const bindings = { DATA: bucket, DB: base, OWNER_TOKEN: "ff-key" };
+  const waiting = [];
+  const ctx = { waitUntil: (work) => waiting.push(work) };
+  const ff = { keys: { "ada-key-0001": { name: "Ada", email: "ada@example.com" } }, meetings: {}, down: false, asked: [] };
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://api.fireflies.ai/graphql", "nothing else is asked");
+    const { query, variables } = JSON.parse(init.body);
+    const key = new Headers(init.headers).get("authorization").replace(/^Bearer /, "");
+    ff.asked.push({ key, id: variables.id });
+    const failed = (code, status = 200) => Response.json({ data: null, errors: [{ code, message: code, extensions: { code, status } }] }, { status });
+    if (ff.down) return failed("too_many_requests", 429);
+    const user = ff.keys[key];
+    if (!user) return failed("auth_failed");
+    if (query.includes("transcripts(")) return Response.json({ data: { user, transcripts: [] } });
+    const found = ff.meetings[variables.id];
+    return found ? Response.json({ data: { transcript: found } }) : failed("object_not_found");
+  };
+  /** The most queries one request made, as D1 counts them. */
+  let most = 0;
+  const ask = async (path, token, { method = "GET", body, headers = {} } = {}) => {
+    const billed = base.billed;
+    const res = await isolate.fetch(
+      new Request(`https://ff.example.com${path}`, {
+        method,
+        headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "x-doklin-device": "d-ff", ...headers },
+        body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+      }),
+      bindings,
+      ctx,
+    );
+    const text = await res.text();
+    while (waiting.length > 0) await waiting.shift();
+    most = Math.max(most, base.billed - billed);
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // a note's text, or nothing
+    }
+    return { status: res.status, headers: res.headers, text, json };
+  };
+  const ada = (await ask("/api/auth/recover", "ff-key", { method: "POST", body: { email: "ada@example.com", name: "Ada" } })).json;
+  await ask("/api/workspace", ada.token, { method: "POST", body: { name: "Acme" } });
+  let codes = 0;
+  const nextCode = () => `FFFFFFFFFFFFFFFFFF${String((codes += 1)).padStart(2, "0")}`;
+  const join = async (name) => {
+    const body = nextCode();
+    await ask("/api/auth/invites", ada.token, { method: "POST", body: { email: `${name.toLowerCase()}@example.com`, name, codeHash: sha256(body), expiresAt: Date.now() + DAY } });
+    return (await ask("/api/auth/join", null, { method: "POST", body: { code: code(body), deviceId: `d-${name.toLowerCase()}`, deviceName: name } })).json;
+  };
+  const agent = async (token, name, scopes) => {
+    const body = nextCode();
+    await ask("/api/auth/agents", token, { method: "POST", body: { name, scopes, codeHash: sha256(body), expiresAt: Date.now() + DAY } });
+    return (await ask("/api/agent/login", null, { method: "POST", body: { code: agentCode(body), machine: "test-runner" } })).json.token;
+  };
+  const connect = async (token, folder, key = "ada-key-0001", more = {}) => {
+    const keyed = await ask("/api/integrations/fireflies/key", token, { method: "PUT", body: { key } });
+    assert.equal(keyed.status, 200, keyed.text);
+    const placed = await ask("/api/integrations/fireflies", token, { method: "PATCH", body: { folder, zone: "Asia/Kolkata", ...more } });
+    assert.equal(placed.status, 200, placed.text);
+    const { url, secret } = (await ask("/api/integrations/fireflies/webhook", token)).json;
+    return { path: new URL(url).pathname, secret };
+  };
+  const tell = (hook, id, event = "meeting.summarized", { more = {}, secret = hook.secret } = {}) => {
+    const body = JSON.stringify({ event, timestamp: Date.now(), meeting_id: id, ...more });
+    return ask(hook.path, null, { method: "POST", body, headers: { "x-hub-signature": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } });
+  };
+  const mine = async (token) => (await ask("/api/integrations", token)).json.connections[0];
+  const told = async (token) => (await ask("/api/notifications", token)).json.notifications;
+  /** The notes a section holds: their paths. */
+  const paths = (space = "") => base.rows("SELECT path FROM files WHERE space_id = ? AND gone = 0 ORDER BY path", space).map((r) => r.path);
+  const textAt = (path, space = "") => {
+    const f = base.rows("SELECT fid, hash FROM files WHERE space_id = ? AND path = ? AND gone = 0", space, path)[0];
+    return f && bucket.store.get(`${space ? `spaces/${space}/` : ""}blobs/${f.fid}/${f.hash}`).bytes.toString("utf8");
+  };
+  /** Move a section's files as a device does: `moved` answers each path's new one. */
+  const moveFiles = async (token, moved, space = "") => {
+    const at = space ? `/api/spaces/${space}` : "/api";
+    const list = await readList(async (p) => (await ask(p, token)).json, at);
+    const files = Object.fromEntries(Object.entries(list.files).map(([fid, f]) => [fid, moved(f.path) === f.path ? f : { ...f, path: moved(f.path), rev: f.rev + 1 }]));
+    const put = await ask(`${at}/files`, token, { method: "POST", body: changeFor(list, { ...list, files }) });
+    assert.equal(put.status, 200, put.text);
+  };
+  const daily = () => isolate.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, bindings, ctx);
+  most = 0;
+  try {
+    await fn({ ask, ff, ada, join, agent, connect, tell, mine, told, paths, textAt, moveFiles, daily, bucket, db: base, isolate, bindings });
+    assert.ok(most <= 40, `a request makes ${most} queries at most, under Workers Free's 50`);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+await test("integrations: connecting — the key is tried before it is kept, sealed where it is, and never answered again; then a folder, then what Fireflies is given", async () => {
+  await withFireflies("connecting", async ({ ask, ff, ada, mine, db: base, bucket, tell }) => {
+    const none = await ask("/api/integrations", ada.token);
+    assert.deepEqual(none.json, { connections: [], others: [] });
+    const key = (value) => ask("/api/integrations/fireflies/key", ada.token, { method: "PUT", body: { key: value } });
+    for (const wrong of ["", "nobodys-key-01", "two words", 7]) {
+      const refused = await key(wrong);
+      assert.equal(refused.status, 400, String(wrong));
+      assert.match(refused.json.error, /^Fireflies doesn't accept that key\. /);
+    }
+    ff.down = true;
+    assert.equal((await key("ada-key-0001")).status, 503);
+    ff.down = false;
+    assert.equal(base.value("SELECT COUNT(*) FROM connections"), 0, "nothing is kept of a key that was not taken");
+    for (const [method, path] of [["PATCH", ""], ["DELETE", ""], ["GET", "/webhook"], ["POST", "/catch-up"]]) {
+      assert.equal((await ask(`/api/integrations/fireflies${path}`, ada.token, { method, body: method === "PATCH" ? { private: true } : undefined })).status, 404, `${method} ${path}`);
+    }
+
+    const made = await key("  ada-key-0001\n");
+    assert.equal(made.status, 200, made.text);
+    const { madeAt, ...connection } = made.json.connection;
+    assert.ok(Math.abs(Date.now() - madeAt) < 60_000);
+    assert.deepEqual(connection, {
+      service: "fireflies",
+      account: { name: "Ada", email: "ada@example.com" },
+      folder: null,
+      private: false,
+      heardAt: null,
+      unsigned: false,
+      trouble: null,
+      troubleAt: null,
+      waiting: 0,
+      recent: [],
+    });
+    const hook = (await ask("/api/integrations/fireflies/webhook", ada.token)).json;
+    assert.match(hook.url, /^https:\/\/ff\.example\.com\/api\/hooks\/[a-f0-9]{32}$/);
+    assert.match(hook.secret, /^[a-f0-9]{32}$/);
+    const row = JSON.stringify(base.rows("SELECT * FROM connections"));
+    assert.ok(!row.includes("ada-key-0001") && !row.includes(hook.secret), "the database holds neither in the clear");
+    assert.equal(bucket.store.get("keys/seal").bytes.length, 32);
+
+    // The folder: one its person can open, whether anybody made it yet or not.
+    const patch = (body) => ask("/api/integrations/fireflies", ada.token, { method: "PATCH", body });
+    for (const [folder, status] of [
+      [{ space: "s-00000bad", dir: "" }, 404],
+      [{ space: "nope", dir: "" }, 400],
+      [{ space: "" }, 400],
+      [{ space: "", dir: ".hidden" }, 400],
+      [{ space: "", dir: "/a" }, 400],
+      [{ space: "", dir: "a/b/c/d/e/f/g/h/i/j/k/l" }, 400],
+    ]) {
+      const refused = await patch({ folder });
+      assert.equal(refused.status, status, JSON.stringify(folder));
+      assert.match(refused.json.error, /\w/);
+    }
+    assert.equal((await patch({ zone: "Mars/Base" })).status, 400);
+    assert.equal((await patch({ private: "yes" })).status, 400);
+    const placed = await patch({ folder: { space: "", dir: "Meetings/Weekly" }, zone: "Asia/Kolkata" });
+    assert.deepEqual(placed.json.connection.folder, { space: "", dir: "Meetings/Weekly" });
+
+    // A call signed with another secret is refused, and said; the test
+    // Fireflies sends, which is about no meeting there is, is the last step.
+    const at = { path: new URL(hook.url).pathname, secret: hook.secret };
+    assert.equal((await tell(at, "TEST", "meeting.transcribed", { secret: "not it" })).status, 401);
+    assert.deepEqual([(await mine(ada.token)).unsigned, (await mine(ada.token)).heardAt], [true, null]);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await tell(at, "TEST", "meeting.transcribed")).status, 200);
+    const now = await mine(ada.token);
+    assert.equal(now.unsigned, false);
+    assert.ok(now.heardAt > 0);
+    assert.deepEqual(now.recent, [], "a test leaves nothing behind");
+
+    // A key replaced: the address and the secret Fireflies has go on.
+    ff.keys["ada-key-0002"] = { name: "Ada L.", email: "ada@example.com" };
+    const again = await key("ada-key-0002");
+    assert.equal(again.json.connection.account.name, "Ada L.");
+    assert.deepEqual(again.json.connection.folder, { space: "", dir: "Meetings/Weekly" });
+    assert.equal(again.json.connection.heardAt, now.heardAt);
+    assert.deepEqual((await ask("/api/integrations/fireflies/webhook", ada.token)).json, hook);
+
+    // Disconnected: the address is nobody's, and the notes are not looked for.
+    assert.equal((await ask("/api/integrations/fireflies", ada.token, { method: "DELETE" })).status, 204);
+    assert.equal((await tell(at, "TEST")).status, 404);
+    assert.equal(base.value("SELECT COUNT(*) FROM connections"), 0);
+  });
+});
+
+await test("integrations: a meeting is one note — written once its summary is there, in the folder chosen, named by its day and title, signed Fireflies; called about again, connected twice or deleted, it is never written a second time", async () => {
+  await withFireflies("one-note", async ({ ask, ff, ada, join, connect, tell, mine, paths, textAt, db: base }) => {
+    const hook = await connect(ada.token, { space: "", dir: "Meetings" });
+    // What is no call: any other address or method, and a body too large.
+    assert.equal((await ask("/api/hooks/nope", null, { method: "POST", body: "{}" })).status, 404);
+    assert.equal((await ask(`/api/hooks/${"0".repeat(32)}`, null, { method: "POST", body: "{}" })).status, 404);
+    assert.equal((await ask(hook.path)).status, 405);
+    assert.equal((await ask(hook.path, null, { method: "POST", body: "x".repeat(70_000) })).status, 413);
+    assert.equal((await ask(hook.path, null, { method: "POST", body: "{}" })).status, 401, "no signature");
+
+    // The transcript is there and the summary is not: it waits, and the call is not wanted again.
+    ff.meetings.M1 = meetingOf("Weekly: plans / next", noSummary);
+    assert.equal((await tell(hook, "M1", "meeting.bot_joined")).status, 200);
+    assert.deepEqual((await mine(ada.token)).recent, [], "a call about something else is heard and passed over");
+    assert.equal((await tell(hook, "M1", "meeting.transcribed")).status, 202);
+    assert.deepEqual(paths(), []);
+    let now = await mine(ada.token);
+    assert.deepEqual(now.recent, [{ state: "waiting", why: "summary", title: "2026-12-24 Weekly - plans - next", at: ff.meetings.M1.date }]);
+    assert.equal(now.waiting, 0, "nothing to ask for again");
+
+    ff.meetings.M1 = meetingOf("Weekly: plans / next");
+    assert.equal((await tell(hook, "M1")).status, 200);
+    const path = "Meetings/2026-12-24 Weekly - plans - next.md";
+    assert.deepEqual(paths(), [path], "the day is its person's, in Kolkata");
+    assert.equal(
+      textAt(path),
+      [
+        "[Recording in Fireflies](https://app.fireflies.ai/view/weekly::M1) · 42 minutes · Maya, Omar",
+        "## Summary",
+        "- **Launch:** agreed for the 4th.\n- Omar writes the notes.",
+        "## Action items",
+        "**Omar**",
+        "- Write the release notes (12:10)",
+        "## Transcript",
+        "**Maya** 00:01\\\nGood morning. Shall we start?",
+        "**Omar** 01:05\\\nYes.",
+      ].join("\n\n") + "\n",
+    );
+    const row = base.rows("SELECT * FROM files")[0];
+    assert.equal(row.by_id, "x-fireflies");
+    now = await mine(ada.token);
+    assert.deepEqual(now.recent, [{ state: "in", title: "2026-12-24 Weekly - plans - next", at: ff.meetings.M1.date, note: { space: "", file: row.fid } }]);
+
+    // Again, and again for a change there: the note is its readers' from here.
+    const asked = ff.asked.length;
+    assert.equal((await tell(hook, "M1", "meeting.transcribed")).status, 200);
+    assert.equal((await tell(hook, "M1", "meeting.summarized", { more: { reprocessed_at: Date.now() } })).status, 200);
+    assert.equal(ff.asked.length, asked, "Fireflies is not even asked");
+    assert.equal(base.value("SELECT rev FROM files"), 1);
+
+    // Two connections into one section: one note.
+    ff.keys["bo-key-00001"] = { name: "Bo", email: "bo@example.com" };
+    const bo = await join("Bo");
+    const theirs = await connect(bo.token, { space: "", dir: "Calls" }, "bo-key-00001");
+    assert.equal((await tell(theirs, "M1")).status, 200);
+    assert.deepEqual(paths(), [path]);
+    assert.deepEqual((await mine(bo.token)).recent[0].note, { space: "", file: row.fid });
+    // Into a section of their own, a note of their own.
+    const own = (await ask("/api/spaces/private", bo.token, { method: "PUT" })).json.space.id;
+    ff.meetings.M2 = meetingOf("Weekly: plans / next");
+    await ask("/api/integrations/fireflies", bo.token, { method: "PATCH", body: { folder: { space: own, dir: "Meetings" } } });
+    assert.equal((await tell(theirs, "M2")).status, 200);
+    assert.deepEqual(paths(own), [path]);
+
+    // The same name for another meeting, twice.
+    assert.equal((await tell(hook, "M2")).status, 200);
+    ff.meetings.M3 = meetingOf("weekly: Plans / next");
+    assert.equal((await tell(hook, "M3")).status, 200);
+    assert.deepEqual(paths(), [path, "Meetings/2026-12-24 Weekly - plans - next 2.md", "Meetings/2026-12-24 weekly - Plans - next 3.md"].sort());
+
+    // Deleted, it stays deleted, for a connection that has never seen it too.
+    const list = await readList(async (p) => (await ask(p, ada.token)).json, "/api");
+    const { [row.fid]: _gone, ...files } = list.files;
+    const gone = { ...list.tombstones, [row.fid]: { path, rev: 2, ts: Date.now(), by: ada.member.id } };
+    assert.equal((await ask("/api/files", ada.token, { method: "POST", body: changeFor(list, { ...list, files, tombstones: gone }) })).status, 200);
+    base.run("DELETE FROM connection_items");
+    assert.equal((await tell(hook, "M1")).status, 200);
+    assert.ok(!paths().includes(path));
+
+    // Names no file could have, and one that would read as another kind.
+    const named = async (id, title) => {
+      const before = paths();
+      ff.meetings[id] = meetingOf(title);
+      assert.equal((await tell(hook, id)).status, 200, title);
+      return paths().filter((p) => !before.includes(p)).join();
+    };
+    assert.equal(await named("N1", ""), "Meetings/2026-12-24 Meeting.md");
+    assert.equal(await named("N2", "  Notes.md  "), "Meetings/2026-12-24 Notes md.md");
+    assert.equal(await named("N3", "Wrap up...\n"), "Meetings/2026-12-24 Wrap up.md");
+    assert.equal((await named("N4", "日本".repeat(80))).length, "Meetings/2026-12-24 .md".length + 66);
+  });
+});
+
+await test("integrations: private meetings are left out until their person says otherwise — with no title kept — and one that is not is never asked about", async () => {
+  await withFireflies("private", async ({ ask, ff, ada, connect, tell, mine, paths, db: base }) => {
+    const hook = await connect(ada.token, { space: "", dir: "" });
+    for (const [i, privacy] of ["owner", "participants", "participatingteammates", "something new", null].entries()) {
+      ff.meetings[`P${i}`] = meetingOf(`Pay review ${i}`, { privacy });
+      assert.equal((await tell(hook, `P${i}`)).status, 200);
+    }
+    assert.deepEqual(paths(), []);
+    const { recent, waiting } = await mine(ada.token);
+    assert.equal(recent.length, 5);
+    assert.ok(recent.every((r) => r.state === "left" && r.why === "private" && r.title === null));
+    assert.equal(waiting, 0);
+    assert.ok(!JSON.stringify(base.rows("SELECT * FROM connection_items")).includes("Pay review"));
+    for (const [i, privacy] of ["teammates", "teammatesandparticipants"].entries()) {
+      ff.meetings[`O${i}`] = meetingOf(`Open ${i}`, { privacy });
+      assert.equal((await tell(hook, `O${i}`)).status, 200);
+    }
+    assert.deepEqual(paths(), ["2026-12-24 Open 0.md", "2026-12-24 Open 1.md"], "the top of a section is a folder too");
+
+    assert.equal((await ask("/api/integrations/fireflies", ada.token, { method: "PATCH", body: { private: true } })).json.connection.private, true);
+    ff.meetings.P9 = meetingOf("One to one", { privacy: "owner" });
+    assert.equal((await tell(hook, "P9")).status, 200);
+    assert.ok(paths().includes("2026-12-24 One to one.md"));
+    assert.equal((await tell(hook, "P0")).status, 200);
+    assert.equal(paths().length, 3, "from then on: what was left out stays out");
+  });
+});
+
+await test("integrations: what can't be read now is kept — Fireflies is asked to call again while it is out of reach; a refused key is told once, and a new one brings in what waited", async () => {
+  await withFireflies("waiting", async ({ ask, ff, ada, connect, tell, mine, told, paths, daily, db: base }) => {
+    const hook = await connect(ada.token, { space: "", dir: "Meetings" });
+    ff.meetings.M1 = meetingOf("One");
+    ff.down = true;
+    const later = await tell(hook, "M1");
+    assert.equal(later.status, 503);
+    assert.ok(Number(later.headers.get("retry-after")) > 0);
+    ff.down = false;
+    assert.equal((await mine(ada.token)).waiting, 1);
+    assert.equal((await tell(hook, "M1")).status, 200);
+    assert.deepEqual(paths(), ["Meetings/2026-12-24 One.md"]);
+
+    // The key was taken back there.
+    const { "ada-key-0001": account } = ff.keys;
+    delete ff.keys["ada-key-0001"];
+    for (const [i, name] of ["Two", "Three", "Four"].entries()) {
+      ff.meetings[`M${i + 2}`] = meetingOf(name);
+      assert.equal((await tell(hook, `M${i + 2}`)).status, 202, "calling again would not help");
+    }
+    let now = await mine(ada.token);
+    assert.deepEqual([now.trouble, now.waiting], ["key", 3]);
+    assert.ok(now.troubleAt > 0);
+    const rows = await told(ada.token);
+    assert.equal(rows.length, 1, "said once, for all three");
+    assert.deepEqual([rows[0].kind, rows[0].actor, rows[0].trouble, rows[0].space, rows[0].read], ["integration", "x-fireflies", "key", "", false]);
+    assert.equal((await ask("/api/poll", ada.token)).json.notifications.unread, 1);
+    // The daily run leaves it alone: only its person can put it right.
+    const asked = ff.asked.length;
+    await daily();
+    assert.equal(ff.asked.length, asked);
+
+    ff.keys["ada-key-0002"] = account;
+    const fixed = await ask("/api/integrations/fireflies/key", ada.token, { method: "PUT", body: { key: "ada-key-0002" } });
+    assert.equal(fixed.json.connection.trouble, null);
+    assert.deepEqual(await told(ada.token), [], "and it is no longer said");
+    let left = fixed.json.connection.waiting;
+    while (left > 0) {
+      const { json } = await ask("/api/integrations/fireflies/catch-up", ada.token, { method: "POST" });
+      assert.equal(json.connection.waiting, left - 1, "one a request");
+      left = json.connection.waiting;
+    }
+    assert.equal(paths().length, 4);
+
+    // What Fireflies stopped calling about is tried by the next call that has nothing of its own to write…
+    ff.down = true;
+    ff.meetings.M5 = meetingOf("Five");
+    ff.meetings.M6 = meetingOf("Six");
+    await tell(hook, "M5");
+    await tell(hook, "M6");
+    ff.down = false;
+    ff.meetings.M7 = meetingOf("Seven", noSummary);
+    assert.equal((await tell(hook, "M7", "meeting.transcribed")).status, 202);
+    assert.ok(paths().includes("Meetings/2026-12-24 Five.md"));
+    // …and by the daily run, one a day.
+    await daily();
+    assert.ok(paths().includes("Meetings/2026-12-24 Six.md"));
+    // A summary that never came: after most of a day, the note without it.
+    await daily();
+    assert.equal(paths().length, 6);
+    base.run("UPDATE connection_items SET told_at = told_at - ? WHERE item = 'M7'", 21 * HOUR);
+    await daily();
+    assert.ok(paths().includes("Meetings/2026-12-24 Seven.md"));
+
+    // Nothing waits longer than a week, and nothing is remembered past ninety days.
+    ff.down = true;
+    ff.meetings.M8 = meetingOf("Eight");
+    await tell(hook, "M8");
+    base.run("UPDATE connection_items SET told_at = told_at - ? WHERE item = 'M8'", 8 * DAY);
+    base.run("UPDATE connection_items SET told_at = told_at - ? WHERE item = 'M1'", 91 * DAY);
+    await daily();
+    assert.equal(base.value("SELECT state FROM connection_items WHERE item = 'M8'"), "left");
+    assert.equal(base.value("SELECT COUNT(*) FROM connection_items WHERE item = 'M1'"), 0);
+    ff.down = false;
+    now = await mine(ada.token);
+    assert.equal(now.waiting, 0);
+  });
+});
+
+await test("integrations: two calls about one meeting at once write one note — one holds it, and the other is told to call again", async () => {
+  await withFireflies("at-once", async ({ ff, ada, connect, tell, paths, db: base }) => {
+    const hook = await connect(ada.token, { space: "", dir: "" });
+    ff.meetings.M1 = meetingOf("Together");
+    const both = await Promise.all([tell(hook, "M1", "meeting.transcribed"), tell(hook, "M1")]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 503]);
+    assert.deepEqual(paths(), ["2026-12-24 Together.md"]);
+    // One cut off after the note was stored, before it was noted here.
+    base.run("UPDATE connection_items SET state = 'waiting', claimed_until = 0");
+    assert.equal((await tell(hook, "M1")).status, 200);
+    assert.deepEqual(paths(), ["2026-12-24 Together.md"]);
+    assert.equal(base.value("SELECT state FROM connection_items"), "in");
+  });
+});
+
+await test("integrations: the folder is followed where it is renamed, moved in its section or shared, and never into another; one its person can't open, or a full one, is told once, and choosing another brings in what waited", async () => {
+  await withFireflies("folder", async ({ ask, ff, ada, join, connect, tell, mine, told, paths, moveFiles, db: base }) => {
+    const bo = await join("Bo");
+    const mineId = (await ask("/api/spaces/private", ada.token, { method: "PUT" })).json.space.id;
+    const hook = await connect(ada.token, { space: mineId, dir: "Meetings" });
+    let n = 0;
+    const next = async () => {
+      n += 1;
+      ff.meetings[`M${n}`] = meetingOf(`No ${n}`);
+      return tell(hook, `M${n}`);
+    };
+    await next();
+    // One note filed away on its own: the folder is made again.
+    await moveFiles(ada.token, (p) => p.replace(/^Meetings\//, "Archive/"), mineId);
+    await next();
+    assert.deepEqual(paths(mineId), ["Archive/2026-12-24 No 1.md", "Meetings/2026-12-24 No 2.md"]);
+    // Two of them together, and no folder of that name any more: it was renamed.
+    await moveFiles(ada.token, (p) => p.replace(/^(?:Archive|Meetings)\//, "Work/Calls/"), mineId);
+    assert.equal((await next()).status, 200);
+    assert.ok(paths(mineId).includes("Work/Calls/2026-12-24 No 3.md"));
+    assert.deepEqual((await mine(ada.token)).folder, { space: mineId, dir: "Work/Calls" });
+    // Another folder chosen is that one, though it is not there yet.
+    await ask("/api/integrations/fireflies", ada.token, { method: "PATCH", body: { folder: { space: mineId, dir: "Meetings" } } });
+    await next();
+    assert.ok(paths(mineId).includes("Meetings/2026-12-24 No 4.md"));
+
+    // Shared: it is a section of its own from here, and Bo reads what arrives.
+    const shared = await ask("/api/spaces", ada.token, { method: "POST", body: { id: "s-0000ff01", kind: "folder", name: "Meetings", members: [bo.member.id], parent: mineId } });
+    assert.equal(shared.status, 201, shared.text);
+    base.run("INSERT OR REPLACE INTO mounts (space_id, id, dir, rev, by_id) VALUES (?, 's-0000ff01', '', 1, ?)", mineId, ada.member.id);
+    assert.equal((await next()).status, 200);
+    assert.deepEqual(paths("s-0000ff01"), ["2026-12-24 No 5.md"]);
+    assert.deepEqual((await mine(ada.token)).folder, { space: "s-0000ff01", dir: "" });
+
+    // Not Ada's to open any more.
+    await ask("/api/integrations/fireflies", ada.token, { method: "DELETE" });
+    ff.keys["bo-key-00001"] = { name: "Bo", email: "bo@example.com" };
+    const theirs = await connect(bo.token, { space: "s-0000ff01", dir: "Bo" }, "bo-key-00001");
+    ff.meetings.B1 = meetingOf("Bo one");
+    ff.meetings.B2 = meetingOf("Bo two");
+    assert.equal((await tell(theirs, "B1")).status, 200);
+    assert.equal((await ask(`/api/spaces/s-0000ff01/members/${bo.member.id}`, ada.token, { method: "DELETE" })).status < 300, true);
+    assert.equal((await mine(bo.token)).trouble, "folder", "said before the next one is due");
+    assert.equal((await tell(theirs, "B2")).status, 202);
+    assert.deepEqual((await told(bo.token)).map((r) => [r.kind, r.trouble]), [["integration", "folder"]]);
+    const chosen = await ask("/api/integrations/fireflies", bo.token, { method: "PATCH", body: { folder: { space: "", dir: "Calls" } } });
+    assert.deepEqual([chosen.json.connection.trouble, chosen.json.connection.waiting], [null, 1]);
+    assert.deepEqual((await told(bo.token)).filter((r) => r.kind === "integration"), []);
+    await ask("/api/integrations/fireflies/catch-up", bo.token, { method: "POST" });
+    assert.deepEqual(paths(), ["Calls/2026-12-24 Bo two.md"]);
+
+    // A section that holds all it may.
+    base.run("UPDATE sections SET files = 5000 WHERE space_id = ''");
+    ff.meetings.B3 = meetingOf("Bo three");
+    assert.equal((await tell(theirs, "B3")).status, 202);
+    assert.equal((await mine(bo.token)).trouble, "full");
+    assert.deepEqual((await told(bo.token)).map((r) => r.trouble), ["full"]);
+    base.run("UPDATE sections SET files = 1 WHERE space_id = ''");
+    await ask("/api/integrations/fireflies/catch-up", bo.token, { method: "POST" });
+    assert.equal((await mine(bo.token)).trouble, null);
+    assert.equal(paths().length, 2);
+  });
+});
+
+await test("integrations: what was said in a meeting does nothing in a note — no comment, mention, link, picture, heading or HTML of its own", async () => {
+  await withFireflies("outside", async ({ ask, ff, ada, connect, tell, textAt }) => {
+    const hook = await connect(ada.token, { space: "", dir: "" });
+    const words = [
+      "# A heading",
+      "Look {>>a comment<<} and {++added++} text.",
+      "Ask @Ada about ![x](https://evil.example/p.png) and [this](javascript:alert(1)).",
+      "<img src=x onerror=alert(1)> &lt;b&gt;",
+      "```\ncode",
+      "| a | b |\n| - | - |",
+    ].join("\n");
+    ff.meetings.M1 = meetingOf("[x](y) {>>hi<<} @Ada", {
+      sentences: [{ speaker_name: "@Ada **bold**", text: words, start_time: 0 }],
+      summary: { overview: words, short_summary: "", action_items: words },
+      speakers: [],
+      meeting_attendees: [{ displayName: "<b>Eve</b>" }],
+      transcript_url: "https://evil.example/view",
+    });
+    assert.equal((await tell(hook, "M1")).status, 200);
+    const text = textAt("2026-12-24 [x](y) {>>hi<<} @Ada.md");
+    assert.ok(text.startsWith("[Recording in Fireflies](https://app.fireflies.ai/view/M1)"), "a link of Fireflies' own, or the one this makes");
+    // As Markdown reads it: three headings, one link, and nothing else that acts.
+    const seen = { heading: [], link: [], image: 0, html: 0, code: 0, table: 0 };
+    const walk = (tokens) => {
+      for (const t of tokens ?? []) {
+        if (t.type === "heading") seen.heading.push(t.text);
+        else if (t.type === "link" && t.raw.startsWith("[")) seen.link.push(t.href);
+        else if (t.type in seen && typeof seen[t.type] === "number") seen[t.type] += 1;
+        walk(t.tokens);
+        walk(t.items);
+      }
+    };
+    walk(new Lexer({ gfm: true }).lex(text));
+    assert.deepEqual(seen, { heading: ["Summary", "Action items", "Transcript"], link: ["https://app.fireflies.ai/view/M1"], image: 0, html: 0, code: 0, table: 0 });
+    assert.ok(!/\{(?:>>|\+\+|--|~~|==)/.test(text), "no comment or edit marks");
+    assert.ok(!/@Ada/.test(text), "nobody is mentioned");
+    assert.equal((await ask("/api/notifications", ada.token)).json.notifications.length, 0);
+  });
+});
+
+await test("integrations: a connection is its person's — an owner sees whose there are, with the folder where they can open it, and disconnects any; an agent never, a removed person's go; a browser does all of it", async () => {
+  await withFireflies("whose", async ({ ask, ff, ada, join, agent, connect, tell, db: base }) => {
+    const bo = await join("Bo");
+    const cy = await join("Cy");
+    ff.keys["bo-key-00001"] = { name: "Bo", email: "bo@example.com" };
+    const boFiles = (await ask("/api/spaces/private", bo.token, { method: "PUT" })).json.space.id;
+    const hook = await connect(bo.token, { space: boFiles, dir: "Meetings" }, "bo-key-00001");
+    await ask("/api/integrations/fireflies/key", cy.token, { method: "PUT", body: { key: "ada-key-0001" } });
+
+    const seen = async (token) => (await ask("/api/integrations", token)).json;
+    const others = (await seen(ada.token)).others;
+    assert.deepEqual(others.map(({ madeAt: _m, ...o }) => o), [
+      { service: "fireflies", member: bo.member.id, folder: null, hidden: true },
+      { service: "fireflies", member: cy.member.id, folder: null },
+    ]);
+    assert.ok(!JSON.stringify(others).includes("bo@example.com"), "the account is not the owner's to know");
+    await ask("/api/integrations/fireflies", bo.token, { method: "PATCH", body: { folder: { space: "", dir: "Calls" } } });
+    assert.deepEqual((await seen(ada.token)).others[0].folder, { space: "", dir: "Calls" });
+    assert.deepEqual((await seen(bo.token)).others, [], "a member sees their own");
+
+    assert.equal((await ask(`/api/integrations/fireflies/${cy.member.id}`, bo.token, { method: "DELETE" })).status, 403);
+    assert.equal((await ask(`/api/integrations/fireflies/${cy.member.id}`, ada.token, { method: "DELETE" })).status, 204);
+    assert.equal((await ask(`/api/integrations/fireflies/${cy.member.id}`, ada.token, { method: "DELETE" })).status, 404);
+    assert.equal((await seen(cy.token)).connections.length, 0);
+    assert.equal((await ask("/api/integrations/slack", bo.token, { method: "DELETE" })).status, 404);
+    assert.equal((await ask("/api/integrations/fireflies/key", bo.token)).status, 405);
+
+    // What it brings in is Fireflies', by name, wherever a name is read.
+    ff.meetings.M1 = meetingOf("Bo's call");
+    assert.equal((await tell(hook, "M1")).status, 200);
+    const { people, integrations } = (await ask("/api/meta", ada.token)).json;
+    assert.deepEqual(integrations, [{ id: "x-fireflies", name: "Fireflies" }]);
+    assert.ok(!people.some((p) => p.id.startsWith("x-")), "apart from the people, for apps from before there were any");
+    const bot = await agent(ada.token, "Reader", ["read", "edit"]);
+    assert.equal((await ask("/api/integrations", bot)).status, 403);
+    const doc = encodeURIComponent("Library/Calls/2026-12-24 Bo's call");
+    const read = await ask(`/api/agent/doc?path=${doc}`, bot);
+    assert.equal(read.status, 200, read.text);
+    assert.equal(read.headers.get("x-doklin-from"), "Fireflies");
+    const wrote = await ask(`/api/agent/doc?path=${encodeURIComponent("Library/Calls/mine")}`, bot, { method: "PUT", body: "Asked @Fireflies.\n" });
+    assert.deepEqual(wrote.json.notMentions, [{ name: "Fireflies", why: "Fireflies is an integration, and only a person is mentioned." }]);
+    assert.equal((await ask(`/api/agent/doc?path=${encodeURIComponent("Library/Calls/mine")}`, bot)).headers.get("x-doklin-from"), null);
+    const info = (await ask(`/api/agent/doc?path=${doc}&info=1`, bot)).json;
+    assert.ok(JSON.stringify(info).includes("Fireflies"), JSON.stringify(info));
+
+    // Cloudflare's own page for a browser: the same routes, by its cookie.
+    const body = "FFWEB000000000000001";
+    await ask("/api/auth/devices/code", bo.token, { method: "POST", body: { codeHash: sha256(body), expiresAt: Date.now() + 5 * 60_000 } });
+    const signed = await ask("/api/web/session", null, { method: "POST", body: { code: code(body) }, headers: OWN_SCRIPT });
+    assert.equal(signed.status, 201, signed.text);
+    const web = { ...OWN_SCRIPT, cookie: signed.headers.get("set-cookie").split(";")[0] };
+    const browser = (path, opts = {}) => ask(`/api/integrations${path}`, null, { ...opts, headers: web });
+    assert.equal((await browser("")).json.connections.length, 1);
+    assert.equal((await browser("/fireflies/webhook")).status, 200);
+    assert.equal((await browser("/fireflies/key", { method: "PUT", body: { key: "bo-key-00001" } })).status, 200);
+    assert.equal((await browser("/fireflies", { method: "PATCH", body: { private: true } })).status, 200);
+    assert.equal((await browser("/fireflies/catch-up", { method: "POST" })).status, 200);
+
+    // Bo leaves: the key goes, the notes stay.
+    assert.equal((await ask(`/api/auth/members/${bo.member.id}`, ada.token, { method: "DELETE" })).status, 204);
+    assert.equal(base.value("SELECT COUNT(*) FROM connections"), 0);
+    assert.equal(base.value("SELECT COUNT(*) FROM connection_items"), 0);
+    assert.equal((await tell(hook, "M1")).status, 404);
+    assert.equal(base.value("SELECT COUNT(*) FROM files WHERE by_id = 'x-fireflies' AND gone = 0"), 1);
+  });
 });
 
 /* ---------- Summary ---------- */

@@ -54,7 +54,7 @@ import {
 } from "./files";
 import { json } from "./http";
 import { ID_RE, MAX_CHANGE_BYTES } from "./layout";
-import { rowProblem, type ManifestFile, type Tombstone } from "./manifest";
+import { TOO_MANY_FILES, rowProblem, type ManifestFile, type Tombstone } from "./manifest";
 import { documentNameOf, kindOf, spaceOf } from "./spaces";
 import type { FilesAnswer, FilesStored } from "./wire";
 import { dbOf } from "./workspace";
@@ -241,7 +241,7 @@ export async function postFiles(request: Request, env: Env): Promise<Response> {
       case "clash":
         return json({ error: "a file would be where a folder is, or inside another file" }, 409);
       case "full":
-        return json({ error: "too many files" }, 409);
+        return json({ error: TOO_MANY_FILES }, 409);
       default:
         throw e;
     }

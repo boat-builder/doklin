@@ -43,12 +43,17 @@
 // before the copies, with calls and queries of their own: what was
 // deleted thirty days ago is purged, abandoned uploads are dropped, and keys
 // the bucket would not let go of are tried again.
+//
+// And of what another service said is ready and could not be brought in
+// (integrations.ts), one is tried again a day, before the sections: with
+// calls and queries of the documents' own.
 
 import { sweepDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { BLOBS_PREFIX, DELETED_KEPT_MS, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
 import { D1_QUERIES_PER_INVOCATION, DRIVE_SWEEP_CALLS, DRIVE_SWEEP_QUERIES, ERASE_QUERIES } from "./limits";
 import { Budget, leaving, metered, withDb, type Queries } from "./schema";
+import { sweepConnections } from "./integrations";
 import { dropMount } from "./mounts";
 import { ERASE_LEAST_QUERIES, eraseSpace, spaceStore } from "./spaces";
 
@@ -89,6 +94,8 @@ export type SweepReport = {
   erased: number;
   /** The Drive: files purged, uploads dropped, leftover keys removed. */
   drive: { purged: number; uploads: number; thumbs: number; leftovers: number };
+  /** Notes brought in from another service that had waited. */
+  arrived: number;
 };
 
 
@@ -115,7 +122,7 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const budget = new Budget(SWEEP_CALLS);
   const queries = new Budget(D1_QUERIES_PER_INVOCATION);
   const run: Env = env.DB ? { ...env, DB: metered(env.DB, queries) } : env;
-  const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0, drive: { purged: 0, uploads: 0, thumbs: 0, leftovers: 0 } };
+  const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0, drive: { purged: 0, uploads: 0, thumbs: 0, leftovers: 0 }, arrived: 0 };
   const over = await withDb(run, async (db) => {
     const [, shares, unfilled] = await db.batch<Over>([
       db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS),
@@ -133,6 +140,7 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
     sweepDrive(run, db, now, DELETED_KEPT_MS, new Budget(DRIVE_SWEEP_CALLS), queries.part(DRIVE_SWEEP_QUERIES)),
   );
   if (drive) report.drive = drive;
+  report.arrived = await sweepConnections(run, now, budget, queries).catch(() => 0);
 
   // The shared workspace, then every space the bucket holds a prefix for:
   // a file list to read for each, so none with no query left to read it.

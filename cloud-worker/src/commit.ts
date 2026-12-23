@@ -39,7 +39,7 @@ import type { Env } from "./env";
 import { MAX_FILE_BYTES, MAX_TOMBSTONES, blobKey } from "./layout";
 import { ChangedIndex, StoredIndex, mountedIndex, type Index } from "./documents";
 import { changeStatements, failedOn, keyOf, overPages, readHead, FileList, storedAnswer, type ChangeSet, type Making, type RowChange } from "./files";
-import { changeProblem, type ManifestFile, type Mount, type PublicEntry, type Tombstone } from "./manifest";
+import { TOO_MANY_FILES, changeProblem, type ManifestFile, type Mount, type PublicEntry, type Tombstone } from "./manifest";
 import { shownPath, storedPath, type At } from "./mount";
 import { documentNameOf, kindOf, spaceOf } from "./spaces";
 import { dbOf } from "./workspace";
@@ -340,6 +340,9 @@ const changedMounts = (was: Readonly<Record<string, Mount>>, now: Readonly<Recor
   );
 };
 
+/** Whether a change was refused because its section holds all it may. */
+export const isFull = (r: Refusal): boolean => r.status === 409 && r.error.endsWith(`: ${TOO_MANY_FILES}`);
+
 /** What somebody a document is shared with is told when a write of theirs
  *  would leave its section without it. */
 export const NOT_YOURS_TO_TAKE =
@@ -531,7 +534,7 @@ export async function commit<T>(
       const failed = failedOn(e);
       if (failed === "full") {
         await sweep(before);
-        return new Refusal(409, "that can't be done here: too many files");
+        return new Refusal(409, `that can't be done here: ${TOO_MANY_FILES}`);
       }
       // Anything else a guard says is another write landing first: read
       // again and make the change again.

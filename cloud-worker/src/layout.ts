@@ -13,6 +13,8 @@
 //   spaces/<spaceId>/…          a person's My files, or something shared (a folder, or one
 //                               document): the same kinds of object again — blobs/, versions/ —
 //                               under its own prefix
+//   keys/seal                   32 random bytes, made the first time something is sealed: what
+//                               the database's sealed columns open with (seal.ts)
 //
 // Nothing public is stored here: public pages are rendered from blobs/. No
 // list of files is either: each section's is rows in the D1 database
@@ -34,6 +36,7 @@ export const VERSIONS_INDEX_KEY = "versions/index.json";
 export const VERSION_SNAPSHOTS_PREFIX = "versions/snapshots/";
 export const VERSION_BLOBS_PREFIX = "versions/blobs/";
 export const SPACES_PREFIX = "spaces/";
+export const SEAL_KEY = "keys/seal";
 
 export const blobKey = (fileId: string, hash: string): string => `${BLOBS_PREFIX}${fileId}/${hash}`;
 export const versionSnapshotKey = (id: string): string => `${VERSION_SNAPSHOTS_PREFIX}${id}.json.gz`;
@@ -65,6 +68,12 @@ export const SHARE_ID_RE = /^s-[a-f0-9]{8}$/;
 export const MEMBER_ID_RE = /^m-[a-f0-9]{8}$/;
 /** An agent: what it signs its changes with. */
 export const AGENT_ID_RE = /^a-[a-f0-9]{8}$/;
+/** An integration (src/integrations.ts): what the notes it brings in are
+ *  signed with. Whose connection brought one in is not said. */
+export const INTEGRATION_ID_RE = /^x-[a-z][a-z0-9-]{1,30}$/;
+/** What a service calls a connection by (`/api/hooks/<it>`): minted by the
+ *  worker, and known to the service and the person who set it up. */
+export const HOOK_RE = /^[a-f0-9]{32}$/;
 /** A Drive file's id, a Drive folder's, and a version's, which is also the
  *  upload's that becomes it: minted by the worker. The `d-` alone says a
  *  file id is the Drive's, never a document's (`f-`, `newFileId`). */

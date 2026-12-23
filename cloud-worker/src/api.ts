@@ -17,7 +17,8 @@
 //                                    name}|null, people: [{id, name, person?, gone?}] — the
 //                                    directory a row's `by` is read with (`person`: an
 //                                    agent's, whose it is; `gone`: a person who was removed),
-//                                    limits, push: whether this domain tells phones whose app
+//                                    integrations: [{id, name}], the same for a row an
+//                                    integration signed (src/integrations.ts), limits, push: whether this domain tells phones whose app
 //                                    is closed}
 //   POST   /api/workspace            superadmin; bind this domain: body {name, deviceName?} → 201
 //                                    409 {workspace} when it already holds one (never overwrites)
@@ -178,6 +179,12 @@
 //   *      /api/auth/agents…         anyone; their own agents — an owner sees everyone's and
 //                                    may remove any
 //
+//   Integrations: another service's things as notes here (integrations.ts lists the routes).
+//
+//   POST   /api/hooks/<hook>         NO BEARER — above the gate: a service's call, signed
+//   *      /api/integrations…        anyone; their own connections — an owner sees whose there are
+//                                    and may disconnect any
+//
 //   The Drive — the store for files that are not documents, beside the file lists and never
 //   in them (drive.ts lists its routes):
 //
@@ -194,8 +201,8 @@
 //                                    largest file the Drive takes and what it holds
 //
 //   The browser version. A browser's sign-in is answered under /api/web and on the
-//   routes above that web.ts lists — the reads it is built from, people, devices and
-//   agents, and sharing — and on nothing else (403); nobody else's credential
+//   routes above that web.ts lists — the reads it is built from, people, devices,
+//   agents and integrations, and sharing — and on nothing else (403); nobody else's credential
 //   is answered under /api/web.
 //
 //   POST   /api/web/session          NO CREDENTIAL — the third route above the gate
@@ -217,6 +224,7 @@ import { wipeDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
+import { handleHook, handleIntegrations } from "./integrations";
 import { UNKNOWN_LIMITS, isPlan, readDriveLimits, readLimits, recordUsage, setDriveLimits, setPlan, usedOf } from "./limits";
 import {
   AGENT_ID_RE,
@@ -300,6 +308,7 @@ import type { AnySpace, MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } fr
 import { browserMay, handleWeb, signIn } from "./web";
 import { handleVersions } from "./versions";
 import { dbOf, openWorkspace } from "./workspace";
+import { INTEGRATIONS } from "../../src/integrations";
 
 const JSON_OBJECT = { httpMetadata: { contentType: "application/json" } };
 
@@ -321,6 +330,10 @@ export async function handleApi(
   ctx: ExecutionContext | undefined,
 ): Promise<Response> {
   const parts = url.pathname.split("/").filter(Boolean); // ["api", section, …]
+
+  // Another service calling, which is no client of ours: its address is what
+  // it is answered on, and its signature (integrations.ts).
+  if (parts.length === 3 && parts[1] === "hooks") return handleHook(request, env, ctx, parts[2]);
 
   // A client older than the release marked mandatory, or a browser tab of
   // another release, is turned away before anything else, a join and a login
@@ -486,7 +499,7 @@ async function signedIn(
     // `superadmin` is everyone's to know: it is whom the app says to ask for
     // what only they can do — an update of the worker, a person's way back in.
     // `limits` are what an engine paces itself by from its first request on.
-    const [workspace, d1, people, superadmin, limits, push] = await Promise.all([
+    const [workspace, d1, directory, superadmin, limits, push] = await Promise.all([
       readWorkspace(env),
       ensureSchema(env),
       listDirectory(env),
@@ -503,7 +516,8 @@ async function signedIn(
       d1,
       you: whoIs(auth),
       superadmin,
-      people: people ?? [],
+      people: (directory ?? []).filter((e) => !e.integration),
+      integrations: INTEGRATIONS.map(({ author, name }) => ({ id: author, name })),
       limits,
       push,
     };
@@ -637,6 +651,11 @@ async function signedIn(
 
   if (section === "auth" && (parts.length === 3 || parts.length === 4)) {
     return handleAuth(request, env, parts, auth);
+  }
+
+  if (section === "integrations") {
+    if (!can(auth.role, "integrations.own")) return notAllowed("integrations.own");
+    return handleIntegrations(request, env, url, ctx, parts, auth);
   }
 
   if (section === "admin" && parts[2] === "wipe" && parts.length === 3) {

@@ -363,8 +363,8 @@ const STEPS: readonly Step[] = [
       `CREATE TABLE IF NOT EXISTS notifications (
          id        TEXT PRIMARY KEY DEFAULT ('n-' || lower(hex(randomblob(8)))),
          member_id TEXT NOT NULL,               -- whose it is to read
-         kind      TEXT NOT NULL,               -- 'shared' | 'mention' | 'unowned' | 'tagged'
-         actor     TEXT NOT NULL,               -- m-xxxxxxxx, or an agent's a-xxxxxxxx
+         kind      TEXT NOT NULL,               -- 'shared' | 'mention' | 'unowned' | 'tagged' | 'integration'
+         actor     TEXT NOT NULL,               -- m-xxxxxxxx, an agent's a-xxxxxxxx, or an integration's x-…
          space_id  TEXT NOT NULL,               -- 'shared': the share. 'mention': the document's section, '' the shared workspace
          file_id   TEXT NOT NULL DEFAULT '',    -- 'mention': the document's file. '' for a share itself
          at        INTEGER NOT NULL,
@@ -874,6 +874,63 @@ const STEPS: readonly Step[] = [
     tables: [],
     columns: [{ table: "search_text", name: "misfit", type: "INTEGER" }],
     sql: [],
+  },
+  {
+    // The accounts people connected with other services (integrations.ts):
+    // a row per person and service. `hook` is the last part of the address
+    // the service calls when something is ready, and is how a call finds its
+    // row. `secret`, what the service signs its calls with, and `key`, what
+    // the worker reads the account with, are sealed (seal.ts). `space_id`
+    // and `dir` are the folder its notes go in: NULL until somebody chose
+    // one. `trouble` is why notes stopped arriving, while they do.
+    //
+    // `connection_items` is a row per thing a service said is ready: on its
+    // way (`waiting`), brought in as a note (`in`), or left out (`left`),
+    // with why. `claimed_until` is one request's hold on a waiting one, so
+    // two calls about one meeting never both bring it in. A title is kept
+    // for the person's list of what arrived, and never for one left out as
+    // private.
+    to: 26,
+    tables: ["connection_items", "connections"],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS connections (
+         member_id     TEXT NOT NULL,           -- m-xxxxxxxx: whose account it is
+         service       TEXT NOT NULL,           -- 'fireflies' (src/integrations.ts)
+         hook          TEXT NOT NULL UNIQUE,    -- 32 hex digits
+         secret        TEXT NOT NULL,           -- sealed
+         key           TEXT NOT NULL,           -- sealed
+         account_name  TEXT NOT NULL,           -- the account, as the service names it; '' when it does not
+         account_email TEXT NOT NULL,
+         space_id      TEXT,                    -- '' Library; NULL until a folder is chosen
+         dir           TEXT NOT NULL DEFAULT '', -- the folder of that section; '' its top
+         chosen_at     INTEGER,                 -- when its person chose that folder
+         private       INTEGER NOT NULL DEFAULT 0, -- 1: private things are brought in too
+         zone          TEXT NOT NULL DEFAULT '', -- where its person is (Asia/Kolkata): the day a title says
+         made_at       INTEGER NOT NULL,
+         heard_at      INTEGER,                 -- the last call signed with the secret
+         unsigned_at   INTEGER,                 -- the last call that was not
+         trouble       TEXT,                    -- 'key' | 'folder' | 'full'
+         trouble_at    INTEGER,
+         PRIMARY KEY (member_id, service)
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS connection_items (
+         member_id     TEXT NOT NULL,
+         service       TEXT NOT NULL,
+         item          TEXT NOT NULL,           -- the service's own id for it
+         state         TEXT NOT NULL,           -- 'waiting' | 'in' | 'left'
+         why           TEXT,                    -- 'summary' | 'private' | 'key' | 'folder' | 'full' | 'down'
+         title         TEXT,
+         at            INTEGER,                 -- when it took place, once known
+         told_at       INTEGER NOT NULL,        -- when the service first said it is ready
+         space_id      TEXT,                    -- the note it became: its section
+         file_id       TEXT,                    -- and its file there
+         claimed_until INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (member_id, service, item)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS connection_items_told ON connection_items(member_id, service, told_at)`,
+      // The ones on their way, whosever: what the daily run looks for.
+      `CREATE INDEX IF NOT EXISTS connection_items_waiting ON connection_items(told_at) WHERE state = 'waiting'`,
+    ],
   },
 ];
 
