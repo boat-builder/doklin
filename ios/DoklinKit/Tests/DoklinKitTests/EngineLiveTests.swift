@@ -3,8 +3,8 @@
 // verify-harness/drive-ios.mjs, which also mints the device code this joins
 // with, and answers what only the domain's side can do (another person
 // sharing a folder with this one, something shared deleted on another
-// device, whether somebody was told they were mentioned). Skipped when run
-// without it.
+// device, whether somebody was told they were mentioned, Fireflies calling).
+// Skipped when run without it.
 //
 // One journey, because the engine is one per process and a device code
 // works once: join as a device through the models the screens use, hold the
@@ -12,7 +12,8 @@
 // up, make and rename the workspace's tags, share from My files, take what is
 // shared with this person, be told of it — in the app, and through the relay
 // as a phone whose app is closed is — have what she reads on another device
-// take its banner down here, mention somebody, and leave.
+// take its banner down here, mention somebody, connect Fireflies and have a
+// meeting arrive, and leave.
 
 import XCTest
 #if canImport(FoundationNetworking)
@@ -865,6 +866,62 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse(toldOfOrphan.items?.contains { $0.kind == .unowned } ?? true, "\(String(describing: toldOfOrphan.items))")
         browse.load()
         XCTAssertEqual(browse.groups.first { $0.section == .team(orphan.id) }?.people, 1)
+
+        // Fireflies, connected from here in its three steps: a key it does
+        // not know is refused in words, one it does names its account; then
+        // the folder, which nobody made yet; then its first call, signed.
+        let fireflies = IntegrationService.fireflies
+        let integrations = workspace.integrations
+        await integrations.load()
+        XCTAssertEqual(integrations.lists?.connections, [], "\(integrations.phase)")
+        do {
+            try await integrations.key(fireflies, "not-a-key-it-knows")
+            XCTFail("a key Fireflies does not know was taken")
+        } catch {
+            XCTAssertTrue(((error as? DoklinError)?.message ?? "").contains("Fireflies doesn't accept that key"), "\(error)")
+        }
+        XCTAssertNil(integrations.mine(fireflies))
+        try await integrations.key(fireflies, " harness-fireflies-key\n")
+        XCTAssertEqual(integrations.mine(fireflies).map { IntegrationWords.account(fireflies, $0.account) }, "Sherin’s Fireflies account")
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .folder)
+        let meetings = IntegrationFolders.offered(fireflies.folder, in: try XCTUnwrap(workspace.status))
+        XCTAssertEqual(meetings, "My files/Meetings")
+        try await integrations.change(fireflies, folder: IntegrationFolders.folder(at: meetings, in: try XCTUnwrap(workspace.status)), isPrivate: false)
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .webhook)
+        let given = try await integrations.webhook(fireflies)
+        XCTAssertTrue(given.url.contains("/api/hooks/") && !given.secret.isEmpty, given.url)
+        try await ask("meeting")
+        await integrations.load()
+        let connected = try XCTUnwrap(integrations.mine(fireflies))
+        XCTAssertEqual(IntegrationStage.of(connected), .connected)
+        XCTAssertEqual(integrations.badge.connected, 1)
+
+        // The meeting is a note in that folder, on this device as any other
+        // is, and signed Fireflies: a name a search can ask for, and nobody
+        // to mention. Its row leads to it.
+        let meeting = try XCTUnwrap(connected.recent.first)
+        let arrived = "\(meetings)/\(try XCTUnwrap(meeting.title)).md"
+        try await eventually(device, root, "the meeting, a note on this device") { workspace.files.exists(arrived) }
+        XCTAssertTrue(try workspace.files.text(arrived).contains("The launch is on the 4th."))
+        let itsNote = try XCTUnwrap(meeting.note)
+        let here = try XCTUnwrap(workspace.status)
+        let itsLink = DocLinks.pageLink(domain: here.domain, workspace: here.wsId, space: itsNote.space, file: itsNote.file)
+        let ledTo = await workspace.page(try XCTUnwrap(URL(string: itsLink)))
+        XCTAssertEqual(ledTo, arrived)
+        await workspace.loadDirectory(fresh: true)
+        let facts = await workspace.facts()
+        XCTAssertEqual(facts[arrived]?.createdBy.map { workspace.whoWords($0) }, "Fireflies", "\(String(describing: facts[arrived]))")
+        XCTAssertTrue(workspace.bots.contains { $0.name == "Fireflies" })
+        XCTAssertFalse((workspace.agents + workspace.mentionable).contains { $0.name == "Fireflies" })
+
+        // Its settings, and disconnected: the note stays.
+        try await integrations.change(fireflies, folder: IntegrationFolder(space: "", dir: "Projects"))
+        try await integrations.change(fireflies, isPrivate: true)
+        XCTAssertEqual(integrations.mine(fireflies)?.folder, IntegrationFolder(space: "", dir: "Projects"))
+        XCTAssertEqual(integrations.mine(fireflies)?.private, true)
+        try await integrations.disconnect(fireflies)
+        XCTAssertNil(integrations.mine(fireflies))
+        XCTAssertTrue(workspace.files.exists(arrived))
 
         // Library has a history of its own; the workspace's root, which
         // holds the sections, has none.

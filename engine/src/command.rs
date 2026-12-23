@@ -4,8 +4,8 @@
 //! types each one (src-tauri/src/cloud.rs, versions.rs). An app with no Tauri
 //! — the iPhone, through ffi/ — calls them here: the same names, the
 //! arguments the Mac's frontend sends (an object, camelCase keys) and the
-//! same answers. A command added to cloud/mod.rs, cloud/drive.rs or versions/mod.rs gets an
-//! arm here; `every_command_has_an_arm` fails until it does.
+//! same answers. A command added to cloud/mod.rs, cloud/drive.rs, cloud/integrations.rs or
+//! versions/mod.rs gets an arm here; `every_command_has_an_arm` fails until it does.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,6 +78,22 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_agent_revoke_machine" => json(
             cloud::cloud_agent_revoke_machine(core, a.get("root")?, a.get("agentId")?, a.get("tokenId")?).await?,
         ),
+        "cloud_integrations" => json(cloud::cloud_integrations(core, a.get("root")?).await?),
+        "cloud_integration_key" => {
+            json(cloud::cloud_integration_key(core, a.get("root")?, a.get("service")?, a.get("key")?).await?)
+        }
+        "cloud_integration_change" => {
+            json(cloud::cloud_integration_change(core, a.get("root")?, a.get("service")?, a.get("change")?).await?)
+        }
+        "cloud_integration_webhook" => {
+            json(cloud::cloud_integration_webhook(core, a.get("root")?, a.get("service")?).await?)
+        }
+        "cloud_integration_catch_up" => {
+            json(cloud::cloud_integration_catch_up(core, a.get("root")?, a.get("service")?).await?)
+        }
+        "cloud_integration_remove" => {
+            json(cloud::cloud_integration_remove(core, a.get("root")?, a.get("service")?, a.get("memberId")?).await?)
+        }
         "cloud_worker_status" => json(cloud::cloud_worker_status(core, a.get("root")?).await?),
         "cloud_worker_connect" => json(cloud::cloud_worker_connect(core, a.get("root")?, a.get("paste")?).await?),
         "cloud_usage" => json(cloud::cloud_usage(core, a.get("root")?).await?),
@@ -289,6 +305,7 @@ mod tests {
         let here = include_str!("command.rs");
         let mut cloud = declared(include_str!("cloud/mod.rs"), "cloud_");
         cloud.extend(declared(include_str!("cloud/drive.rs"), "cloud_drive_"));
+        cloud.extend(declared(include_str!("cloud/integrations.rs"), "cloud_integration"));
         let versions = declared(include_str!("versions/mod.rs"), "versions_");
         assert!(cloud.len() > 30 && versions.len() > 10, "the command lists were not read");
         for name in cloud.iter().chain(versions.iter()) {

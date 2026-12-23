@@ -56,7 +56,8 @@ import type {
   EveryPage,
   WorkerProgress,
 } from "./cloud";
-import type { UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
+import type { Connection, IntegrationWebhook, IntegrationsAnswer, UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
+import type { IntegrationId } from "./integrations";
 import type { WorkspaceDocument } from "./docLinks";
 import type {
   DriveAim,
@@ -604,6 +605,40 @@ export interface CloudAccess {
   agentRevokeMachine(root: string, agentId: string, tokenId: string): Promise<void>;
 }
 
+/** What changes of a connection: any of them. */
+export type IntegrationChange = {
+  /** Where its notes go: a section ("" Library) and a folder of it ("" its
+   *  top), which nobody need have made yet. */
+  folder?: { space: string; dir: string };
+  /** Whether private things are brought in too. */
+  private?: boolean;
+  /** The time zone this person is in, by name: whose days its notes are
+   *  called by. */
+  zone?: string;
+};
+
+/** Integrations: another service's things as notes here. This person
+ *  connects their own account; the domain brings the notes in
+ *  (cloud-worker/src/integrations.ts), and they arrive as any other does.
+ *  What each step is refused with is a sentence. */
+export interface CloudIntegrations {
+  /** This person's connections, and to an owner everybody else's, whose and
+   *  where. */
+  list(root: string): Promise<IntegrationsAnswer>;
+  /** Connect with the API key this person made in the service, or replace
+   *  the key. It goes to the domain and is never shown again. */
+  key(root: string, service: IntegrationId, key: string): Promise<Connection>;
+  change(root: string, service: IntegrationId, change: IntegrationChange): Promise<Connection>;
+  /** What this person gives the service, to call the domain by. */
+  webhook(root: string, service: IntegrationId): Promise<IntegrationWebhook>;
+  /** Bring in the one thing that has waited the longest. Asked again for as
+   *  long as `waiting` goes down. */
+  catchUp(root: string, service: IntegrationId): Promise<Connection>;
+  /** Disconnect this person's account, or, with `memberId`, as an owner that
+   *  person's. The notes stay. */
+  disconnect(root: string, service: IntegrationId, memberId: string | null): Promise<void>;
+}
+
 /** Sharing: a folder or a document of your own with the people you pick,
  *  who has it, deleting it for everyone and bringing it back; and private
  *  libraries, whose people are added, taken off, and whose deleting and
@@ -1076,6 +1111,7 @@ export interface Backend {
   readonly worker?: CloudWorker;
   readonly usage?: CloudUsage;
   readonly access?: CloudAccess;
+  readonly integrations?: CloudIntegrations;
   readonly shares?: CloudShares;
   readonly session?: Session;
   readonly versions?: Versions;

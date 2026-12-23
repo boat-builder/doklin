@@ -44,6 +44,7 @@ import {
   type CloudStatus,
   type PublicPage,
 } from "./cloud";
+import { integrationPage, type IntegrationAt } from "./CloudIntegrations";
 import CloudPanel from "./CloudPanel";
 import InfoDialog from "./InfoDialog";
 import ShareChip from "./ShareChip";
@@ -149,6 +150,7 @@ import { useUpdateCheck, RELEASES_PAGE, type UpdateController } from "./updater"
 import UpdateRequired from "./UpdateRequired";
 import HtmlView, { type HtmlViewHandle } from "./HtmlView";
 import { mergeHtmlThreads, type HtmlThread } from "./htmlComments";
+import { integrationBy } from "./integrations";
 import { sanitizeAuthor, sanitizeBody } from "./criticMarkup";
 import {
   MD_EXT_RE,
@@ -184,7 +186,7 @@ import {
   type ShareNamed,
   type WorkspaceDocument,
 } from "./docLinks";
-import { agentsOf, cannotOpenNotice, canOpen, foldName, peopleForSidecar, peopleOf, sameNameNotice, samePeople, type Person } from "./docPeople";
+import { botsOf, cannotOpenNotice, canOpen, foldName, peopleForSidecar, peopleOf, sameNameNotice, samePeople, type Person } from "./docPeople";
 import type { RailLinks, RailPeople } from "./CommentsRail";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
@@ -1408,7 +1410,7 @@ export default function App() {
   // read with the documents, as its backend holds them, and asked for anew
   // when an `@` list opens (`fresh`), so somebody invited a minute ago is
   // in it. None in a folder that doesn't sync.
-  const [directory, setDirectory] = useState<{ root: string; people: Person[]; agents: Person[] } | null>(null);
+  const [directory, setDirectory] = useState<{ root: string; people: Person[]; bots: Person[] } | null>(null);
   const readDirectory = useCallback(
     (fresh: boolean) => {
       if (!workspaceRoot || !syncsHere) return;
@@ -1417,11 +1419,11 @@ export default function App() {
         .directory(root, fresh)
         .then((rows) => {
           const people = peopleOf(rows);
-          const agents = agentsOf(rows);
+          const bots = botsOf(rows);
           setDirectory((prev) =>
-            prev && prev.root === root && samePersons(prev.people, people) && samePersons(prev.agents, agents)
+            prev && prev.root === root && samePersons(prev.people, people) && samePersons(prev.bots, bots)
               ? prev
-              : { root, people, agents },
+              : { root, people, bots },
           );
         })
         .catch((e) => console.error("reading the people failed", e));
@@ -1431,7 +1433,7 @@ export default function App() {
   useEffect(() => readDirectory(false), [readDirectory, treeRefreshToken]);
   const askForPeople = useCallback(() => readDirectory(true), [readDirectory]);
   const workspacePeople = directory && syncsHere && directory.root === workspaceRoot ? directory.people : null;
-  const workspaceAgents = directory && syncsHere && directory.root === workspaceRoot ? directory.agents : NO_PEOPLE;
+  const workspaceBots = directory && syncsHere && directory.root === workspaceRoot ? directory.bots : NO_PEOPLE;
   useEffect(() => {
     peopleRef.current = workspacePeople ?? [];
   }, [workspacePeople]);
@@ -1449,6 +1451,7 @@ export default function App() {
   // domain), and the transient notices. The held mass-deletion's paths ride
   // the event that announced it; the Sync page lists them.
   const [cloudPage, setCloudPage] = useState<CloudPage | null>(null);
+  const [cloudIntegration, setCloudIntegration] = useState<IntegrationAt>(null);
   const [cloudSetup, setCloudSetup] = useState<CloudSetupMode | null>(null);
   // The workspace's own surfaces, reached from its menu and its sections:
   // the Share dialog, with the folder or the document it is open on.
@@ -1547,6 +1550,7 @@ export default function App() {
   // The Cloud window, on `page`, or where it opens of itself: on the worker
   // when the gear's badge is for it, else on Sync.
   const openCloud = useCallback((page?: CloudPage) => {
+    setCloudIntegration(null);
     setCloudPage(page ?? cloudOpening(cloudForRootRef.current, backend.worker != null));
   }, []);
   // Stopping from the sidebar is immediate and undoable: the toast's Undo
@@ -2896,6 +2900,15 @@ export default function App() {
         setUnownedToken((t) => t + 1);
         return;
       }
+      // An integration that stopped: its page in the Cloud window, which says
+      // why and has what puts it right. The iPhone leads to the same page
+      // (`Shell.open`) — change both.
+      if (item.kind === "integration") {
+        const service = integrationBy(item.actor);
+        setCloudIntegration(service && integrationPage(service.id));
+        setCloudPage("integrations");
+        return;
+      }
       // A mention in a comment on a Drive file, or a person tag of one: the
       // Drive in the documents' place, the file in its viewer — a mention's
       // with its Comments showing, a tag's with its Details. A Drive share:
@@ -3525,6 +3538,20 @@ export default function App() {
         await followTo(target, origin, side, newTab);
       }),
     [inTurn, pushToast, workspaceRoot, openExternal, followFrom, followTo, openDriveLink],
+  );
+
+  // The note a page's link names, in a tab of its own: what the Cloud window
+  // opens, which is over the panes and in none of them.
+  const openPageLink = useCallback(
+    async (url: string) => {
+      try {
+        const page = await backend.cloud.follow(url);
+        if (page !== null) await openTab(page);
+      } catch (e) {
+        pushToast("info", errText(e));
+      }
+    },
+    [openTab, pushToast],
   );
 
   // A note picked in *Linked from* under the pane on `side` (LinkedFrom.tsx):
@@ -7285,9 +7312,9 @@ export default function App() {
     (id: string | null): string | null => {
       if (id === null) return null;
       if (id === meId) return "you";
-      return [...(workspacePeople ?? NO_PEOPLE), ...workspaceAgents].find((p) => p.id === id)?.name ?? null;
+      return [...(workspacePeople ?? NO_PEOPLE), ...workspaceBots].find((p) => p.id === id)?.name ?? null;
     },
-    [meId, workspacePeople, workspaceAgents],
+    [meId, workspacePeople, workspaceBots],
   );
   // The shares and the private libraries this person can open, as a
   // sentence about a document in one names it (`Sections.named`,
@@ -8497,7 +8524,7 @@ export default function App() {
           focusToken={wsFocusToken}
           tagList={tagList}
           people={workspacePeople ?? NO_PEOPLE}
-          agents={workspaceAgents}
+          bots={workspaceBots}
           me={workspacePeople?.find((p) => p.id === meId) ?? null}
           drive={hasDrive && cloudForRoot ? { side: mainMode, workspace: cloudForRoot.name, onOpen: openFound } : undefined}
         />
@@ -8847,6 +8874,8 @@ export default function App() {
           cloud={cloudForRoot}
           page={cloudPage}
           onPage={setCloudPage}
+          integration={cloudIntegration}
+          onIntegration={setCloudIntegration}
           pendingDeletePaths={
             pendingDeletes && pendingDeletes.root === workspaceRoot ? pendingDeletes.paths : []
           }
@@ -8878,6 +8907,10 @@ export default function App() {
           onOpenFile={(p) => {
             setCloudPage(null);
             void openTab(p);
+          }}
+          onOpenLink={(url) => {
+            setCloudPage(null);
+            void openPageLink(url);
           }}
           onOpenExternal={openExternal}
         />

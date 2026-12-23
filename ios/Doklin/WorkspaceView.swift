@@ -167,12 +167,12 @@ struct WorkspaceView: View {
     /// is about: the list shows meanwhile, the domain has just been asked
     /// (`Workspaces.chose`), and it opens once it is here, unless the
     /// person has gone somewhere else by then. A private library left with
-    /// nobody never comes, and a Drive file is never on this iPhone, so
-    /// nothing is waited for. What is further back
+    /// nobody never comes, a Drive file is never on this iPhone and an
+    /// integration is no file, so nothing is waited for. What is further back
     /// than the list's newest pages stays a row in the list.
     private func open(notification id: String) async {
         var item = await workspace.notification(id)
-        if let found = item, found.path == nil, found.kind != .unowned, found.drive == nil {
+        if let found = item, found.path == nil, found.kind != .unowned, found.kind != .integration, found.drive == nil {
             _ = await device.synced(workspace.root, within: Workspaces.arrivalWait)
             item = await workspace.notification(id) ?? found
         }
@@ -260,6 +260,17 @@ struct RouteView: View {
             DevicesView(workspace: workspace)
         case .agents:
             AgentsView(workspace: workspace)
+        case .integrations:
+            IntegrationsView(workspace: workspace)
+        case .integration(let id, let part):
+            if let service = IntegrationService.named(id) {
+                switch part {
+                case nil: IntegrationView(service: service, workspace: workspace, path: $path)
+                case .folder: IntegrationFolderView(service: service, workspace: workspace)
+                case .key: IntegrationKeyView(service: service, workspace: workspace)
+                case .webhook: IntegrationWebhookView(service: service, workspace: workspace)
+                }
+            }
         case .hereNow:
             HereNowView(workspace: workspace)
         case .publishedPages:

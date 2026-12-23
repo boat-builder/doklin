@@ -241,12 +241,12 @@ let tags: TagDef[] = [
   { name: "Priority", values: ["p1", "p2", "p3"], desc: "How soon it matters: p1 first." },
 ];
 const DIRECTORY: DirectoryPerson[] = [
-  { id: "m-you", name: "You", person: null, workspaceAgent: false, gone: false },
-  { id: "m-maya", name: "Maya Chen", person: null, workspaceAgent: false, gone: false },
-  { id: "m-sam1", name: "Sam Lee", person: null, workspaceAgent: false, gone: false },
-  { id: "m-sam2", name: "Sam Lee", person: null, workspaceAgent: false, gone: false },
-  { id: "m-bo", name: "Bo", person: null, workspaceAgent: false, gone: true },
-  { id: "a-scout", name: "Scout", person: "m-you", workspaceAgent: false, gone: false },
+  { id: "m-you", name: "You", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: "m-maya", name: "Maya Chen", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: "m-sam1", name: "Sam Lee", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: "m-sam2", name: "Sam Lee", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: "m-bo", name: "Bo", person: null, workspaceAgent: false, integration: false, gone: true },
+  { id: "a-scout", name: "Scout", person: "m-you", workspaceAgent: false, integration: false, gone: false },
 ];
 const statusListeners = new Set<(statuses: CloudStatus[]) => void>();
 const statusNow = (): CloudStatus[] =>

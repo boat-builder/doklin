@@ -20,6 +20,8 @@
 //                     Library's timeline (VersionsSettings.tsx)
 //   Notifications     this device's banners, and whether the workspace tells
 //                     closed iPhones (CloudNotify.tsx)
+//   Integrations      the services whose things arrive here as notes, each
+//                     with a page of its own (CloudIntegrations.tsx)
 //   People, Devices, Agents   who has access and how (CloudPeople.tsx)
 // and for the domain's superadmin (the owners see Cloudflare usage too):
 //   Cloudflare usage  the plan, today's requests, and the account's counts
@@ -53,11 +55,13 @@ import {
 } from "./cloud";
 import { useDismiss } from "./dismiss";
 import CloudDelete, { TearDown, type TornDown } from "./CloudDelete";
+import CloudIntegrations, { IntegrationHead, useIntegrations, type IntegrationAt } from "./CloudIntegrations";
 import CloudNotify from "./CloudNotify";
 import CloudPeople from "./CloudPeople";
 import CloudSync from "./CloudSync";
 import DriveCloud from "./DriveCloud";
 import { STORAGE_TITLE } from "./driveWords";
+import { integrationsLede, railBadge } from "./integrationsPage";
 import PublishedPages from "./PublishedPages";
 import UsageView from "./UsageView";
 import { VersionsBody } from "./VersionsSettings";
@@ -82,6 +86,7 @@ const ICONS: Record<CloudPage, string> = {
   pages: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
   history: "M12 7v5l3 2M3 12a9 9 0 1 0 3-6.7M3 4v4h4",
   notify: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20h4",
+  integrations: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
   people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 4a4 4 0 0 1 0 7M22 21c0-3-2-5-4-5.5",
   devices: "M3 5h14v10H3zM1 19h18M19 9h4v11h-4z",
   agents: "M4 5h16v14H4zM8 10l3 2-3 2M13 15h3",
@@ -106,6 +111,8 @@ export default function CloudPanel({
   cloud,
   page,
   onPage,
+  integration,
+  onIntegration,
   pendingDeletePaths,
   pendingAdds,
   versions,
@@ -117,6 +124,7 @@ export default function CloudPanel({
   onRedeem,
   onOpenExternal,
   onOpenFile,
+  onOpenLink,
   onWorkspaceHistory,
 }: {
   /** The open workspace folder, if any. */
@@ -126,6 +134,9 @@ export default function CloudPanel({
   /** The page showing; one not offered here shows Sync. */
   page: CloudPage;
   onPage: (page: CloudPage) => void;
+  /** On the Integrations page, the service whose own page shows. */
+  integration: IntegrationAt;
+  onIntegration: (at: IntegrationAt) => void;
   /** The paths of the held deletions, from the last event (may be empty after a relaunch). */
   pendingDeletePaths: string[];
   /** The held new documents' folders, from the last event for this workspace
@@ -147,10 +158,12 @@ export default function CloudPanel({
   onOpenExternal: (url: string) => void;
   /** Open a published note in a tab (absolute path); the window closes. */
   onOpenFile: (path: string) => void;
+  /** Open the note a link to a page names; the window closes. */
+  onOpenLink: (url: string) => void;
   /** Library's timeline, in the main window; this one closes. */
   onWorkspaceHistory?: () => void;
 }) {
-  const { worker, domain, usage, access, drive, device } = backend;
+  const { worker, domain, usage, access, drive, device, integrations } = backend;
   // A page mid-way through something that must not be cut.
   const [held, setHeld] = useState(false);
   const holdWorker = useRef(false);
@@ -199,6 +212,9 @@ export default function CloudPanel({
     };
   }, [updates, cloudRoot, worker]);
 
+  const connects = cloud != null && integrations != null && mayOn(cloud, "integrations.own");
+  const connections = useIntegrations(connects ? cloudRoot : null);
+
   // The pages this person has here, in the rail's groups.
   const groups: { label: string | null; items: RailItem[] }[] = [];
   if (cloud) {
@@ -210,6 +226,14 @@ export default function CloudPanel({
     ];
     if (versions) own.push({ page: "history", label: "Version history" });
     if (banners !== null || cloud.push.on !== null) own.push({ page: "notify", label: "Notifications" });
+    if (connects) {
+      const { fix, connected } = railBadge(connections.lists);
+      own.push({
+        page: "integrations",
+        label: "Integrations",
+        badge: fix ? <span className="cloud-rail-pill">Fix</span> : connected > 0 ? <span className="cloud-rail-count">{connected}</span> : null,
+      });
+    }
     groups.push({ label: null, items: own });
     if (access) {
       const who: RailItem[] = [{ page: "people", label: "People" }];
@@ -242,7 +266,10 @@ export default function CloudPanel({
     setVisited((v) => (v.has(shown) ? v : new Set(v).add(shown)));
   }, [shown]);
   const go = (p: CloudPage) => {
-    if (!held) onPage(p);
+    if (held) return;
+    // The rail leads to the list, also from a service's own page.
+    if (p === "integrations") onIntegration(null);
+    onPage(p);
   };
 
   const domainName = cloud?.domain ?? "";
@@ -251,6 +278,7 @@ export default function CloudPanel({
     pages: { title: "Published pages", lede: `Every page on ${domainName} that you can open.` },
     history: { title: "Version history", lede: "How far back documents keep their versions, on this Mac and in the cloud." },
     notify: { title: "Notifications", lede: "Who hears of mentions and shares, and how." },
+    integrations: { title: "Integrations", lede: integrationsLede(cloud?.name ?? "") },
     people: { title: "People", lede: null },
     devices: { title: "Devices", lede: null },
     agents: { title: "Agents", lede: null },
@@ -359,12 +387,16 @@ export default function CloudPanel({
         </nav>
         <div className="cloud-page">
           <div className="cloud-page-head">
-            <div className="cloud-page-words">
-              <h2 className="cloud-page-title" data-testid="cloud-page-title">
-                {head.title}
-              </h2>
-              {head.lede && <p className="cloud-hint">{head.lede}</p>}
-            </div>
+            {shown === "integrations" && integration ? (
+              <IntegrationHead at={integration} held={connections} onAt={onIntegration} />
+            ) : (
+              <div className="cloud-page-words">
+                <h2 className="cloud-page-title" data-testid="cloud-page-title">
+                  {head.title}
+                </h2>
+                {head.lede && <p className="cloud-hint">{head.lede}</p>}
+              </div>
+            )}
             <button className="modal-close" onClick={onClose} aria-label="Close" disabled={held}>
               <CloseIcon />
             </button>
@@ -402,6 +434,22 @@ export default function CloudPanel({
                 </>,
               )}
             {pageOf("notify", <CloudNotify cloud={c} banners={banners} onToggleBanners={onToggleBanners} />)}
+            {integrations &&
+              pageOf(
+                "integrations",
+                <CloudIntegrations
+                  integrations={integrations}
+                  cloud={c}
+                  held={connections}
+                  at={integration}
+                  onAt={onIntegration}
+                  showing={shown === "integrations"}
+                  copy={(k, t) => void copy(k, t)}
+                  copied={copied}
+                  onOpenExternal={onOpenExternal}
+                  onOpenLink={onOpenLink}
+                />,
+              )}
             {access && (peopleSeen || peoplePage) && (
               <section className="cloud-page-body" data-page="people" hidden={!peoplePage}>
                 <CloudPeople

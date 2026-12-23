@@ -447,10 +447,10 @@ installBackend({
   drive,
   cloud: {
     directory: async () => [
-      { id: ME, name: "Sherin", person: null, workspaceAgent: false, gone: false },
-      { id: MAYA, name: "Maya", person: null, workspaceAgent: false, gone: false },
-      { id: "u-arjun", name: "Arjun Rao", person: null, workspaceAgent: false, gone: false },
-      { id: "a-claude", name: "Claude", person: MAYA, workspaceAgent: false, gone: false },
+      { id: ME, name: "Sherin", person: null, workspaceAgent: false, integration: false, gone: false },
+      { id: MAYA, name: "Maya", person: null, workspaceAgent: false, integration: false, gone: false },
+      { id: "u-arjun", name: "Arjun Rao", person: null, workspaceAgent: false, integration: false, gone: false },
+      { id: "a-claude", name: "Claude", person: MAYA, workspaceAgent: false, integration: false, gone: false },
     ],
   },
   // A Mac's window has buttons of its own over the bar's start.

@@ -84,7 +84,7 @@ public struct HistoryDates {
         Date(timeIntervalSince1970: Double(ms) / 1000)
     }
 
-    private func daysAgo(_ ms: Int) -> Int {
+    func daysAgo(_ ms: Int) -> Int {
         let then = calendar.startOfDay(for: date(ms))
         return calendar.dateComponents([.day], from: then, to: calendar.startOfDay(for: now)).day ?? 0
     }

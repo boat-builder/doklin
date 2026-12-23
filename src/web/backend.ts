@@ -12,11 +12,21 @@
 // what it changes, is saving.ts's.
 
 import { SEARCH_LIMIT_MAX } from "../../cloud-worker/src/layout";
-import type { LinkersAnswer, SearchAnswer, SearchIndexing, UsageAnswer, WorkerAnswer } from "../../cloud-worker/src/wire";
+import type {
+  Connection,
+  IntegrationWebhook,
+  IntegrationsAnswer,
+  LinkersAnswer,
+  SearchAnswer,
+  SearchIndexing,
+  UsageAnswer,
+  WorkerAnswer,
+} from "../../cloud-worker/src/wire";
 import type {
   Backend,
   Cloud,
   CloudAccess,
+  CloudIntegrations,
   CloudShares,
   Documents,
   FileClipboard,
@@ -452,6 +462,40 @@ function accessOf(ws: Workspace): CloudAccess {
   };
 }
 
+/** Integrations: the routes a Mac's engine calls (`cloud_integrations` and
+ *  the rest, engine/src/cloud/integrations.rs). */
+function integrationsOf(): CloudIntegrations {
+  const at = "/api/integrations";
+  /** A call about a connection, which may be gone since: disconnected from
+   *  another device, or by an owner. */
+  const onIt = async <T>(asked: Promise<T>): Promise<T> => {
+    try {
+      return await asked;
+    } catch (e) {
+      if (e instanceof Refused && e.status === 404) {
+        throw new Error("That isn't connected any more. It may have been disconnected from another device.");
+      }
+      throw e;
+    }
+  };
+  const connection = (asked: Promise<{ connection: Connection }>): Promise<Connection> => onIt(asked).then((a) => a.connection);
+  return {
+    list: () => askJson<IntegrationsAnswer>("GET", at),
+    key: (_root, service, key) => connection(askJson("PUT", `${at}/${service}/key`, { body: { key } })),
+    change: (_root, service, change) => connection(askJson("PATCH", `${at}/${service}`, { body: change })),
+    webhook: (_root, service) => onIt(askJson<IntegrationWebhook>("GET", `${at}/${service}/webhook`)),
+    catchUp: (_root, service) => connection(askJson("POST", `${at}/${service}/catch-up`, { body: {} })),
+    async disconnect(_root, service, memberId) {
+      try {
+        await ask("DELETE", `${at}/${service}${memberId === null ? "" : `/${encodeURIComponent(memberId)}`}`);
+      } catch (e) {
+        // Gone already is what was asked for.
+        if (!(e instanceof Refused && e.status === 404)) throw e;
+      }
+    },
+  };
+}
+
 /** Sharing: each is the route a Mac's engine calls (`create_space` and the
  *  rest, engine/src/cloud/remote.rs), and the worker answers the people who
  *  can open the share and nobody else. What a Mac does by syncing, this page
@@ -558,6 +602,7 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     htmlFrame: "/app/frame",
     islandPage: "/app/island",
     access: accessOf(ws),
+    integrations: integrationsOf(),
     worker: {
       status: () => askJson<WorkerAnswer>("GET", "/api/worker"),
       connect: (_root, paste) => askJson<WorkerAnswer>("PUT", "/api/worker/cloudflare", { body: { paste } }),

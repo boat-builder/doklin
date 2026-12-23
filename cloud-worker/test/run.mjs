@@ -16766,7 +16766,7 @@ await test("integrations: connecting — the key is tried before it is kept, sea
     // The folder: one its person can open, whether anybody made it yet or not.
     const patch = (body) => ask("/api/integrations/fireflies", ada.token, { method: "PATCH", body });
     for (const [folder, status] of [
-      [{ space: "s-00000bad", dir: "" }, 404],
+      [{ space: "s-00000bad", dir: "" }, 409],
       [{ space: "nope", dir: "" }, 400],
       [{ space: "" }, 400],
       [{ space: "", dir: ".hidden" }, 400],

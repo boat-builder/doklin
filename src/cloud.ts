@@ -138,6 +138,8 @@ export type CloudAction =
   | "people.roles"
   | "agents.own"
   | "agents.manage"
+  | "integrations.own"
+  | "integrations.manage"
   | "devices.own"
   | "pages.manage"
   | "libraries.recover"
@@ -432,8 +434,9 @@ export type CloudRecentFiles = {
 };
 
 /** One row of the workspace's directory: a person, a personal agent with
- *  whose it is (`person`), or a workspace agent (`workspaceAgent`, whose is
- *  nobody's). `gone`: a person who was removed, still the name on what they
+ *  whose it is (`person`), a workspace agent (`workspaceAgent`, whose is
+ *  nobody's), or an integration (`integration`), which signs the notes it
+ *  brings in and is nobody. `gone`: a person who was removed, still the name on what they
  *  wrote and offered nowhere. Mirrors `DirectoryPerson`
  *  (engine/src/cloud/status.rs ⇄ Payloads.swift): change all three. */
 export type DirectoryPerson = {
@@ -441,6 +444,7 @@ export type DirectoryPerson = {
   name: string;
   person: string | null;
   workspaceAgent: boolean;
+  integration: boolean;
   gone: boolean;
 };
 
@@ -1323,6 +1327,7 @@ export type CloudPage =
   | "pages"
   | "history"
   | "notify"
+  | "integrations"
   | "people"
   | "devices"
   | "agents"

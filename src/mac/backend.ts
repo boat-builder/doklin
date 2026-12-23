@@ -23,6 +23,7 @@ import {
   type CardPair,
   type Cloud,
   type CloudAccess,
+  type CloudIntegrations,
   type CloudShares,
   type CloudDomain,
   type CloudSetup,
@@ -567,6 +568,15 @@ const access: CloudAccess = {
     invoke("cloud_agent_revoke_machine", { root, agentId, tokenId }),
 };
 
+const integrations: CloudIntegrations = {
+  list: (root) => invoke("cloud_integrations", { root }),
+  key: (root, service, key) => invoke("cloud_integration_key", { root, service, key }),
+  change: (root, service, change) => invoke("cloud_integration_change", { root, service, change }),
+  webhook: (root, service) => invoke("cloud_integration_webhook", { root, service }),
+  catchUp: (root, service) => invoke("cloud_integration_catch_up", { root, service }),
+  disconnect: (root, service, memberId) => invoke("cloud_integration_remove", { root, service, memberId }),
+};
+
 const shares: CloudShares = {
   share: (root, path, members) => invoke("cloud_share", { root, path, members }),
   shareMember: (root, id, memberId, add) => invoke("cloud_share_member", { root, id, memberId, add }),
@@ -1088,6 +1098,7 @@ export const macBackend: Backend = {
   worker,
   usage,
   access,
+  integrations,
   shares,
   versions,
   shows,

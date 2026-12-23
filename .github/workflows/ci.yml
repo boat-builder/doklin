@@ -142,6 +142,11 @@ jobs:
       - name: A table's colours, read and written
         run: node verify-harness/table-colour.test.mjs
 
+      # What the Integrations pages say and work out, against the cases the
+      # iPhone's port reads too.
+      - name: Integrations' words and folders against the shared cases
+        run: node verify-harness/integrations.test.mjs
+
       # A browser's walk of the worker updating itself: the steps in order,
       # a file sent again, the new version checked before anyone is moved
       # to it. The engine's walk has its own tests.

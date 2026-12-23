@@ -164,9 +164,10 @@ struct WorkspaceBadge: View {
 
 /// A workspace's settings, grouped as the Mac's Cloud window is
 /// (src/CloudPanel.tsx; `CloudPage`, src/cloud.ts — change both): how it
-/// syncs and who is here, its pages and history, notifications, its people,
-/// devices and agents, its tags, its domain (Cloudflare usage, Drive storage
-/// and the worker), and taking it off this iPhone.
+/// syncs and who is here, its pages and history, notifications, its
+/// integrations, its people, devices and agents, its tags, its domain
+/// (Cloudflare usage, Drive storage and the worker), and taking it off this
+/// iPhone.
 struct SettingsView: View {
     let workspace: Workspace
     @Binding var path: [Route]
@@ -238,6 +239,11 @@ struct SettingsView: View {
                     Text((on || manages ? "For everyone in \(status.name). " : "") + PushWords.hint(on: on, manages: manages, superadmin: status.superadmin))
                 }
             }
+            if workspace.may("integrations.own") {
+                Section {
+                    integrations
+                }
+            }
             Section("People") {
                 row("People", "person.2", .people)
                 if workspace.may("devices.own") { row("Your devices", "laptopcomputer.and.iphone", .devices) }
@@ -274,6 +280,9 @@ struct SettingsView: View {
         .navigationTitle(workspace.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { banners = await device.banners() }
+        .task(id: workspace.may("integrations.own")) {
+            if workspace.may("integrations.own") { await workspace.integrations.load() }
+        }
         // Again on the way back from updating it.
         .task(id: "\(manages) \(path.count)") { if manages, path.last != .worker { await worker.load() } }
         .onChange(of: workspace.status?.push.on) { _, _ in telling = nil }
@@ -321,6 +330,27 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    /// The integrations: how many are connected, or that one is to be put
+    /// right.
+    private var integrations: some View {
+        NavigationLink(value: Route.integrations) {
+            HStack {
+                Label(IntegrationWords.title, systemImage: "powerplug")
+                Spacer()
+                let badge = workspace.integrations.badge
+                if badge.fix {
+                    Text("Fix")
+                        .foregroundStyle(Theme.warnInk)
+                } else if badge.connected > 0 {
+                    Text("\(badge.connected)")
+                        .foregroundStyle(Theme.text3)
+                        .monospacedDigit()
+                }
+            }
+        }
+        .accessibilityIdentifier("settings-integrations")
     }
 
     private var failureShown: Binding<Bool> {

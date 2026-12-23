@@ -49,6 +49,7 @@ enum Theme {
     }
     static let errorInk = Color("error-ink")
     static let live = Color("live")
+    static let liveInk = Color("live-ink")
 
     /// A figure's colour: the drawing palette (`--dg-*`), or the page it is drawn on.
     static func figure(_ paint: FlowchartScene.Paint) -> Color {
@@ -153,6 +154,9 @@ enum Route: Hashable {
     case people
     case devices
     case agents
+    case integrations
+    /// One service's screen, by its id, or one a row of it leads to.
+    case integration(String, IntegrationPart? = nil)
     case hereNow
     case publishedPages
     case tags

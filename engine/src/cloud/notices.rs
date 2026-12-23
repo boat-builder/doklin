@@ -29,7 +29,7 @@ use tokio::time::Instant;
 use super::engine::EngineCmd;
 use super::located::Located;
 use super::manifest::Unread;
-use super::remote::{Meta, NotificationKind, NotificationRecord, NotificationsPage, Remote, RemoteError};
+use super::remote::{NotificationKind, NotificationRecord, NotificationsPage, Remote, RemoteError};
 use super::scan::{read_json, write_json};
 use super::space::split_name;
 use super::status::{emit_statuses, Events, Notification, NotificationDrive, Notifications, StatusTable};
@@ -272,7 +272,9 @@ impl Notices {
 /// (`notificationText`, `onFile`, cloud-worker/src/notificationWords.ts).
 /// So is a Drive share, which the poll never lists: "Sherin shared
 /// “logo.svg” with you", opening in the Drive. A browser names one the same
-/// way (`named`, src/web/workspace.ts): change both.
+/// way (`named`, src/web/workspace.ts): change both. An integration that
+/// stopped is about no place at all: it opens the integration's own page
+/// (`integration_text`).
 pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord) -> Option<Notification> {
     let kind = row.kind()?;
     let section = naming.sections.get(&row.space);
@@ -290,6 +292,7 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
     let (name, path, dir) = match kind {
         _ if drive.is_some() => (row.name.clone(), None, false),
         NotificationKind::Unowned => (row.name.clone(), None, false),
+        NotificationKind::Integration => (None, None, false),
         NotificationKind::Shared => {
             let item = section.and_then(|section| section.item.clone());
             let dir = item.as_ref().is_some_and(|(_, dir)| *dir);
@@ -302,10 +305,11 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
         }
     };
     let by = naming.people.get(&row.actor).cloned().unwrap_or_else(|| row.actor.clone());
-    let section = section.map(|section| section.name.clone());
+    let section = section.filter(|_| kind != NotificationKind::Integration).map(|section| section.name.clone());
     // A `tagged` one says its tag; the worker always gives one.
     let made = row.tag.as_deref().map_or_else(|| "named you on".to_string(), |tag| format!("made you {tag} of"));
     let text = match (kind, &name, &section) {
+        (NotificationKind::Integration, _, _) => integration_text(&by, row.trouble.as_deref()),
         (NotificationKind::Tagged, Some(name), _) if on_file => format!("{by} {made} “{name}”"),
         (NotificationKind::Tagged, None, Some(section)) if on_file => format!("{by} {made} a file in {section}"),
         (NotificationKind::Tagged, None, None) if on_file => format!("{by} {made} a file"),
@@ -339,6 +343,18 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
         at: row.at,
         read: row.read,
     })
+}
+
+/// What an integration that stopped says: why nothing arrives, and what its
+/// person does about it. The browser and the worker say the same
+/// (`integrationText`, cloud-worker/src/notificationWords.ts): change both.
+fn integration_text(service: &str, trouble: Option<&str>) -> String {
+    match trouble {
+        Some("key") => format!("{service} no longer accepts your API key, so nothing new arrives. Paste a new key"),
+        Some("folder") => format!("The folder {service} puts your notes in can't be opened. Choose another one"),
+        Some("full") => format!("The folder {service} puts your notes in is full. Choose another one"),
+        _ => format!("{service} stopped bringing in your notes for a while"),
+    }
 }
 
 /// Every row of `rows` named, as `named` names one.
@@ -467,7 +483,7 @@ impl<R: Remote> List<R> {
                 let heard = Instant::now();
                 {
                     let mut notices = lock(&self.notices);
-                    notices.met(directory_of(&meta), heard);
+                    notices.met(meta.names(), heard);
                     notices.asked_about(strangers);
                 }
                 self.tell(EngineCmd::Met(Box::new(meta), heard));
@@ -501,11 +517,6 @@ impl<R: Remote> List<R> {
     }
 }
 
-/// Who is who, as a probe's answer says: id → name.
-fn directory_of(meta: &Meta) -> BTreeMap<String, String> {
-    meta.people.iter().map(|p| (p.id.clone(), p.name.clone())).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,6 +542,7 @@ mod tests {
             name: None,
             tag: None,
             drive: None,
+            trouble: None,
             at,
             read: false,
         }

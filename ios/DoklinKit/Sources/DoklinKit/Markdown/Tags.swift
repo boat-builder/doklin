@@ -865,17 +865,17 @@ public enum Tags {
     /// removed counted, since their name still filters. The value is then
     /// spelled as that person's name is. Any other is left to be held to
     /// its words. Created by and Edited by are asked the same, and can also
-    /// name one of `agents`, who make and change documents and are put in
-    /// no tag.
+    /// name one of `bots`, the agents and the integrations, which make and
+    /// change documents and are put in no tag.
     public static func personFilters(
-        _ filters: [TagFilter], list: [TagDef], people: [MentionPerson], me: MentionPerson?, agents: [MentionPerson] = []
+        _ filters: [TagFilter], list: [TagDef], people: [MentionPerson], me: MentionPerson?, bots: [MentionPerson] = []
     ) -> [TagFilter] {
         filters.map { f in
             guard let value = f.value, let kind = tagNamed(f.name, list: list)?.kind,
                   kind == .person || kind == .createdBy || kind == .editedBy
             else { return f }
             let key = Mentions.fold(value)
-            let among = kind == .person ? people : people + agents
+            let among = kind == .person ? people : people + bots
             let named: [MentionPerson]
             if key == "me", let me { named = [me] } else { named = among.filter { Mentions.fold($0.name) == key } }
             guard named.count == 1 else { return f }

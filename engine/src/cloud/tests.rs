@@ -185,6 +185,8 @@ struct Told {
     file: Option<String>,
     /// A `tagged` one's tag.
     tag: Option<String>,
+    /// An `integration` one's reason.
+    trouble: Option<String>,
     at: u64,
     read: bool,
 }
@@ -493,6 +495,7 @@ impl FakeWorker {
             space: space.to_string(),
             file: file.map(String::from),
             tag: None,
+            trouble: None,
             at,
             read: false,
         });
@@ -918,7 +921,9 @@ impl Remote for FakeRemote {
                 .collect();
             let limits = b.limits.clone();
             let push = (!b.no_push).then_some(!b.push_off);
-            Ok(Meta { version: b.worker_version, workspace: b.bound.clone(), you, superadmin, people, limits, push })
+            // The same on every domain, connected or not (src/integrations.ts).
+            let integrations = vec![Person { id: "x-fireflies".into(), name: "Fireflies".into(), ..Default::default() }];
+            Ok(Meta { version: b.worker_version, workspace: b.bound.clone(), you, superadmin, people, integrations, limits, push })
         }
     }
 
@@ -1087,6 +1092,7 @@ impl Remote for FakeRemote {
                             _ => t.file.as_ref().and_then(|f| b.drive_names.get(f).cloned()),
                         },
                         tag: t.tag.clone(),
+                        trouble: t.trouble.clone(),
                         at: t.at,
                         read: t.read,
                     })
@@ -9798,6 +9804,38 @@ async fn a_notification_from_somebody_new_asks_who_they_are() {
     ada.notifications(None).await.unwrap();
     ada.engine.poll_for_test().await;
     assert_eq!(be.lock().unwrap().meta_calls, before + 2, "once for an id, not once a page or a poll");
+}
+
+/// An integration that stopped is a notification about no place, worded by
+/// why, and its id has a name wherever one is read; to the apps it is
+/// nobody: neither a person nor an agent.
+#[tokio::test]
+async fn an_integration_that_stopped_says_why_and_is_nobody() {
+    let be = fake_worker();
+    let mut ada = device("Ada", &be);
+    ada.sync().await;
+    let stops = |trouble: Option<&str>| {
+        let mut b = be.lock().unwrap();
+        b.tell(ADA, NotificationKind::Integration, "x-fireflies", "", None);
+        b.told.last_mut().unwrap().trouble = trouble.map(String::from);
+    };
+    stops(Some("key"));
+    stops(None);
+    let page = ada.notifications(None).await.unwrap();
+    let said: Vec<_> = page.items.iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "Fireflies stopped bringing in your notes for a while",
+            "Fireflies no longer accepts your API key, so nothing new arrives. Paste a new key",
+        ]
+    );
+    let row = &page.items[1];
+    assert_eq!((row.by.as_str(), &row.name, &row.path, &row.section), ("Fireflies", &None, &None, &None));
+    let directory = ada.engine.directory(false).await;
+    let fireflies = directory.iter().find(|p| p.id == "x-fireflies").expect("named in the directory");
+    assert!(fireflies.integration && !fireflies.workspace_agent && fireflies.person.is_none());
+    assert_eq!(directory.iter().filter(|p| p.integration).count(), 1);
 }
 
 /// What a row is named with is written down once the sections are placed,

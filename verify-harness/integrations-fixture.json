@@ -1,0 +1,903 @@
+{
+  "about": "What the Integrations pages say and work out, as src/integrationsPage.ts and the iPhone's Integrations.swift both answer it. verify-harness/integrations.test.mjs and IntegrationsTests.swift read it.",
+  "services": [
+    {
+      "id": "fireflies",
+      "name": "Fireflies",
+      "about": "Meeting notes and transcripts",
+      "does": "Every meeting you organise, as a note with its summary, action items and transcript.",
+      "category": "Meetings",
+      "website": {
+        "label": "fireflies.ai",
+        "url": "https://fireflies.ai"
+      },
+      "may": "Read your Fireflies meetings. It changes nothing there.",
+      "needs": "A Fireflies account",
+      "features": [
+        {
+          "icon": "list",
+          "title": "Summary, action items and transcript",
+          "text": "With who said what, when, and a link to the recording."
+        },
+        {
+          "icon": "folder",
+          "title": "In the folder you choose",
+          "text": "Everyone who can open that folder can read the notes."
+        },
+        {
+          "icon": "lock",
+          "title": "Private meetings stay out",
+          "text": "Unless you turn them on in the settings."
+        }
+      ],
+      "key": {
+        "url": "https://app.fireflies.ai/integrations/custom/fireflies",
+        "where": "Copy it from Fireflies, under Integrations, Fireflies API."
+      },
+      "webhook": {
+        "url": "https://app.fireflies.ai/integrations/api/webhook",
+        "events": [
+          "meeting.transcribed",
+          "meeting.summarized"
+        ]
+      },
+      "folder": "Meetings"
+    }
+  ],
+  "stages": [
+    {
+      "about": "nothing yet",
+      "connection": null,
+      "stage": "key",
+      "badge": null,
+      "trouble": null
+    },
+    {
+      "about": "a key",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": null,
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "folder",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "a key and a folder",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "webhook",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "called with another secret before it was ever right",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": true,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "webhook",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "the key stopped before it was finished",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "trouble": "key",
+        "troubleAt": 4,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "key",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "the folder went before it was finished",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "trouble": "folder",
+        "troubleAt": 4,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "folder",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "connected",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": 5,
+        "unsigned": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Connected",
+        "tone": "ok"
+      },
+      "trouble": null
+    },
+    {
+      "about": "connected, and the last call signed with another secret",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": 5,
+        "unsigned": true,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Needs its secret",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "Fireflies signs its calls with another secret",
+        "text": "Notes don’t arrive until it has the right one. Copy the signing secret into the webhook in Fireflies again.",
+        "button": "Show details"
+      }
+    },
+    {
+      "about": "the key stopped",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": 5,
+        "unsigned": false,
+        "trouble": "key",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Needs a new key",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "Fireflies no longer accepts your API key",
+        "text": "Notes stopped arriving. Paste a new key, and the meetings from since then arrive too.",
+        "button": "Update key"
+      }
+    },
+    {
+      "about": "the key stopped, which is said before the secret",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": 5,
+        "unsigned": true,
+        "trouble": "key",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Needs a new key",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "Fireflies no longer accepts your API key",
+        "text": "Notes stopped arriving. Paste a new key, and the meetings from since then arrive too.",
+        "button": "Update key"
+      }
+    },
+    {
+      "about": "the folder can't be opened",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": 5,
+        "unsigned": false,
+        "trouble": "folder",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Needs a folder",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "You can’t open the folder any more",
+        "text": "Notes stopped arriving. Choose another folder, and the meetings from since then arrive too.",
+        "button": "Choose a folder"
+      }
+    },
+    {
+      "about": "the section is full",
+      "connection": {
+        "service": "fireflies",
+        "account": {
+          "name": "Maya Chen",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": 5,
+        "unsigned": false,
+        "trouble": "full",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Needs a folder",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "The folder is full",
+        "text": "Notes stopped arriving. Its section holds all the notes it can. Choose another folder, and the meetings from since then arrive too.",
+        "button": "Choose a folder"
+      }
+    }
+  ],
+  "items": [
+    {
+      "item": {
+        "state": "in",
+        "title": "2026-12-23 Weekly sync",
+        "at": 1,
+        "note": {
+          "space": "",
+          "file": "f-000000000001"
+        }
+      },
+      "words": {
+        "title": "2026-12-23 Weekly sync",
+        "note": null,
+        "icon": "note"
+      }
+    },
+    {
+      "item": {
+        "state": "left",
+        "why": "private",
+        "title": null,
+        "at": 1
+      },
+      "words": {
+        "title": "A private meeting, left out",
+        "note": null,
+        "icon": "lock"
+      }
+    },
+    {
+      "item": {
+        "state": "left",
+        "why": "down",
+        "title": null,
+        "at": 1
+      },
+      "words": {
+        "title": "A meeting",
+        "note": "Couldn’t be brought in",
+        "icon": "wait"
+      }
+    },
+    {
+      "item": {
+        "state": "left",
+        "title": "Pricing",
+        "at": 1
+      },
+      "words": {
+        "title": "Pricing",
+        "note": "Couldn’t be brought in",
+        "icon": "wait"
+      }
+    },
+    {
+      "item": {
+        "state": "waiting",
+        "why": "summary",
+        "title": "Pricing",
+        "at": 1
+      },
+      "words": {
+        "title": "Pricing",
+        "note": "Waiting for its summary",
+        "icon": "wait"
+      }
+    },
+    {
+      "item": {
+        "state": "waiting",
+        "title": null,
+        "at": 1
+      },
+      "words": {
+        "title": "A meeting",
+        "note": "On its way",
+        "icon": "wait"
+      }
+    },
+    {
+      "item": {
+        "state": "waiting",
+        "why": "key",
+        "title": null,
+        "at": 1
+      },
+      "words": {
+        "title": "A meeting",
+        "note": "On its way",
+        "icon": "wait"
+      }
+    }
+  ],
+  "accounts": [
+    {
+      "account": {
+        "name": "Maya Chen",
+        "email": "maya@acme.com"
+      },
+      "line": "Maya Chen’s Fireflies account"
+    },
+    {
+      "account": {
+        "name": "",
+        "email": "maya@acme.com"
+      },
+      "line": "maya@acme.com’s Fireflies account"
+    },
+    {
+      "account": {
+        "name": "Lars Jonas",
+        "email": ""
+      },
+      "line": "Lars Jonas’ Fireflies account"
+    },
+    {
+      "account": {
+        "name": "",
+        "email": ""
+      },
+      "line": "Your Fireflies account"
+    }
+  ],
+  "workspace": "Acme",
+  "me": "m-you",
+  "spaces": [
+    {
+      "id": "p-you",
+      "kind": "private",
+      "name": "My files",
+      "path": "My files",
+      "by": "",
+      "owner": "m-you",
+      "parent": null,
+      "placed": true,
+      "members": [
+        "m-you"
+      ],
+      "agents": [],
+      "above": [],
+      "deletedAt": null
+    },
+    {
+      "id": "s-found",
+      "kind": "team",
+      "name": "Founders",
+      "path": "Founders",
+      "by": "",
+      "owner": "m-you",
+      "parent": null,
+      "placed": true,
+      "members": [
+        "m-you",
+        "m-ana",
+        "m-bo"
+      ],
+      "agents": [],
+      "above": [],
+      "deletedAt": null
+    },
+    {
+      "id": "s-fin",
+      "kind": "folder",
+      "name": "Finance",
+      "path": "My files/Finance",
+      "by": "",
+      "owner": "m-you",
+      "parent": "p-you",
+      "placed": true,
+      "members": [
+        "m-ana"
+      ],
+      "agents": [],
+      "above": [
+        "m-you"
+      ],
+      "deletedAt": null
+    },
+    {
+      "id": "s-doc",
+      "kind": "document",
+      "name": "Plan",
+      "path": "Library/Plan",
+      "by": "",
+      "owner": "m-you",
+      "parent": "",
+      "placed": true,
+      "members": [
+        "m-ana"
+      ],
+      "agents": [],
+      "above": [],
+      "deletedAt": null
+    }
+  ],
+  "places": [
+    {
+      "path": "Library/Sales",
+      "folder": {
+        "space": "",
+        "dir": "Sales"
+      },
+      "icon": "folder",
+      "who": "Everyone in Acme"
+    },
+    {
+      "path": "Library",
+      "folder": {
+        "space": "",
+        "dir": ""
+      },
+      "icon": "folder",
+      "who": "Everyone in Acme"
+    },
+    {
+      "path": "Library/Plan",
+      "folder": {
+        "space": "",
+        "dir": "Plan"
+      },
+      "icon": "folder",
+      "who": "Everyone in Acme"
+    },
+    {
+      "path": "My files/Meetings",
+      "folder": {
+        "space": "p-you",
+        "dir": "Meetings"
+      },
+      "icon": "folder",
+      "who": "Only you"
+    },
+    {
+      "path": "My files/Finance/Q3",
+      "folder": {
+        "space": "s-fin",
+        "dir": "Q3"
+      },
+      "icon": "folder",
+      "who": "You and 1 other"
+    },
+    {
+      "path": "Founders/Deals",
+      "folder": {
+        "space": "s-found",
+        "dir": "Deals"
+      },
+      "icon": "lock",
+      "who": "You and 2 others"
+    },
+    {
+      "path": "Scratch",
+      "folder": null,
+      "icon": "folder",
+      "who": "Only on this device"
+    }
+  ],
+  "choices": [
+    {
+      "typed": "",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": [
+        {
+          "path": "My files/Meetings",
+          "fresh": true
+        },
+        {
+          "path": "My files/Finance/Meetings",
+          "fresh": false
+        },
+        {
+          "path": "Founders/meetings",
+          "fresh": false
+        },
+        {
+          "path": "Library",
+          "fresh": false
+        },
+        {
+          "path": "Library/Plan",
+          "fresh": false
+        },
+        {
+          "path": "Library/Sales",
+          "fresh": false
+        },
+        {
+          "path": "Library/Sales/Calls",
+          "fresh": false
+        },
+        {
+          "path": "My files",
+          "fresh": false
+        },
+        {
+          "path": "My files/Finance",
+          "fresh": false
+        },
+        {
+          "path": "Founders",
+          "fresh": false
+        }
+      ]
+    },
+    {
+      "typed": "",
+      "folders": [
+        "Library",
+        "My files",
+        "My files/meetings"
+      ],
+      "out": [
+        {
+          "path": "My files/meetings",
+          "fresh": false
+        },
+        {
+          "path": "Library",
+          "fresh": false
+        },
+        {
+          "path": "My files",
+          "fresh": false
+        }
+      ]
+    },
+    {
+      "typed": "sales",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": [
+        {
+          "path": "Library/Sales",
+          "fresh": false
+        },
+        {
+          "path": "Library/Sales/Calls",
+          "fresh": false
+        },
+        {
+          "path": "My files/sales",
+          "fresh": true
+        }
+      ]
+    },
+    {
+      "typed": " library / sales ",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": [
+        {
+          "path": "Library/Sales",
+          "fresh": false
+        },
+        {
+          "path": "Library/Sales/Calls",
+          "fresh": false
+        }
+      ]
+    },
+    {
+      "typed": "Library/Calls",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": [
+        {
+          "path": "Library/Calls",
+          "fresh": true
+        }
+      ]
+    },
+    {
+      "typed": "founders/Board/2026",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": [
+        {
+          "path": "Founders/Board/2026",
+          "fresh": true
+        }
+      ]
+    },
+    {
+      "typed": "Finance",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": [
+        {
+          "path": "My files/Finance",
+          "fresh": false
+        },
+        {
+          "path": "My files/Finance/Meetings",
+          "fresh": false
+        }
+      ]
+    },
+    {
+      "typed": "Shared with me/New",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": []
+    },
+    {
+      "typed": "//",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": []
+    },
+    {
+      "typed": "Stand-ups",
+      "folders": [
+        "Library",
+        "Library/Plan",
+        "Library/Sales",
+        "Library/Sales/Calls",
+        "My files",
+        "My files/Finance",
+        "My files/Finance/Meetings",
+        "Founders",
+        "Founders/meetings",
+        "Shared with me",
+        "Scratch"
+      ],
+      "out": [
+        {
+          "path": "My files/Stand-ups",
+          "fresh": true
+        }
+      ]
+    }
+  ]
+}

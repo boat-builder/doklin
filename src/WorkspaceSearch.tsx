@@ -49,9 +49,9 @@ type Props = {
   tagList: TagDef[];
   // Whom a person tag's token can name, `me` the person searching: the
   // token then asks for that person, whatever name a note's line says.
-  // Created by's and Edited by's can name an agent too.
+  // Created by's and Edited by's can name an agent or an integration too.
   people: Person[];
-  agents: Person[];
+  bots: Person[];
   me: Person | null;
   // The workspace has a Drive: its files are searched too, `drive.side` the
   // side the search was opened from, whose group comes first, and
@@ -92,7 +92,7 @@ export default function WorkspaceSearch({
   focusToken,
   tagList,
   people,
-  agents,
+  bots,
   me,
   drive,
 }: Props) {
@@ -124,7 +124,7 @@ export default function WorkspaceSearch({
   const split = useMemo(() => searchQuery(query, tagList, todayHere()), [query, tagList]);
   const words = split.text;
   // A day of Created or Edited is the whole of it on this device's clock.
-  const tagKey = JSON.stringify(withSpans(personFilters(split.tags, tagList, people, me, agents), localSpan));
+  const tagKey = JSON.stringify(withSpans(personFilters(split.tags, tagList, people, me, bots), localSpan));
   // The Drive is asked the tokens as they were typed: the worker finds whom
   // a name means, and what a day is where this device is.
   const whereKey = JSON.stringify(split.tags.map(whereOf));
@@ -222,9 +222,9 @@ export default function WorkspaceSearch({
   }, [results, order]);
   // Whom a document's facts name, by id: the person searching is "you".
   const nameOf = useMemo(() => {
-    const names = new Map([...people, ...agents].map((p) => [p.id, p.name]));
+    const names = new Map([...people, ...bots].map((p) => [p.id, p.name]));
     return (id: string | null): string | null => (id === null ? null : id === me?.id ? "you" : (names.get(id) ?? null));
-  }, [people, agents, me]);
+  }, [people, bots, me]);
   const sortable = results.some((f) => f.facts) || driveFound.files.length > 0;
   const showDocs = only !== "drive" && results.length > 0;
   const showDrive = hasDrive && only !== "docs" && (driveFound.files.length > 0 || driveError !== null);

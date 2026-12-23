@@ -173,7 +173,9 @@ extension Shell {
     /// set on a Drive file (`tagged`, with `drive`) opens the file the same
     /// way, its Details showing, where its tags are; a Drive share opens its
     /// file in the viewer, or shows its folder; one whose
-    /// file is gone says so there (`DriveLinkOpening`). As a Mac opens one
+    /// file is gone says so there (`DriveLinkOpening`); an integration that
+    /// stopped opens its own screen, which says why and has what puts it
+    /// right. As a Mac opens one
     /// (`openNotification`, src/App.tsx: change both).
     func open(_ item: CloudNotification, in workspace: Workspace, on device: String, toaster: Toaster) {
         if let drive = item.drive {
@@ -183,6 +185,10 @@ extension Shell {
             }
             showDrive()
             driveLink = DriveLinkAsk(space: drive.space, file: file, version: nil, comments: item.kind == .mention, details: item.kind == .tagged)
+            return
+        }
+        if item.kind == .integration {
+            open(IntegrationService.by(item.actor).map { Route.integration($0.id) } ?? .integrations)
             return
         }
         if item.kind == .unowned, workspace.recoversLibraries {

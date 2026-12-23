@@ -607,6 +607,8 @@ pub struct Engine<R: Remote> {
     owners: BTreeMap<String, String>,
     /// The workspace agents of that directory: nobody's, and never a person.
     workspace_agents: BTreeSet<String>,
+    /// The integrations, by the ids their notes are signed with: nobody.
+    integrations: BTreeSet<String>,
     /// The people of that directory who were removed: named still, and
     /// offered nowhere.
     gone: BTreeSet<String>,
@@ -730,6 +732,7 @@ impl<R: Remote> Engine<R> {
             people: BTreeMap::new(),
             owners: BTreeMap::new(),
             workspace_agents: BTreeSet::new(),
+            integrations: BTreeSet::new(),
             gone: BTreeSet::new(),
             people_at: None,
             people_asked: None,
@@ -1046,8 +1049,8 @@ impl<R: Remote> Engine<R> {
         RecentFiles { files, people: self.people_listed(), me: self.me.clone() }
     }
 
-    /// The directory as this engine holds it: people, and agents with whose
-    /// they are — or that they are nobody's.
+    /// The directory as this engine holds it: people, agents with whose
+    /// they are — or that they are nobody's — and integrations.
     fn people_listed(&self) -> Vec<DirectoryPerson> {
         self.people
             .iter()
@@ -1056,6 +1059,7 @@ impl<R: Remote> Engine<R> {
                 name: name.clone(),
                 person: self.owners.get(id).cloned(),
                 workspace_agent: self.workspace_agents.contains(id),
+                integration: self.integrations.contains(id),
                 gone: self.gone.contains(id),
             })
             .collect()
@@ -1602,6 +1606,7 @@ impl<R: Remote> Engine<R> {
         // `people` is what the `by` in a row it reads is shown as — a
         // notification's too, which is named beside the task, so it is
         // written down at once (`Notices::met`).
+        self.people = meta.names();
         if let Some(you) = meta.you {
             self.me = Some(you.member_id);
             self.can = you.can;
@@ -1611,7 +1616,7 @@ impl<R: Remote> Engine<R> {
         self.owners = meta.people.iter().filter_map(|p| Some((p.id.clone(), p.person.clone()?))).collect();
         self.workspace_agents = meta.people.iter().filter(|p| p.workspace_agent).map(|p| p.id.clone()).collect();
         self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
-        self.people = meta.people.into_iter().map(|p| (p.id, p.name)).collect();
+        self.integrations = meta.integrations.iter().map(|p| p.id.clone()).collect();
         lock(&self.notices).met(self.people.clone(), heard);
         self.people_at = Some(heard);
         if let Some(limits) = meta.limits {

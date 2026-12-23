@@ -26,20 +26,24 @@ import type { EntityMeta, PersonRecord } from "./metaFile";
  *  person: nothing here is handed one. */
 export type Person = { id: string; name: string; gone: boolean };
 
-/** The people of a directory (`DirectoryPerson`, src/cloud.ts, which the
- *  worker that imports this file cannot reach), for mentions: no agent is
- *  one. */
-export const peopleOf = (
-  directory: { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean }[],
-): Person[] =>
-  directory.filter((row) => row.person === null && !row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
+/** A row of a directory, as much of it as says what it is
+ *  (`DirectoryPerson`, src/cloud.ts, which the worker that imports this file
+ *  cannot reach). */
+type DirectoryRow = { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean; integration: boolean };
 
-/** The agents of a directory: whom Created by and Edited by can name
- *  beside the people (`personFilters`, src/tags.ts). */
-export const agentsOf = (
-  directory: { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean }[],
-): Person[] =>
-  directory.filter((row) => row.person !== null || row.workspaceAgent).map(({ id, name, gone }) => ({ id, name, gone }));
+/** Whether a row is a person, whom a mention can mean and something can be
+ *  shared with: not an agent, and not an integration. */
+export const isPerson = (row: Pick<DirectoryRow, "person" | "workspaceAgent" | "integration">): boolean =>
+  row.person === null && !row.workspaceAgent && !row.integration;
+
+const nameOnly = ({ id, name, gone }: DirectoryRow): Person => ({ id, name, gone });
+
+/** The people of a directory, for mentions. */
+export const peopleOf = (directory: DirectoryRow[]): Person[] => directory.filter(isPerson).map(nameOnly);
+
+/** The agents and the integrations of a directory: whom Created by and
+ *  Edited by can name beside the people (`personFilters`, src/tags.ts). */
+export const botsOf = (directory: DirectoryRow[]): Person[] => directory.filter((row) => !isPerson(row)).map(nameOnly);
 
 /**
  * A name as a record is filed under it, and as two names are compared: its

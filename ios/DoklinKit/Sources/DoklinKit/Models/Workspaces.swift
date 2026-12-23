@@ -852,6 +852,8 @@ public final class Workspace: Identifiable {
     public private(set) var reads = 0
     /// Its Drive (docs/drive.md): the Drive tab's and the viewer's.
     public let drive: DriveModel
+    /// Its integrations: what Settings and their own screens share.
+    public let integrations: IntegrationsModel
 
     public nonisolated var id: String { root }
 
@@ -860,6 +862,7 @@ public final class Workspace: Identifiable {
         files = WorkspaceFiles(root: URL(fileURLWithPath: root))
         self.device = device
         drive = DriveModel(root: root) { [weak device] in device?.dataDirectory }
+        integrations = IntegrationsModel(root: root)
     }
 
     public var status: CloudStatus? { device?.status(root) }
@@ -912,9 +915,14 @@ public final class Workspace: Identifiable {
         return "y" + words.dropFirst()
     }
 
-    /// The agents of either kind, who make and change documents: what a
-    /// filter of Created by or Edited by can also name.
+    /// The agents of either kind, who put files in the Drive too.
     public var agents: [MentionPerson] {
+        directory.filter { $0.person != nil || $0.workspaceAgent }.map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
+    }
+
+    /// The agents and the integrations, which make and change documents:
+    /// what a filter of Created by or Edited by can also name.
+    public var bots: [MentionPerson] {
         directory.filter { !$0.isPerson }.map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
     }
 

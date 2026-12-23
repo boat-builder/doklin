@@ -461,8 +461,9 @@ public struct PageLinkTarget: Decodable, Equatable, Sendable {
 }
 
 /// One row of the workspace's directory: a person, a personal agent with
-/// whose it is (`person`), or a workspace agent (`workspaceAgent`, which is
-/// nobody's). Mirrors `DirectoryPerson` (engine/src/cloud/status.rs ⇄
+/// whose it is (`person`), a workspace agent (`workspaceAgent`, which is
+/// nobody's), or an integration (`integration`: another service, whose notes
+/// it signs). Mirrors `DirectoryPerson` (engine/src/cloud/status.rs ⇄
 /// src/cloud.ts): change all three.
 public struct DirectoryPerson: Decodable, Equatable, Sendable {
     public let id: String
@@ -471,21 +472,27 @@ public struct DirectoryPerson: Decodable, Equatable, Sendable {
     public let person: String?
     /// A workspace agent: nobody's — never a person, and never mentioned.
     public let workspaceAgent: Bool
+    /// An integration: it signs what it brought in, and nothing else is it
+    /// offered for.
+    public let integration: Bool
     /// A person who was removed: still the name on what they wrote, and
     /// offered nowhere.
     public let gone: Bool
 
-    public init(id: String, name: String, person: String?, workspaceAgent: Bool = false, gone: Bool = false) {
+    public init(
+        id: String, name: String, person: String?, workspaceAgent: Bool = false, integration: Bool = false, gone: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.person = person
         self.workspaceAgent = workspaceAgent
+        self.integration = integration
         self.gone = gone
     }
 
-    /// One of the workspace's people, not an agent of either kind
-    /// (`peopleOf`, src/cloud.ts).
-    public var isPerson: Bool { person == nil && !workspaceAgent }
+    /// One of the workspace's people, not an agent of either kind and not
+    /// an integration (`isPerson`, src/docPeople.ts).
+    public var isPerson: Bool { person == nil && !workspaceAgent && !integration }
 }
 
 public enum NotificationKind: String, Decodable, Sendable {
@@ -499,6 +506,9 @@ public enum NotificationKind: String, Decodable, Sendable {
     /// A private library was left with nobody in it: said to the
     /// superadmin, who can take it over.
     case unowned
+    /// This person's own connection with a service stopped bringing notes
+    /// in: `actor` is the integration, and its page puts it right.
+    case integration
 }
 
 /// One notification. The domain's row holds ids alone; what it is about is
@@ -508,7 +518,7 @@ public enum NotificationKind: String, Decodable, Sendable {
 public struct CloudNotification: Decodable, Equatable, Sendable, Identifiable {
     public let id: String
     public let kind: NotificationKind
-    /// Who did it: a member id, or an agent's.
+    /// Who did it: a member id, an agent's or an integration's.
     public let actor: String
     /// The same, in words.
     public let by: String
@@ -580,6 +590,100 @@ public struct DeviceCode: Decodable, Equatable, Sendable {
     public let blob: String
     public let expiresAt: Int
 }
+
+/* ---------- Integrations ---------- */
+
+/// Where an integration's notes go: a section ("" Library) and a folder of
+/// it ("" its top), which nobody may have made yet.
+public struct IntegrationFolder: Decodable, Equatable, Sendable {
+    public let space: String
+    public let dir: String
+
+    public init(space: String, dir: String) {
+        self.space = space
+        self.dir = dir
+    }
+}
+
+/// The account a connection is with, as its service names it: either may
+/// be "".
+public struct IntegrationAccount: Decodable, Equatable, Sendable {
+    public let name: String
+    public let email: String
+}
+
+/// The note a thing became: its section and its file there, which is what a
+/// link to a page names it by.
+public struct IntegrationNote: Decodable, Equatable, Sendable {
+    public let space: String
+    public let file: String
+}
+
+/// One thing a service said is ready (`IntegrationItem`,
+/// cloud-worker/src/wire.ts): `in` is a note now, `waiting` is on its way,
+/// `left` was left out.
+public struct IntegrationItem: Decodable, Equatable, Sendable {
+    public let state: String
+    /// Not for one that is `in`.
+    public let why: String?
+    /// Nil for one that was private, and for one not read yet.
+    public let title: String?
+    public let at: Int
+    public let note: IntegrationNote?
+}
+
+/// This person's own connection with a service. Mirrors `Connection`
+/// (cloud-worker/src/wire.ts, whose words say what each is ⇄
+/// engine/src/cloud/remote.rs): change all three.
+public struct IntegrationConnection: Decodable, Equatable, Sendable {
+    public let service: String
+    public let account: IntegrationAccount
+    public let madeAt: Int
+    public let folder: IntegrationFolder?
+    /// Whether private things are brought in too.
+    public let `private`: Bool
+    /// When the service last called, with its calls signed as they should be.
+    public let heardAt: Int?
+    /// Its last call was not.
+    public let unsigned: Bool
+    /// `key`, `folder` or `full`: why its notes stopped arriving.
+    public let trouble: String?
+    public let troubleAt: Int?
+    /// How many things can be asked for again now.
+    public let waiting: Int
+    /// The last ones, newest first.
+    public let recent: [IntegrationItem]
+}
+
+/// Somebody else's connection, as an owner is shown it (`OthersConnection`,
+/// cloud-worker/src/wire.ts).
+public struct OthersConnection: Decodable, Equatable, Sendable, Identifiable {
+    public let service: String
+    /// Whose, by member id.
+    public let member: String
+    public let madeAt: Int
+    /// Nil while they have chosen none, and for one this person can't open
+    /// (`hidden`).
+    public let folder: IntegrationFolder?
+    public let hidden: Bool?
+
+    public var id: String { "\(service) \(member)" }
+}
+
+/// `cloud_integrations`: this person's own connections, and to an owner
+/// everybody else's.
+public struct Integrations: Decodable, Equatable, Sendable {
+    public var connections: [IntegrationConnection]
+    public let others: [OthersConnection]
+}
+
+/// What a service is to be given to call the domain by.
+public struct IntegrationWebhook: Decodable, Equatable, Sendable {
+    public let url: String
+    public let secret: String
+}
+
+/* ---------- Agents ---------- */
 
 /// An agent: a personal agent is a person's and sees what they see; a
 /// workspace agent is nobody's, made by an owner, and sees Library and the

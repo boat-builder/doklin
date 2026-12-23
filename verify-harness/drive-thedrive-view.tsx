@@ -630,11 +630,11 @@ const drive: DriveBackend = {
 };
 
 const people = [
-  { id: ME, name: "Sherin", person: null, workspaceAgent: false, gone: false },
-  { id: MAYA, name: "Maya", person: null, workspaceAgent: false, gone: false },
-  { id: ARJUN, name: "Arjun", person: null, workspaceAgent: false, gone: false },
-  { id: "u-lea", name: "Lea", person: null, workspaceAgent: false, gone: false },
-  { id: AGENT, name: "Claude", person: MAYA, workspaceAgent: false, gone: false },
+  { id: ME, name: "Sherin", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: MAYA, name: "Maya", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: ARJUN, name: "Arjun", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: "u-lea", name: "Lea", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: AGENT, name: "Claude", person: MAYA, workspaceAgent: false, integration: false, gone: false },
 ];
 
 // The documents the workspace's search finds: one note, by its words.
