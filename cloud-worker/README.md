@@ -184,9 +184,21 @@ not there, and the same words said twice are two comments.
   body, as the last of the thread it answers or as the one comment of a new
   thread on the same words, is answered as said and not written twice.
 
-## The daily sweep (`src/sweep.ts`; `scheduled` in `src/index.ts`)
+## The timer (`src/everyFive.ts`; `scheduled` in `src/index.ts`)
 
-A cron trigger (`[triggers] crons`, once a day) deletes every `blobs/<fid>/<hash>` — in the
+One cron trigger (`[triggers] crons`, `*/5 * * * *`) does everything the worker
+does unasked. The time a run was scheduled for tells the runs apart (`isSweep`): 03:15 UTC's is
+the daily sweep alone, which plans on every query an invocation has; every other
+is `DUTIES`, each a function `(env, now, queries)`. A duty reads what is due in
+one query, takes one or two things a run and stops before a step the queries
+left don't pay for (the run's database is `metered`, 50 a run for all of them).
+Each run starts with the next duty, and one that fails leaves the others their
+turn. Something new to do on a timer is a duty here, never a second trigger: an
+account has five.
+
+## The daily sweep (`src/sweep.ts`)
+
+The timer's run once a day deletes every `blobs/<fid>/<hash>` — in the
 shared workspace and under each `spaces/<id>/` — that no row of its section's file list names
 and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
 `engine/src/cloud/unit.rs`, which must stay inside it). Listing first, the rows after (D1, no
@@ -1159,7 +1171,7 @@ can't: deploy the latest release's worker over it once the same way, with a
 a second worker.
 
 `wrangler.toml` serves `[assets] directory = "doklin-cloud-web"`, declares the
-sweep's `[triggers] crons = ["17 3 * * *"]` (one of an account's five on Free),
+timer's `[triggers] crons = ["*/5 * * * *"]` (one of an account's five on Free),
 and carries two `[[ratelimits]]` blocks, `DEVICE_LIMIT` and `AGENT_LIMIT`
 (namespaces `1001`, `1002`). The setup prompt and the example write the same
 lines, held together by `verify-harness/cloudprompts.test.mjs`; a release

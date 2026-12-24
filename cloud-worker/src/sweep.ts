@@ -1,4 +1,4 @@
-// The daily sweep (a cron trigger, index.ts): every stored copy of a file —
+// The daily sweep (one run a day of the cron trigger, everyFive.ts): every stored copy of a file —
 // blobs/<fileId>/<hash>, in the shared workspace and in every space — that
 // its section's file list (files.ts) does not point at, and that has been
 // stored for more than a day, is deleted.

@@ -1849,10 +1849,10 @@ note shows them in the app, drawn by the worker with no script of its own
 
 ## The sweep, erasing and the wipe
 
-**The daily sweep** (`sweep.ts` calls `driveSweep.ts`) keeps its one cron
-trigger. The documents' part makes ≤ `SWEEP_CALLS` (28) bucket calls a run
-and the Drive's duties ≤ `DRIVE_SWEEP_CALLS` (16), in this order, each going
-on the next day from where it stopped:
+**The daily sweep** (`sweep.ts` calls `driveSweep.ts`) is one run a day. The
+documents' part makes ≤ `SWEEP_CALLS` (28) bucket calls and the Drive's
+duties ≤ `DRIVE_SWEEP_CALLS` (16), in this order, each going on the next day
+from where it stopped:
 
 1. **Purge**: every file and folder deleted `DELETED_KEPT_MS` ago: the
    files deleted themselves, oldest first, then the files a folder deleted

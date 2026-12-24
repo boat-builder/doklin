@@ -173,7 +173,7 @@ function wranglerToml(
     `[assets]`,
     `directory = "doklin-cloud-web"`,
     `[triggers]`,
-    `crons = ["17 3 * * *"]`,
+    `crons = ["*/5 * * * *"]`,
     `[[r2_buckets]]`,
     `binding = "DATA"`,
     `bucket_name = "${bucket}"`,

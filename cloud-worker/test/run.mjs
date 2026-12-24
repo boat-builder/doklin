@@ -59,9 +59,9 @@ if (bundlePath) {
   anotherIsolate = async (tag) => (await import(`${source}${encodeURIComponent(`\n// isolate ${tag}`)}`)).default;
 }
 
-/** The worker compiled from src/, as a module to import; `plugins` change
- *  the sources on the way in. */
-async function compileWorker(plugins = []) {
+/** The worker compiled from src/, or one module of it, as a module to
+ *  import; `plugins` change the sources on the way in. */
+async function compileWorker(plugins = [], entry = "index.ts") {
   const out = await build({
     configFile: false,
     logLevel: "warn",
@@ -69,7 +69,7 @@ async function compileWorker(plugins = []) {
     build: {
       write: false,
       target: "es2022",
-      lib: { entry: path.join(workerDir, "src", "index.ts"), formats: ["es"], fileName: "worker" },
+      lib: { entry: path.join(workerDir, "src", entry), formats: ["es"], fileName: "worker" },
     },
   });
   const chunk = (Array.isArray(out) ? out[0] : out).output.find((o) => o.type === "chunk");
@@ -88,6 +88,12 @@ const OTHER_DEVICE = "d-imac";
 const fake = new FakeR2();
 const db = new FakeD1();
 const env = { OWNER_TOKEN: KEY, DATA: fake, DB: db };
+
+/** The worker's timer, as the example deploys it, and a run of it: the
+ *  day's sweep, or one of the others (everyFive.ts). */
+const CRON = readFileSync(path.join(workerDir, "wrangler.toml.example"), "utf8").match(/^crons = \["([^"]+)"\]$/m)[1];
+const runAt = (hour, minute) => ({ cron: CRON, scheduledTime: Date.UTC(2026, 0, 5, hour, minute) });
+const SWEEP_RUN = runAt(3, 15);
 
 /** What a fully migrated database reports, and the tables it then holds. */
 const D1_SCHEMA = 26;
@@ -2696,7 +2702,7 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
     const log = console.log;
     console.log = () => {};
     try {
-      await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, env, { waitUntil() {} });
+      await worker.scheduled(SWEEP_RUN, env, { waitUntil() {} });
     } finally {
       console.log = log;
     }
@@ -2728,7 +2734,7 @@ const dailyRun = async () => {
   const log = console.log;
   console.log = () => {};
   try {
-    await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, env, { waitUntil() {} });
+    await worker.scheduled(SWEEP_RUN, env, { waitUntil() {} });
   } finally {
     console.log = log;
   }
@@ -7661,7 +7667,7 @@ await test("sections: something shared is where it sits — a shared document is
     const log = console.log;
     console.log = () => {};
     try {
-      await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, env, { waitUntil() {} });
+      await worker.scheduled(SWEEP_RUN, env, { waitUntil() {} });
     } finally {
       console.log = log;
     }
@@ -9581,7 +9587,7 @@ await test("sweep: the cron deletes every copy its file list does not name once 
       const log = console.log;
       console.log = (line) => logged.push(line);
       try {
-        await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, bindings, { waitUntil() {} });
+        await worker.scheduled(SWEEP_RUN, bindings, { waitUntil() {} });
       } finally {
         console.log = log;
       }
@@ -9599,7 +9605,7 @@ await test("sweep: the cron deletes every copy its file list does not name once 
       // A second run finds nothing more.
       console.log = () => {};
       try {
-        await worker.scheduled({}, bindings, { waitUntil() {} });
+        await worker.scheduled(SWEEP_RUN, bindings, { waitUntil() {} });
       } finally {
         console.log = log;
       }
@@ -9643,7 +9649,7 @@ await test("sweep: a run makes at most 28 calls to the bucket for the documents 
     for (let day = 0; day < 10 && left() > 0; day++) {
       Date.now = () => realNow() + day * DAY;
       calls = 0;
-      await worker.scheduled({}, bindings, { waitUntil() {} });
+      await worker.scheduled(SWEEP_RUN, bindings, { waitUntil() {} });
       perRun.push(calls);
     }
   } finally {
@@ -9654,6 +9660,53 @@ await test("sweep: a run makes at most 28 calls to the bucket for the documents 
   assert.ok(perRun.every((n) => n <= 28), `every run within 28 calls: ${perRun}`);
   assert.ok(perRun.length > 1, "one run could not reach them all");
   assert.equal(left(), 0, `all swept within ${perRun.length} days`);
+});
+
+/* ---------- The timer (everyFive.ts) ---------- */
+
+await test("timer: one run a day is the sweep, whatever minute of its five it was scheduled for; every other is not, and with nothing due makes no query", async () => {
+  const swept = async (run) => {
+    const said = [];
+    const log = console.log;
+    console.log = (line) => said.push(line);
+    const billed = db.billed;
+    try {
+      await worker.scheduled(run, { ...env, DATA: new FakeR2() }, { waitUntil() {} });
+    } finally {
+      console.log = log;
+    }
+    const sweep = said.some((line) => line.startsWith("sweep:"));
+    if (!sweep) assert.equal(db.billed, billed);
+    return sweep;
+  };
+  const day = [];
+  for (let minute = 0; minute < 24 * 60; minute += 5) if (await swept(runAt(0, minute))) day.push(minute);
+  assert.deepEqual(day, [3 * 60 + 15]);
+  assert.deepEqual([await swept(runAt(3, 14)), await swept(runAt(3, 17)), await swept(runAt(3, 19)), await swept(runAt(3, 20))], [false, true, true, false]);
+});
+
+await test("timer: every duty gets its turn on the run's fifty queries — the next one first each run, one that fails in nobody's way, none past the last query", async () => {
+  const { everyFive } = await import(await compileWorker([], "everyFive.ts"));
+  const said = [];
+  const asks = (n) => async (run) => {
+    for (let i = 0; i < n; i += 1) await run.DB.prepare("SELECT 1").first();
+    return `${n} asked`;
+  };
+  const one = async (_env, _now, queries) => void said.push(`one ${queries.remaining}`) ?? null;
+  const broken = async () => {
+    throw new Error("no answer");
+  };
+  const five = 5 * 60 * 1000;
+  const at = 3 * five * 1000;
+  assert.deepEqual(await everyFive(env, at, [asks(20), broken, one]), ["20 asked", "broken failed: no answer"]);
+  assert.deepEqual(await everyFive(env, at + five, [asks(20), broken, one]), ["broken failed: no answer", "20 asked"]);
+  assert.deepEqual(await everyFive(env, at + 2 * five, [asks(20), broken, one]), ["20 asked", "broken failed: no answer"]);
+  assert.deepEqual(said, ["one 30", "one 50", "one 50"]);
+  const billed = db.billed;
+  const greedy = asks(60);
+  assert.equal((await everyFive(env, at, [greedy, one]))[0].endsWith("This run has made every query to the database it may make."), true);
+  assert.equal(db.billed - billed, 50);
+  assert.equal(said.length, 3, "with none left, the others wait for the next run");
 });
 
 /* ---------- The browser version ---------- */
@@ -14186,7 +14239,7 @@ await test("sweep: a run at its worst makes at most 50 queries to D1, documents'
     const billed = db.billed;
     db.trips = [];
     try {
-      await w.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, env, { waitUntil() {} });
+      await w.scheduled(SWEEP_RUN, env, { waitUntil() {} });
     } finally {
       console.log = log;
     }
@@ -15401,7 +15454,6 @@ const THIS_WORKER = Number(readFileSync(path.join(workerDir, "src", "version.ts"
 const CF_ACCOUNT = "0123456789abcdef0123456789abcdef";
 const CF_SCRIPT = "doklin-notes-example-com";
 const CF_TOKEN = "cf_Token-0123456789abcdefghijKLMNOP";
-const CRON = "17 3 * * *";
 const RATE_LIMIT = { type: "ratelimit", name: "DEVICE_LIMIT", namespace_id: "1001", simple: { limit: 600, period: 60 } };
 
 /** A release as scripts/bundle-worker.mjs publishes it: its description,
@@ -16712,7 +16764,7 @@ async function withFireflies(tag, fn) {
     const put = await ask(`${at}/files`, token, { method: "POST", body: changeFor(list, { ...list, files }) });
     assert.equal(put.status, 200, put.text);
   };
-  const daily = () => isolate.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now() }, bindings, ctx);
+  const daily = () => isolate.scheduled(SWEEP_RUN, bindings, ctx);
   most = 0;
   try {
     await fn({ ask, ff, ada, join, agent, connect, tell, mine, told, paths, textAt, moveFiles, daily, bucket, db: base, isolate, bindings });

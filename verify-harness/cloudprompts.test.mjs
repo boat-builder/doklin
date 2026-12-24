@@ -247,10 +247,10 @@ function skeleton(prompt, { steps, secret, wrangler = true }) {
   eq(assets(setup({ kind: "workers-dev", name: "sherin-notes" })), webDir, "on a workers.dev address too");
   eq(assets(example), webDir, "…and the template");
 
-  // The daily sweep's trigger, the same line from every writer.
+  // The timer's trigger, the same line from every writer.
   const crons = (toml) => toml.match(/^\[triggers\]\ncrons = (\[[^\]\n]*\])$/m)?.[1];
   const fromSetup = crons(setup({ kind: "domain", domain: "notes.example.com" }));
-  ok(fromSetup && JSON.parse(fromSetup).length === 1, `the setup prompt declares one daily trigger: ${fromSetup}`);
+  ok(fromSetup && JSON.parse(fromSetup).length === 1, `the setup prompt declares one trigger: ${fromSetup}`);
   eq(crons(setup({ kind: "workers-dev", name: "sherin-notes" })), fromSetup, "on a workers.dev address too");
   eq(crons(example), fromSetup, "…and the template");
   ok(/^\s+async scheduled\(/m.test(fs.readFileSync(path.join(repoRoot, "cloud-worker", "src", "index.ts"), "utf8")), "the worker answers it");

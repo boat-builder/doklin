@@ -83,14 +83,14 @@ type Mailer = { send(mail: Mail): Promise<void> };   // throws a sentence
 
 ### The digest
 
-- **The cron becomes hourly**: `crons = ["17 * * * *"]`, still one of the account's five on Free. `scheduled` sweeps in the 03:17 UTC run, as today, and sends the digest in every run.
+- **It is a duty of the timer** (`cloud-worker/src/everyFive.ts`), due once an hour: no trigger of its own.
 - **Per person, each run:** email on, address proven, and unread rows never emailed that are at least 30 minutes old (seen in an app in time, never mailed). That is one email holding all of them, and those rows get `emailed_at`.
 - **Each person picks** in Settings: *Hourly* (default), *Daily* (the run nearest 08:00 in the time zone their device gave when they chose it) or *Off*.
 - **What it says:** subject "3 new in Acme"; a line per row ("Maya mentioned you in Q3 plan"), each a page link (`doklin.cc/open#…`), a request's to the list. The worker names each document from its section's list, one read per section a run. Text and plain html, no images or tracking.
 - **Footer:** why they get it and *Turn off*. `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), answered by `POST /api/mail/off`. The footer link goes to `/app/mail#t=…`, which asks for a click: link scanners fetch what an email links to.
 - At most 40 emails a run (Free: 50 subrequests an invocation); the rest go in the next run.
 - A failing provider leaves the rows unmailed and says why in Settings → Email (`settings.mail_error`, the last refusal).
-- The cron: 24 invocations a day. Email costs whatever the provider charges.
+- Email costs whatever the provider charges.
 
 ## Build order
 
@@ -101,7 +101,7 @@ type Mailer = { send(mail: Mail): Promise<void> };   // throws a sentence
 4. iPhone: the same. Journeys on CI.
 
 **Release 2:** email.
-1. Worker: `mail/` and the five adapters, settings routes, tokens, confirm and unsubscribe, the digest, the hourly cron.
+1. Worker: `mail/` and the five adapters, settings routes, tokens, confirm and unsubscribe, the digest as a duty of the timer.
 2. The setup prompt, the example, the release's description and the update, `cloudprompts.test.mjs`.
 3. Invite by email: the route, the dialog (Mac, browser, iPhone), `i=` across the link's places.
 4. Settings → Email for the superadmin; email cadence for everyone.
