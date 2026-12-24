@@ -233,14 +233,15 @@ export const unreadLabel = (unread: number): string => (unread > 99 ? "99+" : St
 /** One notification: something was shared with this person — or they were
  *  added to a private library — they were mentioned in a document, they
  *  were put in a document's person tag (`tagged`), their connection with
- *  another service stopped bringing in notes (`integration`), or, for the
- *  superadmin, a private library was left with nobody (`unowned`). The
- *  domain's row holds ids alone; what it is about is named here as this
+ *  another service stopped bringing in notes (`integration`), their agent
+ *  answered a comment they tagged it in (`answered`) or is no longer called
+ *  (`webhook`), or, for the superadmin, a private library was left with
+ *  nobody (`unowned`). The domain's row holds ids alone; what it is about is named here as this
  *  device has it now. Mirrors `Notification` (engine/src/cloud/status.rs ⇄
  *  Payloads.swift): change all three. */
 export type CloudNotification = {
   id: string;
-  kind: "shared" | "mention" | "tagged" | "unowned" | "integration";
+  kind: "shared" | "mention" | "tagged" | "unowned" | "integration" | "answered" | "webhook";
   /** Who did it: a member id, an agent's, or an integration's. */
   actor: string;
   /** The same, as a name. */

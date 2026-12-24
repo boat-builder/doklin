@@ -41,6 +41,7 @@ Reading
   comments <doc>               the comment threads on a document
   tags                         the workspace's tags and the values each takes
   published                    everything that is public
+  calls                        what Doklin calls this agent about
 
 Changing
   write <doc>                  create or replace a document   [--view] [--if-rev n|--force] [--from file]
@@ -54,6 +55,8 @@ Changing
   comment rm <doc> <thread>    remove a thread
   publish <doc>                make it public                 [--slug s] [--title t] [--desc d]
   unpublish <doc or address>
+  calls add <folder>           be called about its notes      [--added] [--changed] [--removed]
+  calls remove <folder>
 
 The Drive: files that are not documents (images, video, PDFs, exports)
   drive ls [folder]            what a folder of the Drive holds   [--deep] [--deleted]
@@ -92,6 +95,7 @@ More
   doklin help views            a note's custom view: how it looks, and how to make one
   doklin help html             an html version from before views: reading one, moving it to a view
   doklin help drive            the Drive: files that are not documents, and their versions
+  doklin help calls            being called when you are tagged, or when notes change
   doklin help agent            a short brief for an AI agent using this
   doklin help <command>
 
@@ -982,6 +986,48 @@ HOW A VIEW READS WELL
   · Say what the layout can hold with expect.
   · Make it work at 390 px wide."##;
 
+const CALLS: &str = r#"CALLS
+
+Doklin can call you where you run, so you need not look for what is new. The
+person you work for sets that up in Doklin, under Agents: the address and the key
+of your routine, scheduled task or webhook, which only they see. Only one person's
+own agent is called, never a workspace agent.
+
+You are called when
+  · your person tags you in a comment. Only their tags reach you, and only in
+    comments: your name in a note's text calls nobody.
+  · notes are added, changed or removed in the folders you are called about.
+
+  doklin calls                                    how it is set up, and the folders
+  doklin calls add Library/Meetings               when notes are added there
+  doklin calls add Library/Meetings --added --removed
+  doklin calls remove Library/Meetings
+
+`add` takes a folder with all that is beneath it, or a whole section (Library,
+"My files"). Choose the smallest one that does the job: every call is a run of
+yours that your person pays for.
+
+A call says what happened, where, and how to read it. It never holds what a note
+says: read what you need.
+  id        the same id again is the same call, sent twice: do it once
+  event     tagged, files or test
+  text      all of it in words, with the commands to run
+  path, link, thread, comment      when you were tagged: the note, the thread and
+                                   your person's own comment. Answer there:
+                                   doklin reply "<link>" <thread> -m "…"
+  files     otherwise: for each note what became of it (change), its path, and its
+            link, unless it is gone. "more" is how many wait for the next call
+
+A note somebody is writing is told of once nobody has typed in it for five
+minutes, and a change at most once an hour. Calls about notes are at least five
+minutes apart. After as many as your person allows in a day they stop until your
+person resumes them, whatever day it is by then; the last one says so, and tags
+still reach you. What an agent changes calls nobody, you included.
+
+When every run of yours starts on a new computer, there is no login on it. Your
+person can make one to keep as a secret where you run, in the variable
+DOKLIN_LOGIN, which doklin reads by itself."#;
+
 const AGENT: &str = r#"FOR AN AGENT
 
 You are working in a Doklin workspace: documents that people write and review in
@@ -1073,6 +1119,8 @@ What matters here
   · Removing has no undo here: only a person can restore what doklin rm <doc>
     removed, in the Doklin app (doklin help rm). Remove what you made; ask
     before removing anything else.
+  · To hear of new notes in a folder, don't look for them again and again: if
+    `doklin calls` says Doklin calls you, add the folder there (doklin help calls).
   · Every command that changes something takes --dry-run.
 
 This machine's login
@@ -1080,7 +1128,8 @@ This machine's login
   folder instead: for a bot on somebody's Mac, so that it does not share their
   terminal's login. Set it for the bot's login and for every command after. It
   only keeps two logins apart: a bot that runs as that user can still read the
-  other one.
+  other one. An agent that starts on a new computer each time has its login in
+  DOKLIN_LOGIN instead, which its person fills in (doklin help calls).
 
 Output is JSON whenever it is not going to a terminal. A refusal is one sentence
 on stderr that says what to do next, with an exit code: 2 bad usage, 3 not found,
@@ -1111,6 +1160,7 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         "sections" | "sharing" | "shared" => SECTIONS,
         "agent" | "agents" => AGENT,
         "drive" => DRIVE,
+        "calls" | "webhook" | "webhooks" => CALLS,
         "drawings" | "drawing" | "diagrams" | "diagram" => DRAWINGS,
         "writing" | "callouts" | "callout" => WRITING,
         "tables" | "table" | "colours" | "colors" | "colour" | "color" => TABLES,
@@ -1119,7 +1169,7 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         name => {
             let Some(found) = COMMANDS.iter().find(|c| c.name == name) else {
                 return Err(Failure::usage(format!(
-                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, views, html, drive, agent, or a command's name",
+                    "there is no help on \"{}\" — try: documents, comments, tags, publishing, sections, writing, tables, drawings, views, html, drive, calls, agent, or a command's name",
                     name
                 )));
             };
@@ -1167,6 +1217,7 @@ fn options_of(command: &str) -> &'static str {
         }
         "tag" => "  <tag>=<value>  a value the tag lists, in any case (doklin tags); for a date tag a\n                 day: 2026-12-20, today, friday or \"dec 20\"; for a person tag a\n                 person's name, or me (doklin help tags)\n  <tag>=         remove the tag\n  --dry-run      say what would happen",
         "tags" => "  --date         add <tag> --date: a tag that takes a day\n  --person       add <tag> --person: a tag that takes a person",
+        "calls" => "  --added        when a note is made in the folder, or moved into it\n  --changed      when one is edited or renamed: at most once an hour each\n  --removed      when one is deleted, or moved out\n  --dry-run      say what would happen",
         "drive comment" | "drive reply" => "  -m \"…\"         the comment; @ and a person's name mentions them\n  --dry-run      say what would happen",
         "drive ls" => {
             "  --deep         everything beneath the folder; with no folder, the whole Drive\n  --deleted      a section's Recently deleted\n  --where <tag>=<value>\n                 only files with that tag, as doklin ls takes it. Repeat it for several\n  --kind <k>     only files of a kind: image, vector, pdf, video, audio, design, text,\n                 sheet, slides, archive, font or file\n  --type <ext>   only files with that extension\n  --sort <tag>   in the order of the tag's value, or of Created, Edited, name or size;\n                 -<tag> the other way"

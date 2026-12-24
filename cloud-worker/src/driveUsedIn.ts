@@ -258,7 +258,7 @@ export async function driveWords(
         out.rewritten += 1;
       }
       return out;
-    });
+    }, { quiet: true });
     if (done instanceof Refusal) {
       if (rewritten === 0 && looked === 0) return done;
       break;

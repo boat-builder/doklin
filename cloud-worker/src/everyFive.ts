@@ -20,6 +20,7 @@
 import type { Env } from "./env";
 import { D1_QUERIES_PER_INVOCATION } from "./limits";
 import { Budget, metered, type Queries } from "./schema";
+import { callDue } from "./webhooks";
 
 const EVERY_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -34,7 +35,7 @@ export const isSweep = (at: number): boolean => Math.floor((at % DAY_MS) / EVERY
 export type Duty = (env: Env, now: number, queries: Queries) => Promise<string | null>;
 
 /** Everything the timer does but the sweep. */
-export const DUTIES: readonly Duty[] = [];
+export const DUTIES: readonly Duty[] = [callDue];
 
 /** The run scheduled for `at`: each of `duties` its turn. What they did. */
 export async function everyFive(env: Env, at: number, duties: readonly Duty[] = DUTIES): Promise<string[]> {

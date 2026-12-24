@@ -725,7 +725,7 @@ async function roundOf(
     calls.spend(2);
     const env = opened.get(space)!.env;
     const known = new Map<string, string>();
-    const done: Committed<Written> | Refusal = await commit(env, who.by, (tx) => writeNotes(tx, space, notes, around, calls, known));
+    const done: Committed<Written> | Refusal = await commit(env, who.by, (tx) => writeNotes(tx, space, notes, around, calls, known), { quiet: true });
     if (done instanceof Refusal) {
       if (rewritten === 0) return done;
       break;

@@ -48,7 +48,7 @@ pub(crate) struct Session {
 
 /// The workspace this command means, and a client for it.
 pub(crate) fn session(ctx: &Ctx) -> Result<Session, Failure> {
-    let all = creds::load()?;
+    let all = creds::in_use()?;
     let ws = creds::pick(&all, ctx.workspace.as_deref())?.clone();
     let client = Client::new(&ws.endpoint, Some(&ws.token));
     Ok(Session { client, ws })
@@ -198,31 +198,20 @@ fn may(scopes: &[String]) -> String {
 
 /* ---------- login, logout, whoami ---------- */
 
-fn normalize_endpoint(raw: &str) -> Result<String, Failure> {
-    let raw = raw.trim().trim_end_matches('/');
-    // A scheme is the same word in any case, and so is a host; no scheme means https.
-    let (scheme, rest) = match raw.split_once("://") {
-        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
-        None => ("https".to_string(), raw),
-    };
-    let host = rest.split('/').next().unwrap_or(rest);
-    if host.is_empty() || host.contains(char::is_whitespace) || !(scheme == "https" || scheme == "http") {
-        return Err(Failure::usage(format!(
-            "\"{}\" is not a workspace's address — it looks like notes.example.com",
-            raw
-        )));
-    }
-    Ok(format!("{}://{}", scheme, host.to_ascii_lowercase()))
-}
-
 pub fn login(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let usage = "the whole line you were given — doklin login <domain> <code>";
-    let endpoint = normalize_endpoint(args.need(0, usage)?)?;
+    let endpoint = creds::endpoint_of(args.need(0, usage)?)?;
     let code = match args.need(1, usage)? {
         "-" => piped_code()?,
         code => code.to_string(),
     };
     args.at_most(2)?;
+    if creds::is_given() {
+        return Err(Failure::usage(format!(
+            "{} is set, and what it holds is the login here — unset it to log in with a code",
+            creds::LOGIN_VARIABLE
+        )));
+    }
     let domain = creds::domain_of(&endpoint).to_string();
 
     let host = gethostname::gethostname().to_string_lossy().to_string();
@@ -309,6 +298,12 @@ fn piped_code() -> Result<String, Failure> {
 
 pub fn logout(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     args.at_most(0)?;
+    if creds::is_given() {
+        return Err(Failure::usage(format!(
+            "the login here is the one {} holds — take it out of where that is set; the person you work for can end it in Doklin, under Agents",
+            creds::LOGIN_VARIABLE
+        )));
+    }
     let mut all = creds::load()?;
     let ws = creds::pick(&all, ctx.workspace.as_deref())?.clone();
     if ctx.dry_run {
@@ -1460,6 +1455,92 @@ pub fn published(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             .join("\n")
     });
     Ok(())
+}
+
+/* ---------- calls ---------- */
+
+/// What notes of a folder an agent is called about, as `calls add` takes them.
+const CALL_KINDS: &[&str] = &["added", "changed", "removed"];
+
+/// `calls`: which folders Doklin calls this agent about, and `calls add` and
+/// `calls remove`, which choose them.
+pub fn calls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let folder = "which folder — doklin calls add <folder>, or doklin calls remove <folder>";
+    let kinds: Vec<&str> = CALL_KINDS.iter().copied().filter(|k| args.has(k)).collect();
+    let verb = args.positionals.first().map(String::as_str);
+    if verb != Some("add") && !kinds.is_empty() {
+        return Err(Failure::usage(format!("--{} goes with an add: doklin calls add <folder> --{}", kinds[0], kinds[0])));
+    }
+    let dry = if ctx.dry_run { "1" } else { "" };
+    match verb {
+        None => {
+            let v = session(ctx)?.client.send("GET", "calls", &[], &[], None)?.json()?;
+            ctx.answer(&v, || calls_words(&v));
+        }
+        Some("add") => {
+            let path = args.need(1, folder)?;
+            args.at_most(2)?;
+            let kinds = if kinds.is_empty() { vec!["added"] } else { kinds };
+            let mut body = json!({ "path": path });
+            for kind in &kinds {
+                body[*kind] = true.into();
+            }
+            let v = session(ctx)?.client.send("PUT", "calls", &[("dry", dry)], &[], Some(Body::Json(&body)))?.json()?;
+            let what = kinds.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+            ctx.answer(&v, || {
+                let would = if ctx.dry_run { "Doklin would call this agent" } else { "Doklin calls this agent" };
+                format!("{} when a note is {} in {}.", would, one_of(&what), path)
+            });
+        }
+        Some("remove") => {
+            let path = args.need(1, folder)?;
+            args.at_most(2)?;
+            let v = session(ctx)?.client.send("DELETE", "calls", &[("path", path), ("dry", dry)], &[], None)?.json()?;
+            ctx.answer(&v, || {
+                let would = if ctx.dry_run { "Doklin would no longer call" } else { "Doklin no longer calls" };
+                format!("{} this agent about {}.", would, path)
+            });
+        }
+        Some(other) => return Err(Failure::usage(format!("\"{}\" is not one of: doklin calls, doklin calls add, doklin calls remove", other))),
+    }
+    Ok(())
+}
+
+/// "added, changed or removed".
+fn one_of(words: &[String]) -> String {
+    match words {
+        [all @ .., last] if !all.is_empty() => format!("{} or {}", all.join(", "), last),
+        _ => words.concat(),
+    }
+}
+
+/// How this agent is called, and about which folders.
+fn calls_words(v: &Value) -> String {
+    let hook = &v["webhook"];
+    if !hook.is_object() {
+        return "Doklin doesn't call this agent: its person sets up its webhook in Doklin, under Agents.".to_string();
+    }
+    let mut lines = vec![format!("Doklin calls this agent at {} when its person tags it in a comment.", text(hook, "name"))];
+    let folders = v["folders"].as_array().cloned().unwrap_or_default();
+    if folders.is_empty() {
+        lines.push("It is called about no folder yet: doklin calls add <folder>".to_string());
+        return lines.join("\n");
+    }
+    lines.push("And when a note is".to_string());
+    for f in &folders {
+        let kinds: Vec<String> = CALL_KINDS.iter().filter(|k| f[**k].as_bool() == Some(true)).map(|k| k.to_string()).collect();
+        lines.push(format!("  {} in {}", one_of(&kinds), text(f, "path")));
+    }
+    lines.push(match hook["paused"].as_str() {
+        Some("limit") => format!(
+            "These calls are paused: there were {} in a day, the most its person allows. They start again when its person resumes them in Doklin.",
+            hook["most"]
+        ),
+        Some("key") => "These calls are paused: the key was refused. Its person puts that right in Doklin.".to_string(),
+        Some(_) => "These calls are paused: nothing answered for an hour. They start again when its person resumes them in Doklin.".to_string(),
+        None => format!("{} of {} of these calls today.", hook["today"], hook["most"]),
+    });
+    lines.join("\n")
 }
 
 /* ---------- comments ---------- */

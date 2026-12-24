@@ -932,6 +932,101 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS connection_items_waiting ON connection_items(told_at) WHERE state = 'waiting'`,
     ],
   },
+  {
+    // Calling a person's own agent (webhooks.ts). `webhooks` is a row per
+    // agent that has one: where it is called and with what, both sealed
+    // (seal.ts), and how its calls are going. One is there only once a test
+    // call was answered. `domain` is the address its person's app reaches
+    // this workspace at, which the links a call carries name: the run that
+    // makes the calls is asked by nobody and knows of no address.
+    //
+    // `webhook_folders` is the folders it is called about, each by its
+    // section and its path there, with what of three it is called for.
+    //
+    // `webhook_files` is a row per note something happened to in a section
+    // with such a folder, or beneath one, that the agent has yet to be told
+    // of (`due`), or was told of within the hour (`called_at`). `was` is
+    // where it was before the first of what happened, NULL for nowhere here,
+    // and `now` where the last left it: a call says the difference, never
+    // each step. `rev` counts what happened, so one that happens during a
+    // call is not taken for told.
+    //
+    // `webhook_calls` is what was called and how it went: a tag by its
+    // comment, and the calls about files its person's list shows.
+    to: 27,
+    tables: ["webhook_calls", "webhook_files", "webhook_folders", "webhooks"],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS webhooks (
+         agent_id      TEXT PRIMARY KEY,        -- a-xxxxxxxx, a personal agent's
+         service       TEXT NOT NULL,           -- 'grok' | 'claude' | 'other' (webhookSend.ts)
+         url           TEXT NOT NULL,           -- sealed
+         key           TEXT NOT NULL,           -- sealed
+         host          TEXT NOT NULL,           -- the address's host, for its person to know it by
+         domain        TEXT NOT NULL,           -- this workspace's own address
+         made_at       INTEGER NOT NULL,
+         most          INTEGER NOT NULL,        -- calls about files a day, at which they pause
+         day           INTEGER NOT NULL DEFAULT 0, -- the UTC day calls are counted for, floor(ms / 86400000)
+         calls         INTEGER NOT NULL DEFAULT 0, -- about files, that day
+         files_at      INTEGER NOT NULL DEFAULT 0, -- the last call about files, answered or not
+         failing_at    INTEGER,                 -- since when no call was answered; NULL while they are
+         paused        TEXT,                    -- 'limit' | 'unreachable' | 'key': calls about files wait
+         paused_at     INTEGER,
+         claimed_until INTEGER NOT NULL DEFAULT 0  -- one run's hold on its calls about files
+       ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS webhook_folders (
+         agent_id TEXT NOT NULL,
+         space_id TEXT NOT NULL,                -- '' Library
+         dir_key  TEXT NOT NULL,                -- dir lower-cased, as a path's key is
+         dir      TEXT NOT NULL,                -- '' the whole section
+         added    INTEGER NOT NULL,
+         changed  INTEGER NOT NULL,
+         removed  INTEGER NOT NULL,
+         at       INTEGER NOT NULL,
+         lost_at  INTEGER,                      -- since when its person can't open it
+         PRIMARY KEY (agent_id, space_id, dir_key)
+       ) WITHOUT ROWID`,
+      // Whom a change in a section is for: asked in every change's batch.
+      `CREATE INDEX IF NOT EXISTS webhook_folders_space ON webhook_folders(space_id)`,
+      `CREATE TABLE IF NOT EXISTS webhook_files (
+         agent_id  TEXT NOT NULL,
+         space_id  TEXT NOT NULL,
+         fid       TEXT NOT NULL,
+         was       TEXT,
+         was_hash  TEXT,
+         now       TEXT,
+         now_hash  TEXT,
+         due       INTEGER,                     -- when it can be told; NULL with nothing to tell
+         rev       INTEGER NOT NULL DEFAULT 1,
+         called_at INTEGER,                     -- when it was last told of
+         at        INTEGER NOT NULL,            -- when the last of it happened
+         PRIMARY KEY (agent_id, space_id, fid)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS webhook_files_due ON webhook_files(agent_id, due) WHERE due IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS webhook_calls (
+         agent_id TEXT NOT NULL,
+         id       TEXT NOT NULL,                -- call-xxxxxxxxxxxx, what the call itself says
+         kind     TEXT NOT NULL,                -- 'tag' | 'files'
+         state    TEXT NOT NULL,                -- 'sent' | 'trying' | 'failed'
+         why      TEXT,                         -- 'down' | 'key'
+         at       INTEGER NOT NULL,             -- when it was asked for
+         next_at  INTEGER,                      -- when a 'trying' tag is tried again
+         space_id TEXT,                         -- a tag's note; the folder calls about files were all in, when one
+         file_id  TEXT,
+         dir      TEXT,
+         thread   TEXT,                         -- a tag's thread, and its comment by when it was written
+         comment  INTEGER,
+         said     TEXT,                         -- a tag's comment, until it is sent
+         added    INTEGER,
+         changed  INTEGER,
+         removed  INTEGER,
+         PRIMARY KEY (agent_id, id)
+       ) WITHOUT ROWID`,
+      `CREATE INDEX IF NOT EXISTS webhook_calls_at ON webhook_calls(agent_id, at)`,
+      `CREATE INDEX IF NOT EXISTS webhook_calls_trying ON webhook_calls(next_at) WHERE state = 'trying'`,
+      // A thread's: whether an answer in it is one somebody waits for.
+      `CREATE INDEX IF NOT EXISTS webhook_calls_file ON webhook_calls(space_id, file_id, thread) WHERE kind = 'tag'`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */

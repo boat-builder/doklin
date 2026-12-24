@@ -20,7 +20,7 @@ One request carries 40 notifications at most. Each is:
 |---|---|
 | `to` | The device's address: the token Apple gave the app there, lower-case hex. |
 | `env` | `production` (a build from TestFlight or the App Store) or `sandbox` (one run from Xcode). An address is good on its own service only. |
-| `kind` | `mention`, `tagged` or `shared`: which fixed line goes beside it. Or `read`: no notification, but word that its person has read some somewhere else. |
+| `kind` | `mention`, `tagged`, `answered` or `shared`: which fixed line goes beside it. Or `read`: no notification, but word that its person has read some somewhere else. |
 | `id` | The notification's own id. One told again takes the place of itself on the phone. For a `read`, a name for what it says, by the same rule. |
 | `sealed` | The notification, or what a `read` says, sealed for that device, in base64. |
 | `key` | Which of the device's keys it was sealed with: 16 hex digits. |
@@ -44,7 +44,7 @@ past the size of 40 notifications.
   made from its key (`src/signer.ts`).
 - **The relay reads nothing.** What it sees of a notification is the device's
   address, its kind, and bytes it has no key to. The only words it sends Apple
-  are the two lines in `src/apns.ts`, which name nobody, and which a phone
+  are the lines in `src/apns.ts`, which name nobody, and which a phone
   shows only when it could not unseal what came with them.
 - **A `read` shows nothing.** It goes to Apple as the kind that only wakes
   the app (`content-available` alone, `background`, priority 5), which Apple
@@ -54,7 +54,7 @@ past the size of 40 notifications.
 - **Anybody may ask.** A workspace is its admin's own worker on a domain the
   relay has never heard of, so there is nobody to tell apart. An address is
   known only to the workspaces its device signed up with, and all one of them
-  can have shown there is one of the two lines. `DEVICE_RATE`
+  can have shown there is one of those lines. `DEVICE_RATE`
   (`wrangler.jsonc`) is how often: 30 a minute for one device, whoever asks.
 - **One token.** Apple counts it against the relay when a new token turns up
   more often than every twenty minutes, and a Worker runs in many places at
