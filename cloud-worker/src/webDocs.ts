@@ -13,7 +13,9 @@
 // second-guesses the files a Mac syncs. Whom the save newly mentions, or
 // puts in a person tag, the browser says too (`mentions`, `tagged`): it
 // holds the version it saved over, as a Mac's engine does, and they are
-// told once the save has landed (notifications.ts).
+// told once the save has landed (notifications.ts). It says too whether the
+// save changes what the note says (`hand`), which the marker of a comment
+// does not: only then are agents called about it (webhookFiles.ts).
 //
 // Every change answers `seq`, the number the section's list has once it was
 // made. A browser that held the number before it holds the list still, with
@@ -44,6 +46,7 @@ import { setMount } from "./mounts";
 import { isTagged, tellAfter } from "./notifications";
 import { askOf, limitOf, linkersOf, mirrorAfter, searchIn } from "./search";
 import { asksSomething, driveAskOf, foundOf, searchDrive } from "./driveTags";
+import { callAfter } from "./webhooks";
 import { listOpenSpaces, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
 import { filtersOf, readTagList, readyFilters } from "./tagList";
 import { refuse, sectionOf, trimSlashes, type WebCall } from "./webCall";
@@ -51,10 +54,21 @@ import type { DriveFound, LinkersAnswer, SearchAnswer, SearchIndexing } from "./
 import { dbOf, openWorkspace } from "./workspace";
 import { META_SUFFIX } from "../../src/metaFile";
 
-/** `commit` in a section, signed with the person at the browser. `before`
- *  is the change's last step before it is stored (commit.ts). */
-const change = <T>(c: WebCall, where: Where, fn: (tx: Tx) => Promise<T | Refusal>, before?: (value: T) => Promise<void>) =>
-  commit(where.env, c.auth.memberId, fn, { at: where, before });
+/** `commit` in a section, signed with the person at the browser, and the
+ *  agents called that hear of it at once. `before` is the change's last step
+ *  before it is stored, and `quiet` a change they are not called about
+ *  (commit.ts). `busy`: the request has the rest of its queries to spend, so
+ *  whoever is to hear of it is called by the timer (`callDue`, webhooks.ts). */
+async function change<T>(
+  c: WebCall,
+  where: Where,
+  fn: (tx: Tx) => Promise<T | Refusal>,
+  { busy, ...opts }: { before?: (value: T) => Promise<void>; quiet?: boolean; busy?: boolean } = {},
+): Promise<Committed<T> | Refusal> {
+  const made = await commit(where.env, c.auth.memberId, fn, { at: where, ...opts });
+  if (!busy && !(made instanceof Refusal)) callAfter(c, made.calls);
+  return made;
+}
 
 /** What a change is answered with: what it did, and the section's number
  *  after it — a browser that held the list at the one before holds it now
@@ -154,7 +168,7 @@ export async function putDoc(c: WebCall): Promise<Response> {
     }
     opened.fid = (text ?? primaryOf(doc))?.fid;
     return { text, comments };
-  });
+  }, { quiet: body.hand !== true });
   if (made instanceof Refusal) return refuse(made);
   await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
   if (opened.fid !== undefined) await tellAfter(c, c.auth, [{ space: where.space, file: opened.fid, people: mentions, tagged }]);
@@ -334,7 +348,7 @@ export async function postMove(c: WebCall): Promise<Response> {
     const would = await commit(source.env, c.auth.memberId, async (tx) => moveWithin(tx, ask), { dryRun: true, at: source });
     return would instanceof Refusal ? again(would) : json({ indexing: true, pending: ready.indexing } satisfies SearchIndexing, 202);
   }
-  const made = await change(c, source, async (tx) => moveWithin(tx, ask), notes.landing);
+  const made = await change(c, source, async (tx) => moveWithin(tx, ask), { before: notes.landing, busy: true });
   if (made instanceof Refusal) return again(made);
   // A move changes no text, but it moves the number the mirror is whole at:
   // before the answer, because the links around the move are read from it.

@@ -38,6 +38,7 @@ import { sealer, type Sealer } from "./seal";
 import { mirrorAfter } from "./search";
 import { serviceBy, type Reach, type Ready, type Service } from "./services";
 import { isDocSpace, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
+import { callAfter } from "./webhooks";
 import type { IntegrationItem, IntegrationTrouble } from "./wire";
 import { dbOf, dirOf } from "./workspace";
 
@@ -393,6 +394,7 @@ export async function bringIn(run: Run, service: Service, member: string, asked:
           untold(db, member, service),
         ]),
   );
+  callAfter({ env, ctx: run.ctx }, made.calls);
   const hash = made.changes && (await made.changes.after.file(fid))?.file.hash;
   await mirrorAfter({ env: place.where.env, ctx: run.ctx }, made, hash ? new Map([[blobKey(fid, hash), text]]) : undefined);
   return "in";

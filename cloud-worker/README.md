@@ -30,8 +30,8 @@ agents, document API: [docs/cloud-people-agents.md](../docs/cloud-people-agents.
 ```
 GET  /api/meta  {version, workspace: {id,name,createdAt,createdBy}|null, d1: schema|null,
      you: {role, can: [actions], tokenId, memberId, email, name}, superadmin: {id, name}|null,
-     people: [{id, name, person?, workspaceAgent?, gone?}], limits, push}; people = members then
-     agents, a personal agent with `person`, whose it is, a workspace agent with
+     people: [{id, name, person?, workspaceAgent?, gone?, webhook?}], limits, push}; people =
+     members then agents, `webhook: true` on the caller's own that they can tag in a comment, a personal agent with `person`, whose it is, a workspace agent with
      `workspaceAgent: true`, a removed person with `gone: true`; push = whether this domain
      tells phones whose app is closed (Push). With the key: {version, workspace, d1}. Runs the
      D1 migration (once per isolate).
@@ -57,8 +57,9 @@ GET  /api/files?since=N[&after=c]  {files: [row], whole?, next?, seq?, name?, pa
      tags?}: the rows changed since the number N, PAGE_ROWS (1,000) a page, in the order they
      changed; `next` on every page but the last, which has `seq` and `name`, and `pages`,
      `mounts`, `tags` (Library's) when whole or changed since N. 400 a bad since or after
-POST /api/files  {seen, files: [{id, base: {rev, gone}|null, …row}], pages?, mounts?, tags?} →
-     {seq, making?: {fid: {made, madeBy}}} (each file it left live, but one from before the
+POST /api/files  {seen, files: [{id, base: {rev, gone}|null, …row, hand?}], folders?, pages?,
+     mounts?, tags?} → hand: true, a person did it in Doklin, so agents are called about it;
+     folders = the folders that were moved as such, by where each was (*Webhooks*). Answers {seq, making?: {fid: {made, madeBy}}} (each file it left live, but one from before the
      making was kept; a change of nothing answers {seq}); 409 {error, code: "stale"} a row or part moved on; 409 {error, code: "taken",
      taken: [slug]} a page's address is another section's; 400 a row that breaks a rule;
      413 > 4 MB
@@ -335,6 +336,10 @@ POST /api/notifications/mentions  {items: [{space, file, people: [memberId], tag
 - `integration`: what the reader's connection brings in stopped arriving (*Integrations*).
   `actor` is the integration's id, `space` "", and `trouble` why, read from `connections` as
   the list is read. One row while it lasts; putting it right deletes it.
+- `answered`: the reader's own agent answered in a thread they tagged it in (*Webhooks*), written
+  after that comment by `tellMentioned`, for them in place of a `mention`.
+- `webhook`: the reader's own agent is not called (`trouble` limit, unreachable, key), or not about
+  a folder they can't open now (folder). `actor` is the agent, `space` "". One row while it lasts.
 - `mentions` writes a `mention` row for each person named who is here and can open `space`, and
   a `tagged` row for each person put in a tag: never the caller, and nothing for a `space` the
   caller cannot open (the answer is the same). The same person, actor, file, kind and tag again
@@ -365,15 +370,15 @@ DELETE /api/push  → 204: no longer, however often it is said
 - A row a sign-in (`push_devices`, by `token_id`). An address is one sign-in's: a sign-up
   takes it from any other. The row goes with its sign-in, however that ends, and when the
   relay answers `gone` for its address.
-- **Every `shared`, `mention` and `tagged` row written is sent to its reader's signed-up devices**
+- **Every `shared`, `mention`, `tagged` and `answered` row written is sent to its reader's signed-up devices**
   (`pushAfter`, after the response): by `mentions`, a browser's save, an agent's write, and
   each route that puts somebody on a share or in a private library. Found again by their
   ids: a statement that writes them ends `RETURNING id`, and its route passes `pushAfter`
   what that answered (`idsOf`). Never by when they were written: two requests of one
   person's can read the same millisecond, and the later would send the earlier's row again.
   200 device rows a telling at most; a row read before it is sent is not sent.
-  An `unowned` and an `integration` row are never sent: they wait in their reader's list, and
-  the relay has a line for the three kinds alone.
+  An `unowned`, an `integration` and a `webhook` row are never sent: they wait in their reader's
+  list, and the relay has a line for the four kinds alone.
 - **Best effort, never queued, never the request's failure.** What is not sent is in the
   list. `settings.push = off` (absent = on) sends nothing and keeps who signed up.
 - **What leaves the domain** is one `POST https://push.doklin.cc/v1/push` (`RELAY`;
@@ -462,8 +467,49 @@ title|null, at, note?: {space, file}}]}, `recent` the last ten, newest first. `c
   About five queries and four requests to the service, and for each note what bringing one in takes.
 - `key` (an API key, or a sign-in's tokens as JSON), `secret` and a sign-in on its way (`begun`) are
   sealed (`src/seal.ts`: AES-256-GCM, bound to the row and column) with `keys/seal`, made on first use.
-- This worker's requests to other hosts: Fireflies and Granola here, the push relay (*Push*), and
+- This worker's requests to other hosts: Fireflies and Granola here, the bots people
+  have it call (*Webhooks*), the push relay (*Push*), and
   Cloudflare and GitHub for the superadmin (*Updating itself*, *The account's usage*).
+
+## Webhooks (`src/webhooks.ts`; `agents.own`)
+
+What they are and their rules: [docs/cloud-people-agents.md](../docs/cloud-people-agents.md),
+*Webhooks*. `<id>` is a personal agent of the caller's; any other is `404`, to an owner too.
+
+```
+GET    /api/auth/agents/<id>/webhook  WebhookAnswer: {webhook: {service, name, host, madeAt, most,
+       today, paused: limit|unreachable|key|null, pausedAt, failingAt, folders: [{space, dir,
+       added, changed, removed, lost?}]}|null, waiting, recent: [WebhookCall], services:
+       [WebhookSetup]} (`src/wire.ts`); so does every change below
+PUT    /api/auth/agents/<id>/webhook  {service: grok|claude|other, url, key}, or {key} over the
+       address there is: a test call, and stored once that was taken. 400 {field: url|key} what is
+       wrong with one; 422 {why: key|down} the call was not taken, with a sentence
+POST   /api/auth/agents/<id>/webhook  {most}: calls about notes a day, 1 to 500
+DELETE /api/auth/agents/<id>/webhook  everything of it goes
+POST   /api/auth/agents/<id>/webhook/test  a test call; 422 as above
+POST   /api/auth/agents/<id>/webhook/resume  calls about notes start again, what waited first
+PUT    /api/auth/agents/<id>/webhook/folders  {space, dir, added?, changed?, removed?}: one folder,
+       "" the whole section; said again, in its place. 404 one the caller can't open; 409 past 50
+DELETE /api/auth/agents/<id>/webhook/folders?space=&dir=
+GET    /api/auth/agents/<id>/webhook/folder?space=&dir=  {added}: notes made there in 30 days
+POST   /api/auth/agents/<id>/tags  {space, file, thread, comment, said} → AgentTag {agent, thread,
+       comment, state: sent|trying|failed, why?: down|key, at}: the caller tagged it in the comment
+       of that thread written at `comment`. The same again: tried again, unless it was sent
+GET    /api/auth/agents/tags?space=&file=  {tags: [AgentTag]}: the caller's on one note
+POST   /api/auth/agents/<id>/logins  {name?} → 201 {login: "<token>@<domain>", machine}, once
+```
+
+- **A call** is a `POST`, `Authorization: Bearer <key>`: {id, event: tagged, text, path, link,
+  thread, comment} | {id, event: files, text, files: [{change: added|changed|removed, path,
+  link?}], more?} | {id, event: test, text}; to Claude `{text}` alone. Taken = 2xx within 15 s; 401
+  and 403 are the key refused; a redirect is not followed.
+- **What calls**: `POST /api/files` for its rows with `hand: true`; a browser's `PUT doc` with
+  `hand: true`, its moves, copies and deletions; an integration's note. Kept by the change's batch
+  (`webhook_files`), one statement more, whose rows (`RETURNING`) are the agents due at once:
+  called after the response (`callAfter`), or by the timer (`callDue`) where the request has its
+  queries to spend (a browser's move).
+- About 8 queries a call. One run holds an agent's calls at a time (`claimed_until`, 60 s). `rev`
+  keeps what happens during a call for the next.
 
 ## Every public address (`src/everyPage.ts`; `pages.manage`)
 
@@ -518,7 +564,8 @@ POST   /api/auth/agents  anyone; {name, scopes, codeHash, expiresAt ≤ 24 h, wo
        the caller's; `workspace: true` a workspace agent, an owner's to make (403)
 GET    /api/auth/agents  anyone; the caller's agents, an owner everyone's: {agents: [{id, name, scopes,
        createdAt, lastUsedAt, memberId, mine, machines: [{id, host, createdAt}],
-       code: {id, createdAt, expiresAt}|null}], workspaceAgents?: [same, memberId null]};
+       code: {id, createdAt, expiresAt}|null, webhook: the caller's own whole (*Webhooks*),
+       another's {service, name}|null}], workspaceAgents?: [same, memberId null]};
        `code` only on the caller's own and on a workspace agent; `workspaceAgents` to an owner only
 POST   /api/auth/agents/<id>  {name?, scopes?} → {updated: true}; its person only (a workspace
        agent: an owner)
@@ -620,6 +667,10 @@ GET links?path=[&from=1][&to=1][&after=]  {path, from?: [{words, path} | {words,
     closed; past ten files of the Drive, {words, drive: true}); to: the documents this agent's
     person can open that link here (D1 `links`)
 GET pages[?after=]  {pages: [{slug, url, path, title?, desc?, home?, by?, byName?, at}], next?}
+GET calls  {webhook: {service, name, most, today, paused}|null, folders: [{path, added, changed,
+    removed}]}: what this agent is called about (*Webhooks*); 409 a workspace agent
+PUT calls[?dry=1]  {path, added?, changed?, removed?}, DELETE calls?path=[&dry=1]  → the same; 409
+    before its person set a webhook up. A folder with what is beneath it, or a whole section
 GET tags  {tags: [{name, values, desc?, kind?}]}: Library's list's; kind date | person | created |
     createdBy | edited | editedBy, none for a tag of values
 edit:
@@ -750,14 +801,15 @@ Commit lost 5 times → `503`.
 ```
 POST   session  no credential; {code, deviceId?, deviceName?} → 201 {tokenId, member} + the cookie;
        400 not a code; 401 unknown/expired (identical); 403 not the app's own script; 503
-PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [memberId]} →
+PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [memberId], hand?} →
        {md?, meta?, seq}; each saved file is {fid, …its row, made?, madeBy?}. ONE change to the list.
        ifRev = the revision read, null = the file must not exist yet. Either part
        moved on → 409 {part: "md"|"meta", rev: now|null}, nothing written. `meta` is the sidecar's
        whole text. No marker or anchor check: a thread is a person's to move or remove. An html
        page is never written here (400). The same bytes are no revision, and no new number. mentions:
        whom the save newly mentions, told of the document's file once it has landed
-       (*Notifications*); not a list of strings → 400
+       (*Notifications*); not a list of strings → 400. hand: true when the save changes what the
+       note says, and not only a comment's marker in it (*Webhooks*)
 DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409); as the
        document API's, unpublished? the addresses of the pages that went with it
 DELETE view?space=&path=  a note's custom view (`<stem>.view`, docs/views.md): its file goes, the note
@@ -1113,10 +1165,10 @@ guard_fail    (stale, clash, full)      CHECK (= 0) each: a batch that finds a r
                                         path taken or a cap passed inserts a 1, and fails whole;
                                         never holds a row
 notifications (id n-… minted by the table, member_id, kind shared|mention|tagged|unowned|
-               integration, actor, space_id, file_id, tag, at, read_at)   member_id = whose it is
+               integration|answered|webhook, actor, space_id, file_id, tag, at, read_at)   member_id = whose it is
                to read; actor = a member, an agent or an integration; space_id = the share or private library, or a mention's
                section ('' = shared); file_id = a mention's file, '' otherwise; tag = the
-               person tag a `tagged` row puts its reader in, NULL otherwise; by (member_id,
+               person tag a `tagged` row puts its reader in, a `webhook` row's trouble, NULL otherwise; by (member_id,
                at, id), and the unread rows by (member_id, at, space_id)
 push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
@@ -1133,6 +1185,17 @@ connection_items ((member_id, service, item) PK, state waiting|in|left, why, tit
                signed in to; by (member_id, service, told_at), the waiting ones by told_at
 connection_sign_ins (state PK, member_id, service, begun, made_at)   a sign-in on its way, `state`
                hashed and `begun` sealed; good 15 minutes, once
+webhooks      (agent_id PK, service, url, key, host, domain, made_at, most, day, calls, files_at,
+               failing_at, paused, paused_at, claimed_until)   where an agent is called; url and
+               key sealed; `calls` about notes on `day`; `domain` this one, for the links in a call
+webhook_folders ((agent_id, space_id, dir_key) PK, dir, added, changed, removed, at, lost_at)
+               a folder it is called about; by space_id
+webhook_files ((agent_id, space_id, fid) PK, was, was_hash, now, now_hash, due, rev, called_at, at)
+               a note something happened to: where it was before what is not told, where it is, and
+               when that can be told; by (agent_id, due)
+webhook_calls ((agent_id, id) PK, kind tag|files, state, why, at, next_at, space_id, file_id, dir,
+               thread, comment, said, added, changed, removed)   the calls made, 90 days; `said` a
+               tag's comment until it is sent; by (agent_id, at), next_at and (space_id, file_id, thread)
 settings      (key PK, value)           key plan: free | paid; key push: on | off, absent = on;
                                         keys cloudflare.account, cloudflare.script: where the
                                         worker found itself; release.latest; a wipe keeps it

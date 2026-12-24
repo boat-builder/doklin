@@ -184,8 +184,10 @@ export type LeaseEntry = {
 /** `shared`: something was shared with them, or they were added to a private
  *  library. `mention`: they were mentioned in a document. `tagged`: they
  *  were put in a document's person tag. `unowned`: a private library was
- *  left with nobody, said to the superadmin. */
-export type NotificationKind = "shared" | "mention" | "tagged" | "unowned" | "integration";
+ *  left with nobody, said to the superadmin. `answered`: their own agent
+ *  answered a comment they tagged it in. `webhook`: their own agent is no
+ *  longer called, or not about everything it was. */
+export type NotificationKind = "shared" | "mention" | "tagged" | "unowned" | "integration" | "answered" | "webhook";
 
 /**
  * One notification, as its reader is told it: ids, and no name of anything.
@@ -194,12 +196,12 @@ export type NotificationKind = "shared" | "mention" | "tagged" | "unowned" | "in
 export type Notification = {
   id: string;
   kind: NotificationKind;
-  /** Who did it: a person's id, an agent's, or an `integration` one's
-   *  integration (`x-…`). */
+  /** Who did it: a person's id, an agent's, an `integration` one's
+   *  integration (`x-…`), or a `webhook` one's agent. */
   actor: string;
   /** What it is about: for `shared` the share or the private library, for
-   *  `mention` and `tagged` the section the document is in ("" the shared
-   *  workspace), for `unowned` the private library. */
+   *  `mention`, `tagged` and `answered` the section the document is in (""
+   *  the shared workspace), for `unowned` the private library. */
   space: string;
   /** An `unowned` one's library, by name: its reader cannot open it, so no
    *  list of theirs names it. And a Drive share's, which the poll never
@@ -207,13 +209,14 @@ export type Notification = {
   name?: string;
   /** A `shared` one about a Drive share: what it shares. */
   drive?: DriveShareKind;
-  /** A `mention`'s or a `tagged` one's document, by its file's id; a
-   *  shared Drive file's `d-` id. */
+  /** A `mention`'s, a `tagged` or an `answered` one's document, by its
+   *  file's id; a shared Drive file's `d-` id. */
   file?: string;
   /** A `tagged` one's tag, by the name it had then. */
   tag?: string;
-  /** An `integration` one: why its notes stopped arriving. */
-  trouble?: IntegrationTrouble;
+  /** An `integration` one: why its notes stopped arriving. A `webhook` one:
+   *  why its agent is not called. */
+  trouble?: IntegrationTrouble | WebhookTrouble;
   at: number;
   read: boolean;
 };
@@ -307,8 +310,9 @@ export type LinksAnswer = { rewritten: number; left: number | null; next?: strin
  *  (`person`), a workspace agent (`workspaceAgent`), or an integration
  *  (`integration`), which `GET /api/meta` lists apart (`integrations`).
  *  `gone` is a person who was removed: still the name on what they wrote,
- *  and offered nowhere. */
-export type DirectoryEntry = { id: string; name: string; person?: string; workspaceAgent?: true; integration?: true; gone?: true };
+ *  and offered nowhere. `webhook` is on the caller's own agents that have
+ *  one, and on nobody else's: the ones they can tag in a comment. */
+export type DirectoryEntry = { id: string; name: string; person?: string; workspaceAgent?: true; integration?: true; gone?: true; webhook?: true };
 
 /** Who a credential is, and what it may do. An agent's is never told so
  *  here (it is answered on the document API alone): `agent` and a null
@@ -419,6 +423,97 @@ export type IntegrationSignIn = { url: string };
 
 /** `POST /api/integrations/<service>/folders`: its person's folders there. */
 export type IntegrationFolders = { folders: { id: string; name: string }[] };
+
+/* ---------- An agent's webhook (webhooks.ts) ---------- */
+
+/** Where a bot that Doklin calls runs: Grok Bot, Claude, or an address of
+ *  its person's own (webhookSend.ts, `SERVICES`). */
+export type WebhookServiceId = "grok" | "claude" | "other";
+
+/** Why an agent is not called, for its person to put right. All but `folder`
+ *  pause its calls about files. `limit`: there were as many in a day as its
+ *  person lets there be. `unreachable`: nothing answered for an hour. `key`:
+ *  its service refuses the key. `folder`: its person can't open one of its
+ *  folders any more. */
+export type WebhookPause = "limit" | "unreachable" | "key";
+export type WebhookTrouble = WebhookPause | "folder";
+
+/** A folder an agent is called about: a section ("" Library) and a folder of
+ *  it ("" the whole of it), and what of three it is called for. `lost`: its
+ *  person can't open it any more, and nothing in it is told. */
+export type WebhookFolder = { space: string; dir: string; added: boolean; changed: boolean; removed: boolean; lost?: true };
+
+/** An agent's webhook, as its person is shown it: never its address or its key. */
+export type Webhook = {
+  service: WebhookServiceId;
+  /** The service's name, or for an address of one's own its host. */
+  name: string;
+  host: string;
+  madeAt: number;
+  /** How many calls about files a day, at which they pause; and today's. */
+  most: number;
+  today: number;
+  paused: WebhookPause | null;
+  pausedAt: number | null;
+  /** Since when nothing answers there, while it is still tried; null while
+   *  it does. */
+  failingAt: number | null;
+  folders: WebhookFolder[];
+};
+
+/** Somebody else's agent's, as an owner is shown it. */
+export type OthersWebhook = { service: WebhookServiceId; name: string };
+
+/** One call. A `tag` names its note, its thread and its comment, by when
+ *  that was written; one about `files` how many of each, and the folder of
+ *  its agent's they were all in, when it was one. `trying`: it was not
+ *  answered and is tried again. `failed`: it is not, for `why`. */
+export type WebhookCall = {
+  id: string;
+  kind: "tag" | "files";
+  state: "sent" | "trying" | "failed";
+  why?: "down" | "key";
+  at: number;
+  note?: { space: string; file: string };
+  thread?: string;
+  comment?: number;
+  added?: number;
+  changed?: number;
+  removed?: number;
+  folder?: { space: string; dir: string };
+};
+
+/** `GET /api/auth/agents/<id>/webhook`, and what every change of it answers:
+ *  the webhook (null: none), how many notes wait to be told of while its calls
+ *  are paused, its last calls, newest first, and what setting one up takes,
+ *  service by service. No app holds a list of the services of its own. */
+export type WebhookAnswer = { webhook: Webhook | null; waiting: number; recent: WebhookCall[]; services: WebhookSetup[] };
+
+/** A service as an app walks a person through it: its name, "" for an
+ *  address of one's own; what it calls its key, and whether it may have none
+ *  (`keyless`); its page, where it has one to open in a browser; and, a
+ *  sentence or two each, what to do with `lines` (what the bot is to be
+ *  told), where the address and the key are, and where a login goes, for one
+ *  that starts on a new computer each time. */
+export type WebhookSetup = {
+  id: WebhookServiceId;
+  name: string;
+  key: "key" | "token";
+  keyless: boolean;
+  page: string | null;
+  lines: string;
+  paste: string;
+  find: string;
+  login: string | null;
+};
+
+/** `POST /api/auth/agents/<id>/tags` and, for one note, `GET
+ *  /api/auth/agents/tags`: the caller's own tags of their own agents. */
+export type AgentTag = { agent: string; thread: string; comment: number; state: "sent" | "trying" | "failed"; why?: "down" | "key"; at: number };
+
+/** `POST /api/auth/agents/<id>/logins`: a login to be kept as a secret where
+ *  the agent runs, told this once. */
+export type AgentLogin = { login: string; machine: { id: string; host: string; createdAt: number } };
 
 /** `GET /api/worker` (update.ts), the superadmin's: what this worker runs,
  *  whether it holds a Cloudflare token to update itself with, the latest

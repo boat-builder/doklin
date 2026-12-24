@@ -2,10 +2,16 @@
 //!
 //! `credentials.json` in the config folder (`config_dir`), mode 0600 in a
 //! 0700 directory: one entry per domain, each holding the token a `doklin
-//! login` left on this machine. There is deliberately no other place a
-//! credential can come from — no token in an environment variable, no flag,
-//! no keychain — so there is one thing to protect and one thing to remove.
-//! Beside it, kept the same way, is the count of requests (usage.rs).
+//! login` left on this machine. Beside it, kept the same way, is the count of
+//! requests (usage.rs).
+//!
+//! An agent whose every run starts on a new computer has no such file. For
+//! it, a login can be kept where the agent runs, as a secret, and handed over
+//! in `DOKLIN_LOGIN` (`LOGIN_VARIABLE`): its person makes one in Doklin, and
+//! is shown it once. While it is set it is the whole of what this program is
+//! logged in to, and the file is neither read nor written. There is no other
+//! place a credential can come from: no flag, since a process list shows
+//! those, and no keychain.
 
 use std::ffi::OsString;
 use std::fs;
@@ -16,6 +22,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::Failure;
+
+/// Where a login that is not on this machine is handed over. The worker says
+/// it to whoever sets an agent up (cloud-worker/src/webhookSend.ts): change
+/// both.
+pub const LOGIN_VARIABLE: &str = "DOKLIN_LOGIN";
 
 const FILE_VERSION: u32 = 1;
 
@@ -42,6 +53,24 @@ impl Workspace {
 pub fn domain_of(endpoint: &str) -> &str {
     let rest = endpoint.split_once("://").map(|(_, r)| r).unwrap_or(endpoint);
     rest.split('/').next().unwrap_or(rest)
+}
+
+/// The endpoint a domain is typed as: `notes.example.com`, or with a scheme.
+pub fn endpoint_of(raw: &str) -> Result<String, Failure> {
+    let raw = raw.trim().trim_end_matches('/');
+    // A scheme is the same word in any case, and so is a host; no scheme means https.
+    let (scheme, rest) = match raw.split_once("://") {
+        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        None => ("https".to_string(), raw),
+    };
+    let host = rest.split('/').next().unwrap_or(rest);
+    if host.is_empty() || host.contains(char::is_whitespace) || !(scheme == "https" || scheme == "http") {
+        return Err(Failure::usage(format!(
+            "\"{}\" is not a workspace's address — it looks like notes.example.com",
+            raw
+        )));
+    }
+    Ok(format!("{}://{}", scheme, host.to_ascii_lowercase()))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -96,6 +125,48 @@ pub fn load() -> Result<Credentials, Failure> {
         .map_err(|e| Failure::other(format!("{} is not a credentials file ({}) — remove it and log in again", file.display(), e)))
 }
 
+fn given() -> Option<String> {
+    std::env::var(LOGIN_VARIABLE).ok().filter(|v| !v.trim().is_empty())
+}
+
+/// Whether the login here is one that was handed over (`LOGIN_VARIABLE`).
+pub fn is_given() -> bool {
+    given().is_some()
+}
+
+/// What this program is logged in to: what was handed over, or what is on
+/// disk.
+pub fn in_use() -> Result<Credentials, Failure> {
+    match given() {
+        Some(logins) => given_in(&logins),
+        None => load(),
+    }
+}
+
+/// The logins a variable holds, `<token>@<domain>`, a comma between two. The
+/// refusal never repeats one: what it says may be logged.
+fn given_in(logins: &str) -> Result<Credentials, Failure> {
+    let wrong = || {
+        Failure::usage(format!(
+            "{} does not hold a login: it is one line, dka_…@notes.example.com, as Doklin showed it when it was made. Ask the person you work for to make a new one, under Agents",
+            LOGIN_VARIABLE
+        ))
+    };
+    let mut creds = Credentials::default();
+    for login in logins.split(',').map(str::trim).filter(|l| !l.is_empty()) {
+        let (token, domain) = login.split_once('@').ok_or_else(wrong)?;
+        if !token.starts_with("dka_") || token.contains(char::is_whitespace) {
+            return Err(wrong());
+        }
+        let endpoint = endpoint_of(domain).map_err(|_| wrong())?;
+        creds.workspaces.push(Workspace { endpoint, name: String::new(), agent: String::new(), token: token.to_string() });
+    }
+    if creds.workspaces.is_empty() {
+        return Err(wrong());
+    }
+    Ok(creds)
+}
+
 /// Write the whole file, so a crash never leaves half a login.
 pub fn save(creds: &Credentials) -> Result<(), Failure> {
     write_private(&config_dir()?, "credentials.json", &serde_json::to_vec_pretty(creds).unwrap_or_default())
@@ -137,6 +208,9 @@ pub fn pick<'a>(creds: &'a Credentials, wanted: Option<&str>) -> Result<&'a Work
     if let Some(wanted) = wanted {
         let wanted = domain_of(wanted.trim_end_matches('/'));
         return all.iter().find(|w| w.domain().eq_ignore_ascii_case(wanted)).ok_or_else(|| {
+            if is_given() {
+                return Failure::not_logged_in(format!("{} holds no login to {}", LOGIN_VARIABLE, wanted));
+            }
             Failure::not_logged_in(format!(
                 "this machine is not logged in to {} — run: doklin login {} <code>{}",
                 wanted,
@@ -164,6 +238,18 @@ mod tests {
 
     fn dir(doklin: Option<&str>, xdg: Option<&str>, home: Option<&str>) -> Result<PathBuf, Failure> {
         config_dir_of(doklin.map(OsString::from), xdg.map(OsString::from), home.map(OsString::from))
+    }
+
+    #[test]
+    fn a_login_handed_over_is_a_token_at_a_domain_and_a_wrong_one_is_never_repeated() {
+        let creds = given_in(" dka_one@Docs.Acme.com , dka_two@http://127.0.0.1:4000/ ").unwrap();
+        let said: Vec<_> = creds.workspaces.iter().map(|w| (w.token.as_str(), w.endpoint.as_str())).collect();
+        assert_eq!(said, [("dka_one", "https://docs.acme.com"), ("dka_two", "http://127.0.0.1:4000")]);
+        for wrong in ["dka_secret", "secret@docs.acme.com", "dka_se cret@docs.acme.com", "dka_secret@", ","] {
+            let no = given_in(wrong).unwrap_err();
+            assert_eq!(no.exit, 2, "{}", wrong);
+            assert!(!no.message.contains("cret"), "{}", no.message);
+        }
     }
 
     #[test]

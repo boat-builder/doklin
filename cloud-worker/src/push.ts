@@ -210,7 +210,7 @@ async function sendPushes(pushes: readonly Push[]): Promise<Set<string>> {
  *  and is still signed in. Binds the rows' ids as ?1. Only what somebody did
  *  for its person — shared something
  *  with them, added them to a private library, mentioned them, put them in
- *  a person tag: a private library left with nobody (`unowned`) waits in
+ *  a person tag, answered them, for an agent of theirs: a private library left with nobody (`unowned`) waits in
  *  the superadmin's list, and is no banner. */
 const TOLD_SQL = `
 SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.tag, n.at,
@@ -221,7 +221,7 @@ SELECT n.id, n.member_id, n.kind, n.space_id, n.file_id, n.tag, n.at,
   JOIN push_devices d ON d.member_id = n.member_id
   JOIN tokens t ON t.member_id = d.member_id AND t.id = d.token_id
  WHERE n.id IN (SELECT value FROM json_each(?1)) AND n.read_at IS NULL
-   AND n.kind IN ('shared', 'mention', 'tagged')
+   AND n.kind IN ('shared', 'mention', 'tagged', 'answered')
  ORDER BY n.id, d.token_id LIMIT ${MOST_TOLD}`;
 
 type ToldRow = {
@@ -293,7 +293,7 @@ const clipped = (text: string): string => {
  * Tell the phones of whoever the rows `told` names were written for. Each
  * row is worded as the apps word it (`named`,
  * engine/src/cloud/engine.rs, and src/web/workspace.ts): a share or a
- * private library by its name, a mention or a person tag by its document's
+ * private library by its name, a mention, a person tag or an answer by its document's
  * as its section's file list has it now —
  * of `MAX_SECTIONS_READ` sections at most, and by its section's past that.
  * An address the relay says is no longer the app's is forgotten.
@@ -331,7 +331,7 @@ export async function pushTold(env: Env, told: Told): Promise<void> {
     const pushes: Push[] = [];
     const devices = new Map<string, string>();
     for (const row of said.rows) {
-      const kind: Kind = row.kind === "mention" || row.kind === "tagged" ? row.kind : "shared";
+      const kind: Kind = row.kind === "mention" || row.kind === "tagged" || row.kind === "answered" ? row.kind : "shared";
       const section = sectionName(row.space_id);
       const library = said.spaces.get(row.space_id)?.kind === "team";
       // A Drive share opens in the Drive: what it shares.

@@ -232,6 +232,13 @@ pub const COMMANDS: &[Command] = &[
         run: commands::published,
     },
     Command {
+        name: "calls",
+        usage: "doklin calls\n       doklin calls add <folder> [--added] [--changed] [--removed]\n       doklin calls remove <folder>",
+        about: "What Doklin calls this agent about, once its person has set up its webhook: a comment they tag it in, and notes in the folders listed. `add` has it called about a folder, or a whole section, when notes are added, changed or removed there: say which, or none for added alone; said again, it replaces what was said. The address, the key, the limit and a pause are its person's, in Doklin (doklin help calls).",
+        accepts: Accepts { values: &[], switches: &["added", "changed", "removed"] },
+        run: commands::calls,
+    },
+    Command {
         name: "open",
         usage: "doklin open [<path or link>…]",
         about: "Open files or folders from this Mac, or links to pages, in the Doklin app; with neither, open the app. A path inside a workspace, or a link, opens in that workspace's window. Needs no login.",

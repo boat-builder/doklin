@@ -33,6 +33,8 @@ import { tellAfter } from "./notifications";
 import { mirrorAfter } from "./search";
 import { spaceOf } from "./spaces";
 import { readTagList } from "./tagList";
+import { wasTagged } from "./webhooks";
+import { dbOf } from "./workspace";
 import type { DirectoryEntry } from "./wire";
 import { keyedLines, type TagDef } from "../../src/tags";
 import {
@@ -372,13 +374,18 @@ export async function postComment(c: Call): Promise<Response> {
     const file = doc.md?.fid ?? doc.html?.fid;
     return {
       answer: { ...value.answer, ...people.answer, ...(linked.links.length > 0 ? { links: linked.links } : {}) },
-      told: file !== undefined && people.told.length > 0 ? { file, people: people.told, tagged: people.tagged } : null,
+      told: file !== undefined && (thread || people.told.length > 0) ? { file, people: people.told, tagged: people.tagged } : null,
     };
   }, body.dryRun === true);
   if (done instanceof Refusal) return refuse(done);
   await mirrorAfter(c, done);
   const { answer, told } = done.value;
-  if (done.wrote && told) await tellAfter(c, c.auth, [{ space: spaceOf(c.env), ...told }]);
+  if (done.wrote && told) {
+    const space = spaceOf(c.env);
+    // Its own person, when they tagged it in the thread it answers.
+    const asked = thread && !c.auth.agent?.workspace && (await wasTagged(await dbOf(c.env), who.id, space, told.file, thread));
+    await tellAfter(c, c.auth, [{ space, ...told, ...(asked ? { answers: c.auth.memberId } : {}) }]);
+  }
   return json({ ...answer, ...(done.wrote ? {} : { written: false }) }, thread || !done.wrote ? 200 : 201);
 }
 

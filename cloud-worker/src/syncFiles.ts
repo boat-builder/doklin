@@ -47,6 +47,7 @@ import {
   readHead,
   readList,
   storedAnswer,
+  wasOf,
   wireRow,
   type ChangeSet,
   type Head,
@@ -131,7 +132,9 @@ function jsonObjectOf(bytes: ArrayBuffer): Record<string, unknown> | null {
 }
 
 /** A row as a change sends it: a file or a gone one, as `GET` answers them,
- *  without its number, over `base`. */
+ *  without its number, over `base`. `hand` says a person did it in Doklin,
+ *  rather than another program or an agent to the files of that device: only
+ *  then are agents called about it (webhookFiles.ts). */
 function rowChangeOf(raw: unknown): RowChange | string {
   if (raw === null || typeof raw !== "object") return "each file is an object";
   const r = raw as Record<string, unknown>;
@@ -143,17 +146,19 @@ function rowChangeOf(raw: unknown): RowChange | string {
   else if (b && typeof b === "object" && Number.isSafeInteger((b as Record<string, unknown>).rev) && typeof (b as Record<string, unknown>).gone === "boolean") {
     base = { rev: Number((b as Record<string, unknown>).rev), gone: Boolean((b as Record<string, unknown>).gone) };
   } else return `${fid}: base is the row it was made over — {rev, gone} — or null for a file never seen`;
+  const tells: Pick<RowChange, "tells"> = r.hand === true ? { tells: "person" } : {};
   if (r.gone !== undefined) {
     const gone: Tombstone = { path: r.path as string, rev: r.rev as number, ts: r.gone as number, by: r.by as string };
     if (r.to !== undefined) gone.to = r.to as string;
-    return { fid, base, now: { gone } };
+    return { fid, base, ...tells, now: { gone } };
   }
   const file = { path: r.path, rev: r.rev, hash: r.hash, size: r.size, by: r.by, ...(r.mtime === undefined ? {} : { mtime: r.mtime }) };
-  return { fid, base, now: { file: file as ManifestFile } };
+  return { fid, base, ...tells, now: { file: file as ManifestFile } };
 }
 
-/** Store a device's change, or answer why not. */
-export async function postFiles(request: Request, env: Env): Promise<Response> {
+/** Store a device's change, or answer why not. `calls` takes the agents
+ *  there is something to call about at once. */
+export async function postFiles(request: Request, env: Env, calls: (agents: readonly string[]) => void): Promise<Response> {
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength > MAX_CHANGE_BYTES) return json({ error: "a change is at most 4 MB — send it in parts" }, 413);
   const body = jsonObjectOf(bytes);
@@ -175,10 +180,14 @@ export async function postFiles(request: Request, env: Env): Promise<Response> {
   if (body.pages !== undefined && !isMap(body.pages)) return json({ error: "public must be an object" }, 400);
   if (body.mounts !== undefined && !isMap(body.mounts)) return json({ error: "mounts must be an object" }, 400);
   if (body.tags !== undefined && body.tags !== null && !Array.isArray(body.tags)) return json({ error: "tags must be a list" }, 400);
+  if (body.folders !== undefined && !(Array.isArray(body.folders) && body.folders.every((f) => typeof f === "string" && f !== ""))) {
+    return json({ error: "folders is a list of the folders that were moved, by where each was" }, 400);
+  }
   const set: { -readonly [K in keyof ChangeSet]: ChangeSet[K] } = { rows, seen: Number(body.seen) };
   if (body.pages !== undefined) set.pages = body.pages as ChangeSet["pages"];
   if (body.mounts !== undefined) set.mounts = body.mounts as ChangeSet["mounts"];
   if (body.tags !== undefined) set.tags = body.tags as ChangeSet["tags"];
+  if (body.folders !== undefined) set.folders = body.folders as string[];
 
   const db = await dbOf(env);
   const head = await readHead(db, spaceOf(env));
@@ -202,7 +211,7 @@ export async function postFiles(request: Request, env: Env): Promise<Response> {
   // counts by.
   set.rows = rows.map((r) => {
     const row = before.get(r.fid);
-    return { ...r, base: row ? { rev: row.rev, gone: row.gone } : null };
+    return { ...r, base: row ? { rev: row.rev, gone: row.gone } : null, ...wasOf(row) };
   });
   if (
     ((set.pages !== undefined || overPages(set.rows)) && head.pagesSeq > set.seen) ||
@@ -229,7 +238,8 @@ export async function postFiles(request: Request, env: Env): Promise<Response> {
     if (name !== null) set.documentName = name;
   }
   try {
-    const { seq, making } = storedAnswer(await db.batch(changeStatements(db, head, set, now)), set);
+    const { seq, making, calls: at } = storedAnswer(await db.batch(changeStatements(db, head, set, now)), set);
+    calls(at);
     const answer: FilesStored = { seq, making: Object.fromEntries(making) };
     return json(answer);
   } catch (e) {

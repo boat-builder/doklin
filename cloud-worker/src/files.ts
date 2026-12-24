@@ -28,6 +28,7 @@
 
 import { BLOB_HASH_RE, MAX_MANIFEST_FILES, MAX_TOMBSTONES, isDocument } from "./layout";
 import type { ManifestFile, Mount, PublicEntry, Tombstone } from "./manifest";
+import { webhookStatements, type Teller } from "./webhookFiles";
 import type { WireRow } from "./wire";
 import type { TagDef } from "../../src/tags";
 
@@ -555,10 +556,15 @@ export async function rootPage(db: D1Database): Promise<{ slug: string; space: s
 /* ---------- Storing a change ---------- */
 
 /** What a change does to one row, and the row it was made over: its
- *  revision and whether it was gone, or null when the writer saw none. */
+ *  revision and whether it was gone, or null when the writer saw none.
+ *  `was` is the file as that row had it, when it was live; `tells` whose
+ *  doing the change is told as to the agents called about it, when it is at
+ *  all (webhookFiles.ts). */
 export type RowChange = {
   fid: string;
   base: { rev: number; gone: boolean } | null;
+  was?: { path: string; hash: string };
+  tells?: Teller;
   now: { file: ManifestFile } | { gone: Tombstone };
 };
 
@@ -577,7 +583,12 @@ export type ChangeSet = {
   seen: number;
   /** The name a shared document's space now goes by, when it changed. */
   documentName?: string;
+  /** The folders it moved or renamed as folders, by where each was. */
+  folders?: readonly string[];
 };
+
+/** The file a live row holds, for a change made over it (`RowChange.was`). */
+export const wasOf = (row: Row | undefined): Pick<RowChange, "was"> => (row && !row.gone ? { was: { path: row.path, hash: row.hash } } : {});
 
 /** Whether a change is made over the section's pages as well as its rows:
  *  it removes a file, whose pages go with it, or writes one it had under a
@@ -640,10 +651,13 @@ const foldersOf = (key: string): string[] => {
  *  7. on what that leaves: no file at a folder of a path written, none
  *     beneath one, and the counts under the caps;
  *  8. pages, mounts and tags as the change has them; pages of a file gone,
- *     gone with it.
+ *     gone with it;
+ *  9. what it did to notes, kept for the agents called about them
+ *     (webhookFiles.ts).
  *
- * The statement that moves the number answers it, and those that write the
- * rows each one's making (`RETURNING`, `storedAnswer`).
+ * The statement that moves the number answers it, those that write the rows
+ * each one's making (`RETURNING`), and the last one whom there is something
+ * to call about at once (`storedAnswer`).
  */
 export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now: number): D1PreparedStatement[] {
   const space = head.space;
@@ -880,6 +894,9 @@ export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now
     statements.push(db.prepare("UPDATE spaces SET name = ?2 WHERE id = ?1 AND name <> ?2").bind(space, set.documentName));
   }
 
+  // 9. The agents called about it.
+  statements.push(...webhookStatements(db, space, set.rows, set.folders ?? [], now));
+
   return statements;
 }
 
@@ -890,20 +907,23 @@ export type Making = { made: number; madeBy: string };
  *  making of each file it left live — which a writer that holds the list
  *  with its own change cannot know of a file it added: the domain says
  *  it, from a move or a put-back as well as this write (`made`). A row
- *  kept from before the making was recorded has none. */
-export function storedAnswer(results: readonly D1Result[], set: ChangeSet): { seq: number; making: Map<string, Making> } {
+ *  kept from before the making was recorded has none. And the agents there is
+ *  something to call about at once (`callAfter`, webhooks.ts). */
+export function storedAnswer(results: readonly D1Result[], set: ChangeSet): { seq: number; making: Map<string, Making>; calls: string[] } {
   const live = new Set(set.rows.flatMap((r) => ("file" in r.now ? [r.fid] : [])));
   let seq = 0;
   const making = new Map<string, Making>();
+  const calls = new Set<string>();
   for (const r of results) {
-    for (const row of (r.results ?? []) as { seq?: number; fid?: string; made_at?: number | null; made_by?: string | null }[]) {
+    for (const row of (r.results ?? []) as { seq?: number; fid?: string; made_at?: number | null; made_by?: string | null; agent_id?: string | null }[]) {
       if (row.seq !== undefined) seq = Number(row.seq);
+      else if (row.agent_id) calls.add(row.agent_id);
       else if (row.fid !== undefined && live.has(row.fid) && row.made_at != null && row.made_by != null) {
         making.set(row.fid, { made: Number(row.made_at), madeBy: row.made_by });
       }
     }
   }
-  return { seq, making };
+  return { seq, making, calls: [...calls] };
 }
 
 /* ---------- What a device reads ---------- */

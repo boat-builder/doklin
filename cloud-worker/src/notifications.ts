@@ -1,6 +1,6 @@
 // What somebody is told: a row per person told, in D1 (`notifications`).
 //
-// Five kinds. `shared`: something was shared with them, or they were added
+// Seven kinds. `shared`: something was shared with them, or they were added
 // to a private library, written by the people routes in the batch that puts
 // them on it (spaces.ts, driveShares.ts). One about a Drive share carries
 // its name and what it shares (`drive`), and a shared file's `d-` id
@@ -18,7 +18,12 @@
 // actor is that person. `integration`: what their connection with another
 // service brings in stopped arriving (integrations.ts), for a reason they
 // can put right, which the list says as it is now (`trouble`); its actor is
-// the integration, and it goes when that is put right.
+// the integration, and it goes when that is put right. `answered`: their
+// own agent answered in a thread they tagged it in (webhooks.ts), a note's
+// like a mention. `webhook`: their own agent is no longer called, or not
+// about a folder they can't open now, for a reason its row says where a
+// `tagged` one says its tag (`trouble`); its actor is the agent, and it goes
+// when that is put right.
 //
 // The rule: a notification shows only while its reader can open what it is
 // about. A row holds ids (the section, and for a mention the document's
@@ -39,7 +44,7 @@
 // A phone whose app is closed is told as the row is written (push.ts):
 // whoever writes rows says which, and `pushAfter` sends them on. An
 // `unowned` one is in the superadmin's list and is never sent to a phone,
-// and neither is an `integration` one.
+// and neither is an `integration` or a `webhook` one.
 // And when its person reads some somewhere else, it is told what is left
 // (`readAfter`).
 //
@@ -70,7 +75,7 @@ import { pushAfter, pushTold, readAfter, type Told } from "./push";
 import { idsOf, withDb } from "./schema";
 import { listOpenSpaces } from "./spaces";
 import { DRIVE_MENTION, OPEN, SHOWN, unreadFrom, unreadStatement } from "./unread";
-import type { IntegrationTrouble, Notification, NotificationKind, NotificationsAnswer } from "./wire";
+import type { IntegrationTrouble, Notification, NotificationKind, NotificationsAnswer, WebhookTrouble } from "./wire";
 import { MENTION_DOCS } from "../../src/docPeople";
 import { NAME_MAX } from "../../src/tags";
 
@@ -98,13 +103,13 @@ type Row = {
   name: string | null;
   /** A `shared` one's Drive share: what it shares. */
   drive: "folder" | "file" | null;
-  /** A `tagged` one's tag. */
+  /** A `tagged` one's tag; a `webhook` one's trouble. */
   tag: string | null;
   /** An `integration` one: what its reader is to put right. */
   trouble: IntegrationTrouble | null;
 };
 
-const KINDS: readonly string[] = ["mention", "tagged", "unowned", "integration"] satisfies NotificationKind[];
+const KINDS: readonly string[] = ["mention", "tagged", "unowned", "integration", "answered", "webhook"] satisfies NotificationKind[];
 
 const toNotification = (r: Row): Notification => ({
   id: r.id,
@@ -115,7 +120,7 @@ const toNotification = (r: Row): Notification => ({
   ...(r.name !== null ? { name: r.name } : {}),
   ...(r.drive !== null ? { drive: r.drive } : {}),
   ...(r.kind === "tagged" && r.tag !== null ? { tag: r.tag } : {}),
-  ...(r.trouble !== null ? { trouble: r.trouble } : {}),
+  ...(r.trouble !== null ? { trouble: r.trouble } : r.kind === "webhook" && r.tag !== null ? { trouble: r.tag as WebhookTrouble } : {}),
   at: Number(r.at),
   read: r.read_at !== null,
 });
@@ -201,13 +206,16 @@ export type Tagged = { tag: string; person: string };
 
 /** A document somebody was newly mentioned in, or put in a person tag of:
  *  its section ("" the shared workspace), its file, the people mentioned,
- *  and each person tag with whom it now names. */
-export type Mentioned = { space: string; file: string; people: readonly string[]; tagged?: readonly Tagged[] };
+ *  and each person tag with whom it now names. `answers`: whom the comment
+ *  that was written answers, its writer an agent of theirs they tagged
+ *  there; they are told that, and not that it mentions them too. */
+export type Mentioned = { space: string; file: string; people: readonly string[]; tagged?: readonly Tagged[]; answers?: string };
 
 /**
  * Tell people they were mentioned, or put in a person tag. Each person
  * named gets a `mention` row, and a `tagged` row for each tag, when they can
- * open the document's section. A person is never told of what they wrote
+ * open the document's section, and the person a comment answers an
+ * `answered` one. A person is never told of what they wrote
  * themself; an agent's own person is told like anybody, since what an agent
  * writes its person did not. A section the writer cannot open is passed
  * over: it is not theirs to speak of.
@@ -228,13 +236,17 @@ export async function tellMentioned(env: Env, auth: Auth, items: readonly Mentio
   const writer = auth.agent ? null : auth.memberId;
   // A row to write: whom (p), the section (s), the file (f), its kind (k),
   // and a `tagged` one's tag (t, else "").
-  const told = new Map<string, { p: string; s: string; f: string; k: "mention" | "tagged"; t: string }>();
+  const told = new Map<string, { p: string; s: string; f: string; k: "mention" | "tagged" | "answered"; t: string }>();
   for (const item of items) {
     // Everyone here can open the shared workspace.
     const can = item.space === "" ? null : opens.get(item.space);
     if (can === undefined) continue;
     const may = (p: string) => MEMBER_ID_RE.test(p) && p !== writer && !(can && !can.has(p));
-    for (const p of item.people.slice(0, MAX_MENTIONED).filter(may)) {
+    const { answers } = item;
+    if (answers !== undefined && may(answers)) {
+      told.set(`answered ${answers} ${item.space} ${item.file}`, { p: answers, s: item.space, f: item.file, k: "answered", t: "" });
+    }
+    for (const p of item.people.slice(0, MAX_MENTIONED).filter((p) => may(p) && p !== answers)) {
       told.set(`mention ${p} ${item.space} ${item.file}`, { p, s: item.space, f: item.file, k: "mention", t: "" });
     }
     for (const { tag, person: p } of (item.tagged ?? []).slice(0, MAX_MENTIONED).filter((t) => may(t.person))) {
@@ -360,7 +372,7 @@ export function toldOfFile(results: readonly (D1Result | undefined)[]): { ids: s
  * allows it, and never fails the write it follows.
  */
 export async function tellAfter(c: { env: Env; ctx: ExecutionContext | undefined }, auth: Auth, items: readonly Mentioned[]): Promise<void> {
-  const some = items.filter((item) => item.people.length > 0 || (item.tagged?.length ?? 0) > 0);
+  const some = items.filter((item) => item.people.length > 0 || (item.tagged?.length ?? 0) > 0 || item.answers !== undefined);
   if (some.length === 0) return;
   const work = tellMentioned(c.env, auth, some)
     .then((told) => (told ? pushTold(c.env, told) : undefined))

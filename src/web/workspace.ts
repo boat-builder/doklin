@@ -31,7 +31,7 @@
 import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER, syncs, validPath } from "../../cloud-worker/src/layout";
 import type { ManifestFile, Mount, PublicEntry } from "../../cloud-worker/src/manifest";
 import { shownPath, splitName, storedPath, type At } from "../../cloud-worker/src/mount";
-import { integrationText, notificationText } from "../../cloud-worker/src/notificationWords";
+import { integrationText, notificationText, webhookText } from "../../cloud-worker/src/notificationWords";
 import type {
   FilesAnswer,
   Limits,
@@ -1277,10 +1277,11 @@ export class Workspace {
       path = abs === null ? null : this.relOf(abs);
       name = path === null ? null : splitName(nameIn(path))[0];
     }
-    if (row.kind === "integration") {
-      // About no place: it opens the integration's page.
+    if (row.kind === "integration" || row.kind === "webhook") {
+      // About no place: it opens the integration's page, or the agent's.
       const by = this.nameOf(row.actor);
-      return { id: row.id, kind: row.kind, actor: row.actor, by, text: integrationText(by, row.trouble ?? null), name, path, dir, section: null, library, drive, at: row.at, read: row.read };
+      const text = (row.kind === "integration" ? integrationText : webhookText)(by, row.trouble ?? null);
+      return { id: row.id, kind: row.kind, actor: row.actor, by, text, name, path, dir, section: null, library, drive, at: row.at, read: row.read };
     }
     const by = this.nameOf(row.actor);
     const section = this.sectionName(row.space);

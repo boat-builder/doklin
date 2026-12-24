@@ -46,7 +46,8 @@
 //
 // And of what another service said is ready and could not be brought in
 // (connections.ts), one is tried again a day, before the sections: with
-// calls and queries of the documents' own.
+// calls and queries of the documents' own. What was told an agent and is
+// past its use goes then too, in one query (webhooks.ts).
 
 import { sweepDrive } from "./driveSweep";
 import type { Env } from "./env";
@@ -56,6 +57,7 @@ import { Budget, leaving, metered, withDb, type Queries } from "./schema";
 import { sweepConnections } from "./connections";
 import { dropMount } from "./mounts";
 import { ERASE_LEAST_QUERIES, eraseSpace, spaceStore } from "./spaces";
+import { sweepWebhooks } from "./webhooks";
 
 /** How long a copy no file list names is left alone. */
 export const SWEEP_MIN_AGE_MS = 24 * 60 * 60 * 1000;
@@ -141,6 +143,7 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
   );
   if (drive) report.drive = drive;
   report.arrived = await sweepConnections(run, now, budget, queries).catch(() => 0);
+  if (queries.remaining > 0) await sweepWebhooks(run, now).catch(() => undefined);
 
   // The shared workspace, then every space the bucket holds a prefix for:
   // a file list to read for each, so none with no query left to read it.

@@ -12,6 +12,8 @@
 //           the moment it is redeemed or found expired.
 //   token   one per machine the bot is logged in on, `dka_` + 256 bits.
 //           Stored only as sha256(token), so revoking one is deleting one row.
+//           Or one its person asked for to keep as a secret where the bot
+//           starts on a new computer each time (`createAgentToken`).
 //
 // An agent is one of two kinds. A personal agent belongs to the person who
 // connected it, and sees what they see: Library, their My files, what is
@@ -38,6 +40,7 @@ import { randomHex, sha256Hex } from "./crypto";
 import type { Env } from "./env";
 import { canonicalCode, validName } from "./layout";
 import { withDb } from "./schema";
+import { webhookGone } from "./webhooks";
 
 /** What an agent may do. `read` is not optional — an agent that cannot read
  *  cannot do anything else usefully — so every agent holds it. */
@@ -330,8 +333,9 @@ export async function putAgentCode(
   });
 }
 
-/** Remove an agent and everything it can log in with, atomically — and a
- *  workspace agent's place on every private library it was put on. Spelled
+/** Remove an agent and everything it can log in with, atomically — its
+ *  webhook with it, and a workspace agent's place on every private library it
+ *  was put on. Spelled
  *  out rather than left to the cascade, for the reason members.ts gives. */
 export async function deleteAgent(env: Env, id: string): Promise<boolean | null> {
   return withDb(env, async (db) => {
@@ -339,9 +343,31 @@ export async function deleteAgent(env: Env, id: string): Promise<boolean | null>
       db.prepare("DELETE FROM agent_tokens WHERE agent_id = ?").bind(id),
       db.prepare("DELETE FROM agent_codes WHERE agent_id = ?").bind(id),
       db.prepare("DELETE FROM space_members WHERE member_id = ?").bind(id),
+      ...webhookGone(db, "?1", id),
       db.prepare("DELETE FROM agents WHERE id = ?").bind(id),
     ]);
     return (results.at(-1)?.meta.changes ?? 0) > 0;
+  });
+}
+
+/**
+ * A login for `agentId` to be kept as a secret where it runs, for one that
+ * starts on a new computer each time and so never keeps what `doklin login`
+ * writes down. Its person is told the token once, to put there themself; it
+ * is a machine like any other after that, called `host` in the list, and
+ * logged out as one. Null when the database can't say or there is no such
+ * agent.
+ */
+export async function createAgentToken(env: Env, agentId: string, host: string): Promise<{ token: string; machine: AgentMachine } | null> {
+  const token = `${AGENT_TOKEN_PREFIX}${randomHex(32)}`;
+  const machine: AgentMachine = { id: `t-${randomHex(4)}`, host, createdAt: Date.now() };
+  const hash = await sha256Hex(token);
+  return withDb(env, async (db) => {
+    const { meta } = await db
+      .prepare("INSERT INTO agent_tokens (hash, id, agent_id, host, created_at) SELECT ?1, ?2, id, ?4, ?5 FROM agents WHERE id = ?3")
+      .bind(hash, machine.id, agentId, machine.host, machine.createdAt)
+      .run();
+    return meta.changes > 0 ? { token, machine } : null;
   });
 }
 

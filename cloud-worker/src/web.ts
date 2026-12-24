@@ -219,6 +219,12 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["DELETE", /^auth\/agents\/[^/]+$/],
   ["POST", /^auth\/agents\/[^/]+\/code$/],
   ["DELETE", /^auth\/agents\/[^/]+\/tokens\/[^/]+$/],
+  ["GET", /^auth\/agents\/tags$/],
+  ["POST", /^auth\/agents\/[^/]+\/(?:tags|logins)$/],
+  ["GET", /^auth\/agents\/[^/]+\/webhook(?:\/folder)?$/],
+  ["PUT", /^auth\/agents\/[^/]+\/webhook(?:\/folders)?$/],
+  ["POST", /^auth\/agents\/[^/]+\/webhook(?:\/test|\/resume)?$/],
+  ["DELETE", /^auth\/agents\/[^/]+\/webhook(?:\/folders)?$/],
 
   ["GET", /^integrations$/],
   ["PATCH", /^integrations\/[^/]+$/],

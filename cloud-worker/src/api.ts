@@ -308,6 +308,7 @@ import { WORKER_VERSION } from "./version";
 import type { AnySpace, MetaAnswer, PollAnswer, Space, Who, WorkspaceRecord } from "./wire";
 import { browserMay, handleWeb, signIn } from "./web";
 import { handleVersions } from "./versions";
+import { callAfter, handleWebhook, isWebhookRoute } from "./webhooks";
 import { dbOf, openWorkspace } from "./workspace";
 import { INTEGRATIONS } from "../../src/integrations";
 
@@ -506,7 +507,7 @@ async function signedIn(
     const [workspace, d1, directory, superadmin, limits, push] = await Promise.all([
       readWorkspace(env),
       ensureSchema(env),
-      listDirectory(env),
+      listDirectory(env, auth.memberId),
       findSuperadmin(env),
       readLimits(env),
       readPush(env),
@@ -640,7 +641,7 @@ async function signedIn(
 
   if (section === "push" && parts.length === 2) return handlePush(request, env, auth);
 
-  const synced = await sync(request, env, url, parts.slice(1));
+  const synced = await sync(request, env, url, ctx, parts.slice(1));
   if (synced) return synced;
 
   if (section === "pages" && (parts.length === 2 || parts.length === 3)) {
@@ -650,6 +651,7 @@ async function signedIn(
 
   if (section === "auth" && parts[2] === "agents") {
     if (!can(auth.role, "agents.own")) return notAllowed("agents.own");
+    if (isWebhookRoute(parts)) return handleWebhook(request, env, url, ctx, parts, auth);
     return handleAgentAdmin(request, env, parts, auth);
   }
 
@@ -1014,13 +1016,13 @@ async function bindWorkspace(request: Request, env: Env, auth: Auth): Promise<Re
  * shared workspace and after `/api/spaces/<id>` for a space. Null when it is
  * none of the three.
  */
-async function sync(request: Request, env: Env, url: URL, rest: string[]): Promise<Response | null> {
+async function sync(request: Request, env: Env, url: URL, ctx: ExecutionContext | undefined, rest: string[]): Promise<Response | null> {
   const section = rest[0];
   const method = request.method;
 
   if (section === "files" && rest.length === 1) {
     if (method === "GET") return getFiles(await dbOf(env), spaceOf(env), url);
-    if (method === "POST") return postFiles(request, env);
+    if (method === "POST") return postFiles(request, env, (agents) => callAfter({ env, ctx }, agents));
     return methodNotAllowed();
   }
 
@@ -1204,7 +1206,7 @@ async function handleSpaces(
   // Everything else is the sync API again, on this space's list and part of
   // the bucket. A Drive share has neither.
   if (space.kind === "drive") return json({ error: "not found" }, 404);
-  const res = await sync(request, spaceEnv(env, space), url, parts.slice(3));
+  const res = await sync(request, spaceEnv(env, space), url, ctx, parts.slice(3));
   return res ?? json({ error: "not found" }, 404);
 }
 

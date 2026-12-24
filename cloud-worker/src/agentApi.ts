@@ -114,6 +114,7 @@ import { readLimits } from "./limits";
 import { HASH_RE } from "./members";
 import { can } from "./roles";
 import { WORKER_VERSION } from "./version";
+import { handleCalls, webhooksOf } from "./webhooks";
 
 const methodNotAllowed = (): Response => json({ error: "method not allowed" }, 405);
 const noDatabase = (): Response => json({ error: "the domain's database isn't answering — try again in a moment" }, 503);
@@ -190,6 +191,7 @@ const ROUTES: Record<string, Partial<Record<string, [Scope, Handler, PathIn]>>> 
   pages: { GET: ["read", getPages, "self"], PUT: ["publish", putPage, "body"], DELETE: ["publish", deletePage, "self"] },
   tags: { GET: ["read", getTags, "self"], POST: ["edit", postTags, "self"] },
   tag: { POST: ["edit", postTag, "body"] },
+  calls: { GET: ["read", handleCalls, "self"], PUT: ["read", handleCalls, "self"], DELETE: ["read", handleCalls, "self"] },
 };
 
 export async function handleAgent(
@@ -292,7 +294,9 @@ export async function handleAgentAdmin(request: Request, env: Env, parts: string
   if (id === undefined) {
     if (method === "GET") {
       const lists = await listAgents(env, auth.memberId, everyone);
-      return lists === null ? noDatabase() : json(lists);
+      if (lists === null) return noDatabase();
+      const webhooks = await webhooksOf(env, auth.memberId);
+      return json({ ...lists, agents: lists.agents.map((a) => ({ ...a, webhook: webhooks.get(a.id) ?? null })) });
     }
     if (method !== "POST") return methodNotAllowed();
     const body = await readJsonObject(request);

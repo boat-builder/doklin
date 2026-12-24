@@ -299,6 +299,14 @@ impl Client {
         let too_old = || too_old(self.domain()).message;
         let (exit, message) = match reply.status {
             // The gate's own bare word: the token is not one the domain knows.
+            401 if said == "unauthorized" && self.token.is_some() && crate::creds::is_given() => (
+                6,
+                format!(
+                    "the login to {} that {} holds no longer works — the agent was removed, or that login was. Ask the person you work for to make a new one in Doklin, under Agents.",
+                    self.domain(),
+                    crate::creds::LOGIN_VARIABLE
+                ),
+            ),
             401 if said == "unauthorized" && self.token.is_some() => (
                 6,
                 format!(

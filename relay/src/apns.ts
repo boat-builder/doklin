@@ -15,7 +15,7 @@ export type Environment = "production" | "sandbox";
 
 /** What a notification is of, as the row it came from says
  *  (cloud-worker/src/notifications.ts). */
-export type Kind = "mention" | "tagged" | "shared";
+export type Kind = "mention" | "tagged" | "answered" | "shared";
 
 /** What is handed over: a notification of one of those kinds, or `read`: no
  *  notification, but word that its person has read some somewhere else,
@@ -60,6 +60,7 @@ const HOSTS: Record<Environment, string> = {
 export const LINES: Record<Kind, string> = {
   mention: "You were mentioned in Doklin",
   tagged: "You were named on a document in Doklin",
+  answered: "Your agent answered you in Doklin",
   shared: "Something was shared with you in Doklin",
 };
 
@@ -119,13 +120,13 @@ export function readPushes(body: unknown): Push[] | string {
     const { to, env, kind, id, sealed, key } = item;
     if (typeof to !== "string" || !ADDRESS_RE.test(to)) return "to is a device's address: the token Apple gave it, in lower-case hex";
     if (env !== "production" && env !== "sandbox") return 'env is "production" or "sandbox"';
-    if (kind !== "mention" && kind !== "tagged" && kind !== "shared" && kind !== "read") {
-      return 'kind is "mention", "tagged", "shared" or "read"';
+    if (kind !== "read" && !(typeof kind === "string" && Object.hasOwn(LINES, kind))) {
+      return 'kind is "mention", "tagged", "answered", "shared" or "read"';
     }
     if (typeof id !== "string" || !ID_RE.test(id)) return "id is the notification's id: 64 letters, digits, - and _ at most";
     if (typeof key !== "string" || !KEY_ID_RE.test(key)) return `key is the id of the key it was sealed with: ${KEY_ID_LENGTH} hex digits`;
     if (typeof sealed !== "string" || !BASE64_RE.test(sealed)) return "sealed is the sealed notification, in base64";
-    const push: Push = { to, env, kind, id, sealed, key };
+    const push: Push = { to, env, kind: kind as Handed, id, sealed, key };
     if (!fits(push)) {
       return `sealed is too long: Apple takes ${MOST_BYTES} bytes of notification and no more`;
     }
