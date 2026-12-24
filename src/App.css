@@ -6892,7 +6892,11 @@ body.tree-dragging.tree-drag-invalid * {
   font-size: var(--fs-sm);
   line-height: 1.45;
   color: var(--text-2);
-  /* No word alone on the last line. */
+}
+
+/* No word alone on the last line. */
+.cloud-hint,
+.integ-note {
   text-wrap: balance;
   text-wrap: pretty;
 }
@@ -7272,9 +7276,11 @@ body.tree-dragging.tree-drag-invalid * {
   gap: 8px;
 }
 
-/* Said in the size of the buttons beside it. */
+/* As tall as the buttons near it, their padding and border and a line: WebKit
+   gives a menu a height of its own otherwise. */
 .integ-row select {
   width: auto;
+  height: calc(1lh + 12px);
   padding: 5px 8px;
   font-size: var(--fs-sm);
 }

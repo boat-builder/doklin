@@ -16082,10 +16082,10 @@ await test("usage: a token missing, not in place yet, without Account Analytics 
   await withCloudflare(cloudWorld(NEXT, { analytics: usageAnalytics(), bindings: USAGE_BINDINGS }), async (asked) => {
     const none = await owner("/api/usage");
     assert.equal(none.status, 409);
-    assert.match(none.json.error, /^Connect Cloudflare first, under Update the worker/);
+    assert.match(none.json.error, /^Connect Cloudflare first, under Worker:/);
     const theirs = await anOwner();
     assert.equal(theirs.status, 409);
-    assert.match(theirs.json.error, /The superadmin connects it once, under Update the worker/);
+    assert.match(theirs.json.error, /The superadmin connects it once, under Worker,/);
     assert.equal(asked.length, 0, "Cloudflare isn't asked");
   });
   for (const { key, value } of kept) db.run("INSERT INTO settings (key, value) VALUES (?, ?)", key, value);

@@ -40,7 +40,6 @@ struct SignInView: View {
                     let pasted = strings.joined(separator: "\n")
                     DispatchQueue.main.async {
                         line = pasted
-                        failure = nil
                     }
                 }
                 .labelStyle(.titleAndIcon)
@@ -73,6 +72,7 @@ struct SignInView: View {
                 Text("Everything in the workspace downloads to this iPhone and stays in step with your other devices. Doklin keeps the sign-in in this iPhone's Keychain.")
             }
         }
+        .onChange(of: line) { failure = nil }
         .navigationTitle("Doklin")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(working)
