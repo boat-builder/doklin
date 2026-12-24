@@ -1369,6 +1369,10 @@ const refusedKindly =
   (await tid("redeem-button").count()) === 1 &&
   (await tid("redeemed-as").count()) === 0 &&
   (await tid("code-input").isEnabled());
+// What is typed next was refused by nobody.
+await tid("code-input").fill(INVITE.code.slice(0, -1));
+const refusalGoes = await poll(async () => (await tid("setup-error").count()) === 0);
+await tid("code-input").fill(INVITE.code);
 
 // The code is good, and the download dies: the credential is kept.
 await setCloud({ invite: INVITE, joinError: "couldn't reach notes.example.com: timed out" });
@@ -1391,6 +1395,7 @@ step(
   "join with an invite: one paste fills both boxes, a refused code spends nothing; Join trades the code and downloads with the member's own token; a download that fails afterwards is retried without another redeem; then the workspace opens",
   pasteFilledBoth &&
     refusedKindly &&
+    refusalGoes &&
     redeemedAs.includes("Bob") &&
     keptTheCredential &&
     (await calls("cloud_redeem")).length === redeemsSoFar &&

@@ -623,6 +623,8 @@ async function driveApp(name) {
   say("an invite for another domain says where to take it", /is for notes\.elsewhere\.example\. Open https:\/\/notes\.elsewhere\.example\/app/.test(await error()), await error());
   await paste("dkln-AAAAA-AAAAA-AAAAA-AAAAA");
   say("a code nobody made is refused in a sentence", /isn't valid/.test(await error()), await error());
+  await invite().fill("dkln-");
+  say("what is typed next was refused by nobody", (await page.locator('[data-testid="web-error"]').count()) === 0);
   say("and none of that signed anybody in", !(await context.cookies(ORIGIN)).some((c) => c.name === "__Host-doklin"));
 
   /* 2 — signing in */

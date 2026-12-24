@@ -183,6 +183,8 @@ step(
 /* 5 — how many a day, a test, a new key. */
 await tid("webhook-most-pick").selectOption("100");
 await poll(async () => (await lastAsk()).most === 100);
+const tall = async (name) => (await tid(name).boundingBox()).height;
+step("the menu is as tall as the buttons near it", Math.abs((await tall("webhook-most-pick")) - (await tall("webhook-test"))) < 1, `${await tall("webhook-most-pick")} and ${await tall("webhook-test")}`);
 await tid("webhook-test").click();
 await says("webhook-said", "Grok Bot answered.");
 await tid("webhook-update-key").click();

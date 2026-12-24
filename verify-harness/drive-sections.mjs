@@ -994,7 +994,7 @@ step(
   "New private library… is offered only on a worker new enough to take one — below it no menu has it and the File menu says why; its dialog takes a name and the people, refuses a name in the domain's sentence, and the library is made, listed by name after Library with its people counted",
   !oldWorkspaceMenu.includes("New private library…") &&
     !oldLibraryMenu.includes("New Private Library…") &&
-    needsWorker === "A private library needs a newer worker on notes.example.com. Update the worker from the sync panel, then make one." &&
+    needsWorker === "A private library needs a newer worker on notes.example.com. Once it is updated, under Worker in the Cloud window, you can make one." &&
     noDialogYet &&
     newLibraryMenu.includes("New Private Library…") &&
     newWorkspaceMenu.includes("New private library…") &&

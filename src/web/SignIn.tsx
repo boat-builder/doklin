@@ -100,7 +100,10 @@ export default function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
             placeholder="doklin-invite https://… dkln-…"
             value={text}
             disabled={busy}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setError(null);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();

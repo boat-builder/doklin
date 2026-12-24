@@ -250,8 +250,8 @@ export async function handleUsage(request: Request, env: Env, role: string, now 
     return json(
       {
         error: superadmin
-          ? "Connect Cloudflare first, under Update the worker: the usage comes from Cloudflare’s analytics, read with the token you connect there."
-          : "Cloudflare isn’t connected yet. The superadmin connects it once, under Update the worker, and then the usage shows here.",
+          ? "Connect Cloudflare first, under Worker: the usage comes from Cloudflare’s analytics, read with the token you connect there."
+          : "Cloudflare isn’t connected yet. The superadmin connects it once, under Worker, and then the usage shows here.",
       },
       409,
     );
@@ -271,8 +271,8 @@ export async function handleUsage(request: Request, env: Env, role: string, now 
     return json(
       {
         error: superadmin
-          ? "Cloudflare no longer accepts the worker’s token for this worker. Make a new one and connect it under Update the worker."
-          : "Cloudflare no longer accepts the worker’s token for this worker: the superadmin connects a new one under Update the worker.",
+          ? "Cloudflare no longer accepts the worker’s token for this worker. Make a new one and connect it under Worker."
+          : "Cloudflare no longer accepts the worker’s token for this worker: the superadmin connects a new one under Worker.",
       },
       409,
     );

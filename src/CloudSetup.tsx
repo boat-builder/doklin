@@ -377,27 +377,28 @@ export default function CloudSetup({
     if (!withKey) await redeem();
   }, [heldCopy, withKey, redeem, sync]);
 
+  // What was refused is not said of what is typed next.
+  const typeEndpoint = (at: string) => {
+    setEndpointInput(at);
+    setEndpointTouched(true);
+    setError(null);
+  };
+  const typeCode = (typed: string) => {
+    setCode(typed);
+    setError(null);
+  };
+
   /** One paste fills both boxes: the line as it was sent, the whole message
    *  around it, or one half on its own — whatever the engine can find in it. */
   const pasteInvite = (field: "endpoint" | "code") => (e: ClipboardEvent<HTMLInputElement>) => {
     const text = e.clipboardData.getData("text").trim();
     if (!text) return;
     e.preventDefault();
-    const asTyped = () => {
-      if (field === "endpoint") {
-        setEndpointInput(text);
-        setEndpointTouched(true);
-      } else {
-        setCode(text);
-      }
-    };
+    const asTyped = () => (field === "endpoint" ? typeEndpoint : typeCode)(text);
     void setup.parseInvite(text)
       .then((p) => {
-        if (p.endpoint) {
-          setEndpointInput(p.endpoint);
-          setEndpointTouched(true);
-        }
-        if (p.code) setCode(p.code);
+        if (p.endpoint) typeEndpoint(p.endpoint);
+        if (p.code) typeCode(p.code);
         if (field === "endpoint" ? !p.endpoint : !p.code) asTyped();
       })
       .catch(asTyped);
@@ -597,8 +598,7 @@ export default function CloudSetup({
         autoCorrect="off"
         disabled={!!joined}
         onChange={(e) => {
-          setEndpointInput(e.target.value);
-          setEndpointTouched(true);
+          typeEndpoint(e.target.value);
           setProbed(null);
         }}
         onKeyDown={(e) => {
@@ -691,10 +691,7 @@ export default function CloudSetup({
           autoCorrect="off"
           disabled={!!joined || redeeming}
           onPaste={pasteInvite("endpoint")}
-          onChange={(e) => {
-            setEndpointInput(e.target.value);
-            setEndpointTouched(true);
-          }}
+          onChange={(e) => typeEndpoint(e.target.value)}
         />
       </div>
       <div className="modal-field">
@@ -709,7 +706,7 @@ export default function CloudSetup({
           autoCorrect="off"
           disabled={!!joined || redeeming}
           onPaste={pasteInvite("code")}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => typeCode(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && endpoint && code && !redeeming && !joined) void redeem();
           }}
@@ -841,6 +838,7 @@ export default function CloudSetup({
                       onChange={(e) => {
                         setDomainInput(e.target.value);
                         setProbed(null);
+                        setError(null);
                       }}
                     />
                   </div>
@@ -858,6 +856,7 @@ export default function CloudSetup({
                       onChange={(e) => {
                         setNameInput(e.target.value);
                         setProbed(null);
+                        setError(null);
                       }}
                     />
                   </div>

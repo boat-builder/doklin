@@ -958,7 +958,7 @@ export function mayMakeLibrary(cloud: CloudStatus | null): boolean {
 export const libraryNeedsWorker = (cloud: CloudStatus): string =>
   cloud.workerVersion == null
     ? `${cloud.domain} has not answered yet, so a private library cannot be made. Try again in a moment.`
-    : `A private library needs a newer worker on ${cloud.domain}. Update the worker from the sync panel, then make one.`;
+    : `A private library needs a newer worker on ${cloud.domain}. Once it is updated, under Worker in the Cloud window, you can make one.`;
 
 /** A private library this person is in, live: what its heading's menu and
  *  its People dialog are about (`Libraries.library`, ios/DoklinKit — change
