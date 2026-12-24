@@ -46,6 +46,7 @@ pub mod drive_cache;
 pub mod drive_uploads;
 mod engine;
 mod flows;
+pub mod hand;
 pub use flows::Wiped;
 mod integrations;
 pub mod invite;
@@ -386,6 +387,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     // app starts already names every workspace this device holds.
     engine.list();
     let stopped = engine.stopped();
+    let engine_hand = engine.hand();
     let located = engine.located();
     // The Drive's client, beside the engine: it shares the request count and
     // the bulk lane, and has the engine ask the domain when an answer was
@@ -409,7 +411,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
         }
     });
 
-    core.edit_bus.register(root.clone(), cmd_tx.clone());
+    core.edit_bus.register(root.clone(), cmd_tx.clone(), engine_hand);
     inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, _watcher: watcher });
 }
 
@@ -1907,7 +1909,7 @@ pub async fn cloud_links_moved(core: &Arc<Core>, root: String, moves: Vec<Moved>
     };
     let core = core.clone();
     tokio::task::spawn_blocking(move || {
-        crate::links::moved::rewrite(&core.links, &root, &asked, &|path| core.touched(&path.to_string_lossy()))
+        crate::links::moved::rewrite(&core.links, &root, &asked, &|path| core.rewrote(&path.to_string_lossy()))
     })
     .await
     .map_err(|_| "writing the links of this folder's notes was stopped".to_string())

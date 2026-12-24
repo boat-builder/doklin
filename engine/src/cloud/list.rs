@@ -4,7 +4,7 @@
 //! row it read. The worker's side is cloud-worker/src/syncFiles.ts, the
 //! browser's src/web/workspace.ts: change all three.
 
-use super::manifest::Manifest;
+use super::manifest::{ByHand, Manifest};
 use super::remote::{Remote, RemoteError, RemoteResult};
 
 /// The list as it is now, read over `held` — the list as this device read
@@ -61,9 +61,10 @@ pub async fn read<R: Remote>(remote: &R, held: &Manifest, seq: Option<u64>) -> R
 /// number this device holds `next` at once it is stored — the change's own
 /// when it came straight after `seen`, else `seen` still, because another
 /// change came between whose rows are not read yet — with each file's
-/// making as the domain answers it. A change of nothing sends nothing.
-pub async fn write<R: Remote>(remote: &R, base: &Manifest, seen: u64, next: &mut Manifest) -> RemoteResult<u64> {
-    let change = base.change_to(seen, next);
+/// making as the domain answers it. `by` is what of it a person did. A
+/// change of nothing sends nothing.
+pub async fn write<R: Remote>(remote: &R, base: &Manifest, seen: u64, next: &mut Manifest, by: &ByHand) -> RemoteResult<u64> {
+    let change = base.change_to(seen, next, by);
     if change.is_empty() {
         return Ok(seen);
     }

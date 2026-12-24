@@ -132,8 +132,19 @@ impl Core {
     /// under it just changed. About *when*, never a substitute for a scan:
     /// both still walk the tree and decide from content what changed. A
     /// no-op for a path under no connected or open folder.
+    ///
+    /// It says who as well: what is at `path` now is as the person left it
+    /// (cloud/hand.rs), which nothing else on this device can tell from
+    /// another program's work. A write that is not theirs says `rewrote`.
     pub fn touched(&self, path: &str) {
         self.edit_bus.touch(Path::new(path));
+        self.version_bus.touch(Path::new(path));
+    }
+
+    /// The same of a file Doklin wrote for reasons of its own: the links of
+    /// a note, around something that moved.
+    pub fn rewrote(&self, path: &str) {
+        self.edit_bus.rewrote(Path::new(path));
         self.version_bus.touch(Path::new(path));
     }
 

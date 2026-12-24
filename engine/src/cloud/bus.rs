@@ -11,6 +11,10 @@
 //! touching both ends: which file went where, so that a document renamed and
 //! edited in one look keeps its id. A tip, never taken on trust: the scan uses
 //! it only where the folder agrees (`Unit::stage_local`).
+//!
+//! Every write heard here is the app's, so a person's: what is at the path is
+//! marked as theirs (hand.rs), except where Doklin wrote for reasons of its
+//! own (`Core::rewrote`).
 
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -18,11 +22,13 @@ use std::sync::RwLock;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::engine::EngineCmd;
+use super::hand::Hand;
 use super::scan::{rel_for_touch, rel_in_scan};
 
 struct Route {
     root: PathBuf,
     tx: UnboundedSender<EngineCmd>,
+    hand: Hand,
 }
 
 /// The routing table: one row per running engine. Beside the manager, not
@@ -33,10 +39,10 @@ pub struct EditBus {
 }
 
 impl EditBus {
-    pub fn register(&self, root: PathBuf, tx: UnboundedSender<EngineCmd>) {
+    pub fn register(&self, root: PathBuf, tx: UnboundedSender<EngineCmd>, hand: Hand) {
         if let Ok(mut routes) = self.routes.write() {
             routes.retain(|r| r.root != root);
-            routes.push(Route { root, tx });
+            routes.push(Route { root, tx, hand });
         }
     }
 
@@ -51,8 +57,22 @@ impl EditBus {
     /// Paths the scan would never see — hidden or ignored components, the
     /// engine's own temp files — are dropped here, so they never wake it.
     pub fn touch(&self, path: &Path) -> bool {
+        self.heard(path, |hand, rel| hand.touched(rel, path))
+    }
+
+    /// The same of a write Doklin made for reasons of its own.
+    pub fn rewrote(&self, path: &Path) -> bool {
+        self.heard(path, |hand, rel| hand.rewrote(rel))
+    }
+
+    fn heard(&self, path: &Path, mark: impl Fn(&Hand, &str)) -> bool {
         let Ok(routes) = self.routes.read() else { return false };
         let Some(route) = Self::route(&routes, path) else { return false };
+        // A folder is marked too: moved, copied or deleted, it stands for
+        // what is in it. Only a file that syncs wakes the engine.
+        if let Some(rel) = rel_in_scan(&route.root, path) {
+            mark(&route.hand, &rel);
+        }
         let Some(rel) = rel_for_touch(&route.root, path) else { return false };
         route.tx.send(EngineCmd::Touched(rel)).is_ok()
     }

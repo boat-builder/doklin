@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::bus::EditBus;
+use super::hand::Hand;
 use super::MINIMUM_WORKER;
 use super::config::{
     normalize_endpoint, read_cloud_file, read_marker, write_cloud_file, write_marker, CloudFile, Marker,
@@ -155,6 +156,9 @@ struct FakeWorker {
     /// The people who were removed, id -> name: still in the directory, as
     /// `gone`.
     gone: BTreeMap<String, String>,
+    /// Each file a stored change said a person changed, by its path, with
+    /// `-` in front of one removed, and each folder it said they moved.
+    by_hand: Vec<String>,
     /// Every `mentions` request a device made, as it was sent.
     mention_requests: Vec<Vec<Mentioned>>,
     /// This many `mentions` requests are cut short.
@@ -1680,7 +1684,10 @@ impl Remote for FakeRemote {
                 sec.seq += 1;
                 sec.note();
             }
-            sec.apply(&change, &elsewhere)
+            let stored = sec.apply(&change, &elsewhere)?;
+            let files = change.files.iter().filter(|r| r.hand).map(|r| format!("{}{}", if r.row.gone.is_some() { "-" } else { "" }, r.row.path));
+            b.by_hand.extend(files.chain(change.folders.iter().map(|dir| format!("{dir}/"))));
+            Ok(stored)
         }
     }
 
@@ -5805,6 +5812,163 @@ async fn an_editing_mac_holding_its_document_still_makes_four_requests_a_minute(
     drop(root_dir);
 }
 
+/* ---------- What a person did, told apart (hand.rs) ---------- */
+
+/// A file or folder of the device's as the app's own commands leave it: done
+/// on disk, and heard by the bus.
+struct App {
+    bus: EditBus,
+    root: PathBuf,
+    /// The bus's other end, which these tests don't read.
+    _heard: tokio::sync::mpsc::UnboundedReceiver<EngineCmd>,
+}
+
+impl App {
+    fn of(d: &Device) -> App {
+        let (bus, (tx, heard)) = (EditBus::default(), tokio::sync::mpsc::unbounded_channel());
+        bus.register(d.root.path().to_path_buf(), tx, d.engine.hand());
+        App { bus, root: d.root.path().to_path_buf(), _heard: heard }
+    }
+    fn did(&self, rel: &str) {
+        self.bus.touch(&self.root.join(rel));
+    }
+    fn write(&self, rel: &str, text: &str) {
+        std::fs::write(self.root.join(rel), text).unwrap();
+        self.did(rel);
+    }
+    fn moved(&self, d: &mut Device, from: &str, to: &str) {
+        d.rename(from, to);
+        d.engine.app_moved(from.into(), to.into());
+        self.did(from);
+        self.did(to);
+    }
+}
+
+/// What the domain was told a person did since the last time it was asked,
+/// sorted.
+fn by_hand(be: &SharedWorker) -> Vec<String> {
+    let mut told = std::mem::take(&mut be.lock().unwrap().by_hand);
+    told.sort();
+    told
+}
+
+#[tokio::test]
+async fn a_change_says_which_files_a_person_changed_in_doklin() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    let app = App::of(&a);
+    a.write("old.md", "from before\n");
+    a.cycle().await;
+    assert!(by_hand(&be).is_empty(), "what was in the folder is nobody's doing");
+
+    // Typed in Doklin, and written by another program.
+    app.write("Library/mine.md", "one\n");
+    a.write("agent.md", "one\n");
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["mine.md"]);
+
+    // The other program again, in the person's own note; and the person on top of it.
+    a.write("mine.md", "two, by an agent\n");
+    a.cycle().await;
+    assert!(by_hand(&be).is_empty());
+    app.write("Library/mine.md", "three\n");
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["mine.md"]);
+
+    // A comment writes its marker, and what the note says is what it said.
+    app.write("Library/mine.md", "{==three==}{>>#c7k2x9<<}\n");
+    app.write("Library/mine.meta.jsonl", "{\"type\":\"thread\",\"id\":\"c7k2x9\"}\n");
+    a.cycle().await;
+    assert!(by_hand(&be).is_empty());
+    assert_eq!(be.lock().unwrap().shared.manifest.files.values().filter(|f| f.path.starts_with("mine")).count(), 2, "it went all the same");
+
+    // Links written around a move are Doklin's own doing, but on top of what a person did they are theirs.
+    a.write("old.md", "[three](mine.md)\n");
+    app.bus.rewrote(&a.abs("old.md"));
+    app.write("Library/mine.md", "four\n");
+    a.write("mine.md", "[four](old.md)\n");
+    app.bus.rewrote(&a.abs("mine.md"));
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["mine.md"]);
+
+    // Renamed, deleted: in Doklin, and in Finder.
+    app.moved(&mut a, "Library/mine.md", "Library/ours.md");
+    a.rename("agent.md", "bot.md");
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["ours.md"]);
+    a.delete("ours.md");
+    app.did("Library/ours.md");
+    a.delete("bot.md");
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["-ours.md"]);
+}
+
+#[tokio::test]
+async fn a_folder_moved_in_doklin_is_said_with_what_was_in_it() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    let app = App::of(&a);
+    for rel in ["Meetings/one.md", "Meetings/sub/two.md", "Other/x.md"] {
+        a.write(rel, rel);
+    }
+    a.sync().await;
+    a.sync().await;
+
+    app.moved(&mut a, "Library/Meetings", "Library/Calls");
+    a.rename("Other", "Others");
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["Calls/one.md", "Calls/sub/two.md", "Meetings/"]);
+
+    // Into another section: gone from the one, new in the other.
+    app.moved(&mut a, "Library/Calls", "My files/Calls");
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["-Calls/one.md", "-Calls/sub/two.md", "Calls/one.md", "Calls/sub/two.md"]);
+
+    // Deleted, by the folder.
+    std::fs::remove_dir_all(a.root.path().join("My files/Calls")).unwrap();
+    app.did("My files/Calls");
+    a.cycle().await;
+    assert_eq!(by_hand(&be), ["-Calls/one.md", "-Calls/sub/two.md"]);
+}
+
+#[tokio::test]
+async fn what_a_person_wrote_offline_is_theirs_after_a_restart_and_a_merge() {
+    let be = fake_worker();
+    let mut a = device("Alice", &be);
+    let mut b = device("Bob", &be);
+    a.write("plan.md", "one\n\ntwo\n\nthree\n");
+    a.write("log.md", "one\n\ntwo\n\nthree\n");
+    a.cycle().await;
+    b.cycle().await;
+    by_hand(&be);
+
+    be.lock().unwrap().offline = true;
+    let app = App::of(&a);
+    app.write("Library/plan.md", "one, mine\n\ntwo\n\nthree\n");
+    a.write("log.md", "one, an agent's\n\ntwo\n\nthree\n");
+    app.write("Library/new.md", "new\n");
+    assert!(a.engine.cycle().await.is_err());
+    // The app quits, and starts again where there is a network.
+    let Device { root, _state, data, .. } = a;
+    be.lock().unwrap().offline = false;
+    // Somebody else wrote in both notes meanwhile, and renamed one.
+    b.write("plan.md", "one\n\ntwo\n\nthree, theirs\n");
+    b.write("log.md", "one\n\ntwo\n\nthree, theirs\n");
+    b.cycle().await;
+    b.rename("plan.md", "Plan 2027.md");
+    b.cycle().await;
+    let mut a = device_in("Alice", &be, root, _state, data, OWNER_TOKEN);
+    a.cycle().await;
+    assert_eq!(a.read("Plan 2027.md").as_deref(), Some("one, mine\n\ntwo\n\nthree, theirs\n"));
+    assert_eq!(a.read("log.md").as_deref(), Some("one, an agent's\n\ntwo\n\nthree, theirs\n"));
+    assert_eq!(by_hand(&be), ["Plan 2027.md", "new.md"]);
+
+    // Said once: the next change of either is whoever's it is.
+    a.write("new.md", "newer, by an agent\n");
+    a.cycle().await;
+    assert!(by_hand(&be).is_empty());
+}
+
 /* ---------- The bus, the wake, the grammars, the config ---------- */
 
 #[test]
@@ -5812,8 +5976,8 @@ fn bus_routes_a_touch_to_the_engine_whose_root_holds_it() {
     let bus = EditBus::default();
     let (a_tx, mut a_rx) = tokio::sync::mpsc::unbounded_channel();
     let (b_tx, mut b_rx) = tokio::sync::mpsc::unbounded_channel();
-    bus.register(PathBuf::from("/ws/a"), a_tx);
-    bus.register(PathBuf::from("/ws/b"), b_tx);
+    bus.register(PathBuf::from("/ws/a"), a_tx, Hand::default());
+    bus.register(PathBuf::from("/ws/b"), b_tx, Hand::default());
 
     assert!(bus.touch(std::path::Path::new("/ws/a/notes/x.md")));
     match a_rx.try_recv() {
@@ -5837,8 +6001,8 @@ fn bus_routes_a_move_to_the_engine_whose_root_holds_both_ends() {
     let bus = EditBus::default();
     let (a_tx, mut a_rx) = tokio::sync::mpsc::unbounded_channel();
     let (b_tx, mut b_rx) = tokio::sync::mpsc::unbounded_channel();
-    bus.register(PathBuf::from("/ws/a"), a_tx);
-    bus.register(PathBuf::from("/ws/b"), b_tx);
+    bus.register(PathBuf::from("/ws/a"), a_tx, Hand::default());
+    bus.register(PathBuf::from("/ws/b"), b_tx, Hand::default());
     let path = std::path::Path::new;
 
     assert!(bus.moved(path("/ws/a/Library/Plans"), path("/ws/a/Library/Roadmap")), "a folder too");
@@ -5963,7 +6127,7 @@ fn the_file_list_wire_matches_the_worker() {
     let mut next = m.clone();
     next.files.get_mut("f-1").unwrap().rev = 3;
     next.files.insert("f-3".into(), ManifestFile { path: "c.md".into(), rev: 1, hash: "fedcba9876543210".into(), size: 1, mtime: 2, by: "m-1".into(), made: None, made_by: None });
-    let change = serde_json::to_value(m.change_to(5, &next)).unwrap();
+    let change = serde_json::to_value(m.change_to(5, &next, &ByHand::default())).unwrap();
     assert_eq!(
         change,
         serde_json::json!({
@@ -5975,7 +6139,7 @@ fn the_file_list_wire_matches_the_worker() {
         }),
     );
     next.public.clear();
-    let gone = serde_json::to_value(m.change_to(5, &Manifest { files: BTreeMap::new(), ..next })).unwrap();
+    let gone = serde_json::to_value(m.change_to(5, &Manifest { files: BTreeMap::new(), ..next }, &ByHand::default())).unwrap();
     assert_eq!(gone["pages"], serde_json::json!({}), "a part sent whole");
     assert_eq!(gone["files"].as_array().unwrap().len(), 0, "a file left out is no removal");
 }

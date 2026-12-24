@@ -35,6 +35,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
+use super::hand::Hand;
 use super::manifest::{
     lease_key, valid_rel_path, Beat, LeaseEntry, Manifest, PollResponse, SpaceEntry,
     SpaceKind, Unread,
@@ -650,6 +651,8 @@ pub struct Engine<R: Remote> {
     /// item went (`heed_moves`); kept like `touched` until a pass has gone
     /// through.
     app_moves: Vec<(String, String)>,
+    /// What a person did here and the domain was not told yet (hand.rs).
+    hand: Hand,
     /// A window of this workspace has focus.
     focused: bool,
     /// When this device was last used here: an edit, a document opened, a
@@ -702,6 +705,7 @@ impl<R: Remote> Engine<R> {
         let pacer = Arc::new(Mutex::new(Pacer::new(remote.usage().clone())));
         let notices = Arc::new(Mutex::new(Notices::new(&cfg.state_dir)));
         let push_held = push::Held::read(&cfg.state_dir);
+        let hand = Hand::read(&cfg.state_dir);
         let located = Arc::new(Mutex::new(Located::new(cfg.root.clone())));
         let mut engine = Engine {
             cfg,
@@ -748,6 +752,7 @@ impl<R: Remote> Engine<R> {
             pacer,
             touched: HashSet::new(),
             app_moves: Vec::new(),
+            hand,
             focused: true,
             active_at: Instant::now(),
             failures: 0,
@@ -1497,6 +1502,11 @@ impl<R: Remote> Engine<R> {
         self.stopped.clone()
     }
 
+    /// The marks of what a person did here, for the edit bus to make.
+    pub(crate) fn hand(&self) -> Hand {
+        self.hand.clone()
+    }
+
     /// The workspace's pacer, for what sends to the domain beside this task:
     /// the Drive's transfers draw on the same bulk lane (drive.rs).
     pub(crate) fn pacer(&self) -> Arc<Mutex<Pacer>> {
@@ -1721,6 +1731,8 @@ impl<R: Remote> Engine<R> {
             );
             return Ok(());
         }
+        // What the person did up to here is what this pass can send.
+        let by_hand = self.hand.last();
         // What the app said it moved comes first: a share's item moved on
         // this Mac is still that share, wherever it went.
         self.heed_moves().await;
@@ -1873,6 +1885,11 @@ impl<R: Remote> Engine<R> {
                 // and so have the moves it made.
                 self.touched.clear();
                 self.app_moves.clear();
+                // Unless some of it waits, for the bulk lane or for a person.
+                let waits = |u: &Unit<R>| !u.gone && (u.owes || !u.held_deletes.is_empty() || !u.deferred.is_empty());
+                if !hold_new && !self.units.values().any(waits) {
+                    self.hand.sent(by_hand);
+                }
                 self.end_shares().await;
                 self.tell_mentioned().await;
                 self.set_status(self.settled_phase(), None);
@@ -2115,6 +2132,7 @@ impl<R: Remote> Engine<R> {
             .filter_map(|(from, to)| Some((unit.in_unit(from)?, unit.in_unit(to)?)))
             .filter(|(from, to)| !from.is_empty() && !to.is_empty())
             .collect();
+        let folders = unit.folders_moved(&app_moves);
         // And what the engine itself renamed here.
         app_moves.append(&mut unit.renamed);
         // A shared document this person cannot place sits in no folder of
@@ -2143,6 +2161,8 @@ impl<R: Remote> Engine<R> {
             pacer: &self.pacer,
             touched: &own_edits,
             app_moves: &app_moves,
+            hand: &self.hand,
+            folders: &folders,
             hold_new,
             copies_in: unplaced.then_some(my_files.as_path()),
         };

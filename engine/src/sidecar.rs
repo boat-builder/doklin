@@ -324,7 +324,7 @@ pub(crate) fn said_of(raw: &str) -> Vec<String> {
 }
 
 /// `text` with each `\\uXXXX` escape of a surrogate made U+FFFD's.
-fn without_surrogates(text: &str) -> String {
+pub(crate) fn without_surrogates(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("\\u") {
