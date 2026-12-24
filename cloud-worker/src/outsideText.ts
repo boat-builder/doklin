@@ -72,8 +72,8 @@ const MOST_DEEP = 6;
 /**
  * What a service wrote as Markdown of its own — a meeting's summary, its
  * action items — as Markdown of ours: its lines, and of what they could be
- * what a summary is made of, a list, however deep, and bold words.
- * Everything else is words (`plainLine`). With `list`, a line is one of a
+ * what a summary is made of, a list, however deep, and words in bold or in
+ * italics. Everything else is words (`plainLine`). With `list`, a line is one of a
  * list whether it says so or not, but for one that is bold and nothing else:
  * whose the ones below it are. A heading is bold words, or with `headings`
  * one of the third level, for a service that writes them itself.
@@ -96,12 +96,12 @@ export function plainLines(raw: string, as: { list?: boolean; headings?: boolean
     const alone = /^\*\*([^*]+)\*\*:?$/.exec(line);
     if (heading || alone) {
       end();
-      const words = plainWords((heading ?? alone)![1].replace(/\*\*/g, ""));
+      const words = withEmphasis((heading ?? alone)![1].replace(/\*\*/g, ""));
       if (words !== "") blocks.push(heading && as.headings ? `### ${words}` : `**${words}**`);
       continue;
     }
     const item = /^(?:[-*+\u2022]|\d{1,3}[.)])\s+(.+)$/.exec(line);
-    const words = withBold(item ? item[1] : line);
+    const words = atStart(withEmphasis(item ? item[1] : line));
     if (words === "") continue;
     if (item || as.list) {
       while (under.length > 0 && under.at(-1)! >= inset) under.pop();
@@ -119,15 +119,29 @@ export function plainLines(raw: string, as: { list?: boolean; headings?: boolean
   return blocks.join("\n\n");
 }
 
-/** A line with its `**bold**` words kept bold. */
-function withBold(line: string): string {
-  const parts = line.split(/\*\*(\S(?:[^*]*\S)?)\*\*/);
-  const said = parts.map((part, i) => {
+/** `*italics*`. The asterisks stand where a word starts and where one ends,
+ *  and so in no sum and no name. */
+const ITALIC = /(?<=^|[\s(["'\u201c\u2018\u00ab\u2013\u2014-])\*(?=\S)(?<italic>[^*]+)(?<=\S)\*(?=$|[\s.,;:!?)\]"'\u201d\u2019\u00bb\u2026\u2013\u2014-])/gu;
+/** `**bold**`, which may have italics in it. */
+const BOLD = /\*\*(?=\S)(?<bold>(?:[^*]|\*[^\s*](?:[^*]*[^\s*])?\*)+?)(?<=\S)\*\*/gu;
+const EMPHASIS = new RegExp(`${BOLD.source}|${ITALIC.source}`, "gu");
+
+/** A line's words (`plainWords`), those in bold and in italics still so. */
+function withEmphasis(line: string, kept = EMPHASIS): string {
+  // `plainWords` trims, and what stood between the words stays.
+  const between = (part: string): string => {
     const words = plainWords(part);
-    if (words === "") return i > 0 && part !== "" ? " " : "";
-    if (i % 2 === 1) return `**${words}**`;
-    // `plainWords` trims, and what stood between it and the bold words stays.
+    if (words === "") return part === "" ? "" : " ";
     return `${/^\s/.test(part) ? " " : ""}${words}${/\s$/.test(part) ? " " : ""}`;
-  });
-  return atStart(said.join("").trim());
+  };
+  let out = "";
+  let done = 0;
+  for (const found of line.matchAll(kept)) {
+    const { bold, italic } = found.groups!;
+    const words = bold === undefined ? plainWords(italic) : withEmphasis(bold, ITALIC);
+    const mark = bold === undefined ? "*" : "**";
+    out += between(line.slice(done, found.index)) + (words === "" ? " " : `${mark}${words}${mark}`);
+    done = found.index + found[0].length;
+  }
+  return (out + between(line.slice(done))).trim();
 }
