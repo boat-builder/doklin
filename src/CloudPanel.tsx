@@ -40,7 +40,7 @@
 // not be cut (the worker being switched, the domain being erased), nothing
 // closes and no other page opens.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { WorkerAnswer } from "../cloud-worker/src/wire";
 import {
   browserAddress,
@@ -56,6 +56,7 @@ import {
 import { useDismiss } from "./dismiss";
 import CloudDelete, { TearDown, type TornDown } from "./CloudDelete";
 import CloudIntegrations, { IntegrationHead, useIntegrations, type IntegrationAt } from "./CloudIntegrations";
+import CloudWebhook, { WebhookHead, useWebhook, type WebhookAt } from "./CloudWebhook";
 import CloudNotify from "./CloudNotify";
 import CloudPeople from "./CloudPeople";
 import CloudSync from "./CloudSync";
@@ -113,6 +114,8 @@ export default function CloudPanel({
   onPage,
   integration,
   onIntegration,
+  webhook,
+  onWebhook,
   pendingDeletePaths,
   pendingAdds,
   versions,
@@ -137,6 +140,9 @@ export default function CloudPanel({
   /** On the Integrations page, the service whose own page shows. */
   integration: IntegrationAt;
   onIntegration: (at: IntegrationAt) => void;
+  /** On the Agents page, the agent whose webhook's page shows. */
+  webhook: WebhookAt;
+  onWebhook: (at: WebhookAt) => void;
   /** The paths of the held deletions, from the last event (may be empty after a relaunch). */
   pendingDeletePaths: string[];
   /** The held new documents' folders, from the last event for this workspace
@@ -163,7 +169,7 @@ export default function CloudPanel({
   /** Library's timeline, in the main window; this one closes. */
   onWorkspaceHistory?: () => void;
 }) {
-  const { worker, domain, usage, access, drive, device, integrations } = backend;
+  const { worker, domain, usage, access, drive, device, integrations, webhooks } = backend;
   // A page mid-way through something that must not be cut.
   const [held, setHeld] = useState(false);
   const holdWorker = useRef(false);
@@ -182,6 +188,14 @@ export default function CloudPanel({
   useDismiss(() => {
     if (!held) onClose();
   }, cardRef);
+  // The keys are the window's while it is open, unless a field in it took
+  // them already, and go back to what had them: opened from a comment, its
+  // reply box would go on taking what is typed.
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    if (!cardRef.current?.contains(before)) cardRef.current?.focus({ preventScroll: true });
+    return () => before?.focus?.({ preventScroll: true });
+  }, []);
 
   const copy = useCallback(async (key: string, text: string) => {
     try {
@@ -214,6 +228,7 @@ export default function CloudPanel({
 
   const connects = cloud != null && integrations != null && mayOn(cloud, "integrations.own");
   const connections = useIntegrations(connects ? cloudRoot : null);
+  const called = useWebhook(cloudRoot, webhook);
 
   // The pages this person has here, in the rail's groups.
   const groups: { label: string | null; items: RailItem[] }[] = [];
@@ -281,6 +296,7 @@ export default function CloudPanel({
     if (held) return;
     // The rail leads to the list, also from a service's own page.
     if (p === "integrations") onIntegration(null);
+    if (p === "agents") onWebhook(null);
     onPage(p);
   };
 
@@ -401,6 +417,8 @@ export default function CloudPanel({
           <div className="cloud-page-head">
             {shown === "integrations" && integration ? (
               <IntegrationHead at={integration} held={connections} onAt={onIntegration} />
+            ) : shown === "agents" && webhook ? (
+              <WebhookHead at={webhook} held={called} onAt={onWebhook} />
             ) : (
               <div className="cloud-page-words">
                 <h2 className="cloud-page-title" data-testid="cloud-page-title">
@@ -463,7 +481,7 @@ export default function CloudPanel({
                 />,
               )}
             {access && (peopleSeen || peoplePage) && (
-              <section className="cloud-page-body" data-page="people" hidden={!peoplePage}>
+              <section className="cloud-page-body" data-page="people" hidden={!peoplePage || (peoplePage === "agents" && webhook !== null)}>
                 <CloudPeople
                   access={access}
                   root={c.root}
@@ -474,6 +492,24 @@ export default function CloudPanel({
                   tab={peoplePage ?? "people"}
                   copy={(k, t) => void copy(k, t)}
                   copied={copied}
+                  onWebhook={webhooks && onWebhook}
+                  webhookOf={webhook?.id ?? null}
+                />
+              </section>
+            )}
+            {webhooks && webhook && (
+              <section className="cloud-page-body" data-page="webhook" key={webhook.id} hidden={shown !== "agents"}>
+                <CloudWebhook
+                  webhooks={webhooks}
+                  cloud={c}
+                  held={called}
+                  at={webhook}
+                  onAt={onWebhook}
+                  showing={shown === "agents"}
+                  copy={(k, t) => void copy(k, t)}
+                  copied={copied}
+                  onOpenExternal={onOpenExternal}
+                  onOpenLink={onOpenLink}
                 />
               </section>
             )}
@@ -512,6 +548,7 @@ export default function CloudPanel({
         aria-modal="true"
         aria-label={paged ? "Cloud" : title}
         data-testid="cloud-window"
+        tabIndex={-1}
       >
         {!paged && (
           <div className="modal-header">

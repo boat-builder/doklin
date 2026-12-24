@@ -96,7 +96,7 @@ import {
   refreshThreadBodies,
   type CommentEntry,
 } from "./criticMark";
-import CommentsRail, { type RailThread, type EditTarget, type RailLinks, type RailPeople } from "./CommentsRail";
+import CommentsRail, { type RailThread, type EditTarget, type RailAgents, type RailLinks, type RailPeople } from "./CommentsRail";
 import DocOutline from "./DocOutline";
 import CalloutPicker from "./CalloutPicker";
 import DriveEmbedPicker from "./DriveEmbedPicker";
@@ -303,6 +303,13 @@ type Props = {
   // The documents a comment can link, and what its links go by
   // (CommentsRail), read live. Omit where the note is in no workspace.
   railLinks?: RailLinks;
+  // The agents a comment can tag (CommentsRail), read live. Omit where a tag
+  // calls nobody.
+  railAgents?: RailAgents;
+  // The reader posted a comment in this thread, or said one anew: written at
+  // `at`, it says `body`, and said `was` before (empty for a new one).
+  // Threads that left the document are the host's own (`orphans`).
+  onSaid?: (said: { thread: string; at: number; body: string; was: string }) => void;
   // The editor showed its links anew for a change of `links` (a rename
   // while the note is open): its markdown now. Not an edit: the host takes
   // it as its baseline when nothing was unsaved before. The host's copy is
@@ -494,6 +501,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     linkRecords,
     personRecords,
     railPeople,
+    railAgents,
+    onSaid,
     railLinks,
     onRelinked,
     onLeaveTop,
@@ -525,6 +534,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onFocusChangeRef.current = onFocusChange;
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  const onSaidRef = useRef(onSaid);
+  onSaidRef.current = onSaid;
   const onNoticeRef = useRef(onNotice);
   onNoticeRef.current = onNotice;
   // The picker that puts a Drive file into the note, under the caret
@@ -1266,6 +1277,12 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     setEditing({ id, index });
   }, []);
 
+  // The host is told what a comment says once the document does.
+  const said = useCallback((id: string, index: number, was: string) => {
+    const entry = viewRef.current && getThread(viewRef.current.state, id)?.comments[index];
+    if (entry) onSaidRef.current?.({ thread: id, at: entry.at, body: entry.body, was });
+  }, []);
+
   const onCommitEdit = useCallback((id: string, index: number, body: string) => {
     setEditing(null);
     const view = viewRef.current;
@@ -1289,8 +1306,9 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       // Emptying an existing entry reverts it; deleting is an explicit act.
     } else if (body !== entry.body) {
       updateCommentBody(view, id, index, body);
+      said(id, index, entry.body);
     }
-  }, [orphanOf]);
+  }, [orphanOf, said]);
 
   const onCancelEdit = useCallback((id: string, index: number) => {
     setEditing(null);
@@ -1310,8 +1328,10 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
       orphansRef.current?.onReply(id, authorRef.current, body);
       return;
     }
+    const before = getThread(view.state, id)?.comments.length ?? 0;
     addReply(view, id, authorRef.current, body);
-  }, [orphanOf]);
+    said(id, before, "");
+  }, [orphanOf, said]);
 
   const onDeleteThread = useCallback((id: string) => {
     const view = viewRef.current;
@@ -1533,6 +1553,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
           selfAuthor={commentAuthor}
           people={railPeople}
           links={railLinksOpen}
+          agents={railAgents}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
           onCommitEdit={onCommitEdit}

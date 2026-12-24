@@ -68,6 +68,8 @@ export default function CloudPeople({
   tab,
   copy,
   copied,
+  onWebhook,
+  webhookOf,
 }: {
   access: CloudAccess;
   /** The connected workspace's folder — every command is keyed by it. */
@@ -83,6 +85,10 @@ export default function CloudPeople({
   /** The window's clipboard helper, so "Copied ✓" reads the same everywhere. */
   copy: (key: string, text: string) => void;
   copied: string | null;
+  /** Show the webhook of an agent of theirs; and whose shows now, over the
+   *  Agents page. */
+  onWebhook?: (agent: { id: string; name: string }) => void;
+  webhookOf: string | null;
 }) {
   const [people, setPeople] = useState<People | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -529,6 +535,8 @@ export default function CloudPeople({
             everyone={may(people, "agents.manage")}
             copy={copy}
             copied={copied}
+            onWebhook={onWebhook}
+            webhookOf={webhookOf}
           />
         </div>
       )}

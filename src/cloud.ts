@@ -594,7 +594,8 @@ export type CloudAgent = {
  *  (engine/src/cloud/webhooks.rs ⇄ Payloads.swift): change all three. */
 export type WebhookAsk =
   | { do: "show" | "test" | "resume" | "remove" }
-  | { do: "set"; service: WebhookServiceId; url: string; key: string }
+  /** Set it up, or change it. `url` null: a new key for the address it has. */
+  | { do: "set"; service: WebhookServiceId; url: string | null; key: string }
   | { do: "most"; most: number }
   | { do: "follow"; space: string; dir: string; added: boolean; changed: boolean; removed: boolean }
   | { do: "unfollow"; space: string; dir: string };
@@ -1067,6 +1068,36 @@ export function timeUntil(ms: number, now = Date.now()): string {
 /** A time within the next day as this Mac's clock shows it: "05:30", "5:30 AM". */
 export function clockTime(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { timeStyle: "short" });
+}
+
+/** The local day `at` falls on, as days before `now`'s: 0 today, 1
+ *  yesterday. */
+function daysAgo(at: number, now: number): number {
+  const day = (ms: number) => {
+    const d = new Date(ms);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  };
+  return Math.round((day(now) - day(at)) / 86_400_000);
+}
+
+const dated = (at: number, now: number): string =>
+  new Date(at).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }),
+  });
+
+/** When something was, inside a sentence: "today at 14:32", "yesterday at
+ *  09:31", "on Dec 3". */
+export function whenAt(at: number, now = Date.now()): string {
+  const days = daysAgo(at, now);
+  return days === 0 ? `today at ${clockTime(at)}` : days === 1 ? `yesterday at ${clockTime(at)}` : `on ${dated(at, now)}`;
+}
+
+/** The same at the end of a row: "Today 14:32", "Yesterday 09:31", "Dec 3". */
+export function whenRow(at: number, now = Date.now()): string {
+  const days = daysAgo(at, now);
+  return days === 0 ? `Today ${clockTime(at)}` : days === 1 ? `Yesterday ${clockTime(at)}` : dated(at, now);
 }
 
 /** "1 change", "1,240 changes". */

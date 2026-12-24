@@ -18,6 +18,11 @@
 // both (cloud-worker/src/agentApi.ts); this draws what it would allow. As
 // everywhere in the view, no `fetch` here — the engine makes every call.
 //
+// One's own agent can be called by Doklin, when its person tags it in a
+// comment or files change: its webhook, set up and kept on a page of its own
+// (CloudWebhook.tsx), which its row leads to. An owner sees which of the
+// others' are called, and where.
+//
 // An owner also keeps the workspace agents: bots that are nobody's, which
 // see Library and the private libraries their people add them to, and no
 // one's My files — for a bot many people use. Owners add, change, log in and
@@ -36,7 +41,9 @@ import {
   type CloudMember,
 } from "./cloud";
 import { buildAgentLoginPrompt } from "./cloudPrompts";
+import Avatar from "./Avatar";
 import type { CloudAccess } from "./backend";
+import { rowLine } from "./webhookPage";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -83,6 +90,8 @@ export default function CloudAgents({
   everyone,
   copy,
   copied,
+  onWebhook,
+  webhookOf,
 }: {
   access: CloudAccess;
   root: string;
@@ -93,6 +102,10 @@ export default function CloudAgents({
   everyone: boolean;
   copy: (key: string, text: string) => void;
   copied: string | null;
+  /** Show an agent's webhook. Absent where there are none. */
+  onWebhook?: (agent: { id: string; name: string }) => void;
+  /** Whose webhook shows, over this page. */
+  webhookOf: string | null;
 }) {
   const [lists, setLists] = useState<CloudAgentLists | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,9 +127,10 @@ export default function CloudAgents({
     }
   }, [root, access]);
 
+  // Read again once a webhook's page is left: its row says what it is.
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (webhookOf === null) void load();
+  }, [load, webhookOf]);
 
   // "expires in 40 min" keeps counting while the view is open.
   useEffect(() => {
@@ -233,6 +247,16 @@ export default function CloudAgents({
       ))}
     </ul>
   );
+  /** Where an agent is called, on its row. */
+  const called = (a: CloudAgent) => {
+    const line = rowLine(a.webhook);
+    return line && (
+      <div className={`cloud-called is-${line.tone}`} data-testid={`agent-webhook-line-${a.id}`}>
+        <span className="cloud-called-dot" aria-hidden />
+        {line.text}
+      </div>
+    );
+  };
   const remove = (a: CloudAgent) =>
     confirm === `agent:${a.id}` ? (
       <span className="cloud-inline-confirm">
@@ -263,6 +287,7 @@ export default function CloudAgents({
   const kept = (a: CloudAgent) => (
     <li className="cloud-person" key={a.id} data-testid={`agent-${a.id}`}>
       <div className="cloud-person-head">
+        <Avatar name={a.name} size={22} agent />
         <span className="cloud-person-name">{a.name}</span>
         {a.scopes.includes("publish") && <span className="cloud-person-tag">can publish</span>}
         <span className="cloud-person-email">{scopesOf(a)}</span>
@@ -274,8 +299,14 @@ export default function CloudAgents({
         {a.lastUsedAt != null && ` · last used ${timeAgo(a.lastUsedAt, now)}`}
         {a.code && a.code.expiresAt > now && ` · a login code is waiting, for ${timeUntil(a.code.expiresAt, now)} more`}
       </div>
+      {called(a)}
       {a.machines.length > 0 && machines(a)}
       <div className="cloud-actions">
+        {onWebhook && a.mine && (
+          <button className="modal-btn" data-testid={`agent-webhook-${a.id}`} onClick={() => onWebhook({ id: a.id, name: a.name })}>
+            {a.webhook ? "Webhook" : "Set up webhook"}
+          </button>
+        )}
         <button className="modal-btn" data-testid={`agent-code-${a.id}`} disabled={busy} onClick={() => newCode(a)}>
           New login code
         </button>
@@ -424,13 +455,14 @@ export default function CloudAgents({
         <>
           <div className="cloud-section-label">Other people’s agents · {others.length}</div>
           <p className="cloud-hint">
-            Each sees what its person sees. As an owner you can log one out or remove it; changing it, or logging
-            it in, is its person’s.
+            Each sees what its person sees. As an owner you can log one out or remove it; changing it, logging it in
+            and its webhook are its person’s. The address and the key of a webhook stay hidden from you.
           </p>
           <ul className="cloud-people" data-testid="agent-others">
             {others.map((a) => (
               <li className="cloud-person" key={a.id} data-testid={`agent-${a.id}`}>
                 <div className="cloud-person-head">
+                  <Avatar name={a.name} size={22} agent />
                   <span className="cloud-person-name">{a.name}</span>
                   <span className="cloud-person-tag" data-testid={`agent-whose-${a.id}`}>
                     {whose(a)}
@@ -444,6 +476,7 @@ export default function CloudAgents({
                     : `Logged in on ${a.machines.length} machine${a.machines.length === 1 ? "" : "s"}`}
                   {a.lastUsedAt != null && ` · last used ${timeAgo(a.lastUsedAt, now)}`}
                 </div>
+                {called(a)}
                 {a.machines.length > 0 && machines(a)}
                 <div className="cloud-actions">{remove(a)}</div>
               </li>

@@ -51,21 +51,25 @@ const SERVICES: Record<WebhookServiceId, Service> = {
   grok: {
     id: "grok",
     name: "Grok Bot",
+    note: "Runs a routine of your bot’s there",
+    runs: "routine",
     key: "key",
     keyless: false,
     page: null,
     paste: "Send your bot these lines, and ask it to make a routine of them with a webhook trigger.",
-    find: "In Grok Bot, open the bot's details, then the routine. Both are in its Webhook section.",
+    find: "In Grok Bot, open the bot's details, then the routine. Its Webhook section has the address and the key.",
     opening: "Doklin calls this routine. The body of the call says what happened: “text” has all of it in words, with the commands to run.",
   },
   claude: {
     id: "claude",
     name: "Claude",
+    note: "Starts a scheduled task there, on Pro and up",
+    runs: "task",
     key: "token",
     keyless: false,
     page: "https://claude.ai/code/routines",
     paste: "Make a scheduled task with these lines as its instructions, and add an API trigger to it.",
-    find: "Both are in the task's API trigger. The token is shown once, when you make it.",
+    find: "The task's API trigger has the address and the token. The token is shown once, when you make it.",
     login: (domain) =>
       `Each run starts on a new computer. In the environment the task uses, add the login below as the variable ${LOGIN_VARIABLE}, and allow ${domain} under network access.`,
     headers: { "anthropic-version": "2023-06-01", "anthropic-beta": "experimental-cc-routine-2026-04-01" },
@@ -79,6 +83,8 @@ const SERVICES: Record<WebhookServiceId, Service> = {
   other: {
     id: "other",
     name: "",
+    note: "Any bot that takes calls at a web address",
+    runs: "bot",
     key: "key",
     keyless: true,
     page: null,
@@ -123,7 +129,7 @@ export const setups = (domain: string): WebhookSetup[] =>
  *  workspace's. */
 export function addressOf(id: WebhookServiceId, raw: unknown, own: string): URL | string {
   const text = typeof raw === "string" ? raw.trim() : "";
-  if (text === "") return "Paste the routine's address.";
+  if (text === "") return `Paste the ${SERVICES[id].runs}'s address.`;
   let url: URL;
   try {
     url = new URL(text);
@@ -133,7 +139,7 @@ export function addressOf(id: WebhookServiceId, raw: unknown, own: string): URL 
   if (url.protocol !== "https:") return "The address has to start with https://, so nobody on the way can read the key.";
   if (url.username !== "" || url.password !== "") return "Paste the address without a name or a password in it. The key goes in its own field.";
   if (text.length > MAX_URL) return "That address is too long.";
-  if (url.host === own) return "That is this workspace's own address. Paste the address of your bot's routine.";
+  if (url.host === own) return "That is this workspace's own address. Paste the address your bot is called at.";
   // The network this leaves from reaches names on the internet alone.
   if (!url.hostname.includes(".") || /^[\d.]+$/.test(url.hostname) || /\.(local|localhost|internal|lan)$/.test(url.hostname)) {
     return "Doklin calls over the internet, so the address needs a public name, like bot.example.com.";
@@ -145,7 +151,7 @@ export function addressOf(id: WebhookServiceId, raw: unknown, own: string): URL 
 export function keyOf(id: WebhookServiceId, raw: unknown): { key: string } | string {
   const s = SERVICES[id];
   const key = (typeof raw === "string" ? raw : "").trim().replace(/^authorization:\s*/i, "").replace(/^bearer\s+/i, "");
-  if (key === "") return s.keyless ? { key } : `Paste the routine's ${s.key}.`;
+  if (key === "") return s.keyless ? { key } : `Paste the ${s.runs}'s ${s.key}.`;
   if (key.length > MAX_KEY || !/^[\x21-\x7e]+$/.test(key)) return `That doesn't look like a ${s.key}: it is one word, with no spaces. Copy it again.`;
   return { key };
 }
@@ -206,20 +212,20 @@ const zoneOf = (host: string): string => host.split(":")[0].split(".").slice(-2)
 export function whyNot(line: Line, went: Exclude<Went, { went: "sent" }>, own: string): string {
   const host = new URL(line.url).host;
   const name = serviceName(line.service, host);
-  const { key } = SERVICES[line.service];
+  const { key, runs } = SERVICES[line.service];
   if (went.went === "key") {
-    return line.key === "" ? `${name} asks for a key. Paste it with the address.` : `${name} refused the ${key}. Copy it from the routine again.`;
+    return line.key === "" ? `${name} asks for a key. Paste it with the address.` : `${name} refused the ${key}. Copy it from the ${runs} again.`;
   }
   const { status } = went;
   if (status >= 300 && status < 400) return `${host} sends calls on to another address. Paste the one it ends at.`;
-  if (status === 404 || status === 410) return `${name} has nothing at that address. Copy it from the routine again.`;
+  if (status === 404 || status === 410) return `${name} has nothing at that address. Copy it from the ${runs} again.`;
   if (status === 429) return `${name} has had too many calls for now. Try again in a few minutes.`;
   if (line.service === "claude" && status === 400) return "Claude didn't take the test call. Make sure the scheduled task is turned on, and try again.";
   if ((status === 0 || status >= 520) && zoneOf(host) === zoneOf(own)) {
     return `Nothing answered at ${host}. It is on the same domain as this workspace: if it is a Cloudflare Worker, give it a custom domain instead of a route.`;
   }
   if (status === 0 || status >= 520) return `Nothing answered at ${host}. Check the address, and try again.`;
-  return `${name} answered the test call with an error (${status}). Check the routine, and try again.`;
+  return `${name} answered the test call with an error (${status}). Check the ${runs}, and try again.`;
 }
 
 /* ---------- The words ---------- */

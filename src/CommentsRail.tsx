@@ -14,7 +14,9 @@ import { useDismiss } from "./dismiss";
 import { atEnded, atHolds, atNone, atOpens, atRows, type AtRow, type AtSource } from "./atList";
 import { AtListView } from "./atListView";
 import { wordsParts, type LinkPart } from "./commentWords";
+import type { CloudAgentTag } from "./cloud";
 import type { CommentEntry } from "./criticMark";
+import { agentsIn, byAgent, tagLines, tagTime, type Reach, type TagLine } from "./docAgents";
 import { todayHere } from "./docDates";
 import { wordsLink, type DocumentIndex, type ShareNamed, type WorkspaceDocument } from "./docLinks";
 import type { Person } from "./docPeople";
@@ -39,6 +41,28 @@ export type RailPeople = {
   onPick?: (person: Person) => void;
   /** A box opened its list: the people may have changed. */
   asked?: () => void;
+};
+
+// Agents in comments (src/docAgents.ts). The box offers the reader's own
+// that can be called, and a comment of theirs that tags one shows it as a
+// pill, with a line under it only they see: what became of the call. An
+// entry an agent wrote says so.
+export type RailAgents = {
+  /** Every agent of the workspace. */
+  all: Person[];
+  /** The reader's own that a tag here calls: none where comments are only
+   *  read. */
+  own: Person[];
+  /** What became of the reader's tags on this document. */
+  tags: CloudAgentTag[];
+  /** Whether what is written here reaches the domain. */
+  reach: Reach;
+  /** A comment here tags one of them, and `tags` says nothing of it. */
+  asked: () => void;
+  /** Try a tag again, now. */
+  onAgain: (thread: string, comment: number, agent: string) => void;
+  /** Show an agent's webhook, to put its key right. */
+  onKey: (agent: string) => void;
 };
 
 // Links to documents in comments (`linksInWords`, src/docLinks.ts). A
@@ -136,6 +160,8 @@ type Props = {
   people?: RailPeople;
   // The documents they can link; omit where the document is in no workspace.
   links?: RailLinks;
+  // The agents they can tag; omit where a tag calls nobody.
+  agents?: RailAgents;
   onActivate: (id: string) => void;
   onStartEdit: (id: string, index: number) => void;
   onCommitEdit: (id: string, index: number, body: string) => void;
@@ -249,6 +275,7 @@ export default function CommentsRail({
   over,
   people,
   links,
+  agents,
   onActivate,
   onStartEdit,
   onCommitEdit,
@@ -257,6 +284,24 @@ export default function CommentsRail({
   onDeleteThread,
   onDeleteReply,
 }: Props) {
+  // The reader's comments that tag an agent and have no line yet: what
+  // became of each is asked for once, when one shows.
+  const unsaid = useMemo(() => {
+    if (!agents || agents.own.length === 0 || selfAuthor.trim() === "") return "";
+    const { own, tags } = agents;
+    return threads
+      .flatMap((t) =>
+        t.comments
+          .filter((c) => c.author === selfAuthor && agentsIn(c.body, people?.records ?? [], people?.list ?? [], own).some((id) => !tags.some((tag) => tag.agent === id && tag.thread === t.id && tag.comment === tagTime(c.at))))
+          .map((c) => `${t.id} ${tagTime(c.at)}`),
+      )
+      .join("\n");
+  }, [threads, agents, people, selfAuthor]);
+  const asked = agents?.asked;
+  useEffect(() => {
+    if (unsaid !== "") asked?.();
+  }, [unsaid, asked]);
+
   // Real card heights: the stacking layout needs them, and they change as
   // threads grow or cards expand. Read after every render, before the
   // browser paints, so a card that opened in that render is stacked by the
@@ -375,7 +420,7 @@ export default function CommentsRail({
             lit={false}
             editing={editing && editing.id === open.id ? editing.index : null}
             selfAuthor={selfAuthor}
-            people={people} links={links}
+            people={people} links={links} agents={agents}
             onClose={close}
             onActivate={onActivate}
             onStartEdit={onStartEdit}
@@ -401,7 +446,7 @@ export default function CommentsRail({
           lit={t.id === hoverId}
           editing={editing && editing.id === t.id ? editing.index : null}
           selfAuthor={selfAuthor}
-          people={people} links={links}
+          people={people} links={links} agents={agents}
           onHover={onHover}
           onActivate={onActivate}
           onStartEdit={onStartEdit}
@@ -426,6 +471,7 @@ function ThreadCard({
   selfAuthor,
   people,
   links,
+  agents,
   onHover,
   onClose,
   onActivate,
@@ -445,6 +491,7 @@ function ThreadCard({
   selfAuthor: string;
   people?: RailPeople;
   links?: RailLinks;
+  agents?: RailAgents;
   onHover?: (id: string | null) => void;
   // The card lies over the document (`over`): its close button puts it away.
   onClose?: () => void;
@@ -461,6 +508,8 @@ function ThreadCard({
   const replies = comments.slice(1);
   const mine = (entry: CommentEntry) =>
     selfAuthor.trim() !== "" && entry.author === selfAuthor;
+  const lines = (index: number): TagLine[] =>
+    agents && mine(comments[index]) ? tagLines(id, comments, index, agents.tags, agents.own, agents.reach) : [];
 
   // Clicking a card means "I want to respond": once the card is active the
   // caret goes to the reply composer. For an activating click the composer
@@ -527,7 +576,9 @@ function ThreadCard({
         entry={opener}
         editing={editing === 0}
         canEdit={mine(opener)}
-        people={people} links={links}
+        people={people} links={links} agents={agents}
+        tagged={lines(0)}
+        onAgain={(agent) => agents?.onAgain(id, opener.at, agent)}
         placeholder="Comment…"
         onStartEdit={() => onStartEdit(id, 0)}
         onCommit={(body) => onCommitEdit(id, 0, body)}
@@ -543,7 +594,9 @@ function ThreadCard({
               isReply
               editing={editing === i + 1}
               canEdit={mine(r)}
-              people={people} links={links}
+              people={people} links={links} agents={agents}
+              tagged={lines(i + 1)}
+              onAgain={(agent) => agents?.onAgain(id, r.at, agent)}
               placeholder="Reply…"
               onStartEdit={() => onStartEdit(id, i + 1)}
               onCommit={(body) => onCommitEdit(id, i + 1, body)}
@@ -558,7 +611,7 @@ function ThreadCard({
             </div>
           )}
       {active && editing == null && (
-        <ReplyComposer inputRef={replyInputRef} people={people} links={links} onSubmit={(body) => onReply(id, body)} />
+        <ReplyComposer inputRef={replyInputRef} people={people} links={links} agents={agents} onSubmit={(body) => onReply(id, body)} />
       )}
     </div>
   );
@@ -571,6 +624,9 @@ function EntryRow({
   canEdit,
   people,
   links,
+  agents,
+  tagged,
+  onAgain,
   placeholder,
   onStartEdit,
   onCommit,
@@ -581,9 +637,14 @@ function EntryRow({
   entry: CommentEntry;
   isReply?: boolean;
   editing: boolean;
+  // The reader wrote it.
   canEdit: boolean;
   people?: RailPeople;
   links?: RailLinks;
+  agents?: RailAgents;
+  // What became of the agents it tags.
+  tagged: TagLine[];
+  onAgain: (agent: string) => void;
   placeholder: string;
   onStartEdit: () => void;
   onCommit: (body: string) => void;
@@ -591,11 +652,13 @@ function EntryRow({
   onDelete: () => void;
   deleteTitle: string;
 }) {
+  const agent = agents !== undefined && byAgent(entry.author, agents.all, people?.list ?? []);
   return (
     <div className={`comment-entry ${isReply ? "is-reply" : ""}`}>
       <div className="comment-entry-head">
-        <Avatar name={entry.author} />
+        <Avatar name={entry.author} agent={agent} />
         <span className="comment-entry-author">{entry.author || "Unknown"}</span>
+        {agent && <span className="comment-entry-agent">Agent</span>}
         <span className="comment-entry-when">{formatWhen(entry.at)}</span>
         <div className="comment-entry-actions">
           {canEdit && !editing && (
@@ -630,7 +693,7 @@ function EntryRow({
         <EntryEditor
           initial={entry.body}
           placeholder={placeholder}
-          people={people} links={links}
+          people={people} links={links} agents={agents}
           onCommit={onCommit}
           onCancel={onCancel}
         />
@@ -639,23 +702,66 @@ function EntryRow({
         // activates the thread (bubbles to the card) rather than opening it
         // for rewriting. Editing your own words is the pencil above.
         <div className="comment-entry-body">
-          {entry.body ? <Said body={entry.body} people={people} links={links} /> : <span className="comment-entry-empty">Empty comment</span>}
+          {entry.body ? (
+            <Said body={entry.body} people={people} links={links} agents={canEdit ? agents?.own : undefined} />
+          ) : (
+            <span className="comment-entry-empty">Empty comment</span>
+          )}
         </div>
       )}
+      {!editing && tagged.map((line) => <TaggedLine key={line.agent} line={line} onAct={() => (line.act?.does === "key" ? agents?.onKey(line.agent) : onAgain(line.agent))} />)}
     </div>
   );
 }
 
+function TaggedLine({ line, onAct }: { line: TagLine; onAct: () => void }) {
+  return (
+    <div className={`comment-tag-line is-${line.icon}`} role="status" data-testid="comment-tag-line">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d={TAG_ICONS[line.icon]} />
+      </svg>
+      <div>
+        {line.text}{" "}
+        {line.act && (
+          <button
+            type="button"
+            className="cloud-link"
+            data-testid="comment-tag-act"
+            // Not a press on the card, which would put the caret in its reply box.
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onAct();
+            }}
+          >
+            {line.act.label}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const TAG_ICONS: Record<TagLine["icon"], string> = {
+  sent: "M3.2 8.4l3 3 6.6-6.8",
+  wait: "M8 4.8V8l2.2 1.4M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6z",
+  warn: "M8 5v3.6M8 11h.01M8 2.2a5.8 5.8 0 1 0 0 11.6 5.8 5.8 0 0 0 0-11.6z",
+};
+
 // What a comment says (src/commentWords.ts): each mention of a person as a
 // pill with their name now (a removed person's greyed), each link to a
 // document by its words, followed on a click (greyed when its file can't
-// be opened here). The Drive's comments are said by it too
-// (src/DriveComments.tsx), and their boxes open the list below.
-export function Said({ body, people, links }: { body: string; people?: RailPeople; links?: RailLinks }) {
+// be opened here), and, in what the reader wrote, each of `agents` it tags.
+// The Drive's comments are said by it too (src/DriveComments.tsx), and their
+// boxes open the list below.
+export function Said({ body, people, links, agents }: { body: string; people?: RailPeople; links?: RailLinks; agents?: Person[] }) {
   if (!people && !links) return <>{body}</>;
   return (
     <>
-      {wordsParts(body, people ? { records: people.records, list: people.list } : null, links ?? null).map((part, i) =>
+      {wordsParts(body, people ? { records: people.records, list: people.list, agents } : null, links ?? null).map((part, i) =>
         "text" in part ? (
           part.text
         ) : "link" in part ? (
@@ -673,6 +779,10 @@ export function Said({ body, people, links }: { body: string; people?: RailPeopl
           >
             {part.words}
           </a>
+        ) : "agent" in part ? (
+          <span key={i} className="person-pill" data-agent={part.agent}>
+            <span className="bot-mark" />@{part.name}
+          </span>
         ) : (
           <span key={i} className={part.gone ? "person-pill is-gone" : "person-pill"} data-person={part.person}>
             @{part.name}
@@ -697,6 +807,7 @@ type BoxOpen = { at: number; query: string; index: number };
 export function useAtBox(
   people: RailPeople | undefined,
   links: RailLinks | undefined,
+  agents: RailAgents | undefined,
   ref: RefObject<HTMLTextAreaElement | null>,
   setDraft: (text: string) => void,
 ): { changed: (el: HTMLTextAreaElement, before: string) => void; key: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean; close: () => void } {
@@ -706,9 +817,10 @@ export function useAtBox(
     (): AtSource => ({
       people: people?.onPick ? people.list : null,
       readers: people?.readers ?? null,
+      agents: agents?.own,
       ...(links?.onPick ? { docs: { index: links.docs, from: links.from, recent: links.recent } } : {}),
     }),
-    [people, links],
+    [people, links, agents],
   );
   const found = open ? atRows(open.query, source, todayHere()) : [];
   const none = open ? atNone(open.query, source) : null;
@@ -733,7 +845,7 @@ export function useAtBox(
   const pick = (row: AtRow) => {
     const el = ref.current;
     if (!el || !open || (row.kind === "doc" && !links)) return;
-    const said = row.kind === "date" ? `${row.offer.words} ` : row.kind === "person" ? `@${row.person.name} ` : `${wordsLink(links!.from, row.doc)} `;
+    const said = row.kind === "date" ? `${row.offer.words} ` : row.kind === "person" ? `@${row.person.name} ` : row.kind === "agent" ? `@${row.agent.name} ` : `${wordsLink(links!.from, row.doc)} `;
     const text = el.value.slice(0, open.at) + said + el.value.slice(el.selectionStart);
     const caret = open.at + said.length;
     setOpen(null);
@@ -808,6 +920,7 @@ function EntryEditor({
   placeholder,
   people,
   links,
+  agents,
   onCommit,
   onCancel,
 }: {
@@ -815,6 +928,7 @@ function EntryEditor({
   placeholder: string;
   people?: RailPeople;
   links?: RailLinks;
+  agents?: RailAgents;
   onCommit: (body: string) => void;
   onCancel: () => void;
 }) {
@@ -822,7 +936,7 @@ function EntryEditor({
   const ref = useRef<HTMLTextAreaElement>(null);
   // Esc must cancel, not also commit through the blur it causes.
   const cancelledRef = useRef(false);
-  const at = useAtBox(people, links, ref, setDraft);
+  const at = useAtBox(people, links, agents, ref, setDraft);
 
   useEffect(() => {
     const el = ref.current;
@@ -869,17 +983,19 @@ function ReplyComposer({
   inputRef,
   people,
   links,
+  agents,
   onSubmit,
 }: {
   // Owned by the card so a click anywhere on it can focus the composer.
   inputRef: RefObject<HTMLTextAreaElement | null>;
   people?: RailPeople;
   links?: RailLinks;
+  agents?: RailAgents;
   onSubmit: (body: string) => void;
 }) {
   const [draft, setDraft] = useState("");
   const ref = inputRef;
-  const at = useAtBox(people, links, ref, setDraft);
+  const at = useAtBox(people, links, agents, ref, setDraft);
 
   const post = () => {
     if (!draft.trim()) return;

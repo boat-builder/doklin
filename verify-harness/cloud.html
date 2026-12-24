@@ -309,6 +309,39 @@
             window.__cloud.integrations.connections = list.map((c) => (c.service === service ? { ...c, heardAt: Date.now(), unsigned: false } : c));
           },
         },
+        // The webhooks of its agents (cloud-worker/src/webhooks.ts), by the
+        // agent's id, kept as real state: each a `WebhookAnswer` without its
+        // services. The key `bad` is refused, and nothing answers at an
+        // address with `nobody` in it. `became` is what becomes of the next
+        // tag once its note has synced: a state, and why; null leaves it
+        // waiting. `tags` is what the domain says of each note's.
+        webhooks: {
+          byAgent: {},
+          added: 12,
+          became: { state: "sent" },
+          tags: {},
+          services: [
+            {
+              id: "grok", name: "Grok Bot", note: "Runs a routine of your bot’s there", runs: "routine", key: "key", keyless: false, page: null,
+              lines: "Doklin calls this routine.\n\nYou work in a workspace of Markdown notes with the command line `doklin`.",
+              paste: "Send your bot these lines, and ask it to make a routine of them with a webhook trigger.",
+              find: "In Grok Bot, open the bot's details, then the routine. Its Webhook section has the address and the key.", login: null,
+            },
+            {
+              id: "claude", name: "Claude", note: "Starts a scheduled task there, on Pro and up", runs: "task", key: "token", keyless: false, page: "https://claude.ai/code/routines",
+              lines: "Doklin starts this task.",
+              paste: "Make a scheduled task with these lines as its instructions, and add an API trigger to it.",
+              find: "The task's API trigger has the address and the token. The token is shown once, when you make it.",
+              login: "Each run starts on a new computer. In the environment the task uses, add the login below as the variable DOKLIN_LOGIN, and allow notes.example.com under network access.",
+            },
+            {
+              id: "other", name: "", note: "Any bot that takes calls at a web address", runs: "bot", key: "key", keyless: true, page: null,
+              lines: "Doklin calls you when something happens.",
+              paste: "Give your bot these lines, so it knows what a call from Doklin means.",
+              find: "Doklin sends a POST with a JSON body to the address, and the key as “Authorization: Bearer”.", login: null,
+            },
+          ],
+        },
         // Who the scripted domain says is on the workspace.
         // The stub keeps this as real state — an invite adds a row, a
         // revoke takes one away — so a drive watches the list move rather
@@ -725,6 +758,10 @@
                 ...people.members.map((m) => ({ id: m.id, name: m.name || m.email, person: null, workspaceAgent: false, integration: false, gone: false })),
                 { id: "m-gone", name: "Dana Old", person: null, workspaceAgent: false, integration: false, gone: true },
                 { id: "a-helper", name: "Helper", person: people.me, workspaceAgent: false, integration: false, gone: false },
+                // Those a tag calls, marked for whoever's they are.
+                ...window.__cloud.agents.list
+                  .filter((x) => x.memberId === people.me && window.__cloud.webhooks.byAgent[x.id]?.webhook)
+                  .map((x) => ({ id: x.id, name: x.name, person: people.me, workspaceAgent: false, integration: false, gone: false, webhook: true })),
                 ...bots.map((x) => ({ id: x.id, name: x.name, person: null, workspaceAgent: true, integration: false, gone: false })),
                 { id: "x-fireflies", name: "Fireflies", person: null, workspaceAgent: false, integration: true, gone: false },
               ]);
@@ -987,7 +1024,11 @@
               return Promise.resolve({
                 agents: all
                   .filter((x) => x.memberId !== null && (mine(x) || owner))
-                  .map((x) => ({ ...x, mine: mine(x), code: mine(x) ? x.code : null })),
+                  .map((x) => {
+                    // Whole to its person; to an owner, which service it is.
+                    const hook = window.__cloud.webhooks.byAgent[x.id]?.webhook ?? null;
+                    return { ...x, mine: mine(x), code: mine(x) ? x.code : null, webhook: hook && (mine(x) ? hook : { service: hook.service, name: hook.service === "other" ? "" : hook.name }) };
+                  }),
                 workspaceAgents: owner ? all.filter((x) => x.memberId === null).map((x) => ({ ...x, mine: false })) : null,
               });
             }
@@ -1042,6 +1083,62 @@
                 x.id === args.agentId ? { ...x, machines: x.machines.filter((m) => m.id !== args.tokenId) } : x,
               );
               return Promise.resolve(null);
+            }
+            case "cloud_webhook": {
+              const at = window.__cloud.webhooks;
+              const { ask, agent } = args;
+              const was = at.byAgent[agent] ?? { webhook: null, waiting: 0, recent: [] };
+              const put = (webhook, more = {}) => {
+                at.byAgent[agent] = { ...was, webhook, ...more };
+              };
+              const refusal = (url, key) =>
+                /nobody/.test(url) ? `Nothing answered at ${new URL(url).host}. Check the address, and try again.` : key === "bad" ? "Grok Bot refused the key. Copy it from the routine again." : null;
+              if (ask.do === "set") {
+                const url = ask.url ?? `https://${was.webhook?.host}/`;
+                const no = refusal(url, ask.key);
+                if (no) return delay(60).then(() => Promise.reject(no));
+                const { host } = new URL(url);
+                const kept = was.webhook ?? { madeAt: Date.now(), most: 30, today: 0, folders: [] };
+                put({ ...kept, service: ask.service, name: at.services.find((s) => s.id === ask.service).name || host, host, paused: null, pausedAt: null, failingAt: null });
+              } else if (ask.do === "most") put({ ...was.webhook, most: ask.most });
+              else if (ask.do === "test") put({ ...was.webhook, failingAt: null });
+              else if (ask.do === "resume") put({ ...was.webhook, paused: null, pausedAt: null, failingAt: null, today: 1 }, { waiting: 0 });
+              else if (ask.do === "remove") put(null, { waiting: 0, recent: [] });
+              else if (ask.do === "follow" || ask.do === "unfollow") {
+                const { space, dir, added = false, changed = false, removed = false } = ask;
+                const is = (f) => f.space === space && f.dir === dir;
+                const { folders } = was.webhook;
+                const row = { space, dir, added, changed, removed };
+                put({
+                  ...was.webhook,
+                  folders: ask.do === "unfollow" ? folders.filter((f) => !is(f)) : folders.some(is) ? folders.map((f) => (is(f) ? row : f)) : [...folders, row],
+                });
+              }
+              const now = at.byAgent[agent] ?? was;
+              return delay(40).then(() => structuredClone({ ...now, services: at.services }));
+            }
+            case "cloud_webhook_added":
+              return Promise.resolve(window.__cloud.webhooks.added);
+            case "cloud_agent_login":
+              return Promise.resolve(`${"ab".repeat(32)}@notes.example.com`);
+            case "cloud_agent_tag": {
+              const at = window.__cloud.webhooks;
+              const root = window.__cloud.statuses.find((s) => args.path.startsWith(`${s.root}/`)).root;
+              const path = args.path.slice(root.length + 1);
+              const tag = { agent: args.agent, thread: args.thread, comment: Math.floor(args.comment / 1000) * 1000, at: Date.now() };
+              const put = (state) => {
+                const is = (t) => t.agent === tag.agent && t.thread === tag.thread && t.comment === tag.comment;
+                at.tags[path] = [{ ...tag, ...state }, ...(at.tags[path] ?? []).filter((t) => !is(t))];
+                return structuredClone(at.tags[path]);
+              };
+              const answer = put({ state: "waiting" });
+              const { became } = at;
+              if (became) void delay(400).then(() => window.__emit("cloud-agent-tags", { root, path, tags: put(became) }));
+              return Promise.resolve(answer);
+            }
+            case "cloud_agent_tags": {
+              const root = window.__cloud.statuses.find((s) => args.path.startsWith(`${s.root}/`)).root;
+              return Promise.resolve(structuredClone(window.__cloud.webhooks.tags[args.path.slice(root.length + 1)] ?? []));
             }
             case "cloud_integrations": {
               const { connections, others, error } = window.__cloud.integrations;

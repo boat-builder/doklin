@@ -635,7 +635,7 @@ function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [people],
   );
-  const at = useAtBox(rail, undefined, inputRef, setDraft);
+  const at = useAtBox(rail, undefined, undefined, inputRef, setDraft);
 
   useEffect(() => {
     if (focused) inputRef.current?.focus({ preventScroll: true });

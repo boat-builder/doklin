@@ -29,7 +29,7 @@ export type Person = { id: string; name: string; gone: boolean };
 /** A row of a directory, as much of it as says what it is
  *  (`DirectoryPerson`, src/cloud.ts, which the worker that imports this file
  *  cannot reach). */
-type DirectoryRow = { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean; integration: boolean };
+export type DirectoryRow = { id: string; name: string; gone: boolean; person: string | null; workspaceAgent: boolean; integration: boolean };
 
 /** Whether a row is a person, whom a mention can mean and something can be
  *  shared with: not an agent, and not an integration. */
@@ -405,17 +405,23 @@ export function shownPerson(member: string, name: string, people: Person[] | nul
 }
 
 /** A run of text as its mentions show: the text between them, and each
- *  mention with its person. What a comment's body is drawn from. */
-export type TextPart = { text: string } | { person: string; name: string; gone: boolean };
+ *  mention with its person, or with the agent it tags. What a comment's body
+ *  is drawn from. */
+export type TextPart = { text: string } | { person: string; name: string; gone: boolean } | { agent: string; name: string };
 
-export function mentionParts(text: string, records: PersonRecord[], people: Person[]): TextPart[] {
+/** `agents`: the ones a tag here calls (`taggable`, src/docAgents.ts), whose
+ *  names no person has. */
+export function mentionParts(text: string, records: PersonRecord[], people: Person[], agents: Person[] = []): TextPart[] {
   const meant = namesMeant(records, people);
+  const called = new Map(agents.map((agent) => [foldName(agent.name), agent]));
   const parts: TextPart[] = [];
   let from = 0;
-  for (const found of mentionsIn(text, meant.keys())) {
+  for (const found of mentionsIn(text, [...meant.keys(), ...called.keys()])) {
     if (found.at > from) parts.push({ text: text.slice(from, found.at) });
-    const member = meant.get(found.name)!;
-    parts.push({ person: member, ...shownPerson(member, text.slice(found.at + 1, found.end), people) });
+    const member = meant.get(found.name);
+    const agent = called.get(found.name);
+    if (member !== undefined) parts.push({ person: member, ...shownPerson(member, text.slice(found.at + 1, found.end), people) });
+    else if (agent) parts.push({ agent: agent.id, name: agent.name });
     from = found.end;
   }
   if (from < text.length) parts.push({ text: text.slice(from) });

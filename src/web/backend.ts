@@ -523,7 +523,7 @@ function webhooksOf(ws: Workspace, saving: Saving): CloudWebhooks {
         case "show":
           return answer("GET", at(agent));
         case "set":
-          return answer("PUT", at(agent), { service: ask.service, url: ask.url.trim(), key: ask.key.trim() });
+          return answer("PUT", at(agent), { service: ask.service, ...(ask.url === null ? {} : { url: ask.url.trim() }), key: ask.key.trim() });
         case "most":
           return answer("POST", at(agent), { most: ask.most });
         case "test":

@@ -7,8 +7,9 @@
 // space or punctuation; never inside a word (an email address stays one).
 // What is typed after it filters the list's groups: **Date** (`datesFor`,
 // src/docDates.ts), **People** (`peopleFor`, src/docPeople.ts: those who
-// can open the document, a line, then everyone else) and, where a link has
-// a place (a document in a workspace), **Documents** (`documentsFor`,
+// can open the document, a line, then everyone else), in a comment on a
+// note **Your agents** (`taggable`, src/docAgents.ts), and, where a link
+// has a place (a document in a workspace), **Documents** (`documentsFor`,
 // src/docLinks.ts). A space when nothing matches ends the list and leaves
 // the text as typed, unless a date is being typed, which has a space in it.
 //
@@ -29,6 +30,7 @@ import { peopleFor, standsApart, type Person } from "./docPeople";
 export type AtRow =
   | { kind: "date"; offer: DateOffer }
   | { kind: "person"; person: Person; opens: boolean }
+  | { kind: "agent"; agent: Person }
   | { kind: "doc"; doc: WorkspaceDocument };
 
 /** What the list has to offer from, where it opened. */
@@ -38,6 +40,9 @@ export type AtSource = {
   people: Person[] | null;
   /** Who can open the document, by member id; null when everyone can. */
   readers: ReadonlySet<string> | null;
+  /** The person's own agents a tag here calls. Absent where a tag calls
+   *  nobody: a note's text, a file's comments. */
+  agents?: Person[];
   /** The documents a link can go to, where a link has a place: `index`
    *  null while they are being found, `from` the document the link is
    *  written in or on, `recent` what changed lately, latest first. Absent
@@ -46,10 +51,11 @@ export type AtSource = {
 };
 
 /** What each group of rows is called. */
-export const AT_GROUP: Record<AtRow["kind"], string> = { date: "Date", person: "People", doc: "Documents" };
+export const AT_GROUP: Record<AtRow["kind"], string> = { date: "Date", person: "People", agent: "Your agents", doc: "Documents" };
 
-/** How many people and how many documents the list shows. */
+/** How many people, how many agents and how many documents the list shows. */
 const PEOPLE_ROWS = 5;
+const AGENT_ROWS = 5;
 const DOC_ROWS = 6;
 /** Past this many characters after the `@`, it was not a pick. */
 const LONGEST = 60;
@@ -66,12 +72,13 @@ export const atOpens = (text: string, at: number): boolean => standsApart(text, 
 export const atHolds = (query: string): boolean => query.length <= LONGEST && !query.includes("\n") && !query.startsWith(" ");
 
 /** What the list offers for `query` on the day `today`: dates, then
- *  people, then documents. */
+ *  people, then the person's own agents, then documents. */
 export function atRows(query: string, source: AtSource, today: Day): AtRow[] {
   const rows: AtRow[] = datesFor(query, today).map((offer) => ({ kind: "date", offer }));
   if (source.people) {
     for (const found of peopleFor(query, source.people, source.readers).slice(0, PEOPLE_ROWS)) rows.push({ kind: "person", ...found });
   }
+  for (const { person } of peopleFor(query, source.agents ?? [], null).slice(0, AGENT_ROWS)) rows.push({ kind: "agent", agent: person });
   if (source.docs?.index) {
     for (const doc of documentsFor(query, source.docs.from, source.docs.index, source.docs.recent).slice(0, DOC_ROWS)) rows.push({ kind: "doc", doc });
   }

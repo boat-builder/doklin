@@ -17347,13 +17347,13 @@ await test("webhooks: setting one up — a wrong address or key is a sentence, a
     const mine = await newAgent(bo.token, "Research bot", ["read", "comment"]);
     const none = await webhook(bo.token, mine.id);
     assert.deepEqual([none.webhook, none.waiting, none.recent], [null, 0, []]);
-    assert.deepEqual(none.services.map((s) => [s.id, s.name, s.key, s.keyless, s.page]), [
-      ["grok", "Grok Bot", "key", false, null],
-      ["claude", "Claude", "token", false, "https://claude.ai/code/routines"],
-      ["other", "", "key", true, null],
+    assert.deepEqual(none.services.map((s) => [s.id, s.name, s.runs, s.key, s.keyless, s.page]), [
+      ["grok", "Grok Bot", "routine", "key", false, null],
+      ["claude", "Claude", "task", "token", false, "https://claude.ai/code/routines"],
+      ["other", "", "bot", "key", true, null],
     ]);
     assert.ok(none.services[1].login.includes("DOKLIN_LOGIN") && none.services[1].login.includes("ff.example.com"));
-    assert.ok(none.services.every((s) => s.lines.includes("doklin") && !("headers" in s)));
+    assert.ok(none.services.every((s) => s.note !== "" && s.lines.includes("doklin") && !("headers" in s)));
 
     const put = (body, token = bo.token, id = mine.id) => ask(at(id), token, { method: "PUT", body });
     const good = { service: "grok", url: bot.url, key: bot.key };

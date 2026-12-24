@@ -1,10 +1,18 @@
 // A person as a face: their initials on a hue derived from their name, so
 // the same person reads the same everywhere — a comment, an html pin, the
 // title row's facepile, a sidebar row somebody is editing. A blank name is
-// somebody nobody could name, drawn as "?" on grey.
+// somebody nobody could name, drawn as "?" on grey. An agent (`agent`) is a
+// square with a bot on it, so nobody takes it for a person.
 
-export default function Avatar({ name, size = 18 }: { name: string; size?: 16 | 18 | 22 }) {
+export default function Avatar({ name, size = 18, agent = false }: { name: string; size?: 16 | 18 | 22 | 30 | 48; agent?: boolean }) {
   const known = name.trim().length > 0;
+  if (agent) {
+    return (
+      <span className={`avatar is-${size} is-agent`} style={{ background: `hsl(${hueOf(name)} 40% 46%)` }} aria-hidden>
+        <span className="bot-mark" />
+      </span>
+    );
+  }
   return (
     <span
       className={`avatar is-${size} ${known ? "" : "is-unknown"}`}

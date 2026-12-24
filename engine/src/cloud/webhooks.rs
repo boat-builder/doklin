@@ -36,8 +36,14 @@ pub struct AgentFolder {
 pub enum WebhookAsk {
     Show,
     /// Set it up, or change it: the service is called once to test it, and
-    /// nothing is kept when it does not answer.
-    Set { service: String, url: String, key: String },
+    /// nothing is kept when it does not answer. Without a `url`, a new key
+    /// for the address it has.
+    Set {
+        service: String,
+        #[serde(default)]
+        url: Option<String>,
+        key: String,
+    },
     /// How many calls about files a day, at which they pause.
     Most { most: u32 },
     Test,
@@ -130,7 +136,11 @@ impl HttpRemote {
         let (method, tail, query, body) = match ask {
             WebhookAsk::Show => (Method::GET, "webhook", None, None),
             WebhookAsk::Set { service, url, key } => {
-                (Method::PUT, "webhook", None, Some(json!({ "service": service, "url": url.trim(), "key": key.trim() })))
+                let mut body = json!({ "service": service, "key": key.trim() });
+                if let Some(url) = url {
+                    body["url"] = json!(url.trim());
+                }
+                (Method::PUT, "webhook", None, Some(body))
             }
             WebhookAsk::Most { most } => (Method::POST, "webhook", None, Some(json!({ "most": most }))),
             WebhookAsk::Test => (Method::POST, "webhook/test", None, Some(json!({}))),
@@ -167,7 +177,7 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"do":"set","service":"grok","url":"https://hooks.example.com/1","key":"k"}"#),
-            WebhookAsk::Set { service: "grok".into(), url: "https://hooks.example.com/1".into(), key: "k".into() }
+            WebhookAsk::Set { service: "grok".into(), url: Some("https://hooks.example.com/1".into()), key: "k".into() }
         );
     }
 }

@@ -3445,8 +3445,8 @@ async function driveIntegrations(name) {
   say("a key Fireflies does not know is refused in words, and its own is taken", refused.includes("Fireflies") && (await shows("integration-step-folder")), refused);
 
   /* 2 — a folder nobody made yet */
-  await at("integration-folder-find").fill(FOLDER);
-  await at("integration-folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
+  await at("folder-find").fill(FOLDER);
+  await at("folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
   const isPrivate = await at("integration-private").getAttribute("aria-checked");
   await at("integration-folder-save").click();
   say("a new folder of My files is chosen, with private meetings off", isPrivate === "false" && (await shows("integration-step-webhook")), isPrivate);
@@ -3480,8 +3480,8 @@ async function driveIntegrations(name) {
   await at("integration-private").click();
   await until(async () => ((await at("integration-private").getAttribute("aria-checked")) === "true" ? true : null));
   await at("integration-folder-change").click();
-  await at("integration-folder-find").fill("Projects");
-  await at("integration-folders").locator("li button", { hasText: "Library / Projects" }).first().click();
+  await at("folder-find").fill("Projects");
+  await at("folders").locator("li button", { hasText: "Library / Projects" }).first().click();
   await until(async () => ((await text("integration-folder")).includes("Library / Projects") ? true : null));
   await page.reload();
   await page.locator(`[data-tree-path="${LIBRARY}/Home.md"]`).waitFor({ timeout: 60_000 });
