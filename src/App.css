@@ -6461,6 +6461,11 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-3);
 }
 
+/* A key's field (SecretInput.tsx): dots, without being a password's. */
+.modal-field-input.is-secret {
+  -webkit-text-security: disc;
+}
+
 .modal-field-token {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);

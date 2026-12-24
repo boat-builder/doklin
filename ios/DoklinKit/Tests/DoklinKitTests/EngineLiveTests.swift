@@ -1261,7 +1261,7 @@ final class EngineLiveTests: XCTestCase {
             try await webhooks.ask(scout.id, .set(service: "grok", url: standIn.url, key: "not-its-key"))
             XCTFail("a key the bot refuses was taken")
         } catch {
-            XCTAssertTrue(((error as? DoklinError)?.message ?? "").contains("refused the key"), "\(error)")
+            XCTAssertEqual((error as? DoklinError)?.message, "Grok Bot refused the key. Copy it from the routine again.")
         }
         XCTAssertNil(webhooks.answer(scout.id)?.webhook)
         try await webhooks.ask(scout.id, .set(service: "grok", url: " \(standIn.url)\n", key: standIn.key))

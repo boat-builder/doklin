@@ -329,10 +329,10 @@ private struct WebhookSheet: View {
             }
             .navigationTitle("Set up a webhook")
             .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(busy)
+            .interactiveDismissDisabled(busy || !key.isEmpty)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { Task { await close() } }
                         .disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -398,12 +398,28 @@ private struct WebhookSheet: View {
         problem = nil
         Task {
             problem = await refused { try await workspace.webhooks.ask(agent.id, .set(service: setup.id, url: url, key: key)) }
-            busy = false
-            guard problem == nil else { return }
+            guard problem == nil else {
+                busy = false
+                return
+            }
             done(setup.name.isEmpty ? "Your bot" : setup.name)
-            dismiss()
+            await close()
             await workspace.loadDirectory(fresh: true)
         }
+    }
+
+    /// Leave, with the key's field empty by then. An address and a key that
+    /// go with their screen look like a sign-in to iOS, which offers to keep
+    /// the key as a password, whatever content type the fields say they are.
+    /// It reads them as the screen goes, so they are empty on it first. A
+    /// swipe would take the sheet away with the key in it: there is none
+    /// while there is a key.
+    private func close() async {
+        busy = true
+        url = ""
+        key = ""
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        dismiss()
     }
 }
 

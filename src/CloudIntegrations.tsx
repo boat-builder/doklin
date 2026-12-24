@@ -36,6 +36,7 @@ import { backend, type CloudIntegrations as Integrations, type IntegrationChange
 import { whenAt, whenRow, type CloudStatus } from "./cloud";
 import { folderAt, folderIcon, folderWords, offeredFolder, pathOfFolder, whoOpens } from "./cloudFolders";
 import { FolderPicker, Icon, Row, Step } from "./cloudParts";
+import { SecretInput } from "./SecretInput";
 import { INTEGRATIONS, type IntegrationId } from "./integrations";
 import {
   CHECK_LABEL,
@@ -809,18 +810,7 @@ function KeyForm({
         API key
       </label>
       <div className="integ-field">
-        <input
-          id={id}
-          className="modal-field-input"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          autoFocus
-          placeholder="Paste it here"
-          data-testid="integration-key"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-        />
+        <SecretInput id={id} autoFocus placeholder="Paste it here" data-testid="integration-key" value={key} onValue={setKey} />
         <button type="button" className="modal-btn integ-out" data-testid="integration-get-key" onClick={() => onOpenExternal(where.url)}>
           Get your key
           <Icon name="out" size={12} />

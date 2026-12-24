@@ -3660,7 +3660,7 @@ async function driveWebhooks(name) {
   await at("webhook-key").fill(bot.key);
   await at("webhook-save").click();
   const taken = await shows("webhook-taken");
-  say("a key the bot refuses is said, and its own is taken by a test call", refused.includes("refused the key") && taken && (await calls()).map((c) => c.event).join() === "test", refused);
+  say("a key the bot refuses is said, and its own is taken by a test call", refused.startsWith("Grok Bot refused the key") && taken && (await calls()).map((c) => c.event).join() === "test", refused);
 
   /* 2 — a folder */
   await at("webhook-add-folder").click();

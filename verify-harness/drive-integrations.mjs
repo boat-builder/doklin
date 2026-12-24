@@ -123,7 +123,8 @@ await shot("02-about");
 await tid("integration-connect").click();
 await shows("integration-step-key");
 await shot("03-key");
-const typed = await tid("integration-key").getAttribute("type");
+// Dots, in a field no browser takes for a password's.
+const hidden = await tid("integration-key").evaluate((field) => field.type === "text" && getComputedStyle(field).webkitTextSecurity === "disc");
 const asleep = await tid("integration-key-save").isDisabled();
 await tid("integration-get-key").click();
 const keyPage = await page.evaluate(() => window.__opened?.at(-1));
@@ -136,7 +137,7 @@ await tid("integration-key").press("Enter");
 await shows("integration-step-folder");
 step(
   "step 1: the key's field hides it, a refused one says why and stays, the next one is taken with Enter and named by its account",
-  typed === "password" &&
+  hidden &&
     asleep &&
     refusedKey === "Fireflies doesn’t accept that API key. Copy it again, whole." &&
     (await text("integration-step-1")).startsWith("Ada Park’s Fireflies account") &&

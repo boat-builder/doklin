@@ -135,7 +135,7 @@ await says("webhook-line-error", "Grok Bot refused the key");
 await shot("04-refused");
 step(
   "an address nothing answers at, and a key that is refused, are said under the fields and nothing is set up",
-  asleep && (await tid("webhook-key").getAttribute("type")) === "password" && (await page.evaluate((id) => !window.__cloud.webhooks.byAgent[id]?.webhook, BOT)),
+  asleep && (await tid("webhook-key").evaluate((field) => field.type === "text" && getComputedStyle(field).webkitTextSecurity === "disc")) && (await page.evaluate((id) => !window.__cloud.webhooks.byAgent[id]?.webhook, BOT)),
 );
 await tid("webhook-key").fill("rt-good");
 await save.click();
