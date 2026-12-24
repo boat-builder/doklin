@@ -318,6 +318,7 @@ export async function moveWithin(tx: Tx, ask: MoveAsk): Promise<Record<string, u
   // A page is its file's, by id, so it moves with it.
   for (const step of plan) await tx.move(step.fid, step.to);
   if (kind === "folder") {
+    tx.movedFolder(label.from);
     // What is shared from inside it sits where its folder now is.
     const mounts = await tx.mounts();
     for (const [id, mount] of Object.entries(mounts)) {

@@ -96,7 +96,7 @@ const runAt = (hour, minute) => ({ cron: CRON, scheduledTime: Date.UTC(2026, 0, 
 const SWEEP_RUN = runAt(3, 15);
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 26;
+const D1_SCHEMA = 27;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
@@ -141,6 +141,10 @@ const D1_TABLES = [
   "tags",
   "tokens",
   "usage",
+  "webhook_calls",
+  "webhook_files",
+  "webhook_folders",
+  "webhooks",
   "worker_update",
   "worker_update_files",
 ];
@@ -9664,7 +9668,7 @@ await test("sweep: a run makes at most 28 calls to the bucket for the documents 
 
 /* ---------- The timer (everyFive.ts) ---------- */
 
-await test("timer: one run a day is the sweep, whatever minute of its five it was scheduled for; every other is not, and with nothing due makes no query", async () => {
+await test("timer: one run a day is the sweep, whatever minute of its five it was scheduled for; every other is not, and with nothing due makes one query a duty", async () => {
   const swept = async (run) => {
     const said = [];
     const log = console.log;
@@ -9676,7 +9680,7 @@ await test("timer: one run a day is the sweep, whatever minute of its five it wa
       console.log = log;
     }
     const sweep = said.some((line) => line.startsWith("sweep:"));
-    if (!sweep) assert.equal(db.billed, billed);
+    if (!sweep) assert.ok(db.billed - billed <= 1, `${db.billed - billed} queries`);
     return sweep;
   };
   const day = [];
@@ -16675,7 +16679,8 @@ const noSummary = { summary: { overview: null, short_summary: null, action_items
  * A domain of its own, in an isolate of its own, whose worker reaches a
  * Fireflies that holds `ff.meetings` and takes `ff.keys`, for the length of
  * `fn`. `connect` sets one up the way the three steps do; `tell` is
- * Fireflies' call, signed.
+ * Fireflies' call, signed. `ff.elsewhere` answers for the rest of the
+ * internet, where a test has any.
  */
 async function withFireflies(tag, fn) {
   const isolate = await anotherIsolate(`fireflies-${tag}`);
@@ -16686,6 +16691,7 @@ async function withFireflies(tag, fn) {
   const ff = { keys: { "ada-key-0001": { name: "Ada", email: "ada@example.com" } }, meetings: {}, down: false, asked: [] };
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (ff.elsewhere && new URL(url).host !== "api.fireflies.ai") return ff.elsewhere(String(url), init);
     assert.equal(String(url), "https://api.fireflies.ai/graphql", "nothing else is asked");
     const { query, variables } = JSON.parse(init.body);
     const key = new Headers(init.headers).get("authorization").replace(/^Bearer /, "");
@@ -16731,11 +16737,15 @@ async function withFireflies(tag, fn) {
     await ask("/api/auth/invites", ada.token, { method: "POST", body: { email: `${name.toLowerCase()}@example.com`, name, codeHash: sha256(body), expiresAt: Date.now() + DAY } });
     return (await ask("/api/auth/join", null, { method: "POST", body: { code: code(body), deviceId: `d-${name.toLowerCase()}`, deviceName: name } })).json;
   };
-  const agent = async (token, name, scopes) => {
+  /** An agent, logged in on one machine: its id and its token. */
+  const newAgent = async (token, name, scopes, more = {}) => {
     const body = nextCode();
-    await ask("/api/auth/agents", token, { method: "POST", body: { name, scopes, codeHash: sha256(body), expiresAt: Date.now() + DAY } });
-    return (await ask("/api/agent/login", null, { method: "POST", body: { code: agentCode(body), machine: "test-runner" } })).json.token;
+    const made = await ask("/api/auth/agents", token, { method: "POST", body: { name, scopes, codeHash: sha256(body), expiresAt: Date.now() + DAY, ...more } });
+    assert.equal(made.status, 201, made.text);
+    const { token: its } = (await ask("/api/agent/login", null, { method: "POST", body: { code: agentCode(body), machine: "test-runner" } })).json;
+    return { id: made.json.agent.id, token: its };
   };
+  const agent = async (...of) => (await newAgent(...of)).token;
   const connect = async (token, folder, key = "ada-key-0001", more = {}) => {
     const keyed = await ask("/api/integrations/fireflies/key", token, { method: "PUT", body: { key } });
     assert.equal(keyed.status, 200, keyed.text);
@@ -16767,7 +16777,7 @@ async function withFireflies(tag, fn) {
   const daily = () => isolate.scheduled(SWEEP_RUN, bindings, ctx);
   most = 0;
   try {
-    await fn({ ask, ff, ada, join, agent, connect, tell, mine, told, paths, textAt, moveFiles, daily, bucket, db: base, isolate, bindings });
+    await fn({ ask, ff, ada, join, agent, newAgent, connect, tell, mine, told, paths, textAt, moveFiles, daily, bucket, db: base, isolate, bindings });
     assert.ok(most <= 40, `a request makes ${most} queries at most, under Workers Free's 50`);
   } finally {
     globalThis.fetch = real;
@@ -17244,6 +17254,627 @@ await test("integrations: a connection is its person's — an owner sees whose t
     assert.equal(base.value("SELECT COUNT(*) FROM connection_items"), 0);
     assert.equal((await tell(hook, "M1")).status, 404);
     assert.equal(base.value("SELECT COUNT(*) FROM files WHERE by_id = 'x-fireflies' AND gone = 0"), 1);
+  });
+});
+
+/* ---------- An agent's webhook ---------- */
+
+/**
+ * A domain as `withFireflies` has it, and a bot out on the internet that
+ * Doklin calls. `bot.calls` is every call it was made, `bot.says` what it
+ * answers (null: nothing does), and `bot.during` runs before it does. The clock is the test's: `later` moves it on
+ * by minutes and lets the timer run at the end of them. `mac` is a device's
+ * change to one section, by path: a text writes a note, `{to}` moves one,
+ * null deletes it.
+ */
+async function withBot(tag, fn) {
+  const clock = Date.now;
+  let ahead = 0;
+  Date.now = () => clock() + ahead;
+  try {
+    await withFireflies(`bot-${tag}`, async (d) => {
+      const { ask, ff, ada, isolate, bindings, db: base } = d;
+      const bot = { calls: [], says: 200, url: "https://bot.example.org/hooks/r1", key: "bot-key-01" };
+      ff.elsewhere = async (url, init) => {
+        const body = JSON.parse(init.body);
+        bot.calls.push({ url, headers: new Headers(init.headers), body, redirect: init.redirect });
+        await bot.during?.();
+        if (bot.says === null) throw new TypeError("no route to host");
+        return new Response(null, { status: bot.says, ...(bot.says === 302 ? { headers: { location: "https://elsewhere.example.org/" } } : {}) });
+      };
+      const later = async (minutes) => {
+        ahead += minutes * 60_000;
+        const waiting = [];
+        const billed = base.billed;
+        const [log, said] = [console.log, []];
+        console.log = (line) => said.push(line);
+        try {
+          await isolate.scheduled(runAt(12, 0), bindings, { waitUntil: (work) => waiting.push(work) });
+        } finally {
+          console.log = log;
+        }
+        assert.deepEqual(said.filter((line) => line.includes("failed")), []);
+        assert.ok(base.billed - billed <= 50, `a run of the timer makes ${base.billed - billed} queries`);
+      };
+      const mac = async (token, changes, { space = "", hand = true, folders, mtime = Date.now() } = {}) => {
+        const at = space ? `/api/spaces/${space}` : "/api";
+        const list = await readList(async (p) => (await ask(p, token)).json, at);
+        const me = (await ask("/api/meta", token)).json.you.memberId;
+        const files = { ...list.files };
+        for (const [path, what] of Object.entries(changes)) {
+          const [fid, was] = Object.entries(files).find(([, f]) => f.path === path) ?? [`f-${sha256(`${space} ${path} ${Date.now()}`).slice(0, 12)}`, null];
+          if (what === null) delete files[fid];
+          else if (typeof what === "object") files[fid] = { ...was, path: what.to, rev: was.rev + 1 };
+          else {
+            const bytes = Buffer.from(what, "utf8");
+            const hash = blobHash(bytes);
+            assert.equal((await ask(`${at}/blobs/${fid}/${hash}`, token, { method: "PUT", body: what })).status, 200);
+            files[fid] = { path, rev: (was?.rev ?? 0) + 1, hash, size: bytes.length, mtime, by: me };
+          }
+        }
+        const change = changeFor(list, { ...list, files }, Date.now());
+        if (hand) for (const row of change.files) row.hand = true;
+        if (folders) change.folders = folders;
+        const put = await ask(`${at}/files`, token, { method: "POST", body: change });
+        assert.equal(put.status, 200, put.text);
+      };
+      const at = (id, more = "") => `/api/auth/agents/${id}/webhook${more}`;
+      /** Set one up, and call it about `folders`: [space, dir, kinds…]. */
+      const hook = async (token, id, ...folders) => {
+        const made = await ask(at(id), token, { method: "PUT", body: { service: "grok", url: bot.url, key: bot.key } });
+        assert.equal(made.status, 200, made.text);
+        for (const [space, dir, ...kinds] of folders) {
+          const put = await ask(at(id, "/folders"), token, { method: "PUT", body: { space, dir, ...Object.fromEntries(kinds.map((k) => [k, true])) } });
+          assert.equal(put.status, 200, put.text);
+        }
+        bot.calls.length = 0;
+      };
+      /** What the bot was told of files since this was last asked: "added
+       *  Library/Meetings/One", a call an entry. */
+      const heard = () => bot.calls.splice(0).map((c) => c.body.files.map((f) => `${f.change} ${f.path}`));
+      const webhook = async (token, id) => (await ask(at(id), token)).json;
+      const fidOfPath = (path, space = "") => base.value("SELECT fid FROM files WHERE space_id = ? AND path = ? AND gone = 0", space, path);
+      await fn({ ...d, bot, later, mac, at, hook, heard, webhook, fidOfPath });
+    });
+  } finally {
+    Date.now = clock;
+  }
+}
+
+await test("webhooks: setting one up — a wrong address or key is a sentence, and nothing is kept until a test call was taken; then it is sealed, never answered, and its person's alone", async () => {
+  await withBot("setting-up", async ({ ask, ada, join, newAgent, bot, at, webhook, db: base }) => {
+    const bo = await join("Bo");
+    const mine = await newAgent(bo.token, "Research bot", ["read", "comment"]);
+    const none = await webhook(bo.token, mine.id);
+    assert.deepEqual([none.webhook, none.waiting, none.recent], [null, 0, []]);
+    assert.deepEqual(none.services.map((s) => [s.id, s.name, s.key, s.keyless, s.page]), [
+      ["grok", "Grok Bot", "key", false, null],
+      ["claude", "Claude", "token", false, "https://claude.ai/code/routines"],
+      ["other", "", "key", true, null],
+    ]);
+    assert.ok(none.services[1].login.includes("DOKLIN_LOGIN") && none.services[1].login.includes("ff.example.com"));
+    assert.ok(none.services.every((s) => s.lines.includes("doklin") && !("headers" in s)));
+
+    const put = (body, token = bo.token, id = mine.id) => ask(at(id), token, { method: "PUT", body });
+    const good = { service: "grok", url: bot.url, key: bot.key };
+    for (const [body, field, words] of [
+      [{ ...good, url: "" }, "url", /Paste the routine's address/],
+      [{ ...good, url: "bot" }, "url", /not a web address/],
+      [{ ...good, url: "http://bot.example.org/" }, "url", /has to start with https/],
+      [{ ...good, url: "https://me:secret@bot.example.org/" }, "url", /without a name or a password/],
+      [{ ...good, url: "https://ff.example.com/hook" }, "url", /this workspace's own address/],
+      [{ ...good, url: "https://localhost/hook" }, "url", /public name/],
+      [{ ...good, url: "https://10.0.0.4/hook" }, "url", /public name/],
+      [{ ...good, url: "https://nas.local/hook" }, "url", /public name/],
+      [{ ...good, service: "claude" }, "url", /starts with https:\/\/api\.anthropic\.com\/ and ends with \/fire/],
+      [{ ...good, key: " " }, "key", /Paste the routine's key/],
+      [{ ...good, key: "two words" }, "key", /doesn't look like a key/],
+      [{ ...good, service: "slack" }, undefined, /Say where your bot runs/],
+    ]) {
+      const no = await put(body);
+      assert.deepEqual([no.status, no.json.field], [400, field], no.text);
+      assert.match(no.json.error, words);
+    }
+    assert.equal(bot.calls.length, 0);
+    for (const [says, words, url = bot.url] of [
+      [401, /^Grok Bot refused the key\./],
+      [404, /^Grok Bot has nothing at that address\./],
+      [302, /^bot\.example\.org sends calls on to another address\./],
+      [429, /too many calls/],
+      [500, /with an error \(500\)/],
+      [null, /^Nothing answered at bot\.example\.org\./],
+      [522, /custom domain instead of a route/, "https://bots.example.com/hook"],
+    ]) {
+      bot.says = says;
+      const no = await put({ ...good, url });
+      assert.equal(no.status, 422, no.text);
+      assert.match(no.json.error, words);
+    }
+    assert.equal(base.value("SELECT COUNT(*) FROM webhooks"), 0, "nothing is kept of what was not taken");
+    assert.equal((await ask("/api/meta", bo.token)).json.people.find((p) => p.id === mine.id).webhook, undefined);
+    assert.equal((await ask(at(mine.id, "/folders"), bo.token, { method: "PUT", body: { space: "", dir: "", added: true } })).status, 409);
+
+    bot.says = 200;
+    bot.calls.length = 0;
+    const made = await put({ ...good, key: `Authorization: Bearer ${bot.key}\n` });
+    assert.equal(made.status, 200, made.text);
+    const { madeAt, ...hook } = made.json.webhook;
+    assert.ok(Math.abs(Date.now() - madeAt) < 60_000);
+    assert.deepEqual(hook, { service: "grok", name: "Grok Bot", host: "bot.example.org", most: 30, today: 0, paused: null, pausedAt: null, failingAt: null, folders: [] });
+    const [test] = bot.calls;
+    assert.deepEqual([test.url, test.headers.get("authorization"), test.redirect, test.body.event], [bot.url, `Bearer ${bot.key}`, "manual", "test"]);
+    assert.match(test.body.text, /do nothing more/);
+    const kept = JSON.stringify(base.rows("SELECT * FROM webhooks"));
+    assert.ok(!kept.includes(bot.key) && !kept.includes("/hooks/r1"), "sealed where they are");
+
+    // Only its person has it, and only they are offered it to tag.
+    const team = await newAgent(ada.token, "Team bot", ["read"], { workspace: true });
+    for (const [token, id] of [[ada.token, mine.id], [bo.token, team.id], [ada.token, team.id]]) {
+      assert.equal((await ask(at(id), token)).status, 404);
+      assert.equal((await put(good, token, id)).status, 404);
+      assert.equal((await ask(at(id, "/test"), token, { method: "POST" })).status, 404);
+    }
+    assert.equal((await ask(at(mine.id), mine.token)).status, 403, "and not the agent itself");
+    const listed = async (token) => (await ask("/api/meta", token)).json.people.find((p) => p.id === mine.id).webhook;
+    assert.deepEqual([await listed(bo.token), await listed(ada.token)], [true, undefined]);
+    const shown = async (token) => (await ask("/api/auth/agents", token)).json.agents.find((a) => a.id === mine.id).webhook;
+    assert.deepEqual(await shown(ada.token), { service: "grok", name: "Grok Bot" }, "an owner sees where, and no more");
+    assert.deepEqual(await shown(bo.token), (await webhook(bo.token, mine.id)).webhook);
+
+    // Another key over the same address; one that is refused changes nothing.
+    bot.says = 403;
+    assert.equal((await put({ key: "bot-key-02" })).status, 422);
+    bot.says = 200;
+    assert.equal((await ask(at(mine.id, "/test"), bo.token, { method: "POST" })).status, 200);
+    assert.equal(bot.calls.at(-1).headers.get("authorization"), `Bearer ${bot.key}`);
+    assert.equal((await put({ key: "bot-key-02" })).status, 200);
+    assert.deepEqual([bot.calls.at(-1).url, bot.calls.at(-1).headers.get("authorization")], [bot.url, "Bearer bot-key-02"]);
+
+    // Claude's own shape, and an address of one's own with no key.
+    const fire = "https://api.anthropic.com/v1/claude_code/routines/trig_01/fire";
+    assert.equal((await put({ service: "claude", url: fire, key: "sk-ant-oat01-x" })).status, 200);
+    const asked = bot.calls.at(-1);
+    assert.deepEqual(Object.keys(asked.body), ["text"]);
+    assert.deepEqual([asked.headers.get("anthropic-version"), asked.headers.get("anthropic-beta")], ["2023-06-01", "experimental-cc-routine-2026-04-01"]);
+    const own = await put({ service: "other", url: bot.url, key: "" });
+    assert.deepEqual([own.json.webhook.name, bot.calls.at(-1).headers.get("authorization")], ["bot.example.org", null]);
+
+    assert.equal((await ask(at(mine.id), bo.token, { method: "DELETE" })).json.webhook, null);
+    assert.equal(await listed(bo.token), undefined);
+    assert.equal((await ask(at(mine.id, "/test"), bo.token, { method: "POST" })).status, 404);
+  });
+});
+
+await test("webhooks: a tag is sent the moment it is written, with its person's comment and no other word of the note; one that is not taken is tried for an hour, one refused for its key waits for the next key", async () => {
+  await withBot("tags", async ({ ask, ada, join, newAgent, bot, at, hook, mac, later, told, webhook, fidOfPath, db: base }) => {
+    const bo = await join("Bo");
+    const mine = await newAgent(bo.token, "Research bot", ["read", "comment"]);
+    await mac(ada.token, { "Pricing.md": "# Pricing\n\nThe secret number is 42.\n" });
+    const file = fidOfPath("Pricing.md");
+    const tag = (more = {}, token = bo.token, id = mine.id) =>
+      ask(`/api/auth/agents/${id}/tags`, token, { method: "POST", body: { space: "", file, thread: "t1", comment: 1000, said: "@Research bot check\nthis, please", ...more } });
+    assert.equal((await tag()).status, 409, "nothing calls it yet");
+    await hook(bo.token, mine.id);
+
+    const sent = await tag();
+    assert.equal(sent.status, 200, sent.text);
+    const { at: when, ...said } = sent.json;
+    assert.deepEqual(said, { agent: mine.id, thread: "t1", comment: 1000, state: "sent" });
+    const [call] = bot.calls;
+    assert.match(call.body.id, /^call-[0-9a-f]{12}$/);
+    assert.deepEqual([call.body.event, call.body.path, call.body.thread, call.body.comment], ["tagged", "Library/Pricing", "t1", "@Research bot check\nthis, please"]);
+    assert.ok(call.body.link.startsWith("https://doklin.cc/open#") || call.body.link.includes(file), call.body.link);
+    for (const words of ["> @Research bot check\n> this, please", `doklin reply "${call.body.link}" t1 -m`, "Everyone in Acme can read the thread.", call.body.id]) {
+      assert.ok(call.body.text.includes(words), `${words}\n\n${call.body.text}`);
+    }
+    assert.ok(!JSON.stringify(call.body).includes("42") && !JSON.stringify(call.body).includes("Ada"));
+    assert.equal((await tag()).json.at, when, "asked again, it is not sent again");
+    assert.equal(bot.calls.length, 1);
+    assert.equal(base.value("SELECT said FROM webhook_calls"), null, "and what was said is not kept");
+
+    // Who may: its person, of a note they can open.
+    assert.equal((await tag({ comment: 2 }, ada.token)).status, 404);
+    assert.equal((await tag({ comment: 2 }, mine.token)).status, 403);
+    assert.equal((await tag({ comment: 2, file: "f-000000000000" })).status, 404);
+    const adas = (await ask("/api/spaces/private", ada.token, { method: "PUT" })).json.space.id;
+    await mac(ada.token, { "Diary.md": "Mine.\n" }, { space: adas });
+    assert.equal((await tag({ comment: 2, space: adas, file: fidOfPath("Diary.md", adas) })).status, 404);
+    for (const wrong of [{ said: " " }, { said: 7 }, { comment: "x" }, { thread: "a b" }, { space: "nowhere" }]) assert.equal((await tag(wrong)).status, 400);
+    assert.equal(bot.calls.length, 1);
+
+    // In My files, only they can read the thread.
+    const bos = (await ask("/api/spaces/private", bo.token, { method: "PUT" })).json.space.id;
+    await mac(bo.token, { "Ideas.md": "One.\n" }, { space: bos });
+    await tag({ space: bos, file: fidOfPath("Ideas.md", bos) });
+    assert.deepEqual([bot.calls[1].body.path, bot.calls[1].body.text.includes("Only your person can read the thread.")], ["My files/Ideas", true]);
+
+    // Nothing answers: tried every five minutes, the same call, for an hour.
+    bot.calls.length = 0;
+    bot.says = null;
+    assert.deepEqual([(await tag({ comment: 3 })).json.state, (await tag({ comment: 4 })).json.why], ["trying", "down"]);
+    await later(5);
+    assert.equal(new Set(bot.calls.map((c) => c.body.id)).size, 2);
+    assert.equal(bot.calls.length, 4);
+    bot.says = 200;
+    await later(5);
+    const tags = async (token = bo.token) => (await ask(`/api/auth/agents/tags?space=&file=${file}`, token)).json.tags.map((t) => [t.comment, t.state, t.why]);
+    assert.deepEqual(new Set((await tags()).map(String)), new Set(["1000,sent,", "3,sent,", "4,sent,"]));
+    assert.deepEqual(await tags(ada.token), [], "a line only its person sees");
+    bot.says = 500;
+    await tag({ comment: 5 });
+    for (let i = 0; i < 13; i += 1) await later(5);
+    assert.deepEqual((await tags())[0], [5, "failed", "down"]);
+    const calls = bot.calls.length;
+    await later(5);
+    assert.equal(bot.calls.length, calls, "given up");
+    bot.says = 200;
+    assert.equal((await tag({ comment: 5 })).json.state, "sent", "until its person asks");
+
+    // The key is refused: its person is told, once, and a new key sends it.
+    bot.says = 401;
+    assert.deepEqual([(await tag({ comment: 6 })).json.why, (await tag({ comment: 7 })).json.why], ["key", "key"]);
+    const troubles = async () => (await told(bo.token)).filter((n) => n.kind === "webhook").map((n) => [n.actor, n.trouble]);
+    assert.deepEqual(await troubles(), [[mine.id, "key"]]);
+    assert.equal((await webhook(bo.token, mine.id)).webhook.paused, "key");
+    bot.says = 200;
+    assert.equal((await ask(at(mine.id), bo.token, { method: "PUT", body: { key: "bot-key-02" } })).status, 200);
+    assert.deepEqual([await troubles(), (await webhook(bo.token, mine.id)).webhook.paused], [[], null]);
+    await later(5);
+    assert.deepEqual((await tags()).filter(([, state]) => state !== "sent"), []);
+
+    // Its answer in the thread is told to whoever tagged it, and to nobody else.
+    const doc = "Library/Pricing";
+    const open = await ask("/api/agent/comments", mine.token, { method: "POST", body: { path: doc, on: "Pricing", body: "A thread." } });
+    assert.equal(open.status, 201, open.text);
+    const thread = open.json.thread ?? open.json.id;
+    const answers = async (token) => (await told(token)).filter((n) => n.kind === "answered").map((n) => [n.actor, n.space, n.file]);
+    await ask("/api/agent/comments", mine.token, { method: "POST", body: { path: doc, thread, body: "Untagged." } });
+    assert.deepEqual(await answers(bo.token), []);
+    await tag({ thread, comment: 8 });
+    const reply = await ask("/api/agent/comments", mine.token, { method: "POST", body: { path: doc, thread, body: "Done, @Bo." } });
+    assert.equal(reply.status, 200, reply.text);
+    assert.deepEqual(await answers(bo.token), [[mine.id, "", file]]);
+    assert.equal((await told(bo.token)).filter((n) => n.kind === "mention").length, 0, "told once, not as a mention too");
+    assert.deepEqual(await answers(ada.token), []);
+  });
+});
+
+await test("webhooks: notes added, changed and removed in the folders chosen — once nobody has typed for five minutes, a call every five at the most, and nothing for what an agent, another program or Doklin did", async () => {
+  await withBot("files", async ({ ask, ada, join, newAgent, connect, tell, ff, bot, hook, heard, mac, later, webhook, daily, db: base }) => {
+    const mine = await newAgent(ada.token, "Research bot", ["read", "edit", "comment"]);
+    await mac(ada.token, { "Meetings/Old.md": "Old.\n", "Else/Other.md": "Other.\n" });
+    await hook(ada.token, mine.id, ["", "meetings", "added", "changed", "removed"]);
+    assert.deepEqual((await webhook(ada.token, mine.id)).webhook.folders, [{ space: "", dir: "Meetings", added: true, changed: true, removed: true }], "spelled as it is");
+
+    // Written over ten minutes: told once, five after the last word.
+    await mac(ada.token, { "Meetings/One.md": "One" });
+    await later(4);
+    await mac(ada.token, { "Meetings/One.md": "One, two" });
+    await later(4);
+    assert.deepEqual(heard(), []);
+    await later(2);
+    assert.deepEqual(heard(), [["added Library/Meetings/One"]]);
+    await later(5);
+    assert.deepEqual(heard(), [], "and once");
+    // Changed right after it was told as new: within the hour it waits.
+    await mac(ada.token, { "Meetings/One.md": "One, two, three" });
+    await later(10);
+    assert.deepEqual(heard(), []);
+    await later(50);
+    assert.deepEqual(heard(), [["changed Library/Meetings/One"]]);
+
+    // Beside it, and what is not a note: nothing.
+    await mac(ada.token, { "Else/Two.md": "Two", "Meetings/One.meta.jsonl": SIDECAR("m1", "Hm."), "Meetings2/Three.md": "Three" });
+    await later(10);
+    assert.deepEqual(heard(), []);
+    // A rename is a change, a move out a removal, a move in an arrival, and a delete is told at once.
+    await mac(ada.token, { "Meetings/Old.md": { to: "Meetings/Older.md" } });
+    await later(70);
+    assert.deepEqual(heard(), [["changed Library/Meetings/Older"]]);
+    await later(6);
+    await mac(ada.token, { "Meetings/Older.md": { to: "Else/Older.md" }, "Else/Other.md": { to: "Meetings/Other.md" } }, { mtime: 1 });
+    assert.deepEqual(heard().map((c) => c.sort()), [["added Library/Meetings/Other", "removed Library/Meetings/Older"]], "nobody is typing in them, so at once");
+    await later(6);
+    await mac(ada.token, { "Meetings/Other.md": null });
+    const [gone] = bot.calls;
+    assert.equal(gone.body.files[0].link, undefined, "a deleted note has no link");
+    assert.deepEqual(heard(), [["removed Library/Meetings/Other"]]);
+
+    // Made and deleted, or moved out and back, in between: nothing happened.
+    await later(6);
+    await mac(ada.token, { "Meetings/Brief.md": "Brief" });
+    await mac(ada.token, { "Meetings/Brief.md": null });
+    await mac(ada.token, { "Meetings/One.md": { to: "Else/One.md" } });
+    heard();
+    await later(6);
+    heard();
+    await mac(ada.token, { "Else/One.md": { to: "Meetings/One.md" } });
+    await later(6);
+    heard();
+
+    // What another program did to a Mac's files, an agent, and Doklin's own.
+    await mac(ada.token, { "Meetings/Script.md": "By a script" }, { hand: false });
+    await ask("/api/agent/doc?path=Library/Meetings/ByAgent", mine.token, { method: "PUT", body: "# Mine\n" });
+    const other = await newAgent(ada.token, "Other bot", ["read", "edit"]);
+    await ask("/api/agent/doc?path=Library/Meetings/ByOther", other.token, { method: "PUT", body: "# Theirs\n" });
+    await ask("/api/agent/doc?path=Library/Meetings/One", other.token, { method: "DELETE" });
+    await later(10);
+    await later(70);
+    assert.deepEqual(heard(), []);
+    assert.equal(base.value("SELECT COUNT(*) FROM webhook_files WHERE due IS NOT NULL"), 0);
+
+    // An integration's note is whole when it comes: at once.
+    const line = await connect(ada.token, { space: "", dir: "Meetings" });
+    ff.meetings.M1 = meetingOf("Weekly");
+    assert.equal((await tell(line, "M1")).status, 200);
+    assert.deepEqual(heard(), [["added Library/Meetings/2026-12-24 Weekly"]]);
+    // And what comes within five minutes of a call goes in the next.
+    ff.meetings.M2 = meetingOf("Second");
+    ff.meetings.M3 = meetingOf("Third");
+    await tell(line, "M2");
+    await tell(line, "M3");
+    assert.deepEqual(heard(), []);
+    await later(5);
+    assert.deepEqual(heard().map((c) => c.sort()), [["added Library/Meetings/2026-12-24 Second", "added Library/Meetings/2026-12-24 Third"]]);
+
+    // Only what is ticked.
+    await ask(`/api/auth/agents/${mine.id}/webhook/folders`, ada.token, { method: "PUT", body: { space: "", dir: "Meetings", removed: true } });
+    await later(6);
+    await mac(ada.token, { "Meetings/Script.md": null, "Meetings/New.md": "New" });
+    await later(6);
+    assert.deepEqual(heard(), [["removed Library/Meetings/Script"]]);
+
+    // What is past its use goes with the daily run.
+    await later(120);
+    const log = console.log;
+    console.log = () => {};
+    await daily().finally(() => (console.log = log));
+    assert.equal(base.value("SELECT COUNT(*) FROM webhook_files WHERE due IS NULL"), 0);
+  });
+});
+
+await test("webhooks: a browser says whether what a note says changed — the marker of a comment is not told, nor the links a move rewrites; what happens during a call is told in the next", async () => {
+  await withBot("browser", async ({ ask, ada, newAgent, bot, hook, heard, later, db: base }) => {
+    const mine = await newAgent(ada.token, "Research bot", ["read"]);
+    await hook(ada.token, mine.id, ["", "Notes", "added", "changed", "removed"]);
+    const body = "B0TWEB00000000000001";
+    await ask("/api/auth/devices/code", ada.token, { method: "POST", body: { codeHash: sha256(body), expiresAt: Date.now() + 5 * 60_000 } });
+    const signed = await ask("/api/web/session", null, { method: "POST", body: { code: code(body) }, headers: OWN_SCRIPT });
+    const headers = { ...OWN_SCRIPT, cookie: signed.headers.get("set-cookie").split(";")[0] };
+    const save = async (path, text, hand) => {
+      const rev = base.value("SELECT rev FROM files WHERE space_id = '' AND path = ? AND gone = 0", path) ?? null;
+      const saved = await ask(`/api/web/doc?space=&path=${encodeURIComponent(path)}`, null, { method: "PUT", headers, body: { md: { text, ifRev: rev }, ...(hand === undefined ? {} : { hand }) } });
+      assert.equal(saved.status, 200, saved.text);
+    };
+    await save("Notes/One.md", "# One\n", true);
+    await save("Notes/Two.md", `# Two\n\nSee [One](One.md).\n`, true);
+    await later(6);
+    assert.deepEqual(heard().map((c) => c.sort()), [["added Library/Notes/One", "added Library/Notes/Two"]]);
+
+    // A comment on it, then an edit.
+    await save("Notes/Two.md", `# Two\n\n{==See==}{>>c1<<} [One](One.md).\n`);
+    await later(70);
+    assert.deepEqual(heard(), []);
+    await save("Notes/Two.md", `# Two\n\n{==See==}{>>c1<<} [One](One.md), please.\n`, true);
+    await later(6);
+    assert.deepEqual(heard(), [["changed Library/Notes/Two"]]);
+
+    // One goes elsewhere, which rewrites the link in Two: only One is told of.
+    await later(70);
+    const moved = await ask("/api/web/move", null, { method: "POST", headers, body: { from: { space: "", path: "Notes/One.md" }, to: { space: "", path: "Else/One.md" }, kind: "document", wait: true } });
+    assert.equal(moved.status, 200, moved.text);
+    assert.equal(moved.json.links.rewritten, 1, moved.text);
+    await later(6);
+    assert.deepEqual(heard(), [["removed Library/Notes/One"]]);
+    await later(70);
+    assert.deepEqual(heard(), []);
+
+    // Typed in while the bot is being called about it.
+    await save("Notes/Two.md", "# Two\n\nFirst.\n", true);
+    const answered = bot.during;
+    bot.during = async () => {
+      bot.during = answered;
+      await save("Notes/Two.md", "# Two\n\nSecond.\n", true);
+    };
+    await later(6);
+    assert.deepEqual(heard(), [["changed Library/Notes/Two"]]);
+    await later(70);
+    assert.deepEqual(heard(), [["changed Library/Notes/Two"]]);
+    await later(70);
+    assert.deepEqual(heard(), []);
+    // And two at once make one call.
+    await save("Notes/Three.md", "Three\n", true);
+    bot.during = async () => {
+      bot.during = answered;
+      await later(0);
+    };
+    await later(6);
+    assert.deepEqual(heard(), [["added Library/Notes/Three"]]);
+  });
+});
+
+await test("webhooks: a folder of My files, of a share, and a section beneath one are followed where they are; a renamed folder is, and one its person can't open any more is told of once and no more", async () => {
+  await withBot("folders", async ({ ask, ada, join, newAgent, bot, at, hook, heard, mac, later, told, webhook }) => {
+    const bo = await join("Bo");
+    const files = (await ask("/api/spaces/private", ada.token, { method: "PUT" })).json.space.id;
+    const mine = await newAgent(ada.token, "Research bot", ["read"]);
+    await mac(ada.token, { "Work/Plan.md": "Plan", "Work/Notes/Deep.md": "Deep" }, { space: files });
+    await mac(ada.token, { "Meetings/One.md": "One", "Meetings/Sub/Two.md": "Two", "Else/Three.md": "Three" });
+    const theirs = await newAgent(bo.token, "Bo's bot", ["read"]);
+    await hook(ada.token, mine.id, [files, "Work", "added", "changed", "removed"], ["", "Meetings", "added", "removed"]);
+
+    await mac(ada.token, { "Work/Notes/New.md": "New" }, { space: files });
+    await later(6);
+    assert.deepEqual(heard(), [["added My files/Work/Notes/New"]]);
+
+    // Renamed as a folder: nothing happened to its notes, and it is followed.
+    await mac(ada.token, { "Meetings/One.md": { to: "Calls/One.md" }, "Meetings/Sub/Two.md": { to: "Calls/Sub/Two.md" } });
+    assert.deepEqual((await webhook(ada.token, mine.id)).webhook.folders.map((f) => f.dir), ["Work", "Calls"]);
+    await later(6);
+    assert.deepEqual(heard(), []);
+    await mac(ada.token, { "Calls/Four.md": "Four" });
+    await later(6);
+    assert.deepEqual(heard(), [["added Library/Calls/Four"]]);
+    // One note alone may just have been filed away, unless it is said to be the folder.
+    await hook(bo.token, theirs.id, ["", "Else", "added", "removed"]);
+    await mac(ada.token, { "Else/Three.md": { to: "Other/Three.md" } }, { folders: ["Else"] });
+    assert.deepEqual((await webhook(bo.token, theirs.id)).webhook.folders.map((f) => f.dir), ["Other"]);
+    await mac(ada.token, { "Other/Three.md": { to: "Third/Three.md" } });
+    assert.deepEqual((await webhook(bo.token, theirs.id)).webhook.folders.map((f) => f.dir), ["Other"]);
+    assert.deepEqual(heard(), [["removed Library/Other/Three"]]);
+
+    // A share in a folder that is called about: beneath it, by its own path.
+    const share = "s-00000001";
+    const made = await ask("/api/spaces", ada.token, { method: "POST", body: { id: share, kind: "folder", name: "Team", members: [bo.member.id], parent: files, dir: "Work" } });
+    assert.equal(made.status, 201, made.text);
+    await mac(ada.token, { "Shared.md": "Shared" }, { space: share });
+    await hook(bo.token, theirs.id, [share, "", "added"]);
+    await mac(bo.token, { "Bos.md": "Bo's" }, { space: share });
+    await later(6);
+    const all = bot.calls.splice(0).map((c) => c.body.files.map((f) => f.path).sort());
+    assert.deepEqual(all.sort((a, b) => a.length - b.length || String(a).localeCompare(String(b))), [["Shared with me/Team/Bos"], ["My files/Work/Team/Bos", "My files/Work/Team/Shared"]]);
+
+    // Bo is taken off it: told once, and called about it no more.
+    assert.equal((await ask(`/api/spaces/${share}/members/${bo.member.id}`, ada.token, { method: "DELETE" })).status, 204);
+    await mac(ada.token, { "Secret.md": "Not Bo's" }, { space: share });
+    await later(6);
+    assert.deepEqual(bot.calls.splice(0).map((c) => c.body.files.map((f) => f.path)), [["My files/Work/Team/Secret"]]);
+    const troubles = (await told(bo.token)).filter((n) => n.kind === "webhook").map((n) => n.trouble);
+    assert.deepEqual(troubles, ["folder"]);
+    const [other, lost] = (await webhook(bo.token, theirs.id)).webhook.folders;
+    assert.deepEqual([other.lost, lost.lost], [undefined, true]);
+    await ask(at(theirs.id, `/folders?space=${share}&dir=`), bo.token, { method: "DELETE" });
+    assert.equal((await told(bo.token)).filter((n) => n.kind === "webhook").length, 0);
+    assert.equal((await ask(at(theirs.id, "/folders"), bo.token, { method: "PUT", body: { space: files, dir: "Work", added: true } })).status, 404, "nor can they choose it again");
+  });
+});
+
+await test("webhooks: as many calls about files a day as its person allows, then a pause they lift; an hour of no answer pauses too; what waited goes in one call; tags are none of it", async () => {
+  await withBot("limits", async ({ ask, ada, newAgent, bot, at, hook, heard, mac, later, told, webhook, fidOfPath, db: base }) => {
+    const mine = await newAgent(ada.token, "Research bot", ["read"]);
+    await hook(ada.token, mine.id, ["", "", "added", "changed", "removed"]);
+    for (const wrong of [0, 501, 1.5, "3", null]) assert.equal((await ask(at(mine.id), ada.token, { method: "POST", body: { most: wrong } })).status, 400);
+    assert.equal((await ask(at(mine.id), ada.token, { method: "POST", body: { most: 2 } })).json.webhook.most, 2);
+    const troubles = async () => (await told(ada.token)).filter((n) => n.kind === "webhook").map((n) => n.trouble);
+
+    await mac(ada.token, { "One.md": "One" });
+    await later(6);
+    assert.ok(!bot.calls[0].body.text.includes("today"));
+    await mac(ada.token, { "Two.md": "Two" });
+    await later(6);
+    assert.match(bot.calls[1].body.text, /This was call 2 about notes today, which is as many as your person allows\./);
+    assert.deepEqual(heard().length, 2);
+    assert.deepEqual([(await webhook(ada.token, mine.id)).webhook.paused, await troubles()], ["limit", ["limit"]]);
+    await mac(ada.token, { "Three.md": "Three", "Four.md": "Four" });
+    await later(6);
+    await later(24 * 60);
+    assert.deepEqual(heard(), [], "another day doesn't lift it");
+    assert.equal((await webhook(ada.token, mine.id)).waiting, 2);
+    const tagged = await ask(`/api/auth/agents/${mine.id}/tags`, ada.token, { method: "POST", body: { space: "", file: fidOfPath("One.md"), thread: "t1", comment: 1, said: "@Research bot hi" } });
+    assert.equal(tagged.json.state, "sent", "a tag still reaches it");
+    bot.calls.length = 0;
+    assert.equal((await webhook(ada.token, mine.id)).webhook.paused, "limit");
+    const resumed = await ask(at(mine.id, "/resume"), ada.token, { method: "POST" });
+    assert.equal(resumed.json.webhook.paused, null);
+    assert.deepEqual(heard().map((c) => c.sort()), [["added Library/Four", "added Library/Three"]], "what waited, in one call");
+    assert.deepEqual(await troubles(), []);
+
+    // Nothing answers: the same call again, then a pause.
+    await ask(at(mine.id), ada.token, { method: "POST", body: { most: 500 } });
+    bot.says = 503;
+    await mac(ada.token, { "Five.md": "Five" });
+    await later(6);
+    const { id } = bot.calls[0].body;
+    await mac(ada.token, { "Six.md": "Six" });
+    await later(10);
+    assert.deepEqual([bot.calls[1].body.id, heard()[1]], [id, ["added Library/Five"]], "it says what it said, for a bot that took it");
+    assert.ok((await webhook(ada.token, mine.id)).webhook.failingAt !== null);
+    for (let i = 0; i < 12; i += 1) await later(5);
+    assert.deepEqual([(await webhook(ada.token, mine.id)).webhook.paused, await troubles()], ["unreachable", ["unreachable"]]);
+    heard();
+    await later(30);
+    assert.deepEqual(heard(), []);
+    bot.says = 200;
+    // A test call that is taken says it is back.
+    assert.equal((await ask(at(mine.id, "/test"), ada.token, { method: "POST" })).json.webhook.paused, null);
+    bot.calls.length = 0;
+    await later(5);
+    assert.deepEqual(heard().map((c) => c.sort()), [["added Library/Five", "added Library/Six"]]);
+    assert.deepEqual(await troubles(), []);
+
+    // A refused key pauses at once.
+    bot.says = 401;
+    await mac(ada.token, { "Seven.md": "Seven" });
+    await later(6);
+    assert.deepEqual([(await webhook(ada.token, mine.id)).webhook.paused, await troubles()], ["key", ["key"]]);
+    bot.says = 200;
+    heard();
+    assert.equal((await ask(at(mine.id), ada.token, { method: "PUT", body: { key: "bot-key-02" } })).status, 200);
+    bot.calls.length = 0;
+    await later(6);
+    assert.deepEqual(heard(), [["added Library/Seven"]]);
+
+    // Hundreds at once: a hundred a call, the rest five minutes later.
+    await mac(ada.token, Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`Import/n${i}.md`, `# ${i}`])));
+    await later(6);
+    assert.equal(bot.calls[0].body.more, 100, "of the two hundred it read");
+    for (let i = 0; i < 4; i += 1) await later(5);
+    assert.deepEqual(heard().map((c) => c.length), [100, 100, 50]);
+
+    // The list its person sees, the newest first, and none of its words.
+    const { recent } = await webhook(ada.token, mine.id);
+    assert.deepEqual([recent.length, recent[0].kind, recent[0].added, recent[0].folder], [9, "files", 50, { space: "", dir: "" }]);
+    assert.ok(!JSON.stringify(recent).includes("Research bot hi"));
+
+    // It goes with its agent, everything of it.
+    assert.equal((await ask(`/api/auth/agents/${mine.id}`, ada.token, { method: "DELETE" })).status, 204);
+    for (const table of ["webhooks", "webhook_folders", "webhook_files", "webhook_calls"]) assert.equal(base.value(`SELECT COUNT(*) FROM ${table}`), 0, table);
+  });
+});
+
+await test("webhooks: an agent says itself which folders it is called about, and nothing else of its webhook; a login made to be kept is one more machine", async () => {
+  await withBot("agents-own", async ({ ask, ada, join, newAgent, hook, heard, mac, later, db: base }) => {
+    const bo = await join("Bo");
+    const mine = await newAgent(bo.token, "Research bot", ["read"]);
+    const calls = (method = "GET", body, more = "") => ask(`/api/agent/calls${more}`, mine.token, { method, body });
+    assert.deepEqual((await calls()).json, { webhook: null, folders: [] });
+    const early = await calls("PUT", { path: "Library/Meetings", added: true });
+    assert.deepEqual([early.status, early.json.error], [409, "Nothing calls this agent yet: its person sets up its webhook in Doklin, under Agents."]);
+    await hook(bo.token, mine.id);
+    await mac(ada.token, { "Meetings/One.md": "One" });
+
+    const put = await calls("PUT", { path: "library/meetings", added: true, removed: true });
+    assert.equal(put.status, 200, put.text);
+    assert.deepEqual(put.json, {
+      webhook: { service: "grok", name: "Grok Bot", most: 30, today: 0, paused: null },
+      folders: [{ path: "Library/Meetings", added: true, changed: false, removed: true }],
+    });
+    assert.equal((await calls("PUT", { path: "Library", changed: true })).json.folders.length, 2);
+    for (const [body, status] of [[{ path: "Library/Nowhere", added: true }, 404], [{ path: "", added: true }, 400], [{ path: "Library/Meetings" }, 400]]) {
+      assert.equal((await calls("PUT", body)).status, status, JSON.stringify(body));
+    }
+    await mac(ada.token, { "Meetings/Two.md": "Two" });
+    await later(6);
+    assert.deepEqual(heard(), [["added Library/Meetings/Two"]]);
+    assert.equal((await calls("DELETE", undefined, "?path=Library")).json.folders.length, 1);
+    assert.equal((await calls("DELETE", undefined, "?path=Library")).status, 404);
+    const team = await newAgent(ada.token, "Team bot", ["read"], { workspace: true });
+    assert.equal((await ask("/api/agent/calls", team.token)).status, 409);
+
+    // A login for where the agent runs.
+    const made = await ask(`/api/auth/agents/${mine.id}/logins`, bo.token, { method: "POST", body: { name: "Claude" } });
+    assert.equal(made.status, 201, made.text);
+    const [token, domain] = made.json.login.split("@");
+    assert.deepEqual([domain, made.json.machine.host], ["ff.example.com", "Claude"]);
+    assert.equal((await ask("/api/agent/calls", token)).status, 200);
+    assert.equal((await ask(`/api/auth/agents/${mine.id}/logins`, ada.token, { method: "POST", body: {} })).status, 404);
+    assert.ok(!JSON.stringify(base.rows("SELECT * FROM agent_tokens")).includes(token));
+    const added = await ask(`/api/auth/agents/${mine.id}/webhook/folder?space=&dir=Meetings`, bo.token);
+    assert.deepEqual(added.json, { added: 2 });
+
+    // Bo leaves, and everything of it goes with them.
+    assert.equal((await ask(`/api/auth/members/${bo.member.id}`, ada.token, { method: "DELETE" })).status, 204);
+    for (const table of ["webhooks", "webhook_folders", "webhook_files", "webhook_calls"]) assert.equal(base.value(`SELECT COUNT(*) FROM ${table}`), 0, table);
   });
 });
 

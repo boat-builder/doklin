@@ -65,6 +65,7 @@ import { sealer, type Sealer } from "./seal";
 import { mirrorAfter } from "./search";
 import { OPEN_CTE, isDocSpace, openSpace, sharedEnv, spaceEnv, type Where } from "./spaces";
 import type { Connection, IntegrationItem, IntegrationTrouble, IntegrationWebhook, IntegrationsAnswer, OthersConnection } from "./wire";
+import { callAfter } from "./webhooks";
 import { dbOf, dirOf } from "./workspace";
 import { FIREFLIES } from "../../src/integrations";
 
@@ -401,6 +402,7 @@ async function bringIn(run: Run, member: string, asked: Asked, now = Date.now())
           untold(db, member),
         ]),
   );
+  callAfter({ env, ctx: run.ctx }, made.calls);
   const hash = made.changes && (await made.changes.after.file(fid))?.file.hash;
   await mirrorAfter({ env: place.where.env, ctx: run.ctx }, made, hash ? new Map([[blobKey(fid, hash), text]]) : undefined);
   return "in";

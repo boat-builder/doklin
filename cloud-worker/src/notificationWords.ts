@@ -6,12 +6,12 @@
 // made you Owner of “logo.svg”"), are worded here, in the push, by the
 // engine and by the browser's list (`onFile`): change all.
 
-import type { IntegrationTrouble, NotificationKind } from "./wire";
+import type { IntegrationTrouble, NotificationKind, WebhookTrouble } from "./wire";
 
 /**
  * What one says. `by` is who did it, in words. `name` is what it is about —
  * the share, the private library, or the document somebody was mentioned
- * in or put in a person tag of — or null where that cannot be named: a
+ * in, put in a person tag of or answered in by their agent — or null where that cannot be named: a
  * document that is not held says its `section` instead, when that can be.
  * `library` says what was shared is a private library, which a person is
  * added to; one left with nobody (`unowned`) says who was removed last.
@@ -20,7 +20,7 @@ import type { IntegrationTrouble, NotificationKind } from "./wire";
  * is the file's.
  */
 export function notificationText(
-  kind: Exclude<NotificationKind, "integration">,
+  kind: Exclude<NotificationKind, "integration" | "webhook">,
   by: string,
   name: string | null,
   section: string | null,
@@ -44,6 +44,10 @@ export function notificationText(
     const what = onFile ? "a file" : "a document";
     return section === null ? `${by} ${made} ${what}` : `${by} ${made} ${what} in ${section}`;
   }
+  if (kind === "answered") {
+    if (name !== null) return `${by} answered you in “${name}”`;
+    return section === null ? `${by} answered you in a document` : `${by} answered you in a document in ${section}`;
+  }
   if (onFile) {
     if (name !== null) return `${by} mentioned you on ${name}`;
     return section === null ? `${by} mentioned you on a file` : `${by} mentioned you on a file in ${section}`;
@@ -64,5 +68,22 @@ export function integrationText(service: string, trouble: IntegrationTrouble | n
       return `The folder ${service} puts your notes in is full. Choose another one`;
     default:
       return `${service} stopped bringing in your notes for a while`;
+  }
+}
+
+/** What a `webhook` one says: why `agent`, its reader's own, is not called,
+ *  or not about all it was. Null: a reason this does not know. */
+export function webhookText(agent: string, trouble: WebhookTrouble | null): string {
+  switch (trouble) {
+    case "limit":
+      return `Calls to ${agent} about files are paused: there were as many today as you allow`;
+    case "unreachable":
+      return `${agent} can't be reached, so calls to it about files are paused`;
+    case "key":
+      return `The key for ${agent} was refused, so calls to it are paused. Paste a new one`;
+    case "folder":
+      return `You can't open a folder ${agent} is called about any more. Choose another one`;
+    default:
+      return `Calls to ${agent} are paused`;
   }
 }

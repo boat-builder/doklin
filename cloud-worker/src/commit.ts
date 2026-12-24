@@ -38,7 +38,8 @@ import { randomHex, sha256Hex } from "./crypto";
 import type { Env } from "./env";
 import { MAX_FILE_BYTES, MAX_TOMBSTONES, blobKey } from "./layout";
 import { ChangedIndex, StoredIndex, mountedIndex, type Index } from "./documents";
-import { changeStatements, failedOn, keyOf, overPages, readHead, FileList, storedAnswer, type ChangeSet, type Making, type RowChange } from "./files";
+import { changeStatements, failedOn, keyOf, overPages, readHead, FileList, storedAnswer, wasOf, type ChangeSet, type Making, type RowChange } from "./files";
+import { tellerOf } from "./webhookFiles";
 import { TOO_MANY_FILES, changeProblem, type ManifestFile, type Mount, type PublicEntry, type Tombstone } from "./manifest";
 import { shownPath, storedPath, type At } from "./mount";
 import { documentNameOf, kindOf, spaceOf } from "./spaces";
@@ -229,6 +230,16 @@ export class Tx {
     this.dirty = true;
   }
 
+  /** The folders it moved or renamed as folders, by where each was, as the
+   *  section stores them. */
+  private readonly foldersMoved: string[] = [];
+
+  /** Say everything in the folder `dir` was moved as one (webhookFiles.ts). */
+  movedFolder(dir: string): void {
+    const stored = storedPath(this.at, dir, true);
+    if (stored) this.foldersMoved.push(stored);
+  }
+
   /** The addresses this change stopped by removing the files they showed. */
   readonly unpublished: string[] = [];
 
@@ -263,20 +274,22 @@ export class Tx {
   }
 
   /** The change as the section stores it — or the first path it put outside
-   *  the folder its section is at. */
-  async changeSet(): Promise<{ set: ChangeSet; pagesNow?: Record<string, Readonly<PublicEntry>> } | { outside: string }> {
+   *  the folder its section is at. `quiet`: it is Doklin's own, whoever it is
+   *  signed by, and no agent is called about it. */
+  async changeSet(quiet = false): Promise<{ set: ChangeSet; pagesNow?: Record<string, Readonly<PublicEntry>> } | { outside: string }> {
     if (this.outside !== null) return { outside: this.outside };
     const fids = [...new Set([...this.made.changes.keys(), ...this.buried.keys()])];
     const before = await this.section.rows(fids);
     const rows: RowChange[] = [];
+    const tells = quiet ? undefined : tellerOf(this.by);
     for (const fid of fids) {
       const row = before.get(fid);
-      const base = row ? { rev: row.rev, gone: row.gone } : null;
+      const over = { fid, base: row ? { rev: row.rev, gone: row.gone } : null, ...wasOf(row), ...(tells && { tells }) };
       const file = this.made.changes.get(fid);
-      if (file) rows.push({ fid, base, now: { file } });
+      if (file) rows.push({ ...over, now: { file } });
       else {
         const gone = this.buried.get(fid);
-        if (gone) rows.push({ fid, base, now: { gone } });
+        if (gone) rows.push({ ...over, now: { gone } });
       }
     }
     const set: { -readonly [K in keyof ChangeSet]: ChangeSet[K] } = { rows, seen: this.section.seq };
@@ -291,6 +304,7 @@ export class Tx {
       if (changedMounts(this.shares.was, mounts)) set.mounts = mounts;
     }
     if (this.tagList) set.tags = this.tagList.tags ?? null;
+    if (this.foldersMoved.length > 0) set.folders = this.foldersMoved;
     return { set };
   }
 
@@ -371,7 +385,9 @@ export type Changes = { before: Index; after: Index; touched: readonly string[] 
  *  `seq - 1` holds it now with this change's files, as nothing else landed
  *  between; `making` when each file it left live was made and by whom,
  *  which the files `Tx` wrote do not say (files.ts, `storedAnswer`). `changes`
- *  is what it did, when it wrote; `tags` Library's tags as it leaves them. */
+ *  is what it did, when it wrote; `tags` Library's tags as it leaves them;
+ *  `calls` the agents there is something to call about at once
+ *  (`callAfter`, webhooks.ts). */
 export type Committed<T> = {
   value: T;
   seq: number;
@@ -379,6 +395,7 @@ export type Committed<T> = {
   making?: ReadonlyMap<string, Making>;
   changes?: Changes;
   tags?: readonly TagDef[];
+  calls?: readonly string[];
 };
 
 /** A file a change wrote, as the list holds it once stored: its id, its
@@ -426,13 +443,15 @@ export const takenError = (taken: readonly string[]): { error: string; taken: re
  * is the change's last step, once it is known to be wanted and before
  * anything of it is stored: what is noted of a move (moves.ts). It runs
  * again with an attempt that lost the race, so what it notes is replaced,
- * never added to.
+ * never added to. `quiet` is for a change that is Doklin's own, whoever it
+ * is signed by: the links rewritten around a move, a comment's marker. No
+ * agent is called about it (webhookFiles.ts).
  */
 export async function commit<T>(
   env: Env,
   by: string,
   change: (tx: Tx) => Promise<T | Refusal>,
-  opts: { dryRun?: boolean; at?: At; before?: (value: T) => Promise<void> } = {},
+  opts: { dryRun?: boolean; at?: At; before?: (value: T) => Promise<void>; quiet?: boolean } = {},
 ): Promise<Committed<T> | Refusal> {
   const at: At = opts.at ?? { mount: "" };
   const db = await dbOf(env);
@@ -473,7 +492,7 @@ export async function commit<T>(
       await sweep(before);
       return { value, ...unchanged };
     }
-    const made = await tx.changeSet();
+    const made = await tx.changeSet(opts.quiet);
     if ("outside" in made) {
       await sweep(before);
       return new Refusal(400, `"${made.outside}" would not be in ${at.mount} — name a place inside ${at.mount}/`);
@@ -526,10 +545,10 @@ export async function commit<T>(
     }
     const statements = changeStatements(db, head, set, tx.now);
     try {
-      const { seq, making } = storedAnswer(await db.batch(statements), set);
+      const { seq, making, calls } = storedAnswer(await db.batch(statements), set);
       await sweep(namedBy(tx.after));
       const changes = { before: tx.base, after: tx.after, touched: tx.touched };
-      return { value, seq, wrote: true, making, changes, tags: set.tags === undefined ? tx.tags : (set.tags ?? undefined) };
+      return { value, seq, wrote: true, making, changes, calls, tags: set.tags === undefined ? tx.tags : (set.tags ?? undefined) };
     } catch (e) {
       const failed = failedOn(e);
       if (failed === "full") {

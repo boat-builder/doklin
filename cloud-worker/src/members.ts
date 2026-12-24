@@ -33,6 +33,7 @@ import { MAX_EMAIL_LEN, MAX_NAME_LEN, validName } from "./layout";
 import type { PersonRole } from "./roles";
 import { withDb } from "./schema";
 import { emptiedBy } from "./spaces";
+import { webhookGone } from "./webhooks";
 import type { DirectoryEntry } from "./wire";
 import { INTEGRATIONS } from "../../src/integrations";
 
@@ -236,24 +237,28 @@ export async function listMembers(env: Env): Promise<MemberWithDevices[] | null>
  * it is what a private library's people can put on it. A removed person is
  * still listed, as `gone`: what they wrote keeps their name, and they are
  * offered nowhere. An integration (`integration`) is one Doklin knows,
- * connected or not (src/integrations.ts).
+ * connected or not (src/integrations.ts). The agents `caller` can tag in a
+ * comment are marked (`webhook`): their own, which can be called. Nobody
+ * else's is, so nobody is offered one that is not theirs to call.
  *
  * It is served by `GET /api/meta`, the route every engine already asks, so
  * putting a name to an id never costs a request of its own. The People list
  * proper — addresses, roles, device counts — is `GET /api/auth/members`, and
  * an agent's permissions and machines stay with whoever may manage agents.
  */
-export async function listDirectory(env: Env): Promise<DirectoryEntry[] | null> {
+export async function listDirectory(env: Env, caller: string | null = null): Promise<DirectoryEntry[] | null> {
   return withDb(env, async (db) => {
     const { results } = await db
       .prepare(
-        `SELECT id, name, person, gone, kind FROM (
-           SELECT id, name, NULL AS person, disabled AS gone, 0 AS kind, created_at FROM members
+        `SELECT id, name, person, gone, kind, called FROM (
+           SELECT id, name, NULL AS person, disabled AS gone, 0 AS kind, created_at, 0 AS called FROM members
            UNION ALL
-           SELECT id, name, member_id AS person, 0 AS gone, 1 AS kind, created_at FROM agents
+           SELECT id, name, member_id AS person, 0 AS gone, 1 AS kind, created_at,
+                  (member_id IS ?1 AND EXISTS (SELECT 1 FROM webhooks w WHERE w.agent_id = agents.id)) AS called FROM agents
          ) ORDER BY kind, created_at, id`,
       )
-      .all<{ id: string; name: string; person: string | null; gone: number; kind: number }>();
+      .bind(caller ?? "")
+      .all<{ id: string; name: string; person: string | null; gone: number; kind: number; called: number }>();
     return [
       ...results.map((r) => ({
         id: r.id,
@@ -261,6 +266,7 @@ export async function listDirectory(env: Env): Promise<DirectoryEntry[] | null> 
         ...(r.person ? { person: r.person } : {}),
         ...(r.kind === 1 && !r.person ? { workspaceAgent: true as const } : {}),
         ...(r.gone ? { gone: true as const } : {}),
+        ...(r.called ? { webhook: true as const } : {}),
       })),
       ...INTEGRATIONS.map(({ author, name }) => ({ id: author, name, integration: true as const })),
     ];
@@ -516,6 +522,8 @@ export async function removeMember(env: Env, id: string): Promise<true | Refusal
       db
         .prepare(`DELETE FROM agent_codes WHERE agent_id IN (SELECT id FROM agents WHERE member_id = ? AND member_id ${here})`)
         .bind(id),
+      // And where their agents were called, with the keys to that.
+      ...webhookGone(db, `SELECT id FROM agents WHERE member_id = ?1 AND member_id ${here}`, id),
       db.prepare(`DELETE FROM agents WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`UPDATE members SET disabled = 1, role = 'member' WHERE id = ? AND id ${here}`).bind(id),
     ]);
