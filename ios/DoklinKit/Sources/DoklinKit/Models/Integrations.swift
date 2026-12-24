@@ -6,8 +6,9 @@
 // folders its notes can go in, and when something was.
 //
 // Everybody connects their own account, by hand: the account (its API key, or
-// signing in to it on its own page), the folder, and for a service that
-// calls, the webhook. The domain does the rest. A key goes to it once and is
+// signing in to it on its own page, whichever its person picks where there
+// are both), the folder, and for a service whose key makes none, the webhook.
+// The domain does the rest. A key goes to it once and is
 // never shown again, and a sign-in is only ever the domain's; nothing of a
 // connection is kept on this device.
 
@@ -32,10 +33,22 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
         public let url: String
     }
 
+    /// Signing in to it on its own page, after which it is asked for what is
+    /// new every so often.
+    public struct SignIn: Equatable, Sendable {
+        /// Said while it has brought nothing in.
+        public let none: String
+    }
+
+    /// An API key its person makes there, with which it calls.
     public struct Key: Equatable, Sendable {
-        /// Where its person makes an API key, and in words how to get there.
+        /// Where they make it, and in words how to get there.
         public let url: String
         public let `where`: String
+        /// What it gives over signing in.
+        public let better: String?
+        /// Said while it has brought nothing in.
+        public let none: String
     }
 
     public struct Webhook: Equatable, Sendable {
@@ -67,13 +80,13 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
     public let may: String
     public let needs: String
     public let features: [Feature]
-    /// Said while it has brought nothing in.
-    public let none: String
-    /// Nil: they sign in to it on its own page, and it is asked for what is
-    /// new every so often.
+    /// The ways to its account, one at least. Signing in is offered first.
+    public let signIn: SignIn?
     public let key: Key?
-    /// Nil: there is none to add.
+    /// Nil: there is none to add, since a key makes its own.
     public let webhook: Webhook?
+    /// What comes in can be limited to folders its person has there.
+    public let limits: Bool
     public let extra: Extra
     /// What the folder offered first is called.
     public let folder: String
@@ -93,9 +106,15 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
             Feature(icon: .folder, title: "In the folder you choose", text: "Everyone who can open that folder can read the notes."),
             Feature(icon: .lock, title: "Private meetings stay out", text: "Unless you turn them on in the settings."),
         ],
-        none: "None yet. The next meeting you organise is a note here a few minutes after it ends.",
-        key: Key(url: "https://app.fireflies.ai/integrations/custom/fireflies", where: "Copy it from Fireflies, under Integrations, Fireflies API."),
+        signIn: nil,
+        key: Key(
+            url: "https://app.fireflies.ai/integrations/custom/fireflies",
+            where: "Copy it from Fireflies, under Integrations, Fireflies API.",
+            better: nil,
+            none: "None yet. The next meeting you organise is a note here a few minutes after it ends."
+        ),
         webhook: Webhook(url: "https://app.fireflies.ai/integrations/api/webhook", events: ["meeting.transcribed", "meeting.summarized"]),
+        limits: false,
         extra: Extra(what: .private, label: "Include private meetings", hint: "Meetings that only you, or only their participants, can open in Fireflies."),
         folder: "Meetings"
     )
@@ -109,15 +128,21 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
         category: "Meetings",
         website: Site(label: "granola.ai", url: "https://www.granola.ai"),
         may: "Read your Granola meetings. It changes nothing there.",
-        needs: "A Granola account. A free one will do.",
+        needs: "A Granola account. A free one will do. An API key needs a Business or Enterprise plan.",
         features: [
-            Feature(icon: .list, title: "The summary Granola wrote", text: "With who was there, and a link to the meeting in Granola."),
+            Feature(icon: .list, title: "The summary Granola wrote", text: "With who was there, and a link to the meeting in Granola. With an API key, the transcript too."),
             Feature(icon: .folder, title: "In the folder you choose", text: "Everyone who can open that folder can read the notes."),
-            Feature(icon: .wait, title: "Every 3 hours, or as often as you like", text: "And at once when you press Check now."),
+            Feature(icon: .wait, title: "Every 3 hours, or as often as you like", text: "And at once when you press Check now. With an API key, always at once."),
         ],
-        none: "None yet. The next meeting you record is a note here at the first check after Granola has written its summary.",
-        key: nil,
+        signIn: SignIn(none: "None yet. The next meeting you record is a note here at the first check after Granola has written its summary."),
+        key: Key(
+            url: "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fapi-keys",
+            where: "Make one in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
+            better: "On a Business or Enterprise plan, an API key brings each meeting in as soon as Granola has written it up, with its transcript.",
+            none: "None yet. The next meeting you record is a note here as soon as Granola has written its summary."
+        ),
         webhook: nil,
+        limits: true,
         extra: Extra(what: .typed, label: "Include what you typed", hint: "Your own notes in Granola, under its summary."),
         folder: "Meetings"
     )
@@ -133,15 +158,15 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
 /* ---------- How far a connection has come ---------- */
 
 /// The step a connection waits on, or `connected` (`stageOf`). It is made of
-/// the account (there is a connection), the folder, and, for a service that
-/// calls, its first signed call. Until the last of them, an account or a
+/// the account (there is a connection), the folder, and, for a service whose
+/// webhook its person adds, its first signed call. Until the last of them, an account or a
 /// folder that stopped working is a step to take again.
 public enum IntegrationStage: String, Equatable, Sendable {
     case account, folder, webhook, connected
 
     public static func of(_ connection: IntegrationConnection?) -> IntegrationStage {
         guard let connection else { return .account }
-        if connection.folder != nil, connection.signedInTo || connection.heardAt != nil { return .connected }
+        if connection.folder != nil, connection.heardAt != nil || !connection.callsByHand { return .connected }
         if connection.trouble == "key" || connection.trouble == "signin" { return .account }
         return connection.folder == nil || connection.trouble != nil ? .folder : .webhook
     }
@@ -157,7 +182,7 @@ public enum IntegrationTrouble: Equatable, Sendable {
     public static func of(_ connection: IntegrationConnection) -> IntegrationTrouble? {
         guard IntegrationStage.of(connection) == .connected else { return nil }
         switch connection.trouble {
-        case nil: return connection.unsigned ? .secret : nil
+        case nil: return connection.unsigned && connection.callsByHand ? .secret : nil
         case "key": return .key
         case "signin": return .signin
         case "full": return .full
@@ -170,6 +195,9 @@ public enum IntegrationTrouble: Equatable, Sendable {
 extension IntegrationConnection {
     /// Its account is one its person signed in to, rather than gave a key of.
     public var signedInTo: Bool { how == "signin" }
+
+    /// Whether its person adds a webhook for it, by hand.
+    public var callsByHand: Bool { !signedInTo && IntegrationService.named(service)?.webhook != nil }
 
     /// Whether `extra` is in its notes.
     public func has(_ extra: IntegrationService.Extra) -> Bool {
@@ -194,6 +222,10 @@ public enum IntegrationWords {
     public static func signInHint(_ service: IntegrationService, _ workspace: String) -> String {
         "Sign in to \(service.name) on the page that opens, and let Doklin read your meetings. \(workspace) keeps the sign-in encrypted."
     }
+
+    /// The other way to an account there are two to.
+    public static let keyInstead = "Use an API key"
+    public static func signInInstead(_ service: IntegrationService) -> String { "Sign in to \(service.name) instead" }
 
     /// What disconnecting does.
     public static func leave(_ service: IntegrationService, how: String, _ workspace: String) -> String {
@@ -314,7 +346,12 @@ public enum IntegrationWords {
     }
 
     public static func onlyLabel(_ service: IntegrationService) -> String { "\(service.name) folders" }
-    public static func onlyHint(_ service: IntegrationService) -> String { "Which of your \(service.name) folders meetings come from." }
+    /// One that is asked looks again at a meeting put in a folder later; one
+    /// that calls says it once.
+    public static func onlyHint(_ service: IntegrationService, _ connection: IntegrationConnection) -> String {
+        "Which of your \(service.name) folders meetings come from."
+            + (connection.signedInTo ? "" : " A meeting has to be in one by the time \(service.name) writes its summary.")
+    }
     public static let onlyAll = "All meetings"
     /// The most of them (`ONLY_MOST`, src/integrations.ts).
     private static let onlyMost = 10
@@ -330,6 +367,17 @@ public enum IntegrationWords {
     /// that is gone since, to take off.
     public static func onlyChoices(_ there: [OutsideFolder], _ only: [OutsideFolder]) -> [OutsideFolder] {
         there + only.filter { one in !there.contains { $0.id == one.id } }
+    }
+
+    /// Of the webhook a key made: that it is there, and when it was last used.
+    public static func made(_ service: IntegrationService, _ connection: IntegrationConnection, dates: HistoryDates = HistoryDates()) -> String {
+        "Doklin made it in \(service.name) with your key."
+            + (connection.heardAt.map { " Last heard from \(service.name) \(when($0, dates: dates))." } ?? "")
+    }
+
+    /// Said while nothing has come in.
+    public static func none(_ service: IntegrationService, _ connection: IntegrationConnection) -> String {
+        (connection.signedInTo ? service.signIn?.none : service.key?.none) ?? "None yet."
     }
 
     /// One of the recent meetings: its words, and what is said of one that
@@ -572,9 +620,10 @@ public final class IntegrationsModel {
         return url
     }
 
-    /// Whether the domain has an account at `service` it can still read.
+    /// Whether the domain has an account at `service` they signed in to, and
+    /// can still read it.
     public func signedIn(_ service: IntegrationService) -> Bool {
-        mine(service).map { $0.trouble != "signin" } ?? false
+        mine(service).map { $0.signedInTo && $0.trouble != "signin" } ?? false
     }
 
     /// Change a connection: with the time zone this person is in, whose

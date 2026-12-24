@@ -242,6 +242,15 @@ async function granolaHas(title) {
   return `Granola has ${title}`;
 }
 
+/** The same, with Sherin's API key given to the workspace: Granola calls the
+ *  webhook that made. */
+async function granolaCalls(title) {
+  const res = await fetch(`${WORKER}/__granola/calls`, { method: "POST", body: JSON.stringify([title]) });
+  const answered = await res.text();
+  if (answered !== "[200]") throw new Error(`Granola's one call was not taken: ${res.status} ${answered}`);
+  return `Granola called about ${title}`;
+}
+
 /** The shared folder called `name`, which Sherin keeps in her My files,
  *  deleted for everyone on another device of hers. One that holds something
  *  is kept, to be restored; an empty one is erased, a batch at a time. */
@@ -686,15 +695,15 @@ const ON_THE_DOMAIN = {
     console.log("the note with a view is on the domain as the app left it");
     return true;
   },
-  // The meetings Fireflies called about and Granola was asked for, notes of
-  // theirs in Sherin's My files, which stay now that she has disconnected
-  // both.
+  // The meetings Fireflies called about, and Granola was asked for and, once
+  // it had a key, called about, notes of theirs in Sherin's My files, which
+  // stay now that she has disconnected both.
   IntegrationsUITests: async () => {
     const mine = (await (await fetch(`${WORKER}/api/spaces/private`, { method: "PUT", headers: asOwner })).json()).space;
     const { files } = await listOf(asOwner, `/api/spaces/${mine.id}`);
     const by = (title) => Object.values(files).find((file) => new RegExp(`^Meetings/\\d{4}-\\d\\d-\\d\\d ${title}\\.md$`).test(file.path))?.by;
     const { connections } = await (await fetch(`${WORKER}/api/integrations`, { headers: asOwner })).json();
-    if (by("Weekly sync") !== "x-fireflies" || by("Pricing") !== "x-granola" || connections.length > 0) {
+    if (by("Weekly sync") !== "x-fireflies" || by("Pricing") !== "x-granola" || by("Budget") !== "x-granola" || connections.length > 0) {
       console.error(`the meetings are not notes of Fireflies' and Granola's in My files, or one is still connected: ${JSON.stringify({ files, connections })}`);
       return false;
     }
@@ -791,6 +800,7 @@ async function eventually(check) {
  *    /commented?name=<name>  a note in Library with a comment on it.
  *    /signedIn?page=<url>  the page a phone was given to sign in to Granola on, gone through elsewhere.
  *    /granolaHas?title=<title>  a meeting of Sherin's that Granola has written up.
+ *    /granolaCalls?title=<title>  the same, once she gave an API key: Granola calls about it.
  *    /viewed?name=<name>   a note in Library with a custom view, as an agent leaves one on her Mac.
  *    /held?path=<rel>      whether Library holds a file at `path` on the domain, once synced. */
 async function serveAsks() {
@@ -818,6 +828,7 @@ async function serveAsks() {
       "/commented": () => commentedNote(url.searchParams.get("name") ?? ""),
       "/signedIn": () => signedInToGranola(url.searchParams.get("page") ?? ""),
       "/granolaHas": () => granolaHas(url.searchParams.get("title") ?? ""),
+      "/granolaCalls": () => granolaCalls(url.searchParams.get("title") ?? ""),
       "/viewed": () => viewedNote(url.searchParams.get("name") ?? ""),
       "/held": () => heldOnTheDomain(url.searchParams.get("path") ?? ""),
     };

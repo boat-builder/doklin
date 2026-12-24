@@ -47,11 +47,15 @@ for (const { about, connection, stage, badge, trouble } of fx.stages) {
   same(page.badgeOf(connection), badge, `badge: ${about}`);
   if (connection) same(page.troubleWords(page.serviceOf(connection), connection), trouble, `trouble: ${about}`);
 }
-for (const { service, how, story, steps, leave } of fx.words) {
+for (const { service, how, story, steps, leave, first, none, onlyHint, made } of fx.words) {
   const one = page.SERVICES[service];
   same(page.serviceStory(one, fx.workspace), story, `${service}: its story`);
   same(page.stepsLine(one), steps, `${service}: its steps`);
   same(page.leaveWords(one, { how }, fx.workspace), leave, `${service}: disconnecting it`);
+  same(page.firstWay(one), first, `${service}: the way offered first`);
+  same(page.noneWords(one, { how }), none, `${service}: nothing yet, by ${how}`);
+  if (onlyHint) same(page.onlyHint(one, { how }), onlyHint, `${service}: its folders, by ${how}`);
+  if (made) same(page.madeWords(one, { how, heardAt: null }), made, `${service}: the webhook its key made`);
 }
 same(page.EVERY_CHOICES, fx.every, "how often");
 for (const { minutes, words } of fx.checks) {

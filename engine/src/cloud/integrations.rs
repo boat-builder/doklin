@@ -40,8 +40,8 @@ pub async fn cloud_integration_sign_in(core: &Arc<Core>, root: String, service: 
     }
 }
 
-/// This person's folders at a service they signed in to, to limit what comes
-/// in to some of them.
+/// This person's folders at a service, to limit what comes in to some of
+/// them.
 pub async fn cloud_integration_folders(core: &Arc<Core>, root: String, service: String) -> Result<Vec<OutsideFolder>, String> {
     let call = workspace_call(core, &root)?;
     call.remote.integration_folders(&service).await.map_err(|e| describe(&call.domain, e))

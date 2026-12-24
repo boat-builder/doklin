@@ -327,7 +327,10 @@ struct IntegrationView: View {
                 }
                 .foregroundStyle(Theme.text1)
             }
-            LabeledContent("You need", value: service.needs)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("You need")
+                Hint(service.needs)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text("What it can do")
                 Hint(service.may)
@@ -392,8 +395,9 @@ struct IntegrationView: View {
         } footer: {
             Text(service.extra.hint)
         }
+        let trouble = IntegrationTrouble.of(mine)
+        let shut = trouble == .signin || trouble == .key
         if let checks = mine.checks {
-            let signedOut = IntegrationTrouble.of(mine) == .signin
             Section {
                 Picker(IntegrationWords.checkLabel, selection: Binding(get: { every ?? checks.every }, set: { ask(every: $0) })) {
                     ForEach(IntegrationWords.everyChoices, id: \.self) { Text(IntegrationWords.every($0)).tag($0) }
@@ -409,20 +413,22 @@ struct IntegrationView: View {
                         }
                     }
                 }
-                .disabled(model.checking(service) || signedOut || folder(mine) == nil)
+                .disabled(model.checking(service) || shut || folder(mine) == nil)
                 .accessibilityIdentifier("integration-check")
             } footer: {
                 Text(IntegrationWords.checked(checks))
                     .accessibilityIdentifier("integration-checked")
             }
+        }
+        if service.limits {
             Section {
                 NavigationLink(value: Route.integration(service.id, .only)) {
                     LabeledContent(IntegrationWords.onlyLabel(service), value: IntegrationWords.only(mine.only))
                 }
-                .disabled(signedOut)
+                .disabled(shut)
                 .accessibilityIdentifier("integration-only")
             } footer: {
-                Text(IntegrationWords.onlyHint(service))
+                Text(IntegrationWords.onlyHint(service, mine))
             }
         }
     }
@@ -467,19 +473,35 @@ struct IntegrationView: View {
     private func connection(_ mine: IntegrationConnection) -> some View {
         let account = LabeledContent("Account", value: [mine.account.name, mine.account.email].first { !$0.isEmpty } ?? "Yours")
         return Section("Connection") {
-            if service.key == nil {
+            if mine.signedInTo {
                 account
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("integration-account")
+                if let better = service.key?.better {
+                    NavigationLink(value: Route.integration(service.id, .key)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(IntegrationWords.keyInstead)
+                            Hint(better)
+                        }
+                    }
+                    .accessibilityIdentifier("integration-use-key")
+                }
             } else {
                 NavigationLink(value: Route.integration(service.id, .key)) { account }
                     .accessibilityIdentifier("integration-account")
-            }
-            if service.webhook != nil {
-                NavigationLink(value: Route.integration(service.id, .webhook)) {
-                    LabeledContent("Webhook", value: mine.heardAt.map { IntegrationWords.row($0) } ?? "")
+                if service.webhook != nil {
+                    NavigationLink(value: Route.integration(service.id, .webhook)) {
+                        LabeledContent("Webhook", value: mine.heardAt.map { IntegrationWords.row($0) } ?? "")
+                    }
+                    .accessibilityIdentifier("integration-webhook")
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Webhook")
+                        Hint(IntegrationWords.made(service, mine))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("integration-webhook")
                 }
-                .accessibilityIdentifier("integration-webhook")
             }
         }
     }
@@ -488,7 +510,7 @@ struct IntegrationView: View {
         let dates = HistoryDates()
         return Section("Recent meetings") {
             if mine.recent.isEmpty {
-                Hint(service.none)
+                Hint(IntegrationWords.none(service, mine))
             }
             ForEach(Array(mine.recent.enumerated()), id: \.offset) { _, item in
                 let words = IntegrationWords.item(item)
@@ -595,10 +617,10 @@ struct IntegrationView: View {
 
 /* ---------- Connecting, a step at a time ---------- */
 
-/// The account, the folder, and for a service that calls, the webhook, each
-/// a screen. It opens at the step the connection waits on, and closes by
-/// itself when the last is done. What is done stays done: closed early,
-/// *Continue* comes back to it.
+/// The account, the folder, and for a service whose key makes none, the
+/// webhook, each a screen. It opens at the step the connection waits on, and
+/// closes by itself when the last is done. What is done stays done: closed
+/// early, *Continue* comes back to it.
 private struct ConnectSheet: View {
     enum Step: Hashable { case folder, webhook }
 
@@ -607,10 +629,13 @@ private struct ConnectSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var steps: [Step]
+    /// The way to the account that the first step shows.
+    @State private var byKey: Bool
 
     init(service: IntegrationService, workspace: Workspace) {
         self.service = service
         self.workspace = workspace
+        _byKey = State(initialValue: workspace.integrations.mine(service).map { !$0.signedInTo } ?? (service.signIn == nil))
         switch IntegrationStage.of(workspace.integrations.mine(service)) {
         case .account: _steps = State(initialValue: [])
         case .folder: _steps = State(initialValue: [.folder])
@@ -623,10 +648,10 @@ private struct ConnectSheet: View {
     var body: some View {
         NavigationStack(path: $steps) {
             Group {
-                if let key = service.key {
-                    KeyStep(service: service, where: key, workspace: workspace) { steps = [.folder] }
+                if byKey, let key = service.key {
+                    KeyStep(service: service, where: key, workspace: workspace, signInInstead: service.signIn == nil ? nil : { byKey = false }) { steps = [.folder] }
                 } else {
-                    SignInStep(service: service, workspace: workspace) { steps = [.folder] }
+                    SignInStep(service: service, workspace: workspace, keyInstead: { byKey = true }) { steps = [.folder] }
                 }
             }
             .navigationTitle("Connect \(service.name)")
@@ -640,7 +665,7 @@ private struct ConnectSheet: View {
                 Group {
                     switch step {
                     case .folder:
-                        // The last step of a service that does not call: the
+                        // The last step where there is no webhook to add: the
                         // sheet closes on it.
                         FolderStep(service: service, workspace: workspace) { if service.webhook != nil { steps = [.folder, .webhook] } }
                     case .webhook:
@@ -671,6 +696,7 @@ private func stepWords(_ step: Int, _ service: IntegrationService, _ what: Strin
 private struct SignInStep: View {
     let service: IntegrationService
     let workspace: Workspace
+    let keyInstead: () -> Void
     let next: () -> Void
 
     @State private var sheet = SignInSheet()
@@ -710,6 +736,14 @@ private struct SignInStep: View {
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
+            }
+            if let better = service.key?.better {
+                Section {
+                    Button(IntegrationWords.keyInstead, action: keyInstead)
+                        .accessibilityIdentifier("integration-way-key")
+                } footer: {
+                    Text(better)
+                }
             }
         }
         .modifier(SigningIn(service: service, model: workspace.integrations, sheet: sheet, done: next))
@@ -752,6 +786,8 @@ private struct KeyStep: View {
     let service: IntegrationService
     let `where`: IntegrationService.Key
     let workspace: Workspace
+    /// Nil where a key is the one way.
+    let signInInstead: (() -> Void)?
     let next: () -> Void
 
     @State private var key = ""
@@ -761,7 +797,7 @@ private struct KeyStep: View {
     /// The account a key given before is for: it stays unless another is
     /// pasted.
     private var account: IntegrationAccount? {
-        guard let mine = workspace.integrations.mine(service), mine.trouble != "key" else { return nil }
+        guard let mine = workspace.integrations.mine(service), !mine.signedInTo, mine.trouble != "key" else { return nil }
         return mine.account
     }
 
@@ -772,6 +808,7 @@ private struct KeyStep: View {
                     Label(IntegrationWords.account(service, account), systemImage: "checkmark.circle.fill")
                 }
             }
+            if let better = `where`.better { Section { Text(better) } }
             Section {
                 KeyFields(service: service, where: `where`, key: $key, submit: save)
             } header: {
@@ -785,6 +822,13 @@ private struct KeyStep: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .accessibilityIdentifier("integration-key-save")
+            }
+            if let signInInstead {
+                Section {
+                    Button(IntegrationWords.signInInstead(service), action: signInInstead)
+                        .disabled(busy)
+                        .accessibilityIdentifier("integration-way-signin")
+                }
             }
         }
         .interactiveDismissDisabled(busy)
@@ -1119,20 +1163,33 @@ struct IntegrationOnlyView: View {
     }
 }
 
-/// The account, and a new key for it.
+/// The account and a new key for it, or signing in to it instead; for one
+/// signed in to, a key to go over to.
 struct IntegrationKeyView: View {
     let service: IntegrationService
     let `where`: IntegrationService.Key
     let workspace: Workspace
 
+    /// It had a key when this opened. Going over to the other way closes
+    /// this, and says nothing new on it first.
+    @State private var keyed: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var problem: String?
     @State private var busy = false
+    @State private var signIn = SignInSheet()
+
+    init(service: IntegrationService, where: IntegrationService.Key, workspace: Workspace) {
+        self.service = service
+        self.where = `where`
+        self.workspace = workspace
+        _keyed = State(initialValue: workspace.integrations.mine(service)?.signedInTo == false)
+    }
 
     var body: some View {
         Form {
-            if let account = workspace.integrations.mine(service)?.account {
+            if !keyed, let better = `where`.better { Section { Text(better) } }
+            if keyed, let account = workspace.integrations.mine(service)?.account {
                 Section("Account") {
                     if !account.name.isEmpty { LabeledContent("Name", value: account.name) }
                     if !account.email.isEmpty { LabeledContent("Email", value: account.email) }
@@ -1144,13 +1201,27 @@ struct IntegrationKeyView: View {
                     .disabled(busy || key.isBlank)
                     .accessibilityIdentifier("integration-key-save")
             } header: {
-                Text("Update key")
+                Text(keyed ? "Update key" : "API key")
             } footer: {
                 KeyFooter(where: `where`, workspace: workspace, problem: problem)
             }
+            if keyed, service.signIn != nil {
+                Section {
+                    Button(IntegrationWords.signInInstead(service)) { signIn.open(service, workspace.integrations) }
+                        .disabled(busy || signIn.busy)
+                        .accessibilityIdentifier("integration-way-signin")
+                }
+            }
         }
-        .navigationTitle("Account")
+        .navigationTitle(keyed ? "Account" : "API key")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(SigningIn(service: service, model: workspace.integrations, sheet: signIn) {
+            dismiss()
+            // What came since the key stopped comes in now. What gets no
+            // answer is the domain's to try again.
+            Task { _ = try? await workspace.integrations.check(service) }
+        })
+        .refusal($signIn.problem)
     }
 
     private func save() {

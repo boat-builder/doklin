@@ -128,7 +128,10 @@
 //     Doklin it is and connects only by its button, and the app's page goes
 //     on by itself; *Check now* brings in what Granola has written up since;
 //     no there connects nothing; signed out there, the page says so, and
-//     signing in again brings in what came meanwhile.
+//     signing in again brings in what came meanwhile;
+//   - an API key takes over from the sign-in: what was ready before it comes
+//     in, Granola calls about the next meeting, whose note has its
+//     transcript, and calls no more once it is disconnected.
 //
 // And the agents Doklin calls (the `webhooks` group), with serve-worker.mjs
 // standing in for a bot, and moving the worker's clock on:
@@ -3445,15 +3448,15 @@ async function driveIntegrations(name) {
   const { page, at, text } = her;
   const shows = (id, ms = 20_000) => at(id).waitFor({ timeout: ms }).then(() => true, () => false);
   const FOLDER = `Meetings in ${name}`;
-  const openFireflies = async () => {
+  const openService = async (service) => {
     await page.locator(".settings-fab").click();
     await at("settings-cloud").click();
     await at("cloud-page-integrations").click();
-    await at("integration-open-fireflies").click();
+    await at(`integration-open-${service}`).click();
   };
 
   /* 1 — the key */
-  await openFireflies();
+  await openService("fireflies");
   await at("integration-connect").click();
   await at("integration-key").fill("not-a-key-it-knows");
   await at("integration-key-save").click();
@@ -3494,7 +3497,7 @@ async function driveIntegrations(name) {
   say("Open closes the window and opens the note, with its summary, action items and transcript", opened && ["Summary", "Action items", "Transcript"].every((part) => shown.includes(part)), shown.slice(0, 120));
 
   /* 5 — the settings, kept by the worker */
-  await openFireflies();
+  await openService("fireflies");
   await at("integration-private").click();
   await until(async () => ((await at("integration-private").getAttribute("aria-checked")) === "true" ? true : null));
   await at("integration-folder-change").click();
@@ -3503,7 +3506,7 @@ async function driveIntegrations(name) {
   await until(async () => ((await text("integration-folder")).includes("Library / Projects") ? true : null));
   await page.reload();
   await page.locator(`[data-tree-path="${LIBRARY}/Home.md"]`).waitFor({ timeout: 60_000 });
-  await openFireflies();
+  await openService("fireflies");
   await shows("integration-folder");
   const kept = `${await text("integration-folder")}, private meetings ${await at("integration-private").getAttribute("aria-checked")}`;
   say("another folder and private meetings are there after the page is loaded again", kept.includes("Library / Projects") && kept.endsWith("true"), kept);
@@ -3539,8 +3542,8 @@ async function driveIntegrations(name) {
   await yes.close();
   const next = await shows("integration-step-folder");
   say("the page Granola goes back to says whose Doklin it is, and its button alone connects: the app goes on by itself", whose.includes("Sherin’s Doklin") && !early && next, whose);
-  await at("integration-folder-find").fill(FOLDER);
-  await at("integration-folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
+  await at("folder-find").fill(FOLDER);
+  await at("folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
   await at("integration-folder-save").click();
   await shows("integration-check");
   await has(`Pricing ${name}`);
@@ -3566,9 +3569,40 @@ async function driveIntegrations(name) {
   await again.close();
   const hired = await listed(`Hiring ${name}`);
   say("signed out there, the page says so; signing in again brings in what came meanwhile", told.includes("signed you out") && hired && (await text("integration-badge")) === "Connected", told);
+
+  /* 9 — an API key instead */
+  /** Granola's calls about a meeting it has now written up: what each was answered. */
+  const calls = async (title) => (await fetch(`http://localhost:${WORKER_PORT}/__granola/calls`, { method: "POST", body: JSON.stringify([title]) })).json();
+  const uncalled = await calls(`Roadmap ${name}`);
+  await at("integration-use-key").click();
+  await at("integration-key").fill("not-a-key-it-knows");
+  await at("integration-key-save").click();
+  const unknown = (await shows("integration-key-error")) ? await text("integration-key-error") : "";
+  await at("integration-key").fill("harness-granola-key");
+  await at("integration-key-save").click();
+  const keyed = await shows("integration-update-key");
+  const webhook = await text("integration-webhook");
+  const asked = await at("integration-checks").count();
+  const gap = await listed(`Roadmap ${name}`);
+  const answers = await calls(`Budget ${name}`);
+  await page.reload();
+  await page.locator(`[data-tree-path="${LIBRARY}/Home.md"]`).waitFor({ timeout: 60_000 });
+  await openService("granola");
+  const called = await listed(`Budget ${name}`);
+  say(
+    "an API key takes over from the sign-in, with nothing to copy and nothing to check; what was ready before it comes in, and Granola calls about the next meeting, once",
+    uncalled.length === 0 && gap && unknown.includes("Granola") && keyed && webhook.includes("Doklin made it") && asked === 0 && answers.join() === "200" && called && (await text("integration-badge")) === "Connected",
+    JSON.stringify({ uncalled, gap, unknown, keyed, webhook, asked, answers, called }),
+  );
+  await open.click();
+  const spoken = await until(async () => ((await words()).includes("The budget is approved.") ? true : null), 30_000);
+  say("and its note has the transcript", spoken, (await words()).slice(0, 120));
+  await openService("granola");
   await at("integration-disconnect").click();
   await at("integration-leave-yes").click();
-  say("Disconnect shows Granola as before it was connected", await shows("integration-about"));
+  const left = await shows("integration-about");
+  const silent = await calls(`Offsite ${name}`);
+  say("Disconnect shows Granola as before it was connected, and takes its webhook back", left && silent.length === 0, JSON.stringify(silent));
   say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
   await browser.close();
 }

@@ -20,10 +20,12 @@
 // otherwise. Nor Granola: here a stand-in for it
 // (cloud-worker/test/fake-granola.mjs) lets anybody sign in. Its page to sign
 // in on is served here, at /__granola/page, two links to say yes or no by,
-// and an app that asks for the real one's address is given this one's. A
-// driver POSTs the titles of meetings it has now written up to
-// /__granola/meetings, and to /__granola/sign-out to have everybody signed
-// out there.
+// and an app that asks for the real one's address is given this one's. Its
+// one API key is GRANOLA_KEY. A driver POSTs the titles of meetings it has
+// now written up to /__granola/meetings, or to /__granola/calls to have the
+// webhooks made there called about them too, which answers what each call
+// was answered, once what it set off is done; and to /__granola/sign-out to
+// have everybody signed out there.
 //
 // `POST /__later {"minutes": 6}` moves the worker's clock on and has its
 // timer run (cloud-worker/src/everyFive.ts), which nothing else here does.
@@ -101,7 +103,17 @@ function fireflies(key, query) {
 const BOT_URL = "https://bot.example.com/routines/doklin";
 const BOT_KEY = "harness-bot-key";
 const bot = { answers: true, calls: [] };
+const GRANOLA_KEY = "harness-granola-key";
 const granola = new FakeGranola();
+granola.keys = new Map([[GRANOLA_KEY, { name: "Sherin", email: granola.email }]]);
+/** A meeting it has now written up. */
+function granolaHas(title) {
+  const meeting = granolaMeeting(createHash("sha256").update(title).digest("hex").slice(0, 14), title, {
+    said: [[{ name: "Omar", attribution: "them" }, "The budget is approved.", 65]],
+  });
+  granola.meetings.push(meeting);
+  return meeting;
+}
 /** Every notification the worker handed the relay, oldest first: `{to, env, kind, id, sealed, key}`. */
 const handed = [];
 const realFetch = globalThis.fetch;
@@ -175,9 +187,17 @@ const server = createServer(async (req, res) => {
     return json({ now: Date.now() });
   }
   if (req.url === "/__granola/meetings") {
-    for (const title of JSON.parse(body)) granola.meetings.push(granolaMeeting(createHash("sha256").update(title).digest("hex").slice(0, 14), title));
+    for (const title of JSON.parse(body)) granolaHas(title);
     res.writeHead(200).end();
     return;
+  }
+  if (req.url === "/__granola/calls") {
+    const calls = JSON.parse(body).flatMap((title) => granola.calls(granolaHas(title)));
+    const setOff = [];
+    const waits = { waitUntil: (work) => void setOff.push(work) };
+    const answers = await Promise.all(calls.map(({ url, init }) => worker.fetch(new Request(`http://localhost:${PORT}${new URL(url).pathname}`, init), env, waits)));
+    await Promise.allSettled(setOff);
+    return json(answers.map((one) => one.status));
   }
   if (req.url === "/__granola/sign-out") {
     granola.signOut();

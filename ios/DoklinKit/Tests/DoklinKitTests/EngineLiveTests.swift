@@ -241,7 +241,6 @@ final class EngineLiveTests: XCTestCase {
 
         // A note made here reaches the domain: write it, say so, sync. New
         // things land in Library, where everyone sees them.
-        let before = try XCTUnwrap(device.status(root)?.lastSyncMs)
         let folder = FolderModel(workspace: workspace, dir: TreeModel.libraryFolder)
         XCTAssertEqual(folder.whoSeesNew, "Everyone in \(workspace.name) will see it.")
         let untitled = try await folder.createNote()
@@ -255,8 +254,7 @@ final class EngineLiveTests: XCTestCase {
         try await note.save("Written on a device.\n\n- [ ] a box to tick\n", over: "")
         await note.toggleTask(line: 2)
         XCTAssertEqual(note.text, "Written on a device.\n\n- [x] a box to tick\n")
-        await device.syncNow(root)
-        try await synced(device, root, after: before)
+        try await sent(device, root)
 
         // Search reads this copy.
         let search = SearchModel(workspace: workspace)
@@ -893,63 +891,12 @@ final class EngineLiveTests: XCTestCase {
         browse.load()
         XCTAssertEqual(browse.groups.first { $0.section == .team(orphan.id) }?.people, 1)
 
-        // Fireflies, connected from here in its three steps: a key it does
-        // not know is refused in words, one it does names its account; then
-        // the folder, which nobody made yet; then its first call, signed.
-        let fireflies = IntegrationService.fireflies
-        let integrations = workspace.integrations
-        await integrations.load()
-        XCTAssertEqual(integrations.lists?.connections, [], "\(integrations.phase)")
-        do {
-            try await integrations.key(fireflies, "not-a-key-it-knows")
-            XCTFail("a key Fireflies does not know was taken")
-        } catch {
-            XCTAssertTrue(((error as? DoklinError)?.message ?? "").contains("Fireflies doesn't accept that key"), "\(error)")
-        }
-        XCTAssertNil(integrations.mine(fireflies))
-        try await integrations.key(fireflies, " harness-fireflies-key\n")
-        XCTAssertEqual(integrations.mine(fireflies).map { IntegrationWords.account(fireflies, $0.account) }, "Sherin’s Fireflies account")
-        XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .folder)
-        let meetings = IntegrationFolders.offered(fireflies.folder, in: try XCTUnwrap(workspace.status))
+        // Both services' meetings go to the folder offered, which nobody made
+        // yet.
+        let meetings = IntegrationFolders.offered(IntegrationService.fireflies.folder, in: try XCTUnwrap(workspace.status))
         XCTAssertEqual(meetings, "My files/Meetings")
         let into = try XCTUnwrap(IntegrationFolders.folder(at: meetings, in: try XCTUnwrap(workspace.status)))
-        try await integrations.change(fireflies, .folder(into), .extra(.private, false))
-        XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .webhook)
-        let given = try await integrations.webhook(fireflies)
-        XCTAssertTrue(given.url.contains("/api/hooks/") && !given.secret.isEmpty, given.url)
-        try await ask("meeting")
-        await integrations.load()
-        let connected = try XCTUnwrap(integrations.mine(fireflies))
-        XCTAssertEqual(IntegrationStage.of(connected), .connected)
-        XCTAssertEqual(integrations.badge.connected, 1)
-
-        // The meeting is a note in that folder, on this device as any other
-        // is, and signed Fireflies: a name a search can ask for, and nobody
-        // to mention. Its row leads to it.
-        let meeting = try XCTUnwrap(connected.recent.first)
-        let arrived = "\(meetings)/\(try XCTUnwrap(meeting.title)).md"
-        try await eventually(device, root, "the meeting, a note on this device") { workspace.files.exists(arrived) }
-        XCTAssertTrue(try workspace.files.text(arrived).contains("The launch is on the 4th."))
-        let itsNote = try XCTUnwrap(meeting.note)
-        let here = try XCTUnwrap(workspace.status)
-        let itsLink = DocLinks.pageLink(domain: here.domain, workspace: here.wsId, space: itsNote.space, file: itsNote.file)
-        let ledTo = await workspace.page(try XCTUnwrap(URL(string: itsLink)))
-        XCTAssertEqual(ledTo, arrived)
-        await workspace.loadDirectory(fresh: true)
-        let facts = await workspace.facts()
-        XCTAssertEqual(facts[arrived]?.createdBy.map { workspace.whoWords($0) }, "Fireflies", "\(String(describing: facts[arrived]))")
-        XCTAssertTrue(workspace.bots.contains { $0.name == "Fireflies" })
-        XCTAssertFalse((workspace.agents + workspace.mentionable).contains { $0.name == "Fireflies" })
-
-        // Its settings, and disconnected: the note stays.
-        try await integrations.change(fireflies, .folder(IntegrationFolder(space: "", dir: "Projects")))
-        try await integrations.change(fireflies, .extra(.private, true))
-        XCTAssertEqual(integrations.mine(fireflies)?.folder, IntegrationFolder(space: "", dir: "Projects"))
-        XCTAssertEqual(integrations.mine(fireflies)?.private, true)
-        try await integrations.disconnect(fireflies)
-        XCTAssertNil(integrations.mine(fireflies))
-        XCTAssertTrue(workspace.files.exists(arrived))
-
+        try await fireflies(device, root, workspace, into: into, at: meetings)
         try await granola(device, root, workspace, into: into, at: meetings)
         try await webhook(device, root, workspace, agents)
 
@@ -1157,23 +1104,80 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertTrue(keychain.keys.isEmpty, "\(keychain.keys)")
     }
 
-    /// Granola, connected by signing in to it, and a meeting of its brought
-    /// in to `into`, which is `meetings` on this device.
-    private func granola(_ device: Workspaces, _ root: String, _ workspace: Workspace, into: IntegrationFolder, at meetings: String) async throws {
+    /// Fireflies, connected from here in its three steps: a key it does not
+    /// know is refused in words, one it does names its account; then the
+    /// folder, `meetings`; then its first call, signed.
+    private func fireflies(_ device: Workspaces, _ root: String, _ workspace: Workspace, into: IntegrationFolder, at meetings: String) async throws {
+        let fireflies = IntegrationService.fireflies
         let integrations = workspace.integrations
+        await integrations.load()
+        XCTAssertEqual(integrations.lists?.connections, [], "\(integrations.phase)")
+        do {
+            try await integrations.key(fireflies, "not-a-key-it-knows")
+            XCTFail("a key Fireflies does not know was taken")
+        } catch {
+            XCTAssertTrue(((error as? DoklinError)?.message ?? "").contains("Fireflies doesn't accept that key"), "\(error)")
+        }
+        XCTAssertNil(integrations.mine(fireflies))
+        try await integrations.key(fireflies, " harness-fireflies-key\n")
+        XCTAssertEqual(integrations.mine(fireflies).map { IntegrationWords.account(fireflies, $0.account) }, "Sherin’s Fireflies account")
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .folder)
+        try await integrations.change(fireflies, .folder(into), .extra(.private, false))
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .webhook)
+        let given = try await integrations.webhook(fireflies)
+        XCTAssertTrue(given.url.contains("/api/hooks/") && !given.secret.isEmpty, given.url)
+        try await ask("meeting")
+        await integrations.load()
+        let connected = try XCTUnwrap(integrations.mine(fireflies))
+        XCTAssertEqual(IntegrationStage.of(connected), .connected)
+        XCTAssertEqual(integrations.badge.connected, 1)
 
-        // Granola, signed in to on its own page in some browser, which this
-        // waits for; then a folder, and it is connected. A meeting it has
-        // written up since comes in when it is asked, from the folders there
-        // that were chosen.
-        let granola = IntegrationService.granola
-        XCTAssertFalse(integrations.signedIn(granola))
-        let page = try await integrations.signIn(granola)
-        async let signingIn: Void = integrations.watchForSignIn(granola)
-        let allowed = CharacterSet.alphanumerics
-        try await ask("signedIn?page=\(try XCTUnwrap(page.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed)))")
+        // The meeting is a note in that folder, on this device as any other
+        // is, and signed Fireflies: a name a search can ask for, and nobody
+        // to mention. Its row leads to it.
+        let meeting = try XCTUnwrap(connected.recent.first)
+        let arrived = "\(meetings)/\(try XCTUnwrap(meeting.title)).md"
+        try await eventually(device, root, "the meeting, a note on this device") { workspace.files.exists(arrived) }
+        XCTAssertTrue(try workspace.files.text(arrived).contains("The launch is on the 4th."))
+        let itsNote = try XCTUnwrap(meeting.note)
+        let here = try XCTUnwrap(workspace.status)
+        let itsLink = DocLinks.pageLink(domain: here.domain, workspace: here.wsId, space: itsNote.space, file: itsNote.file)
+        let ledTo = await workspace.page(try XCTUnwrap(URL(string: itsLink)))
+        XCTAssertEqual(ledTo, arrived)
+        await workspace.loadDirectory(fresh: true)
+        let facts = await workspace.facts()
+        XCTAssertEqual(facts[arrived]?.createdBy.map { workspace.whoWords($0) }, "Fireflies", "\(String(describing: facts[arrived]))")
+        XCTAssertTrue(workspace.bots.contains { $0.name == "Fireflies" })
+        XCTAssertFalse((workspace.agents + workspace.mentionable).contains { $0.name == "Fireflies" })
+
+        // Its settings, and disconnected: the note stays.
+        try await integrations.change(fireflies, .folder(IntegrationFolder(space: "", dir: "Projects")))
+        try await integrations.change(fireflies, .extra(.private, true))
+        XCTAssertEqual(integrations.mine(fireflies)?.folder, IntegrationFolder(space: "", dir: "Projects"))
+        XCTAssertEqual(integrations.mine(fireflies)?.private, true)
+        try await integrations.disconnect(fireflies)
+        XCTAssertNil(integrations.mine(fireflies))
+        XCTAssertTrue(workspace.files.exists(arrived))
+    }
+
+    /// Done on the page this person was given to sign in to Granola on, in
+    /// some browser, while the app waits for it.
+    private func signInToGranola(_ integrations: IntegrationsModel) async throws {
+        let page = try await integrations.signIn(.granola)
+        async let signingIn: Void = integrations.watchForSignIn(.granola)
+        try await ask("signedIn?page=\(try XCTUnwrap(page.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics)))")
         await signingIn
-        XCTAssertTrue(integrations.signedIn(granola))
+        XCTAssertTrue(integrations.signedIn(.granola))
+    }
+
+    /// Granola, signed in to; then a folder, `meetings`, and it is connected.
+    /// A meeting it has written up since comes in when it is asked, from the
+    /// folders there that were chosen. Then over to an API key, and back.
+    private func granola(_ device: Workspaces, _ root: String, _ workspace: Workspace, into: IntegrationFolder, at meetings: String) async throws {
+        let granola = IntegrationService.granola
+        let integrations = workspace.integrations
+        XCTAssertFalse(integrations.signedIn(granola))
+        try await signInToGranola(integrations)
         XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .folder)
         try await integrations.change(granola, .folder(into), .extra(.typed, false))
         XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .connected)
@@ -1191,9 +1195,50 @@ final class EngineLiveTests: XCTestCase {
         let written = "\(meetings)/\(try XCTUnwrap(pricing.title)).md"
         try await eventually(device, root, "Granola's meeting, a note on this device") { workspace.files.exists(written) }
         XCTAssertTrue(try workspace.files.text(written).contains("Omar writes the notes"))
+
+        try await granolaByKey(device, root, workspace, into: into, at: meetings, folders: folders)
+        try await signInToGranola(integrations)
+        XCTAssertNotNil(integrations.mine(granola)?.checks)
+
         try await integrations.disconnect(granola)
         XCTAssertNil(integrations.mine(granola))
         XCTAssertTrue(workspace.files.exists(written))
+    }
+
+    /// Its API key: the same connection, which Granola calls now, by the
+    /// webhook the key made, with the transcript.
+    private func granolaByKey(
+        _ device: Workspaces, _ root: String, _ workspace: Workspace, into: IntegrationFolder, at meetings: String, folders: [OutsideFolder]
+    ) async throws {
+        let granola = IntegrationService.granola
+        let integrations = workspace.integrations
+        do {
+            try await integrations.key(granola, "not-a-key-it-knows")
+            XCTFail("a key Granola does not know was taken")
+        } catch {
+            XCTAssertTrue(((error as? DoklinError)?.message ?? "").contains("Granola doesn't accept that key"), "\(error)")
+        }
+        XCTAssertTrue(integrations.signedIn(granola), "signed in as before the key was refused")
+        try await ask("granolaHas?title=Roadmap")
+        try await integrations.key(granola, "harness-granola-key")
+        try await eventually(device, root, "what was ready before the key, brought in") {
+            integrations.mine(granola)?.recent.contains { $0.state == "in" && $0.title?.hasSuffix("Roadmap") == true } == true
+        }
+        let keyed = try XCTUnwrap(integrations.mine(granola))
+        XCTAssertFalse(keyed.signedInTo)
+        XCTAssertNil(keyed.checks)
+        XCTAssertEqual(keyed.folder, into)
+        XCTAssertEqual(IntegrationStage.of(keyed), .connected)
+        let there = try await integrations.folders(granola)
+        XCTAssertEqual(there, folders)
+        try await ask("granolaCalls?title=Budget")
+        await integrations.load()
+        let called = try XCTUnwrap(integrations.mine(granola)?.recent.first)
+        XCTAssertEqual(called.state, "in", "\(called)")
+        let budget = "\(meetings)/\(try XCTUnwrap(called.title)).md"
+        XCTAssertTrue(budget.hasSuffix(" Budget.md"), budget)
+        try await eventually(device, root, "the meeting Granola called about, a note on this device") { workspace.files.exists(budget) }
+        XCTAssertTrue(try workspace.files.text(budget).contains("The budget is approved."), "its transcript")
     }
 
     /// An agent called at an address of its own: tagged in a comment, and

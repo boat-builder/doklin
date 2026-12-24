@@ -31,15 +31,18 @@ export type ServicePage = {
    *  headings. */
   note: { link: string; headings: [string, string] };
   features: { icon: "list" | "folder" | "lock" | "wait"; title: string; text: string }[];
-  /** Said while it has brought nothing in. */
-  none: string;
-  /** Its account is reached by an API key its person makes there: where, and
-   *  in words how to get there. Null: they sign in to it in the browser, and
-   *  it is asked for what is new every so often. */
-  key: { url: string; where: string } | null;
+  /** The ways to its account, one at least: signing in to it in the browser,
+   *  after which it is asked for what is new every so often, or an API key
+   *  its person makes there, `where` in words, and it calls. The first is
+   *  offered first, and `better` is what the key gives over it. `none` is
+   *  said while nothing has come in. */
+  signIn: { none: string } | null;
+  key: { url: string; where: string; better: string | null; none: string } | null;
   /** Where its person adds the webhook, and what they tick there. Null: there
-   *  is none to add. */
+   *  is none to add, since a key makes its own. */
   webhook: { url: string; events: string[] } | null;
+  /** What comes in can be limited to folders its person has there. */
+  limits: boolean;
   /** What is in the notes only once its person turns it on. */
   extra: { what: "private" | "typed"; label: string; hint: string };
   /** What the folder offered first is called. */
@@ -63,9 +66,15 @@ export const SERVICES: Record<IntegrationId, ServicePage> = {
       { icon: "folder", title: "In the folder you choose", text: "Everyone who can open that folder can read the notes." },
       { icon: "lock", title: "Private meetings stay out", text: "Unless you turn them on in the settings." },
     ],
-    none: "None yet. The next meeting you organise is a note here a few minutes after it ends.",
-    key: { url: "https://app.fireflies.ai/integrations/custom/fireflies", where: "Copy it from Fireflies, under Integrations, Fireflies API." },
+    signIn: null,
+    key: {
+      url: "https://app.fireflies.ai/integrations/custom/fireflies",
+      where: "Copy it from Fireflies, under Integrations, Fireflies API.",
+      better: null,
+      none: "None yet. The next meeting you organise is a note here a few minutes after it ends.",
+    },
     webhook: { url: "https://app.fireflies.ai/integrations/api/webhook", events: ["meeting.transcribed", "meeting.summarized"] },
+    limits: false,
     extra: { what: "private", label: "Include private meetings", hint: "Meetings that only you, or only their participants, can open in Fireflies." },
     folder: "Meetings",
   },
@@ -77,17 +86,23 @@ export const SERVICES: Record<IntegrationId, ServicePage> = {
     category: "Meetings",
     website: { label: "granola.ai", url: "https://www.granola.ai" },
     may: "Read your Granola meetings. It changes nothing there.",
-    needs: "A Granola account. A free one will do.",
-    arrives: "When Granola has written up a meeting you recorded, Doklin fetches it at its next check.",
+    needs: "A Granola account. A free one will do. An API key needs a Business or Enterprise plan.",
+    arrives: "When Granola has written up a meeting you recorded, Doklin fetches it at its next check, or at once with an API key.",
     note: { link: "Notes in Granola", headings: ["Summary", "Next steps"] },
     features: [
-      { icon: "list", title: "The summary Granola wrote", text: "With who was there, and a link to the meeting in Granola." },
+      { icon: "list", title: "The summary Granola wrote", text: "With who was there, and a link to the meeting in Granola. With an API key, the transcript too." },
       { icon: "folder", title: "In the folder you choose", text: "Everyone who can open that folder can read the notes." },
-      { icon: "wait", title: "Every 3 hours, or as often as you like", text: "And at once when you press Check now." },
+      { icon: "wait", title: "Every 3 hours, or as often as you like", text: "And at once when you press Check now. With an API key, always at once." },
     ],
-    none: "None yet. The next meeting you record is a note here at the first check after Granola has written its summary.",
-    key: null,
+    signIn: { none: "None yet. The next meeting you record is a note here at the first check after Granola has written its summary." },
+    key: {
+      url: "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fapi-keys",
+      where: "Make one in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
+      better: "On a Business or Enterprise plan, an API key brings each meeting in as soon as Granola has written it up, with its transcript.",
+      none: "None yet. The next meeting you record is a note here as soon as Granola has written its summary.",
+    },
     webhook: null,
+    limits: true,
     extra: { what: "typed", label: "Include what you typed", hint: "Your own notes in Granola, under its summary." },
     folder: "Meetings",
   },
@@ -105,6 +120,12 @@ export const serviceStory = (service: ServicePage, workspace: string): string =>
 /** Over its steps: how much there is to do. */
 export const stepsLine = (service: ServicePage): string => (service.webhook === null ? "Two steps, about a minute." : "Three steps, about two minutes.");
 
+/** The way to its account offered first. */
+export const firstWay = (service: ServicePage): Connection["how"] => (service.signIn ? "signin" : "key");
+
+export const KEY_INSTEAD = "Use an API key";
+export const signInInstead = (service: ServicePage): string => `Sign in to ${service.name} instead`;
+
 /** Over the button that opens its page to sign in on. */
 export const signInHint = (service: ServicePage, workspace: string): string =>
   `Sign in to ${service.name} on the page that opens and let Doklin read your meetings, then come back here. ${workspace} keeps the sign-in encrypted.`;
@@ -115,14 +136,17 @@ export const leaveWords = (service: ServicePage, connection: Connection, workspa
 
 /* ---------- How far a connection has come ---------- */
 
+/** Whether its person adds a webhook for it, by hand. */
+const callsByHand = (connection: Connection): boolean => connection.how === "key" && serviceOf(connection)?.webhook != null;
+
 /** The step a connection waits on, or `connected`. It is made of the account
- *  (there is a connection), the folder, and, for a service that calls, its
- *  first signed call. Until the last of them, an account or a folder that
- *  stopped working is a step to take again. */
+ *  (there is a connection), the folder, and, for a service whose webhook its
+ *  person adds, its first signed call. Until the last of them, an account or
+ *  a folder that stopped working is a step to take again. */
 export type Stage = "account" | "folder" | "webhook" | "connected";
 export function stageOf(connection: Connection | null): Stage {
   if (connection === null) return "account";
-  if (connection.folder !== null && (connection.how === "signin" || connection.heardAt !== null)) return "connected";
+  if (connection.folder !== null && (connection.heardAt !== null || !callsByHand(connection))) return "connected";
   if (connection.trouble === "key" || connection.trouble === "signin") return "account";
   return connection.folder === null || connection.trouble !== null ? "folder" : "webhook";
 }
@@ -139,7 +163,7 @@ export const railBadge = (lists: IntegrationsAnswer | null): { fix: boolean; con
  *  connection still being made has only its step to say. */
 export type Trouble = IntegrationTrouble | "secret";
 export const troubleOf = (connection: Connection): Trouble | null =>
-  stageOf(connection) !== "connected" ? null : (connection.trouble ?? (connection.unsigned ? "secret" : null));
+  stageOf(connection) !== "connected" ? null : (connection.trouble ?? (connection.unsigned && callsByHand(connection) ? "secret" : null));
 
 /** The tag beside a service's name. */
 export function badgeOf(connection: Connection | null): { text: string; tone: "ok" | "warn" } | null {
@@ -248,7 +272,10 @@ export const unanswered = (before: Connection, after: Connection): boolean =>
 export const unansweredWords = (service: ServicePage): string => `${service.name} didn’t answer. Doklin tries again within half an hour.`;
 
 export const onlyLabel = (service: ServicePage): string => `${service.name} folders`;
-export const onlyHint = (service: ServicePage): string => `Which of your ${service.name} folders meetings come from.`;
+/** One that is asked looks again at a meeting put in a folder later; one that
+ *  calls says it once. */
+export const onlyHint = (service: ServicePage, connection: Connection): string =>
+  `Which of your ${service.name} folders meetings come from.${connection.how === "key" ? ` A meeting has to be in one by the time ${service.name} writes its summary.` : ""}`;
 export const ONLY_ALL = "All meetings";
 export const onlyFull = (only: Connection["only"]): boolean => only.length >= ONLY_MOST;
 export const ONLY_FULL = `${ONLY_MOST} folders at most.`;
@@ -263,7 +290,14 @@ export const onlyChoices = (there: Connection["only"], only: Connection["only"])
   ...only.filter((one) => !there.some((t) => t.id === one.id)),
 ];
 
+/** Of the webhook a key made: that it is there, and when it was last used. */
+export const madeWords = (service: ServicePage, connection: Connection, now = Date.now()): string =>
+  `Doklin made it in ${service.name} with your key.${connection.heardAt === null ? "" : ` Last heard from ${service.name} ${whenAt(connection.heardAt, now)}.`}`;
+
 /* ---------- What it brought in ---------- */
+
+/** Said while nothing has come in. */
+export const noneWords = (service: ServicePage, connection: Connection): string => (connection.how === "signin" ? service.signIn : service.key)?.none ?? "None yet.";
 
 /** One of the recent meetings: its words, and what is said of one that is
  *  no note. */

@@ -7,7 +7,8 @@
 // and Fireflies disconnected, its note still here. Then Granola, in its two:
 // signed in to on its own page in iOS's sheet, which closes by itself once
 // the domain has the account; the folder; and a meeting brought in by
-// *Check now*.
+// *Check now*. And over to its API key: no more checks, and a meeting Granola
+// calls about.
 
 import XCTest
 
@@ -131,6 +132,27 @@ final class IntegrationsUITests: UITestCase {
         record("Granola's folders")
         back()
         waits(for: expect(marked("integration-only"), "the folders' row, back"), "label CONTAINS %@", "Sales", "the folder in its row")
+
+        // Over to an API key, all meetings again: there is nothing to check
+        // and no webhook to add, and what Granola calls about is here.
+        marked("integration-only").tap()
+        expect(marked("integration-only-all"), "all meetings").tap()
+        waits(for: marked("integration-only-all"), "selected == true AND label CONTAINS %@", "All meetings", "all meetings, chosen")
+        back()
+        reveal(marked("integration-use-key"), "an API key instead").tap()
+        type("harness-granola-key", into: expect(app.secureTextFields["integration-key"], "the key's field"))
+        record("Granola, a key to go over to")
+        marked("integration-key-save").tap()
+        let webhook = reveal(marked("integration-webhook"), "the webhook the key made")
+        XCTAssertTrue(webhook.label.contains("Doklin made it"), webhook.label)
+        XCTAssertFalse(marked("integration-use-key").exists, "a key offered, with one given")
+        XCTAssertFalse(marked("integration-check").exists, "Check now, with a key")
+        record("Granola, with a key")
+        try ask("granolaCalls?title=Budget")
+        back()
+        expect(marked("integration-granola"), "Granola in the list, again").tap()
+        let called = reveal(marked("integration-item"), "the newest of the recent ones")
+        waits(for: called, "label CONTAINS %@", "Budget", "the meeting Granola called about")
 
         reveal(marked("integration-disconnect"), "Disconnect").tap()
         answer("Disconnect")
