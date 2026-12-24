@@ -60,7 +60,7 @@ Read a doc only when the change is in its area.
 | `engine/` (not `versions/`), `src-tauri/src/engine.rs`, `src/cloud.ts`, sync | `docs/cloud.md` |
 | Publishing, public pages | `docs/cloud-publishing.md` |
 | The Drive (files that are not documents): its rules, tables, routes, `doklin drive`, uploads, replacing, sharing, file types, the apps' Drive and viewer, links, comments, tags, files in notes and on pages, the sweep | `docs/drive.md` |
-| People, spaces, leases, notifications, agents, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
+| People, spaces, leases, notifications, agents, webhooks, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
 | Worker routes, bucket, D1, the file list | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |
 | Custom views: the `.view` file and how it travels with its note, the structure a view sees, its selectors and stylesheet, the fit check, what drawing a view sets, islands (`src/viewFile.ts`, `viewSelector.ts`, `viewFit.ts`, `viewValues.ts`, `viewTokens.ts`, `viewIslands.ts`, `public/island.html`) | `docs/views.md` |
@@ -71,7 +71,6 @@ Read a doc only when the change is in its area.
 | Building what is left of notifications (not built): Request access, the email digest, a browser's push | `docs/notifications-plan.md` |
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
-| Building agents in mentions and person tags (not built): an agent's inbox, `doklin inbox` | `docs/agent-mentions-plan.md` |
 | Building custom views (not built past the format, sync, `--view`, the editor's sections, drawing and islands on every app, public pages, and html kept readable and never written while people move off it): removing HTML documents | `docs/custom-views-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a

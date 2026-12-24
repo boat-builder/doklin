@@ -739,10 +739,11 @@ function folderIn(space: unknown, dir: unknown): { space: string; dir: string } 
 type Kinds = Record<Told["change"], boolean>;
 
 /** Call an agent about a folder, for `kinds`. Null when it is done. */
-async function follow(db: D1Database, member: string, agent: string, at: { space: string; dir: string }, kinds: Kinds): Promise<Refusal | null> {
+async function follow(db: D1Database, member: string, agent: string, at: { space: string; dir: string }, kinds: Kinds, dry = false): Promise<Refusal | null> {
   if (!kinds.added && !kinds.changed && !kinds.removed) return new Refusal(400, "Say what to call about: notes added, changed or removed.");
   const sight = await Sight.of(db, member);
   if (!sight.opens(at.space)) return new Refusal(404, "You can't open that folder any more. Choose another one.");
+  if (dry) return null;
   const head = await readHead(db, at.space);
   const dir = at.dir === "" || !head ? at.dir : (await new StoredIndex(new FileList(db, head)).spelled(`${at.dir}/x`)).slice(0, -2);
   const { meta } = await db
@@ -760,7 +761,11 @@ async function follow(db: D1Database, member: string, agent: string, at: { space
 
 /** Stop calling an agent about a folder. False when it was not called about
  *  it. Its person's word that they can't open one goes with the last such. */
-async function unfollow(db: D1Database, agent: string, at: { space: string; dir: string }): Promise<boolean> {
+async function unfollow(db: D1Database, agent: string, at: { space: string; dir: string }, dry = false): Promise<boolean> {
+  if (dry) {
+    const there = db.prepare("SELECT 1 AS there FROM webhook_folders WHERE agent_id = ?1 AND space_id = ?2 AND dir_key = ?3");
+    return (await there.bind(agent, at.space, at.dir.toLowerCase()).first()) !== null;
+  }
   const [gone] = await db.batch([
     db.prepare("DELETE FROM webhook_folders WHERE agent_id = ?1 AND space_id = ?2 AND dir_key = ?3").bind(agent, at.space, at.dir.toLowerCase()),
     db
@@ -898,9 +903,11 @@ export async function handleCalls(c: AgentCall): Promise<Response> {
   if (section instanceof Refusal) return json({ error: section.error }, section.status);
   if (typeof section === "string") return json({ error: "Name one folder, or a whole section, like Library/Meetings." }, 400);
   const at = { space: section.space, dir: storedPath(section, path, true) ?? "" };
-  if (request.method === "DELETE") return (await unfollow(db, who.id, at)) ? said() : json({ error: `This agent is not called about ${path}.` }, 404);
+  // Said dry, it is refused as it would be, and nothing changes.
+  const dry = c.url.searchParams.get("dry") === "1";
+  if (request.method === "DELETE") return (await unfollow(db, who.id, at, dry)) ? said() : json({ error: `This agent is not called about ${path}.` }, 404);
   const head = at.dir === "" ? null : await readHead(db, at.space);
   if (head && !(await new StoredIndex(new FileList(db, head)).isFolder(at.dir))) return json({ error: `there is no folder "${path}"` }, 404);
-  const no = await follow(db, auth.memberId, who.id, at, { added: body.added === true, changed: body.changed === true, removed: body.removed === true });
+  const no = await follow(db, auth.memberId, who.id, at, { added: body.added === true, changed: body.changed === true, removed: body.removed === true }, dry);
   return no ? json({ error: no.error }, no.status) : said();
 }

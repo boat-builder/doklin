@@ -17536,6 +17536,13 @@ await test("webhooks: a tag is sent the moment it is written, with its person's 
     assert.deepEqual(await answers(bo.token), [[mine.id, "", file]]);
     assert.equal((await told(bo.token)).filter((n) => n.kind === "mention").length, 0, "told once, not as a mention too");
     assert.deepEqual(await answers(ada.token), []);
+
+    // In their My files too, where a mention tells nobody.
+    const idea = fidOfPath("Ideas.md", bos);
+    const its = await ask("/api/agent/comments", mine.token, { method: "POST", body: { path: "My files/Ideas", on: "One", body: "A thread." } });
+    await tag({ space: bos, file: idea, thread: its.json.thread, comment: 9 });
+    await ask("/api/agent/comments", mine.token, { method: "POST", body: { path: "My files/Ideas", thread: its.json.thread, body: "Done." } });
+    assert.deepEqual((await answers(bo.token))[0], [mine.id, bos, idea]);
   });
 });
 
@@ -17856,6 +17863,8 @@ await test("webhooks: an agent says itself which folders it is called about, and
     await mac(ada.token, { "Meetings/Two.md": "Two" });
     await later(6);
     assert.deepEqual(heard(), [["added Library/Meetings/Two"]]);
+    assert.equal((await calls("DELETE", undefined, "?path=Library&dry=1")).json.folders.length, 2);
+    assert.equal((await calls("PUT", { path: "Library/Meetings", changed: true }, "?dry=1")).json.folders[0].changed, false);
     assert.equal((await calls("DELETE", undefined, "?path=Library")).json.folders.length, 1);
     assert.equal((await calls("DELETE", undefined, "?path=Library")).status, 404);
     const team = await newAgent(ada.token, "Team bot", ["read"], { workspace: true });
