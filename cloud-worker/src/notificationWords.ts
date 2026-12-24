@@ -6,7 +6,9 @@
 // made you Owner of “logo.svg”"), are worded here, in the push, by the
 // engine and by the browser's list (`onFile`): change all.
 
-import type { IntegrationTrouble, NotificationKind, WebhookTrouble } from "./wire";
+import type { Notification, NotificationKind } from "./wire";
+
+type Trouble = NonNullable<Notification["trouble"]>;
 
 /**
  * What one says. `by` is who did it, in words. `name` is what it is about —
@@ -58,7 +60,7 @@ export function notificationText(
 
 /** What an `integration` one says: why what `service` brings in stopped
  *  arriving, and what its reader does about it. Null: it is settled since. */
-export function integrationText(service: string, trouble: IntegrationTrouble | null): string {
+export function integrationText(service: string, trouble: Trouble | null): string {
   switch (trouble) {
     case "key":
       return `${service} no longer accepts your API key, so nothing new arrives. Paste a new key`;
@@ -73,7 +75,7 @@ export function integrationText(service: string, trouble: IntegrationTrouble | n
 
 /** What a `webhook` one says: why `agent`, its reader's own, is not called,
  *  or not about all it was. Null: a reason this does not know. */
-export function webhookText(agent: string, trouble: WebhookTrouble | null): string {
+export function webhookText(agent: string, trouble: Trouble | null): string {
   switch (trouble) {
     case "limit":
       return `Calls to ${agent} about files are paused: there were as many today as you allow`;

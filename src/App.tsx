@@ -2909,6 +2909,11 @@ export default function App() {
         setCloudPage("integrations");
         return;
       }
+      // An agent of theirs that is no longer called: the Agents page.
+      if (item.kind === "webhook") {
+        setCloudPage("agents");
+        return;
+      }
       // A mention in a comment on a Drive file, or a person tag of one: the
       // Drive in the documents' place, the file in its viewer — a mention's
       // with its Comments showing, a tag's with its Details. A Drive share:
