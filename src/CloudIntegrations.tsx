@@ -428,13 +428,8 @@ function About({ cloud, service, onOpenExternal }: Parts) {
         <div className="integ-preview" aria-hidden>
           <div className="integ-preview-note">
             <span className="integ-preview-title">{dayHere()} Weekly sync</span>
-            <span className="integ-preview-tags">
-              <span>
-                Created <b>today</b>
-              </span>
-              <span>
-                Created by <b>{service.name}</b>
-              </span>
+            <span className="integ-preview-line">
+              <span>Recording in {service.name}</span> · 42 minutes · Maya, Omar
             </span>
             <span className="integ-preview-heading">Summary</span>
             <i style={{ width: "82%" }} />
@@ -756,6 +751,10 @@ function FolderStep({ integrations, connection, onSaved, ...parts }: Parts & { c
         <button className="modal-btn is-primary" data-testid="integration-folder-save" disabled={busy} onClick={() => void save()}>
           Continue
         </button>
+        {/* The folder chosen may not be among the ones a search lists. */}
+        <span className="integ-note" data-testid="integration-folder-into">
+          Into {folderWords(path)}
+        </span>
       </div>
       {error && <div className="modal-error">{error}</div>}
     </div>

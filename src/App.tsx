@@ -9675,8 +9675,16 @@ function Settings({
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useDismiss(() => setOpen(false), wrapRef, open);
+
+  // In a window too short for the whole menu it opens at its end, which is
+  // beside the gear and has the update that the gear's badge is about.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (open && menu) menu.scrollTop = menu.scrollHeight;
+  }, [open]);
 
   const updateAvailable = update?.phase === "available";
   const hasFileRows =
@@ -9696,7 +9704,7 @@ function Settings({
   return (
     <div ref={wrapRef} className={`settings-wrap${docked ? " is-docked" : ""}`}>
       {open && (
-        <div className="settings-popover" role="menu" aria-label="Settings">
+        <div ref={menuRef} className="settings-popover" role="menu" aria-label="Settings">
           {hasFileRows && <div className="settings-section-label">File</div>}
           {onNewNote && (
             <button
