@@ -111,10 +111,9 @@ class UITestCase: XCTestCase {
     /// something to say, and a list at its end slides down when the bar
     /// leaves: a tap that lands while it slides opens nothing. A button can
     /// take a tap and do nothing too, as Add on a library's people, Restore
-    /// under Recently deleted and a day in an @ list once did. A person taps
-    /// again, and so does this: only on
-    /// something that is gone, or disabled while it works, once it has
-    /// taken a tap.
+    /// under Recently deleted, a day in an @ list and iOS's own Continue once
+    /// did. A person taps again, and so does this: only on something that is
+    /// gone, or disabled while it works, once it has taken a tap.
     @discardableResult
     func tap(
         _ row: XCUIElement, _ name: String, for opened: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line

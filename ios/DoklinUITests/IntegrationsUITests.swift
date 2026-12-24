@@ -107,8 +107,9 @@ final class IntegrationsUITests: UITestCase {
         // iOS asks whether the app may use the page; then Granola's own
         // (serve-worker.mjs's), and the domain's, which says whose Doklin
         // the meetings go to.
-        expect(XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"], "iOS asking about the page").tap()
-        expect(app.webViews.links["Allow"].firstMatch, "Granola's page").tap()
+        // A tap as iOS's question comes up can do nothing, hence `tap(_:_:for:_:)`.
+        let asked = expect(XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"], "iOS asking about the page")
+        tap(asked, "iOS's Continue", for: app.webViews.links["Allow"].firstMatch, "Granola's page").tap()
         expect(app.webViews.buttons["Connect"].firstMatch, "the domain's page after it")
         record("the domain's page, over the app")
         app.webViews.buttons["Connect"].firstMatch.tap()
