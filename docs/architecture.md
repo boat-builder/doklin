@@ -1116,7 +1116,10 @@ What a row is and who is told: [cloud-worker/README.md](../cloud-worker/README.m
   after it is drawn, the change report 200ms after an edit: Milkdown
   cancels both since 7.21.3). `verify-harness/drive-reopen.mjs` closes
   editors (the app's and the iPhone's) in those moments and fails on any
-  page error.
+  page error. Its view closes with its first part (`viewClosesFirst`,
+  `src/crepeParts.ts`), where Milkdown would destroy it last, some moments
+  after the parts it draws with are gone. So `view.isDestroyed` is enough to
+  ask before telling an editor something from outside it.
 - Every editor is Crepe's builder with the features `src/crepeParts.ts`
   lists, never Crepe's own class, which brings in every feature it has
   (the MDX editor, the AI's), used or not.

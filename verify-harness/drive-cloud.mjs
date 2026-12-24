@@ -69,7 +69,11 @@ const browser = await chromium.launch(
 const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 const page = await context.newPage();
-page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
+const pageErrors = [];
+page.on("pageerror", (e) => {
+  pageErrors.push(e.message);
+  console.log("PAGEERROR:", e.message);
+});
 
 const PORT = process.env.PORT ?? "1420";
 await page.goto(`http://localhost:${PORT}/verify-harness/cloud.html`);
@@ -1490,9 +1494,23 @@ step(
     joinDoor === "Join a workspace…",
   wsListed.join(" · "),
 );
+/* …and back with a note open, to a workspace with no tab of its own: its
+   editor closes as the window says whose Drive links it shows now */
+await page.locator('[data-tree-path="/docs/Library/other.md"]').click();
+await poll(async () => (await page.locator(".tab.is-active .tab-label").innerText()) === "other" && (await page.locator(".ProseMirror").count()) === 1);
+await settle();
 await page.locator(".sidebar-header-button").click();
 await tid("sidebar-menu-workspace").filter({ hasText: "Notes" }).click();
-await poll(async () => (await page.locator(".sidebar-header-name").textContent()) === "Notes");
+await poll(async () => (await page.locator(".sidebar-header-name").count()) === 0 || (await page.locator(".sidebar-header-name").textContent()) === "Notes");
+await settle();
+step(
+  "switcher, with a note open: the workspace with no tab of its own opens, its sidebar there and no note open",
+  (await page.locator(".sidebar-header-name").count()) === 1 &&
+    (await page.locator(".tab").count()) === 0 &&
+    (await page.locator(".ProseMirror").count()) === 0 &&
+    pageErrors.length === 0,
+  pageErrors.join(" | "),
+);
 await setStatuses((await page.evaluate(() => window.__cloud.statuses)).filter((s) => s.root !== "/docs"));
 
 /* 24 — People, devices and agents: a page each in the Cloud window, under
@@ -2138,6 +2156,8 @@ step(
   "…and it is not shown again by the list being read a second time",
   (await tid("access-removed").count()) === 0,
 );
+
+step("nothing in the whole walk threw", pageErrors.length === 0, pageErrors.join(" | "));
 
 await browser.close();
 const failed = results.filter((r) => !r.ok);
