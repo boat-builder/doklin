@@ -517,13 +517,20 @@ function webhooksOf(ws: Workspace, saving: Saving): CloudWebhooks {
       throw e;
     }
   };
+  /** Set up or removed, the agent is one more or one fewer that this person
+   *  can tag, which the domain's list of people says. */
+  const relisted = async (asked: Promise<WebhookAnswer>): Promise<WebhookAnswer> => {
+    const now = await asked;
+    await ws.probe().catch(() => {});
+    return now;
+  };
   return {
     webhook(_root, agent, ask) {
       switch (ask.do) {
         case "show":
           return answer("GET", at(agent));
         case "set":
-          return answer("PUT", at(agent), { service: ask.service, ...(ask.url === null ? {} : { url: ask.url.trim() }), key: ask.key.trim() });
+          return relisted(answer("PUT", at(agent), { service: ask.service, ...(ask.url === null ? {} : { url: ask.url.trim() }), key: ask.key.trim() }));
         case "most":
           return answer("POST", at(agent), { most: ask.most });
         case "test":
@@ -534,7 +541,7 @@ function webhooksOf(ws: Workspace, saving: Saving): CloudWebhooks {
         case "unfollow":
           return answer("DELETE", at(agent, `/folders${query(ask)}`));
         case "remove":
-          return answer("DELETE", at(agent));
+          return relisted(answer("DELETE", at(agent)));
       }
     },
     added: async (_root, agent, folder) => (await ofIts(askJson<{ added: number }>("GET", at(agent, `/folder${query(folder)}`)))).added,

@@ -116,6 +116,7 @@ export default function CloudPanel({
   onIntegration,
   webhook,
   onWebhook,
+  onTaggable,
   pendingDeletePaths,
   pendingAdds,
   versions,
@@ -143,6 +144,8 @@ export default function CloudPanel({
   /** On the Agents page, the agent whose webhook's page shows. */
   webhook: WebhookAt;
   onWebhook: (at: WebhookAt) => void;
+  /** An agent can be tagged from now on, or no more. */
+  onTaggable: () => void;
   /** The paths of the held deletions, from the last event (may be empty after a relaunch). */
   pendingDeletePaths: string[];
   /** The held new documents' folders, from the last event for this workspace
@@ -228,7 +231,7 @@ export default function CloudPanel({
 
   const connects = cloud != null && integrations != null && mayOn(cloud, "integrations.own");
   const connections = useIntegrations(connects ? cloudRoot : null);
-  const called = useWebhook(cloudRoot, webhook);
+  const called = useWebhook(cloudRoot, webhook, onTaggable);
 
   // The pages this person has here, in the rail's groups.
   const groups: { label: string | null; items: RailItem[] }[] = [];

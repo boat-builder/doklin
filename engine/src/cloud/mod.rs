@@ -707,6 +707,17 @@ fn workspace_call(core: &Core, root: &str) -> Result<WorkspaceCall, String> {
     Ok(WorkspaceCall { remote, endpoint, domain, device })
 }
 
+/// Have the workspace's engine ask the domain again who is here and what this
+/// person may do: something that says so was changed.
+fn probe_soon(core: &Core, root: &str) {
+    let _ = with_inner(core, |inner| {
+        if let Some(engine) = inner.engines.get(root) {
+            let _ = engine.tx.send(EngineCmd::Probe);
+        }
+        Ok(())
+    });
+}
+
 /* ---------- The commands ---------- */
 
 /// Every connected workspace's status — the frontend's whole model.
@@ -923,12 +934,7 @@ pub async fn cloud_people(core: &Arc<Core>, root: String) -> Result<People, Stri
     // The engine learned what this Mac may do when it last probed, and a role
     // can have changed since. Whoever opens this view is looking at the
     // answer; have the engine ask again, so the rest of the panel agrees.
-    let _ = with_inner(core, |inner| {
-        if let Some(handle) = inner.engines.get(&root) {
-            let _ = handle.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    });
+    probe_soon(core, &root);
     Ok(people)
 }
 
@@ -1189,12 +1195,7 @@ pub async fn cloud_worker_update(core: &Arc<Core>, root: String) -> Result<remot
     let call = workspace_call(core, &root)?;
     let events = core.events();
     let updated = worker::update(&call.remote, &root, events.as_ref(), worker::PATIENCE).await.map_err(|e| worker::describe(&call.domain, e));
-    with_inner(core, |inner| {
-        if let Some(h) = inner.engines.get(&root) {
-            let _ = h.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    })?;
+    probe_soon(core, &root);
     updated
 }
 
@@ -1514,12 +1515,8 @@ pub async fn cloud_set_plan(core: &Arc<Core>, root: String, plan: String) -> Res
         other => flows::describe(&call.domain, other.into()),
     })?;
     // The engine reads the new limits off the domain, as it reads them always.
-    with_inner(core, |inner| {
-        if let Some(h) = inner.engines.get(&root) {
-            let _ = h.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    })
+    probe_soon(core, &root);
+    Ok(())
 }
 
 /// Whether the domain tells phones whose app is closed: on until the
@@ -1533,12 +1530,8 @@ pub async fn cloud_set_workspace_push(core: &Arc<Core>, root: String, on: bool) 
         other => flows::describe(&call.domain, other.into()),
     })?;
     // The status says what the domain says: read it again.
-    with_inner(core, |inner| {
-        if let Some(h) = inner.engines.get(&root) {
-            let _ = h.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    })
+    probe_soon(core, &root);
+    Ok(())
 }
 
 /// A window gained focus or lost it; `folder` is the folder it shows, if

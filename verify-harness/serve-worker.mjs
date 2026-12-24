@@ -14,7 +14,13 @@
 // asks when it updates itself (cloud-worker/src/update.ts): here no release
 // is out, and Cloudflare knows of no token. Nor Fireflies: here one key opens
 // one account of it, FIREFLIES_KEY, and every meeting it is asked for is the
-// same one, an hour old.
+// same one, an hour old. Nor anybody's bot: the one an agent's webhook can
+// call here is at BOT_URL and takes BOT_KEY. /__bot has what it was sent, and
+// `POST /__bot {"answers": false}` has nothing answer there until it is told
+// otherwise.
+//
+// `POST /__later {"minutes": 6}` moves the worker's clock on and has its
+// timer run (cloud-worker/src/everyFive.ts), which nothing else here does.
 //
 //   node verify-harness/serve-worker.mjs [--no-app] [--seed views]   # http://localhost:8787
 //
@@ -83,6 +89,10 @@ function fireflies(key, query) {
     },
   };
 }
+// The bot, at an address of a service the worker knows by any name.
+const BOT_URL = "https://bot.example.com/routines/doklin";
+const BOT_KEY = "harness-bot-key";
+const bot = { answers: true, calls: [] };
 /** Every notification the worker handed the relay, oldest first: `{to, env, kind, id, sealed, key}`. */
 const handed = [];
 const realFetch = globalThis.fetch;
@@ -93,6 +103,12 @@ globalThis.fetch = async (input, init) => {
   }
   if (url === FIREFLIES) {
     return Response.json(fireflies(new Headers(init.headers).get("authorization")?.replace(/^Bearer /, ""), JSON.parse(init.body).query));
+  }
+  if (url === BOT_URL) {
+    if (!bot.answers) throw new TypeError("nothing answers there");
+    if (new Headers(init.headers).get("authorization") !== `Bearer ${BOT_KEY}`) return new Response(null, { status: 401 });
+    bot.calls.push(JSON.parse(init.body));
+    return new Response(null, { status: 200 });
   }
   if (url !== RELAY) return realFetch(input, init);
   const { pushes } = JSON.parse(init.body);
@@ -123,15 +139,30 @@ const ctx = {
   },
 };
 
+const clock = Date.now;
+let ahead = 0;
+Date.now = () => clock() + ahead;
+/** Noon, which is not when the day's sweep runs. */
+const TIMER_AT = Date.UTC(2026, 0, 1, 12);
+
 const server = createServer(async (req, res) => {
-  if (req.url === "/__relay") {
+  const json = (what) => {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(handed));
-    return;
-  }
+    res.end(JSON.stringify(what));
+  };
+  if (req.url === "/__relay") return json(handed);
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks);
+  if (req.url === "/__bot") {
+    if (req.method === "POST") bot.answers = JSON.parse(body.toString()).answers;
+    return json({ url: BOT_URL, key: BOT_KEY, ...bot });
+  }
+  if (req.url === "/__later") {
+    ahead += JSON.parse(body.toString()).minutes * 60_000;
+    await worker.scheduled({ scheduledTime: TIMER_AT }, env, ctx);
+    return json({ now: Date.now() });
+  }
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
     if (typeof v === "string") headers.set(k, v);

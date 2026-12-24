@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::remote::{AgentTag, HttpRemote, RemoteError};
-use super::{agent_tags, flows, with_inner, workspace_call};
+use super::{agent_tags, flows, probe_soon, with_inner, workspace_call};
 use crate::Core;
 
 /// A folder an agent is called about: a section (`""` Library) and a folder
@@ -67,10 +67,15 @@ pub enum WebhookAsk {
     Remove,
 }
 
-/// One agent's webhook: shown, or changed.
+/// One agent's webhook: shown, or changed. Set up or removed, the agent is
+/// one more or one fewer that this person can tag, which the directory says.
 pub async fn cloud_webhook(core: &Arc<Core>, root: String, agent: String, ask: WebhookAsk) -> Result<Value, String> {
     let call = workspace_call(core, &root)?;
-    call.remote.webhook(&agent, &ask).await.map_err(|e| describe(&call.domain, e))
+    let answer = call.remote.webhook(&agent, &ask).await.map_err(|e| describe(&call.domain, e))?;
+    if matches!(ask, WebhookAsk::Set { .. } | WebhookAsk::Remove) {
+        probe_soon(core, &root);
+    }
+    Ok(answer)
 }
 
 /// How many files were added to a folder in the last thirty days: what

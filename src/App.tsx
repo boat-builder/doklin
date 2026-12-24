@@ -8948,6 +8948,7 @@ export default function App() {
           onIntegration={setCloudIntegration}
           webhook={cloudAgent}
           onWebhook={setCloudAgent}
+          onTaggable={() => readDirectory(false)}
           pendingDeletePaths={
             pendingDeletes && pendingDeletes.root === workspaceRoot ? pendingDeletes.paths : []
           }

@@ -774,7 +774,8 @@ Who is told of one: [cloud.md](cloud.md) *Notifications*.
 The `@` list:
 
 - **Three groups: Date, People, Documents**, of three, five and six rows at
-  most. With nothing typed its first row is *Today*, so Enter on a bare `@`
+  most; in a comment's box *Your agents*, of five, after People. With
+  nothing typed its first row is *Today*, so Enter on a bare `@`
   writes today's date. Where it opens is `opensAt`: after a space or
   punctuation, never inside a word (an email address stays one), in code or
   in a link's words.
@@ -785,6 +786,9 @@ The `@` list:
   a minute ago is in it ([cloud.md](cloud.md) *Notifications*). A note in no
   section, an untitled one and a folder that does not sync offer no people
   (`LinkContext.people` null).
+- **Your agents are the reader's own that Doklin can call** (`callable`,
+  `src/docAgents.ts`: `webhook` on the directory's row), and only in a
+  comment: a note's text offers none, nor does a comment in the Drive.
 - **Who can open the note comes first** (`LinkContext.readers`, from
   `audienceOf`, `src/cloud.ts`: everyone in Library, its person alone in My
   files, a share's `members` and `above`), then a line, then everyone else.
@@ -808,6 +812,21 @@ The `@` list:
   The iPhone's note is this code in its editor's page; its comment fields
   are native and ask a port (`Markdown/AtList.swift`), held to
   `verify-harness/at-fixture.json`: **change both**.
+
+Agents in the comments (`src/docAgents.ts`, `src/useAgentTags.ts`):
+
+- **A tag of an agent is words in the sidecar and nothing else**: no record,
+  no id. It is a pill for the one person whose agent it is, in what they
+  wrote themself (`agentsIn`), and plain words to everybody else. A person
+  of the same name wins it (`taggable`).
+- **Posting is what calls** (`onSaid`, `Editor.tsx`; `onSaid`, `App.tsx`): a
+  comment first posted, a reply, or an edit that newly tags one. What was
+  there before calls nobody, whoever wrote it.
+- **The line under a tag is its writer's alone** (`tagLines`): it is what
+  the domain says became of the call, with one thing to do about it, and
+  goes once that agent has written in the thread. An agent's own entry says
+  *Agent* beside its name (`byAgent`).
+- What they say is held to `verify-harness/webhooks-fixture.json`.
 - **The pointer chooses a row only by moving** (`AtListView.pointer`): a
   list that opens, or is drawn again, under a pointer at rest leaves the
   choice with the keyboard. A browser tells a row the pointer is on it when

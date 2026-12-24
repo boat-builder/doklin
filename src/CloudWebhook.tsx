@@ -63,9 +63,12 @@ export type WebhookHeld = {
   ask: (what: WebhookAsk) => Promise<void>;
 };
 
-/** The webhook of the agent `at`, asked for when its page opens. */
-export function useWebhook(root: string | null, at: WebhookAt): WebhookHeld {
+/** The webhook of the agent `at`, asked for when its page opens. `onTaggable`:
+ *  it was set up or removed, so whom the reader can tag is another list. */
+export function useWebhook(root: string | null, at: WebhookAt, onTaggable: () => void): WebhookHeld {
   const { webhooks } = backend;
+  const taggable = useRef(onTaggable);
+  taggable.current = onTaggable;
   const agent = at?.id ?? null;
   const [held, setHeld] = useState<{ agent: string; answer: WebhookAnswer | null; error: string | null } | null>(null);
   // An answer that was on its way when something changed is older than the
@@ -78,6 +81,7 @@ export function useWebhook(root: string | null, at: WebhookAt): WebhookHeld {
       const mine = turn.current;
       const answer = await webhooks.webhook(root, agent, what);
       if (turn.current === mine) setHeld({ agent, answer, error: null });
+      if (what.do === "set" || what.do === "remove") taggable.current();
     },
     [root, agent, webhooks],
   );

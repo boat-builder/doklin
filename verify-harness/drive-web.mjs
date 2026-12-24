@@ -125,6 +125,19 @@
 //   - its folder and private meetings are the worker's, and still so after a
 //     reload.
 //
+// And the agents Doklin calls (the `webhooks` group), with serve-worker.mjs
+// standing in for a bot, and moving the worker's clock on:
+//
+//   - an agent's webhook is set up from a browser, a refused key said, and
+//     the login made there is one the agent works with;
+//   - tagged in a comment, the bot is sent the comment, the path and a link
+//     and nothing of the note, once the comment is on the domain; one it does
+//     not answer is tried by itself, and says so;
+//   - its answer in the thread is marked as an agent's, and told of;
+//   - a note its person writes in a folder it is called about is sent once
+//     nobody has typed in it for five minutes; what an agent writes and
+//     what somebody only opened never is.
+//
 // A real domain is https, and a Secure cookie needs it (WebKit keeps none
 // over http, localhost included), so the worker is driven through a TLS
 // front this file runs, with a certificate it makes for the run (`openssl`).
@@ -135,7 +148,7 @@
 //   (cd verify-harness && npm install && npx playwright install)   # once
 //   node verify-harness/drive-web.mjs                 # every engine installed
 //   ENGINES=chromium node verify-harness/drive-web.mjs
-//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, links, integrations, cache
+//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, links, integrations, webhooks, cache
 import { chromium, firefox, webkit } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
@@ -151,7 +164,7 @@ import { readList } from "../cloud-worker/test/seed.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENGINES = { chromium, firefox, webkit };
 const wanted = (process.env.ENGINES ?? "chromium,firefox,webkit").split(",").map((s) => s.trim()).filter(Boolean);
-const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,links,integrations,cache").split(",").map((s) => s.trim()));
+const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,links,integrations,webhooks,cache").split(",").map((s) => s.trim()));
 
 const results = [];
 const step = (name, ok, detail = "") => {
@@ -3500,6 +3513,177 @@ async function driveIntegrations(name) {
   await browser.close();
 }
 
+/* ---------- The agents Doklin calls ---------- */
+
+const harness = async (path, json) =>
+  (await fetch(`http://localhost:${WORKER_PORT}${path}`, json === undefined ? {} : { method: "POST", body: JSON.stringify(json) })).json();
+/** The worker's clock, `minutes` on, and its timer run. */
+const later = (minutes) => harness("/__later", { minutes });
+
+// An agent called from a browser, with the worker's own answers. What the
+// pages and the line under a tag do with every answer there is,
+// drive-webhooks.mjs holds.
+async function driveWebhooks(name) {
+  const say = (what, ok, detail) => step(`${name}, webhooks: ${what}`, Boolean(ok), detail);
+  const browser = await ENGINES[name].launch();
+  const trouble = [];
+  const her = await signedIn(browser, trouble)("the owner");
+  await her.signIn(`doklin-invite ${ORIGIN} ${await deviceCode()}`);
+  const { page, at, text } = her;
+  const shows = (id, ms = 20_000) => at(id).first().waitFor({ timeout: ms }).then(() => true, () => false);
+  const NAME = `Scout in ${name}`;
+  const { agent } = await (
+    await owner("/api/auth/agents", {
+      method: "POST",
+      json: { name: NAME, scopes: ["read", "comment", "edit"], codeHash: createHash("sha256").update(NAME).digest("hex"), expiresAt: Date.now() + 3_600_000 },
+    })
+  ).json();
+  const bot = await harness("/__bot");
+  const calls = async () => (await harness("/__bot")).calls.slice(bot.calls.length);
+
+  /* 1 — set up: a login of its own, a refused key, a test call */
+  await her.show("agents");
+  await at(`agent-webhook-${agent.id}`).click();
+  await at("webhook-service-claude").click();
+  await at("webhook-login-make").click();
+  await shows("webhook-login");
+  const login = await at("webhook-login").inputValue();
+  /** The agent's own calls, as `doklin` makes them: a note's text, or JSON. */
+  const as = (path, body, method = "POST") =>
+    fetch(`http://localhost:${WORKER_PORT}${path}`, {
+      ...(body === undefined ? {} : { method, body: typeof body === "string" ? body : JSON.stringify(body) }),
+      headers: { authorization: `Bearer ${login.split("@")[0]}`, "content-type": typeof body === "string" ? "text/markdown" : "application/json" },
+    });
+  const me = await (await as("/api/agent/me")).json().catch(() => null);
+  say("a login to keep is made on the page, for this domain, and the agent works with it", login.endsWith(`@localhost:${PORT}`) && me?.agent?.id === agent.id, JSON.stringify(me).slice(0, 160));
+  await at("webhook-again-1").click();
+  await at("webhook-service-grok").click();
+  await at("webhook-next").click();
+  await at("webhook-url").fill(bot.url);
+  await at("webhook-key").fill("not-its-key");
+  await at("webhook-save").click();
+  const refused = (await shows("webhook-line-error")) ? await text("webhook-line-error") : "";
+  await at("webhook-key").fill(bot.key);
+  await at("webhook-save").click();
+  const taken = await shows("webhook-taken");
+  say("a key the bot refuses is said, and its own is taken by a test call", refused.includes("refused the key") && taken && (await calls()).map((c) => c.event).join() === "test", refused);
+
+  /* 2 — a folder */
+  await at("webhook-add-folder").click();
+  await at("folder-find").fill("Projects");
+  await at("folders").locator("li button", { hasText: "Library / Projects" }).first().click();
+  await shows("webhook-added-line");
+  const counted = await until(async () => /in the last 30 days/.exec(await text("webhook-added-line"))?.input ?? null);
+  await at("webhook-kind-changed").check();
+  await at("webhook-folder-save").click();
+  const listed = (await shows("webhook-folder")) ? await text("webhook-folder") : "";
+  say("a folder of Library is one it is called about", listed.includes("Library / Projects") && counted, `${counted} ${listed}`);
+  await page.locator(".cloud-modal .modal-close").click();
+
+  /* 3 — tagged in a comment */
+  const line = () => at("comment-tag-line").allInnerTexts();
+  const reply = async (words) => {
+    const box = page.locator(".comment-reply-composer textarea").first();
+    await box.click();
+    await page.keyboard.type("@Scout");
+    await until(async () => (await page.locator('.doc-mention-menu.for-comment [data-kind="agent"].selected').count()) === 1);
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(words);
+    await page.keyboard.press("Enter");
+  };
+  await page.locator(`[data-tree-path="${LIBRARY}/Comments.md"]`).click();
+  await page.getByText("Say it plainer.").first().waitFor({ timeout: 30_000 });
+  await page.locator(".comment-card").first().click();
+  await reply("make it one line.");
+  const sent = await until(async () => ((await line()).some((l) => l.startsWith(`Sent to ${NAME}`)) ? true : null), 30_000);
+  const call = (await calls()).at(-1);
+  const note = await storedAt("Comments.md");
+  const sidecar = await storedAt("Comments.meta.jsonl");
+  say(
+    "a tag calls it: the comment, the path, a link and the thread, and nothing the note says",
+    sent &&
+      call?.event === "tagged" &&
+      call.comment === `@${NAME} make it one line.` &&
+      call.path === "Library/Comments" &&
+      call.thread === "plain1" &&
+      call.text.includes(`doklin reply "${call.link}" plain1`) &&
+      sidecar.text.includes(call.comment) &&
+      !note.text.split("\n").some((l) => l.length > 20 && call.text.includes(l)),
+    JSON.stringify(call).slice(0, 300),
+  );
+
+  /* 4 — its answer */
+  const answer = await as("/api/agent/comments", { path: call?.path, thread: call?.thread, body: "It is one line now." });
+  const said = await until(async () => ((await page.locator(".comment-entry").last().innerText()).includes("It is one line now.") ? true : null), 40_000);
+  const entry = (await page.locator(".comment-entry").last().innerText()).replace(/\s+/g, " ");
+  await page.keyboard.press("Escape");
+  await at("bell").click();
+  const told = await until(async () => ((await at("notification").allInnerTexts()).find((n) => n.includes(NAME)) ?? null), 40_000);
+  await page.locator('[data-testid="notifications"] [title="Back to files"]').click();
+  say(
+    "its answer comes by itself, marked as an agent's, and its person is told",
+    answer.status === 200 && said && entry.includes(`${NAME} Agent`) && (await line()).length === 0 && Boolean(told),
+    `${answer.status} ${entry} | ${told}`,
+  );
+
+  /* 5 — nothing answers */
+  await harness("/__bot", { answers: false });
+  await page.locator(".comment-card").first().click();
+  await reply("and the title?");
+  const down = await until(async () => ((await line()).some((l) => l.startsWith(`Couldn’t reach ${NAME}`)) ? true : null), 30_000);
+  await harness("/__bot", { answers: true });
+  await later(6);
+  await at("comment-tag-act").first().click();
+  const reached = await until(async () => ((await line()).some((l) => l.startsWith(`Sent to ${NAME}`)) ? true : null), 30_000);
+  const again = (await calls()).filter((c) => c.comment === `@${NAME} and the title?`);
+  say("one nothing answers says so, goes by itself once something does, and goes once", down && reached && again.length === 1, `${again.length} calls`);
+
+  /* 6 — notes: written by its person, by an agent, only opened */
+  await later(6);
+  const heard = (await calls()).length;
+  await page.locator(`[data-tree-path="${LIBRARY}/Projects"]`).click();
+  for (const [note, says] of [["plan", "The plan"], ["status", "Status"]]) {
+    await page.locator(`[data-tree-path="${LIBRARY}/Projects/${note}.md"]`).click();
+    await page.locator(".editor-pane.is-focused .ProseMirror h1", { hasText: says }).waitFor({ timeout: 30_000 });
+  }
+  // At its first words: its middle is a link.
+  await page.locator(".editor-pane.is-focused .ProseMirror p").last().click({ position: { x: 6, y: 8 } });
+  await page.keyboard.press("End");
+  const from = answered.length;
+  await page.keyboard.type(` Seen in ${name}.`);
+  const saved = await until(() => answered.slice(from).find((a) => a.parts?.includes("md") && a.status === 200), 20_000);
+  const put = await as(`/api/agent/doc?path=${encodeURIComponent(`Library/Projects/By ${name}`)}`, "# By the agent\n", "PUT");
+  await later(2);
+  const early = (await calls()).slice(heard);
+  await later(6);
+  const files = (await calls()).slice(heard);
+  say(
+    "a note its person wrote is told once five minutes have gone by, and what the agent wrote and what was only opened are not",
+    put.ok &&
+      early.length === 0 &&
+      files.length === 1 &&
+      files[0].event === "files" &&
+      JSON.stringify(files[0].files.map((f) => [f.change, f.path])) === JSON.stringify([["changed", "Library/Projects/status"]]) &&
+      !files[0].text.includes(`Seen in ${name}`),
+    `${saved ? saved.path : "not saved"}, ${put.status}, ${early.length} early, ${JSON.stringify(files).slice(0, 300)}`,
+  );
+  await her.show("agents");
+  await at(`agent-webhook-${agent.id}`).click();
+  await shows("webhook-recent");
+  const recent = await at("webhook-call").allInnerTexts();
+  say("the page lists what was sent", recent.length >= 3 && recent[0].startsWith("1 file changed in Library / Projects") && recent[1].startsWith("Tagged in Comments"), JSON.stringify(recent));
+
+  /* 7 — removed */
+  await at("webhook-remove").click();
+  await at("webhook-leave-yes").click();
+  const none = await shows("webhook-step-1");
+  await page.locator(".cloud-modal .modal-close").click();
+  const refusedTag = await owner(`/api/auth/agents/${agent.id}/tags`, { method: "POST", json: { space: "", file: note.fid, thread: "plain1", comment: 1, said: "x" } });
+  say("removed, nothing calls it", none && refusedTag.status === 409, String(refusedTag.status));
+  say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
+  await browser.close();
+}
+
 let driven = 0;
 if (parts.has("files")) await driveFiles();
 for (const name of wanted) {
@@ -3516,6 +3700,7 @@ for (const name of wanted) {
   if (parts.has("boards")) await driveBoards(name);
   if (parts.has("links")) await driveLinks(name);
   if (parts.has("integrations")) await driveIntegrations(name);
+  if (parts.has("webhooks")) await driveWebhooks(name);
 }
 if (wanted.includes("chromium") && parts.has("cache")) await driveCache();
 
