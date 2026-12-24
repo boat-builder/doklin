@@ -378,7 +378,15 @@ await shot("13-connected-dark");
 await page.setViewportSize({ width: 640, height: 860 });
 await shot("14-connected-narrow");
 const wide = await page.locator(".cloud-page-scroll").evaluate((el) => el.scrollWidth - el.clientWidth);
-step("narrow: nothing runs out sideways", wide <= 0, `${wide}px`);
+const inSight = () =>
+  tid("cloud-page-integrations").evaluate((el) => {
+    const [tab, rail] = [el, el.closest(".cloud-rail")].map((e) => e.getBoundingClientRect());
+    return tab.left >= rail.left - 1 && tab.right <= rail.right + 1;
+  });
+const kept = await poll(inSight);
+await page.setViewportSize({ width: 480, height: 860 });
+const keptNarrower = await poll(inSight);
+step("narrow: nothing runs out sideways, and the rail keeps the page it is on in sight", wide <= 0 && kept && keptNarrower, `${wide}px`);
 
 /* 12 — somebody who may not: no Integrations in the rail. */
 await closeCloud();

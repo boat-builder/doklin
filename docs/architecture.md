@@ -383,7 +383,10 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
 - *Copy link*s of this window's workspace are followed in place too
   (`Cloud.follow`: `cloud_follow_link` in `src-tauri/src/cloud.rs`,
   `followLink` in `src/web/address.ts`); one of another workspace's goes to
-  `openExternal`, which on a Mac hands it to that workspace's window.
+  `openExternal`, which on a Mac hands it to that workspace's window. A page
+  that isn't held is asked of the domain before it is said not to be there,
+  since one written a moment ago reaches a device on a poll: both do, change
+  both.
 - **⌘[ and ⌘] are taken in the capture phase on the window** (`goStep`):
   Milkdown binds them to list indent and table cells, CodeMirror to a code
   block's indent, and only stopping them first keeps a Back from also
