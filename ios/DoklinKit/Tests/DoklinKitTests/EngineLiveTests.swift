@@ -886,7 +886,8 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .folder)
         let meetings = IntegrationFolders.offered(fireflies.folder, in: try XCTUnwrap(workspace.status))
         XCTAssertEqual(meetings, "My files/Meetings")
-        try await integrations.change(fireflies, folder: IntegrationFolders.folder(at: meetings, in: try XCTUnwrap(workspace.status)), isPrivate: false)
+        let into = try XCTUnwrap(IntegrationFolders.folder(at: meetings, in: try XCTUnwrap(workspace.status)))
+        try await integrations.change(fireflies, .folder(into), .extra(.private, false))
         XCTAssertEqual(IntegrationStage.of(integrations.mine(fireflies)), .webhook)
         let given = try await integrations.webhook(fireflies)
         XCTAssertTrue(given.url.contains("/api/hooks/") && !given.secret.isEmpty, given.url)
@@ -915,13 +916,46 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse((workspace.agents + workspace.mentionable).contains { $0.name == "Fireflies" })
 
         // Its settings, and disconnected: the note stays.
-        try await integrations.change(fireflies, folder: IntegrationFolder(space: "", dir: "Projects"))
-        try await integrations.change(fireflies, isPrivate: true)
+        try await integrations.change(fireflies, .folder(IntegrationFolder(space: "", dir: "Projects")))
+        try await integrations.change(fireflies, .extra(.private, true))
         XCTAssertEqual(integrations.mine(fireflies)?.folder, IntegrationFolder(space: "", dir: "Projects"))
         XCTAssertEqual(integrations.mine(fireflies)?.private, true)
         try await integrations.disconnect(fireflies)
         XCTAssertNil(integrations.mine(fireflies))
         XCTAssertTrue(workspace.files.exists(arrived))
+
+        // Granola, signed in to on its own page in some browser, which this
+        // waits for; then a folder, and it is connected. A meeting it has
+        // written up since comes in when it is asked, from the folders there
+        // that were chosen.
+        let granola = IntegrationService.granola
+        XCTAssertFalse(integrations.signedIn(granola))
+        let page = try await integrations.signIn(granola)
+        async let signingIn: Void = integrations.watchForSignIn(granola)
+        let allowed = CharacterSet.alphanumerics
+        try await ask("signedIn?page=\(try XCTUnwrap(page.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed)))")
+        await signingIn
+        XCTAssertTrue(integrations.signedIn(granola))
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .folder)
+        try await integrations.change(granola, .folder(into), .extra(.typed, false))
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .connected)
+        XCTAssertEqual(integrations.mine(granola)?.checks?.every, 180)
+        let folders = try await integrations.folders(granola)
+        XCTAssertEqual(folders.map(\.name), ["Sales", "Standup"])
+        try await integrations.change(granola, .every(60), .only([folders[0]]))
+        XCTAssertEqual(integrations.mine(granola)?.checks?.every, 60)
+        XCTAssertEqual(integrations.mine(granola)?.only, [folders[0]])
+        try await integrations.change(granola, .only([]))
+        try await ask("granolaHas?title=Pricing")
+        let asked = try await integrations.check(granola)
+        let pricing = try XCTUnwrap(asked?.recent.first, "\(String(describing: asked))")
+        XCTAssertEqual(pricing.state, "in", "\(pricing)")
+        let written = "\(meetings)/\(try XCTUnwrap(pricing.title)).md"
+        try await eventually(device, root, "Granola's meeting, a note on this device") { workspace.files.exists(written) }
+        XCTAssertTrue(try workspace.files.text(written).contains("Omar writes the notes"))
+        try await integrations.disconnect(granola)
+        XCTAssertNil(integrations.mine(granola))
+        XCTAssertTrue(workspace.files.exists(written))
 
         // Library has a history of its own; the workspace's root, which
         // holds the sections, has none.

@@ -35,15 +35,16 @@ p { margin: 0; padding: 4px 0; }
 .muted { color: var(--text-2); }
 .actions { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding-top: 20px; }
 .button {
-  display: inline-block; padding: 9px 16px; border-radius: var(--r-md); background: var(--accent);
-  color: var(--on-fill); text-decoration: none; font-weight: 600;
+  display: inline-block; padding: 9px 16px; border: 0; border-radius: var(--r-md); background: var(--accent);
+  color: var(--on-fill); text-decoration: none; font: inherit; font-weight: 600; cursor: pointer;
 }
 .button:hover { filter: brightness(1.08); }
 .quiet { color: var(--text-2); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
 .quiet:hover { color: var(--text-1); }
 `;
 
-function shell(title: string, body: string, status = 200): Response {
+/** One of the domain's own small pages: `body` is HTML, `title` words. */
+export function shell(title: string, body: string, status = 200, headers: Record<string, string> = {}): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -63,7 +64,7 @@ ${body}
 </html>`;
   return new Response(html, {
     status,
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", "x-robots-tag": "noindex" },
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", "x-robots-tag": "noindex", ...headers },
   });
 }
 

@@ -17,7 +17,8 @@ use doklin_engine::cloud::drive_uploads::UploadJob;
 use doklin_engine::cloud::invite::Pasted;
 use doklin_engine::cloud::pace::DriveLimits;
 use doklin_engine::cloud::remote::{
-    AgentLists, Connection, EveryPages, IntegrationChange, IntegrationWebhook, Integrations, MemberRecord, UnownedLibrary,
+    AgentLists, Connection, EveryPages, IntegrationChange, IntegrationWebhook, Integrations, MemberRecord, OutsideFolder,
+    UnownedLibrary,
 };
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
@@ -183,6 +184,16 @@ pub(crate) async fn cloud_integrations(app: AppHandle, root: String) -> Result<I
 #[tauri::command]
 pub(crate) async fn cloud_integration_key(app: AppHandle, root: String, service: String, key: String) -> Result<Connection, String> {
     cloud::cloud_integration_key(&core(&app)?, root, service, key).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integration_sign_in(app: AppHandle, root: String, service: String) -> Result<String, String> {
+    cloud::cloud_integration_sign_in(&core(&app)?, root, service).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integration_folders(app: AppHandle, root: String, service: String) -> Result<Vec<OutsideFolder>, String> {
+    cloud::cloud_integration_folders(&core(&app)?, root, service).await
 }
 
 #[tauri::command]

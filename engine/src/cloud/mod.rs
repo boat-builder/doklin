@@ -101,8 +101,8 @@ pub use drive::{
 };
 pub use config::device_display_name;
 pub use integrations::{
-    cloud_integration_catch_up, cloud_integration_change, cloud_integration_key, cloud_integration_remove,
-    cloud_integration_webhook, cloud_integrations,
+    cloud_integration_catch_up, cloud_integration_change, cloud_integration_folders, cloud_integration_key,
+    cloud_integration_remove, cloud_integration_sign_in, cloud_integration_webhook, cloud_integrations,
 };
 pub use terminal::log_cli_in;
 

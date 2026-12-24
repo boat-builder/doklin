@@ -14,6 +14,8 @@
 import { SEARCH_LIMIT_MAX } from "../../cloud-worker/src/layout";
 import type {
   Connection,
+  IntegrationFolders,
+  IntegrationSignIn,
   IntegrationWebhook,
   IntegrationsAnswer,
   LinkersAnswer,
@@ -482,7 +484,22 @@ function integrationsOf(): CloudIntegrations {
   return {
     list: () => askJson<IntegrationsAnswer>("GET", at),
     key: (_root, service, key) => connection(askJson("PUT", `${at}/${service}/key`, { body: { key } })),
+    async signIn(_root, service) {
+      // Opened by the press itself: a browser keeps back a tab that is only
+      // opened once an answer is in. The page gets no hold of this one.
+      const tab = window.open("", "_blank");
+      if (!tab) throw new Error("Your browser kept the page from opening. Let this site open new tabs, then try again.");
+      tab.opener = null;
+      try {
+        const { url } = await askJson<IntegrationSignIn>("POST", `${at}/${service}/sign-in`, { body: {} });
+        tab.location.replace(url);
+      } catch (e) {
+        tab.close();
+        throw e;
+      }
+    },
     change: (_root, service, change) => connection(askJson("PATCH", `${at}/${service}`, { body: change })),
+    folders: (_root, service) => onIt(askJson<IntegrationFolders>("POST", `${at}/${service}/folders`, { body: {} })).then((a) => a.folders),
     webhook: (_root, service) => onIt(askJson<IntegrationWebhook>("GET", `${at}/${service}/webhook`)),
     catchUp: (_root, service) => connection(askJson("POST", `${at}/${service}/catch-up`, { body: {} })),
     async disconnect(_root, service, memberId) {

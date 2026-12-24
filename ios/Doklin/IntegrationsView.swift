@@ -1,3 +1,4 @@
+import AuthenticationServices
 import DoklinKit
 import SwiftUI
 import UIKit
@@ -59,7 +60,7 @@ struct IntegrationsView: View {
 
 /// What a row of a service's screen leads to.
 enum IntegrationPart: Hashable {
-    case folder, key, webhook
+    case folder, only, key, webhook
 }
 
 /* ---------- Small parts ---------- */
@@ -134,6 +135,104 @@ private func refused(_ request: @MainActor () async throws -> Void) async -> Str
     }
 }
 
+/* ---------- Signing in ---------- */
+
+/// A service's own page to sign in on, in iOS's sheet for it, which has the
+/// sign-ins Safari has. What comes of it goes to the domain, and nothing
+/// comes back from the sheet: the app asks the domain while it is up
+/// (`SigningIn`), and closes it once the account is there.
+@MainActor
+@Observable
+final class SignInSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    /// The page is being asked for, or is up.
+    private(set) var busy = false
+    private(set) var showing = false
+    /// It was up since its person was last signed in: closed by hand, the
+    /// domain may have heard all the same.
+    private(set) var opened = false
+    var problem: String?
+
+    @ObservationIgnored private var session: ASWebAuthenticationSession?
+
+    func open(_ service: IntegrationService, _ model: IntegrationsModel) {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        Task {
+            do {
+                show(try await model.signIn(service), model)
+            } catch {
+                problem = (error as? DoklinError)?.message ?? error.localizedDescription
+                busy = false
+            }
+        }
+    }
+
+    private func show(_ page: URL, _ model: IntegrationsModel) {
+        // Nothing goes to an address of the app's: iOS asks for one.
+        let session = ASWebAuthenticationSession(url: page, callback: .customScheme("doklin")) { @Sendable [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, self.showing else { return }
+                self.over()
+                await model.load()
+            }
+        }
+        session.presentationContextProvider = self
+        self.session = session
+        showing = session.start()
+        opened = showing
+        if !showing {
+            over()
+            problem = "The page to sign in on couldn’t be opened. Try again."
+        }
+    }
+
+    /// Its person is signed in.
+    func done() {
+        opened = false
+        let page = session
+        over()
+        page?.cancel()
+    }
+
+    private func over() {
+        session = nil
+        showing = false
+        busy = false
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes[0]
+        return scene.keyWindow ?? ASPresentationAnchor(windowScene: scene)
+    }
+}
+
+/// While `sheet` is up the domain is asked whether it has the account, and
+/// once it does the sheet closes. It is asked at once on the way back from
+/// another app, where a code to sign in with may have been.
+private struct SigningIn: ViewModifier {
+    let service: IntegrationService
+    let model: IntegrationsModel
+    let sheet: SignInSheet
+    let done: () -> Void
+
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: sheet.showing && phase == .active) {
+                guard sheet.showing, phase == .active else { return }
+                await model.watchForSignIn(service)
+            }
+            .onChange(of: model.signedIn(service)) { _, signedIn in
+                guard signedIn, sheet.opened else { return }
+                sheet.done()
+                done()
+            }
+    }
+}
+
 /* ---------- A service's screen ---------- */
 
 /// One service: what it does and *Connect*, or, once it is connected, its
@@ -149,10 +248,11 @@ struct IntegrationView: View {
     @State private var connecting = false
     @State private var question: Question?
     @State private var problem: String?
-    /// The private meetings' switch as just set here, until the domain has
-    /// answered.
+    /// What a setting was just set to here, until the domain has answered.
     @State private var flipped: Bool?
+    @State private var every: Int?
     @State private var busy = false
+    @State private var signIn = SignInSheet()
 
     private var model: IntegrationsModel { workspace.integrations }
     private var mine: IntegrationConnection? { model.mine(service) }
@@ -177,8 +277,14 @@ struct IntegrationView: View {
         .sheet(isPresented: $connecting) {
             ConnectSheet(service: service, workspace: workspace)
         }
+        .modifier(SigningIn(service: service, model: model, sheet: signIn) {
+            // What came while its person was signed out comes in now. One
+            // that is being connected has its folder to choose first.
+            if mine?.folder != nil { check() }
+        })
         .asking($question)
         .refusal($problem)
+        .refusal($signIn.problem)
     }
 
     private var screen: some View {
@@ -190,11 +296,11 @@ struct IntegrationView: View {
                 connection(mine)
                 recent(mine)
                 others
-                leave
+                leave(mine)
             } else {
                 others
                 about
-                if mine != nil { leave }
+                if let mine { leave(mine) }
             }
         }
         .refreshable {
@@ -273,6 +379,7 @@ struct IntegrationView: View {
         case .list: return "list.bullet"
         case .folder: return "folder"
         case .lock: return "lock"
+        case .wait: return "clock"
         }
     }
 
@@ -296,23 +403,24 @@ struct IntegrationView: View {
                 Button(words.button) {
                     switch IntegrationTrouble.of(mine) {
                     case .key: open(.key)
+                    case .signin: signIn.open(service, model)
+                    case .down: check()
                     case .secret: open(.webhook)
                     case .folder, .full, nil: open(.folder)
                     }
                 }
+                .disabled(signIn.busy || model.checking(service))
                 .accessibilityIdentifier("integration-fix")
             }
         }
     }
 
-    private func settings(_ mine: IntegrationConnection) -> some View {
+    @ViewBuilder private func settings(_ mine: IntegrationConnection) -> some View {
         Section {
             NavigationLink(value: Route.integration(service.id, .folder)) {
                 LabeledContent("Folder") {
                     VStack(alignment: .trailing, spacing: 2) {
-                        if let status = workspace.status, let folder = mine.folder.flatMap({ IntegrationFolders.path(of: $0, in: status) }),
-                           IntegrationTrouble.of(mine) != .folder
-                        {
+                        if let folder = folder(mine), let status = workspace.status {
                             Text(IntegrationFolders.words(folder))
                             Hint(IntegrationFolders.whoOpens(folder, in: status))
                         } else {
@@ -324,36 +432,103 @@ struct IntegrationView: View {
                 }
             }
             .accessibilityIdentifier("integration-folder")
-            Toggle(IntegrationWords.privateLabel, isOn: Binding(get: { flipped ?? mine.private }, set: { flip(to: $0) }))
+            Toggle(service.extra.label, isOn: Binding(get: { flipped ?? mine.has(service.extra) }, set: { flip(to: $0) }))
                 .disabled(busy)
-                .accessibilityIdentifier("integration-private")
+                .accessibilityIdentifier("integration-\(service.extra.what.rawValue)")
         } header: {
             Text("Settings")
         } footer: {
-            Text(IntegrationWords.privateHint(service))
+            Text(service.extra.hint)
         }
+        if let checks = mine.checks {
+            let signedOut = IntegrationTrouble.of(mine) == .signin
+            Section {
+                Picker(IntegrationWords.checkLabel, selection: Binding(get: { every ?? checks.every }, set: { ask(every: $0) })) {
+                    ForEach(IntegrationWords.everyChoices, id: \.self) { Text(IntegrationWords.every($0)).tag($0) }
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("integration-every")
+                Button { check() } label: {
+                    HStack {
+                        Text(model.checking(service) ? "Checking…" : "Check now")
+                        if model.checking(service) {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(model.checking(service) || signedOut || folder(mine) == nil)
+                .accessibilityIdentifier("integration-check")
+            } footer: {
+                Text(IntegrationWords.checked(checks))
+                    .accessibilityIdentifier("integration-checked")
+            }
+            Section {
+                NavigationLink(value: Route.integration(service.id, .only)) {
+                    LabeledContent(IntegrationWords.onlyLabel(service), value: IntegrationWords.only(mine.only))
+                }
+                .disabled(signedOut)
+                .accessibilityIdentifier("integration-only")
+            } footer: {
+                Text(IntegrationWords.onlyHint(service))
+            }
+        }
+    }
+
+    /// Where its notes go, while its person can open that here.
+    private func folder(_ mine: IntegrationConnection) -> String? {
+        guard IntegrationTrouble.of(mine) != .folder, let status = workspace.status else { return nil }
+        return mine.folder.flatMap { IntegrationFolders.path(of: $0, in: status) }
     }
 
     private func flip(to on: Bool) {
         flipped = on
+        change(.extra(service.extra.what, on))
+    }
+
+    private func ask(every minutes: Int) {
+        every = minutes
+        change(.every(minutes))
+    }
+
+    private func change(_ what: IntegrationChange) {
         busy = true
         Task {
-            problem = await refused { try await model.change(service, isPrivate: on) }
+            problem = await refused { try await model.change(service, what) }
             flipped = nil
+            every = nil
             busy = false
         }
     }
 
+    /// *Check now*.
+    private func check() {
+        guard let before = mine else { return }
+        Task {
+            problem = await refused {
+                guard let after = try await model.check(service), IntegrationWords.unanswered(before, after) else { return }
+                throw DoklinError(IntegrationWords.unanswered(service))
+            }
+        }
+    }
+
     private func connection(_ mine: IntegrationConnection) -> some View {
-        Section("Connection") {
-            NavigationLink(value: Route.integration(service.id, .key)) {
-                LabeledContent("Account", value: [mine.account.name, mine.account.email].first { !$0.isEmpty } ?? "Yours")
+        let account = LabeledContent("Account", value: [mine.account.name, mine.account.email].first { !$0.isEmpty } ?? "Yours")
+        return Section("Connection") {
+            if service.key == nil {
+                account
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("integration-account")
+            } else {
+                NavigationLink(value: Route.integration(service.id, .key)) { account }
+                    .accessibilityIdentifier("integration-account")
             }
-            .accessibilityIdentifier("integration-account")
-            NavigationLink(value: Route.integration(service.id, .webhook)) {
-                LabeledContent("Webhook", value: mine.heardAt.map { IntegrationWords.row($0) } ?? "")
+            if service.webhook != nil {
+                NavigationLink(value: Route.integration(service.id, .webhook)) {
+                    LabeledContent("Webhook", value: mine.heardAt.map { IntegrationWords.row($0) } ?? "")
+                }
+                .accessibilityIdentifier("integration-webhook")
             }
-            .accessibilityIdentifier("integration-webhook")
         }
     }
 
@@ -361,7 +536,7 @@ struct IntegrationView: View {
         let dates = HistoryDates()
         return Section("Recent meetings") {
             if mine.recent.isEmpty {
-                Hint(IntegrationWords.noRecent)
+                Hint(service.none)
             }
             ForEach(Array(mine.recent.enumerated()), id: \.offset) { _, item in
                 let words = IntegrationWords.item(item)
@@ -415,19 +590,19 @@ struct IntegrationView: View {
         }
     }
 
-    private var leave: some View {
+    private func leave(_ mine: IntegrationConnection) -> some View {
         Section {
             Button("Disconnect", role: .destructive) {
                 question = Question(
                     "Disconnect \(service.name)?",
-                    "New meetings stop arriving, and \(workspace.name) forgets your API key. The notes you have stay where they are.",
+                    IntegrationWords.leave(service, how: mine.how, workspace.name),
                     button: "Disconnect"
                 ) { await disconnect(nil) }
             }
             .disabled(busy)
             .accessibilityIdentifier("integration-disconnect")
         } footer: {
-            Text("The notes stay. The key is deleted.")
+            Text(mine.signedInTo ? "The notes stay. \(workspace.name) signs out of \(service.name)." : "The notes stay. The key is deleted.")
         }
     }
 
@@ -481,11 +656,12 @@ struct IntegrationView: View {
     }
 }
 
-/* ---------- Connecting, in three steps ---------- */
+/* ---------- Connecting, a step at a time ---------- */
 
-/// The key, the folder, the webhook, each a screen. It opens at the step the
-/// connection waits on, and closes by itself when the service has called.
-/// What is done stays done: closed early, *Continue* comes back to it.
+/// The account, the folder, and for a service that calls, the webhook, each
+/// a screen. It opens at the step the connection waits on, and closes by
+/// itself when the last is done. What is done stays done: closed early,
+/// *Continue* comes back to it.
 private struct ConnectSheet: View {
     enum Step: Hashable { case folder, webhook }
 
@@ -499,7 +675,7 @@ private struct ConnectSheet: View {
         self.service = service
         self.workspace = workspace
         switch IntegrationStage.of(workspace.integrations.mine(service)) {
-        case .key: _steps = State(initialValue: [])
+        case .account: _steps = State(initialValue: [])
         case .folder: _steps = State(initialValue: [.folder])
         case .webhook, .connected: _steps = State(initialValue: [.folder, .webhook])
         }
@@ -509,29 +685,39 @@ private struct ConnectSheet: View {
 
     var body: some View {
         NavigationStack(path: $steps) {
-            KeyStep(service: service, workspace: workspace) { steps = [.folder] }
+            Group {
+                if let key = service.key {
+                    KeyStep(service: service, where: key, workspace: workspace) { steps = [.folder] }
+                } else {
+                    SignInStep(service: service, workspace: workspace) { steps = [.folder] }
+                }
+            }
+            .navigationTitle("Connect \(service.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+            .navigationDestination(for: Step.self) { step in
+                Group {
+                    switch step {
+                    case .folder:
+                        // The last step of a service that does not call: the
+                        // sheet closes on it.
+                        FolderStep(service: service, workspace: workspace) { if service.webhook != nil { steps = [.folder, .webhook] } }
+                    case .webhook:
+                        if let webhook = service.webhook { WebhookStep(service: service, webhook: webhook, workspace: workspace) }
+                    }
+                }
                 .navigationTitle("Connect \(service.name)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Close") { dismiss() }
                     }
                 }
-                .navigationDestination(for: Step.self) { step in
-                    Group {
-                        switch step {
-                        case .folder: FolderStep(service: service, workspace: workspace) { steps = [.folder, .webhook] }
-                        case .webhook: WebhookStep(service: service, workspace: workspace)
-                        }
-                    }
-                    .navigationTitle("Connect \(service.name)")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Close") { dismiss() }
-                        }
-                    }
-                }
+            }
         }
         .onChange(of: stage) { _, now in
             if now == .connected { dismiss() }
@@ -539,9 +725,64 @@ private struct ConnectSheet: View {
     }
 }
 
+/// "Step 1 of 2 · Sign in".
+private func stepWords(_ step: Int, _ service: IntegrationService, _ what: String) -> String {
+    "Step \(step) of \(service.webhook == nil ? 2 : 3) · \(what)"
+}
+
+/// Signing in to the service, on its own page.
+private struct SignInStep: View {
+    let service: IntegrationService
+    let workspace: Workspace
+    let next: () -> Void
+
+    @State private var sheet = SignInSheet()
+
+    /// The account signed in to before: it stays.
+    private var account: IntegrationAccount? {
+        workspace.integrations.signedIn(service) ? workspace.integrations.mine(service)?.account : nil
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if let account {
+                    Label(IntegrationWords.account(service, account), systemImage: "checkmark.circle.fill")
+                } else {
+                    Text(IntegrationWords.signInHint(service, workspace.name))
+                        .foregroundStyle(Theme.text1)
+                }
+            } header: {
+                Text(stepWords(1, service, "Sign in"))
+            } footer: {
+                if let problem = sheet.problem {
+                    Text(problem)
+                        .foregroundStyle(Theme.errorInk)
+                        .accessibilityIdentifier("integration-problem")
+                }
+            }
+            Section {
+                Group {
+                    if account == nil {
+                        MainButton(title: "Sign in to \(service.name)", busy: sheet.busy) { sheet.open(service, workspace.integrations) }
+                            .accessibilityIdentifier("integration-sign-in")
+                    } else {
+                        MainButton(title: "Continue", act: next)
+                            .accessibilityIdentifier("integration-signed-in")
+                    }
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+        }
+        .modifier(SigningIn(service: service, model: workspace.integrations, sheet: sheet, done: next))
+    }
+}
+
 /// The API key, pasted.
 private struct KeyFields: View {
     let service: IntegrationService
+    let `where`: IntegrationService.Key
     @Binding var key: String
     let submit: () -> Void
 
@@ -549,7 +790,7 @@ private struct KeyFields: View {
 
     var body: some View {
         Button {
-            if let url = URL(string: service.key.url) { openURL(url) }
+            if let url = URL(string: `where`.url) { openURL(url) }
         } label: {
             HStack {
                 Text("Get your key from \(service.name)")
@@ -578,7 +819,7 @@ private struct KeyFields: View {
 /// Under them: what was wrong with it, or where to find it and what is done
 /// with it.
 private struct KeyFooter: View {
-    let service: IntegrationService
+    let `where`: IntegrationService.Key
     let workspace: Workspace
     let problem: String?
 
@@ -588,13 +829,14 @@ private struct KeyFooter: View {
                 .foregroundStyle(Theme.errorInk)
                 .accessibilityIdentifier("integration-problem")
         } else {
-            Text("\(service.key.where) \(IntegrationWords.keyKept(workspace.name))")
+            Text("\(`where`.where) \(IntegrationWords.keyKept(workspace.name))")
         }
     }
 }
 
 private struct KeyStep: View {
     let service: IntegrationService
+    let `where`: IntegrationService.Key
     let workspace: Workspace
     let next: () -> Void
 
@@ -619,11 +861,11 @@ private struct KeyStep: View {
                 }
             }
             Section {
-                KeyFields(service: service, key: $key, submit: save)
+                KeyFields(service: service, where: `where`, key: $key, submit: save)
             } header: {
-                Text("Step 1 of 3 · API key")
+                Text(stepWords(1, service, "API key"))
             } footer: {
-                KeyFooter(service: service, workspace: workspace, problem: problem)
+                KeyFooter(where: `where`, workspace: workspace, problem: problem)
             }
             Section {
                 MainButton(title: busy ? "Asking \(service.name)…" : "Continue", busy: busy, act: save)
@@ -654,14 +896,14 @@ private struct KeyStep: View {
     }
 }
 
-/// The folder, and whether private meetings come too.
+/// The folder, and what else comes into it.
 private struct FolderStep: View {
     let service: IntegrationService
     let workspace: Workspace
     let next: () -> Void
 
     @State private var folder: String?
-    @State private var isPrivate: Bool
+    @State private var extra: Bool
     @State private var folders: [String] = []
     @State private var problem: String?
     @State private var busy = false
@@ -672,7 +914,7 @@ private struct FolderStep: View {
         self.workspace = workspace
         self.next = next
         let mine = workspace.integrations.mine(service)
-        _isPrivate = State(initialValue: mine?.private ?? false)
+        _extra = State(initialValue: mine?.has(service.extra) ?? false)
         _folder = State(initialValue: workspace.status.flatMap { status in
             mine?.folder.flatMap { IntegrationFolders.path(of: $0, in: status) } ?? IntegrationFolders.offered(service.folder, in: status)
         })
@@ -700,16 +942,16 @@ private struct FolderStep: View {
                     Button("Another folder…") { picking = true }
                         .accessibilityIdentifier("integration-folder-other")
                 } header: {
-                    Text("Step 2 of 3 · Folder")
+                    Text(stepWords(2, service, "Folder"))
                 } footer: {
                     Text(IntegrationWords.folderHint)
                 }
             }
             Section {
-                Toggle(IntegrationWords.privateLabel, isOn: $isPrivate)
-                    .accessibilityIdentifier("integration-private")
+                Toggle(service.extra.label, isOn: $extra)
+                    .accessibilityIdentifier("integration-\(service.extra.what.rawValue)")
             } footer: {
-                Text(IntegrationWords.privateHint(service))
+                Text(service.extra.hint)
             }
             Section {
                 MainButton(title: "Continue", busy: busy, act: save)
@@ -746,7 +988,7 @@ private struct FolderStep: View {
         guard !busy, let status = workspace.status, let to = folder.flatMap({ IntegrationFolders.folder(at: $0, in: status) }) else { return }
         busy = true
         Task {
-            problem = await refused { try await workspace.integrations.change(service, folder: to, isPrivate: isPrivate) }
+            problem = await refused { try await workspace.integrations.change(service, .folder(to), .extra(service.extra.what, extra)) }
             busy = false
             if problem == nil { next() }
         }
@@ -757,6 +999,7 @@ private struct FolderStep: View {
 /// which this screen waits for.
 private struct WebhookStep: View {
     let service: IntegrationService
+    let webhook: IntegrationService.Webhook
     let workspace: Workspace
 
     @Environment(\.openURL) private var openURL
@@ -768,7 +1011,7 @@ private struct WebhookStep: View {
         Form {
             Section {
                 Button {
-                    if let url = URL(string: service.webhook.url) { openURL(url) }
+                    if let url = URL(string: webhook.url) { openURL(url) }
                 } label: {
                     HStack {
                         Text("Open \(IntegrationWords.whose(service.name)) webhook page")
@@ -779,9 +1022,9 @@ private struct WebhookStep: View {
                 .accessibilityIdentifier("integration-open-webhook")
                 WebhookFields(service: service, workspace: workspace)
             } header: {
-                Text("Step 3 of 3 · Webhook")
+                Text(stepWords(3, service, "Webhook"))
             } footer: {
-                Text("On that page, paste these two, tick \(service.webhook.events.joined(separator: " and ")), save, then press **Send Test Event**.")
+                Text("On that page, paste these two, tick \(webhook.events.joined(separator: " and ")), save, then press **Send Test Event**.")
             }
             Section {
                 HStack(spacing: 12) {
@@ -802,7 +1045,7 @@ private struct WebhookStep: View {
         }
         // Asked at once on the way back from the service's own page.
         .task(id: phase) {
-            if phase == .active { await workspace.integrations.watch(service) }
+            if phase == .active { await workspace.integrations.watchForCall(service) }
         }
     }
 }
@@ -885,9 +1128,90 @@ struct IntegrationFolderView: View {
         guard let status = workspace.status, let folder = IntegrationFolders.folder(at: path, in: status) else { return }
         busy = true
         Task {
-            problem = await refused { try await workspace.integrations.change(service, folder: folder) }
+            problem = await refused { try await workspace.integrations.change(service, .folder(folder)) }
             busy = false
             if problem == nil { dismiss() }
+        }
+    }
+}
+
+/// The folders this person has at the service, to limit what comes in to
+/// some of them.
+struct IntegrationOnlyView: View {
+    let service: IntegrationService
+    let workspace: Workspace
+
+    @State private var there: [OutsideFolder]?
+    @State private var asking: LoadPhase = .loading
+    @State private var problem: String?
+    @State private var busy = false
+
+    private var only: [OutsideFolder] { workspace.integrations.mine(service)?.only ?? [] }
+
+    var body: some View {
+        Group {
+            if let there {
+                list(IntegrationWords.onlyChoices(there, only))
+            } else {
+                Asking(phase: asking, words: "Asking \(service.name)…") { await load() }
+            }
+        }
+        .navigationTitle(IntegrationWords.onlyLabel(service))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .refusal($problem)
+    }
+
+    private func list(_ choices: [OutsideFolder]) -> some View {
+        List {
+            Section {
+                row(IntegrationWords.onlyAll, id: "all", chosen: only.isEmpty) { change([]) }
+            }
+            Section {
+                ForEach(choices) { one in
+                    let chosen = only.contains { $0.id == one.id }
+                    row(one.name, id: one.name, chosen: chosen) { change(chosen ? only.filter { $0.id != one.id } : only + [one]) }
+                        .disabled(!chosen && IntegrationWords.onlyFull(only))
+                }
+                if choices.isEmpty { Hint("You have no folders in \(service.name).") }
+            } footer: {
+                if IntegrationWords.onlyFull(only) { Text(IntegrationWords.onlyFull) }
+            }
+        }
+        .disabled(busy)
+    }
+
+    private func row(_ name: String, id: String, chosen: Bool, act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack {
+                Text(name)
+                    .foregroundStyle(Theme.text1)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                if chosen {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("integration-only-\(id)")
+    }
+
+    private func load() async {
+        asking = .loading
+        do {
+            there = try await workspace.integrations.folders(service)
+        } catch {
+            asking = .failed((error as? DoklinError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func change(_ to: [OutsideFolder]) {
+        busy = true
+        Task {
+            problem = await refused { try await workspace.integrations.change(service, .only(to)) }
+            busy = false
         }
     }
 }
@@ -895,6 +1219,7 @@ struct IntegrationFolderView: View {
 /// The account, and a new key for it.
 struct IntegrationKeyView: View {
     let service: IntegrationService
+    let `where`: IntegrationService.Key
     let workspace: Workspace
 
     @Environment(\.dismiss) private var dismiss
@@ -911,14 +1236,14 @@ struct IntegrationKeyView: View {
                 }
             }
             Section {
-                KeyFields(service: service, key: $key, submit: save)
+                KeyFields(service: service, where: `where`, key: $key, submit: save)
                 Button(busy ? "Asking \(service.name)…" : "Save", action: save)
                     .disabled(busy || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("integration-key-save")
             } header: {
                 Text("Update key")
             } footer: {
-                KeyFooter(service: service, workspace: workspace, problem: problem)
+                KeyFooter(where: `where`, workspace: workspace, problem: problem)
             }
         }
         .navigationTitle("Account")
@@ -939,6 +1264,7 @@ struct IntegrationKeyView: View {
 /// What the webhook at the service is filled in with.
 struct IntegrationWebhookView: View {
     let service: IntegrationService
+    let webhook: IntegrationService.Webhook
     let workspace: Workspace
 
     var body: some View {
@@ -946,7 +1272,7 @@ struct IntegrationWebhookView: View {
             Section {
                 WebhookFields(service: service, workspace: workspace)
             } footer: {
-                Text("What the webhook in \(service.name) is filled in with. Tick \(service.webhook.events.joined(separator: " and ")).")
+                Text("What the webhook in \(service.name) is filled in with. Tick \(webhook.events.joined(separator: " and ")).")
             }
             if let heard = workspace.integrations.mine(service)?.heardAt {
                 Section {

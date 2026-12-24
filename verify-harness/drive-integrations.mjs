@@ -1,13 +1,14 @@
 // Drives the Cloud window's Integrations page in Chromium (cloud.html boots
 // the REAL <App/> over an IPC stub whose domain keeps connections as real
-// state): the list with its one card; a service's page before it is
+// state): the list with its cards; a service's page before it is
 // connected; the three steps, a key refused and then taken, the folder with
 // who can open it, the webhook's two fields copied, a call signed with
 // another secret, and the page moving on by itself when the right one
 // arrives; the connected page's folder, private meetings, key and webhook;
 // what waited brought in, one a request; a recent meeting opened; a
 // connection that stopped, which the rail and its notification lead to, and
-// put right; disconnecting; and what an owner sees of the others'.
+// put right; disconnecting; and what an owner sees of the others'. Then the
+// same of a service that is signed in to and asked for what is new: Granola.
 // What the page says is held in integrations.test.mjs; the worker's side in
 // cloud-worker/test/run.mjs.
 import { chromium } from "playwright";
@@ -81,19 +82,23 @@ const closeCloud = async () => {
 await page.goto(`http://localhost:${PORT}/verify-harness/cloud.html?sections`);
 await poll(async () => (await tid("bell").count()) === 1);
 
-/* 1 — the rail's Integrations, and the list: one card a service. */
+/* 1 — the rail's Integrations, and the list: a card a service. */
 await openCloud();
 await tid("cloud-page-integrations").click();
 await shows("integration-fireflies");
 const card = await text("integration-fireflies");
+const other = await text("integration-granola");
+const logo = (id) => tid(`integration-${id}`).locator("img").evaluate((img) => img.complete && img.naturalWidth > 0);
 step(
-  "Integrations is in the rail with no count; its page says what it is for and has Fireflies' card, with Connect",
+  "Integrations is in the rail with no count; its page says what it is for and has a card each for Fireflies and Granola, with Connect",
   (await text("cloud-page-title")) === "Integrations" &&
     (await text("cloud-page-integrations")) === "Integrations" &&
     (await page.locator(".cloud-page-head").textContent()).includes("Connect the tools you use, and what they make arrives in Notes as notes.") &&
     card === "FirefliesEvery meeting you organise, as a note with its summary, action items and transcript.MeetingsConnect" &&
-    (await tid("integration-fireflies").locator("img").evaluate((img) => img.complete && img.naturalWidth > 0)),
-  card,
+    other === "GranolaEvery meeting you record, as a note with the summary Granola wrote.MeetingsConnect" &&
+    (await logo("fireflies")) &&
+    (await logo("granola")),
+  `${card} ~ ${other}`,
 );
 await shot("01-list");
 
@@ -105,7 +110,7 @@ step(
   "Fireflies' page: its name, what it brings in and where, what it may do, no badge, and Connect",
   (await text("cloud-page-title")) === "Fireflies" &&
     (await badge()) === null &&
-    about.includes("Fireflies sends it to Notes and it becomes an ordinary note") &&
+    about.includes("Fireflies sends it here. In Notes it becomes an ordinary note") &&
     about.includes("Private meetings stay out") &&
     about.includes("It changes nothing there.") &&
     (await text("integration-connect")) === "Connect" &&
@@ -120,7 +125,7 @@ await shot("03-key");
 const typed = await tid("integration-key").getAttribute("type");
 const asleep = await tid("integration-key-save").isDisabled();
 await tid("integration-get-key").click();
-const keyPage = (await lastCall("open_external"))?.args.url ?? (await page.evaluate(() => window.__opened?.at(-1)));
+const keyPage = await page.evaluate(() => window.__opened?.at(-1));
 await tid("integration-key").fill("bad");
 await tid("integration-key-save").click();
 await shows("integration-key-error");
@@ -356,7 +361,7 @@ const half = await badge();
 const goOn = await text("integration-connect");
 await tid("integration-connect").click();
 await shows("integration-step-folder");
-await tid("integration-change-key").click();
+await tid("integration-change-account").click();
 await shows("integration-step-key");
 step(
   "a connection left half made says Not finished, Continue goes on at the step it stopped at, and a done step opens again",
@@ -404,7 +409,171 @@ await page.setViewportSize({ width: 480, height: 860 });
 const keptNarrower = await poll(inSight);
 step("narrow: nothing runs out sideways, and the rail keeps the page it is on in sight", wide <= 0 && kept && keptNarrower, `${wide}px`);
 
-/* 12 — somebody who may not: no Integrations in the rail. */
+/* 12 — Granola: signed in to on its own page, which this one waits for. */
+await closeCloud();
+await page.setViewportSize({ width: 1280, height: 860 });
+await page.evaluate(() => {
+  document.documentElement.dataset.theme = "light";
+});
+await openCloud();
+await tid("cloud-page-integrations").click();
+await tid("integration-open-granola").click();
+await shows("integration-about");
+const granolaAbout = await text("integration-about");
+await shot("15-granola-about");
+await tid("integration-connect").click();
+await shows("integration-step-sign-in");
+const head = await text("integration-head");
+await tid("integration-sign-in").click();
+await shows("integration-signing-in");
+const openedPages = () => page.evaluate(() => window.__opened ?? []);
+const opened = (await openedPages()).at(-1);
+const again = await text("integration-sign-in");
+await shot("16-granola-signing-in");
+await page.evaluate(() => window.__cloud.integrations.signedIn("granola"));
+await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+await poll(async () => (await tid("integration-step-folder").count()) === 1, 1500);
+const signedStep = await text("integration-step-1");
+await shot("17-granola-folder");
+step(
+  "Granola: its page says what arrives and that a free account will do; Sign in opens its own page, the step waits, and moves on at once when its person is back",
+  granolaAbout.includes("Notes in Granola") &&
+    granolaAbout.includes("Doklin fetches it at its next check. In Notes it becomes an ordinary note") &&
+    granolaAbout.includes("A free one will do.") &&
+    head.includes("Two steps, about a minute.") &&
+    opened === "https://granola.example/sign-in?state=1" &&
+    again === "Open the page again" &&
+    signedStep === "ada@example.com’s Granola account" &&
+    (await tid("integration-step-3").count()) === 0 &&
+    (await tid("integration-key").count()) === 0,
+  `${head} ~ ${opened} ~ ${signedStep}`,
+);
+
+/* 13 — its folder, then the connected page: how often, now, which of its
+   folders, and what was typed. */
+await tid("integration-typed").click();
+await tid("integration-folder-save").click();
+await shows("integration-recent");
+const first = (await lastCall("cloud_integration_change")).args.change;
+const checksBefore = await text("integration-checks");
+const none = await text("integration-recent");
+await page.evaluate(() => {
+  const now = Date.now();
+  window.__cloud.integrations.coming = ["Weekly sync", "Pricing review", "Standup"].map((title, i) => ({ state: "in", title: `2026-12-24 ${title}`, at: now, note: { space: "", file: `f-00000000001${i}` } }));
+});
+const askedBefore = (await calls("cloud_integration_catch_up")).length;
+await tid("integration-check").click();
+const checkingWords = await text("integration-check");
+await poll(async () => (await tid("integration-item-open").count()) === 3);
+await poll(async () => (await text("integration-check")) === "Check now");
+const askedTimes = (await calls("cloud_integration_catch_up")).length - askedBefore;
+const checksAfter = (await text("integration-checks")).replace(/today at .*?\. /, "today at TIME. ");
+await tid("integration-every").selectOption("1440");
+await poll(async () => (await text("integration-checks")).includes("in about 24 hours"));
+await tid("integration-only-change").click();
+await shows("integration-only-folders");
+const ticks = () => tid("integration-only-folders").locator("label").evaluateAll((rows) => rows.map((r) => `${r.textContent}${r.querySelector("input").checked ? " *" : ""}`).join("|"));
+const allTicked = await ticks();
+await tid("integration-only-folders").locator("label", { hasText: "Sales" }).click();
+await poll(async () => (await ticks()) === "All meetings|Sales *|Standup");
+await tid("integration-only-folders").locator("label", { hasText: "Standup" }).click();
+await poll(async () => (await text("integration-only-change")) === "2 folders");
+await shot("18-granola-connected");
+const limited = (await lastCall("cloud_integration_change")).args.change;
+await tid("integration-only-folders").locator("label", { hasText: "All meetings" }).click();
+await poll(async () => (await text("integration-only-change")) === "All meetings");
+step(
+  "connected: what is typed is chosen with the folder; Check now brings in all that is new, one a request, and says when; how often and which Granola folders are kept as they are set; there is no webhook and no key",
+  first.typed === true &&
+    !("private" in first) &&
+    first.folder.dir === "Meetings" &&
+    checksBefore.includes("The first check is in a few minutes.") &&
+    none.includes("The next meeting you record is a note here at the first check") &&
+    checkingWords === "Checking…" &&
+    askedTimes === 3 &&
+    checksAfter.includes("Last checked today at TIME. The next check is in about 3 hours.") &&
+    allTicked === "All meetings *|Sales|Standup" &&
+    JSON.stringify(limited.only) === '[{"id":"fol_1","name":"Sales"},{"id":"fol_2","name":"Standup"}]' &&
+    (await tid("integration-webhook").count()) === 0 &&
+    (await tid("integration-update-key").count()) === 0 &&
+    (await tid("integration-typed").getAttribute("aria-checked")) === "true",
+  `${checksBefore} ~ ${checksAfter} ~ ${askedTimes} asked`,
+);
+
+/* 14 — not answering, signed out, and signed in again. */
+const patchGranola = (patch) =>
+  page.evaluate((p) => {
+    const at = window.__cloud.integrations;
+    at.connections = at.connections.map((c) => (c.service === "granola" ? { ...c, ...p } : c));
+  }, patch);
+await page.evaluate(() => (window.__cloud.integrations.silent = true));
+await tid("integration-check").click();
+await shows("integration-error");
+const noAnswer = await text("integration-error");
+await patchGranola({ trouble: "down", troubleAt: Date.now() - 60_000 });
+await closeCloud();
+await openCloud();
+await tid("cloud-page-integrations").click();
+await tid("integration-open-granola").click();
+await shows("integration-trouble");
+const down = [await badge(), await text("integration-trouble")];
+await page.evaluate(() => (window.__cloud.integrations.silent = false));
+await tid("integration-fix").click();
+await gone("integration-trouble");
+await patchGranola({ trouble: "signin", troubleAt: Date.now() - 60_000 });
+await closeCloud();
+await openCloud();
+await tid("cloud-page-integrations").click();
+await tid("integration-open-granola").click();
+await shows("integration-trouble");
+const out = [await badge(), await text("integration-trouble"), await tid("integration-check").isDisabled()];
+const openedBefore = (await openedPages()).length;
+await tid("integration-fix").click();
+await shows("integration-signing-in");
+await shot("19-granola-signed-out");
+const caught = (await calls("cloud_integration_catch_up")).length;
+await page.evaluate(() => window.__cloud.integrations.signedIn("granola"));
+await gone("integration-trouble");
+await poll(async () => (await calls("cloud_integration_catch_up")).length === caught + 1);
+step(
+  "not answering: Check now says so, and after a day the page does; signed out: one button opens Granola's page again, and back from it what came meanwhile is asked for at once",
+  noAnswer === "Granola didn’t answer. Doklin tries again within half an hour." &&
+    down[0] === "Not answering" &&
+    down[1].startsWith("Granola isn’t answering") &&
+    down[1].endsWith("Check now") &&
+    out[0] === "Signed out" &&
+    out[1].startsWith("Granola signed you out") &&
+    out[1].endsWith("Sign in") &&
+    out[2] === true &&
+    (await openedPages()).length === openedBefore + 1 &&
+    (await badge()) === "Connected" &&
+    (await tid("integration-signing-in").count()) === 0,
+  `${noAnswer} ~ ${down.join(" ")} ~ ${out.join(" ")}`,
+);
+await tid("integration-disconnect").click();
+const leaving = await text("integration-leave");
+await tid("integration-leave-yes").click();
+await shows("integration-about");
+step("Disconnect says Granola is signed out of", leaving.includes("Notes signs out of Granola") && (await badge()) === null, leaving);
+
+/* 15 — dark and narrow, connected. */
+await page.evaluate(() => {
+  window.__cloud.integrations.signedIn("granola");
+  window.__cloud.integrations.connections = window.__cloud.integrations.connections.map((c) => (c.service === "granola" ? { ...c, folder: { space: "", dir: "Meetings" }, checks: { every: 180, last: Date.now(), next: Date.now() + 180 * 60_000 } } : c));
+  document.documentElement.dataset.theme = "dark";
+});
+await closeCloud();
+await openCloud();
+await tid("cloud-page-integrations").click();
+await tid("integration-open-granola").click();
+await shows("integration-recent");
+await shot("20-granola-dark");
+await page.setViewportSize({ width: 480, height: 860 });
+await shot("21-granola-narrow");
+const granolaWide = await page.locator(".cloud-page-scroll").evaluate((el) => el.scrollWidth - el.clientWidth);
+step("Granola's page, narrow: nothing runs out sideways", granolaWide <= 0, `${granolaWide}px`);
+
+/* 16 — somebody who may not: no Integrations in the rail. */
 await closeCloud();
 await page.setViewportSize({ width: 1280, height: 860 });
 await page.evaluate(() => {

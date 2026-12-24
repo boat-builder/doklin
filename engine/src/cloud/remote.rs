@@ -363,6 +363,27 @@ pub struct IntegrationItem {
     pub note: Option<IntegrationNote>,
 }
 
+/// How often a service that is asked for what is new is, in minutes, when it
+/// last answered, and when it is asked next.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationChecks {
+    #[serde(default)]
+    pub every: u32,
+    #[serde(default)]
+    pub last: Option<u64>,
+    #[serde(default)]
+    pub next: Option<u64>,
+}
+
+/// A folder at the service, not here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OutsideFolder {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
 /// This person's own connection with a service (`Connection`,
 /// cloud-worker/src/wire.ts, whose words say what each is). The apps are told
 /// it as it came: the frontend reads it with the worker's own type, the
@@ -372,6 +393,8 @@ pub struct IntegrationItem {
 pub struct Connection {
     #[serde(default)]
     pub service: String,
+    #[serde(default)]
+    pub how: String,
     #[serde(default)]
     pub account: IntegrationAccount,
     #[serde(default)]
@@ -384,6 +407,12 @@ pub struct Connection {
     pub heard_at: Option<u64>,
     #[serde(default)]
     pub unsigned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<IntegrationChecks>,
+    #[serde(default)]
+    pub only: Vec<OutsideFolder>,
+    #[serde(default)]
+    pub typed: bool,
     #[serde(default)]
     pub trouble: Option<String>,
     #[serde(default)]
@@ -428,6 +457,12 @@ pub struct IntegrationChange {
     pub folder: Option<IntegrationFolder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<OutsideFolder>>,
     /// The time zone its person is in, by name: the days its notes are
     /// called by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1226,6 +1261,26 @@ impl HttpRemote {
         self.connection(reqwest::Method::PUT, &format!("/{}/key", service), Some(json!({ "key": key }))).await
     }
 
+    /// `POST /api/integrations/<service>/sign-in`: the page to sign in to
+    /// the service on. Coming back from it makes the connection.
+    pub async fn sign_in_integration(&self, service: &str) -> RemoteResult<String> {
+        #[derive(Deserialize)]
+        struct Answer {
+            url: String,
+        }
+        self.integration::<Answer>(reqwest::Method::POST, &format!("/{}/sign-in", service), Some(json!({}))).await.map(|answer| answer.url)
+    }
+
+    /// `POST /api/integrations/<service>/folders`: this person's folders at
+    /// a service they signed in to.
+    pub async fn integration_folders(&self, service: &str) -> RemoteResult<Vec<OutsideFolder>> {
+        #[derive(Deserialize)]
+        struct Answer {
+            folders: Vec<OutsideFolder>,
+        }
+        self.integration::<Answer>(reqwest::Method::POST, &format!("/{}/folders", service), Some(json!({}))).await.map(|answer| answer.folders)
+    }
+
     /// `PATCH /api/integrations/<service>`.
     pub async fn update_integration(&self, service: &str, change: &IntegrationChange) -> RemoteResult<Connection> {
         self.connection(reqwest::Method::PATCH, &format!("/{}", service), Some(json!(change))).await
@@ -1237,7 +1292,8 @@ impl HttpRemote {
     }
 
     /// `POST /api/integrations/<service>/catch-up`: the one thing that has
-    /// waited the longest is brought in.
+    /// waited the longest is brought in, after a service that is asked for
+    /// what is new was.
     pub async fn catch_up_integration(&self, service: &str) -> RemoteResult<Connection> {
         self.connection(reqwest::Method::POST, &format!("/{}/catch-up", service), Some(json!({}))).await
     }

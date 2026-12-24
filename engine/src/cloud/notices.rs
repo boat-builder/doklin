@@ -351,6 +351,8 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
 fn integration_text(service: &str, trouble: Option<&str>) -> String {
     match trouble {
         Some("key") => format!("{service} no longer accepts your API key, so nothing new arrives. Paste a new key"),
+        Some("signin") => format!("{service} signed you out, so nothing new arrives. Sign in again"),
+        Some("down") => format!("{service} hasn't answered for a day, so nothing new arrives. Doklin keeps trying"),
         Some("folder") => format!("The folder {service} puts your notes in can't be opened. Choose another one"),
         Some("full") => format!("The folder {service} puts your notes in is full. Choose another one"),
         _ => format!("{service} stopped bringing in your notes for a while"),

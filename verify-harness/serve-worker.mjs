@@ -14,7 +14,13 @@
 // asks when it updates itself (cloud-worker/src/update.ts): here no release
 // is out, and Cloudflare knows of no token. Nor Fireflies: here one key opens
 // one account of it, FIREFLIES_KEY, and every meeting it is asked for is the
-// same one, an hour old.
+// same one, an hour old. Nor Granola: here a stand-in for it
+// (cloud-worker/test/fake-granola.mjs) lets anybody sign in. Its page to sign
+// in on is served here, at /__granola/page, two links to say yes or no by,
+// and an app that asks for the real one's address is given this one's. A
+// driver POSTs the titles of meetings it has now written up to
+// /__granola/meetings, and to /__granola/sign-out to have everybody signed
+// out there.
 //
 //   node verify-harness/serve-worker.mjs [--no-app] [--seed views]   # http://localhost:8787
 //
@@ -26,12 +32,14 @@
 // app would at setup, for the superadmin's device sign-in, which the seed is
 // written with and which is printed — `superadmin token: <hex>` — for a
 // driver that needs to act as them.
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { withAssets } from "../cloud-worker/test/assets.mjs";
 import { FakeCache, FakeR2 } from "../cloud-worker/test/fake-r2.mjs";
 import { FakeD1 } from "../cloud-worker/test/fake-d1.mjs";
+import { FakeGranola, granolaMeeting } from "../cloud-worker/test/fake-granola.mjs";
 import { VIEW_SEED_FILES, VIEW_SEED_PUBLIC, seedThroughApi } from "../cloud-worker/test/seed.mjs";
 import { WEB_DIR, buildWeb, bundleWorker } from "../scripts/bundle-worker.mjs";
 
@@ -83,6 +91,7 @@ function fireflies(key, query) {
     },
   };
 }
+const granola = new FakeGranola();
 /** Every notification the worker handed the relay, oldest first: `{to, env, kind, id, sealed, key}`. */
 const handed = [];
 const realFetch = globalThis.fetch;
@@ -94,6 +103,8 @@ globalThis.fetch = async (input, init) => {
   if (url === FIREFLIES) {
     return Response.json(fireflies(new Headers(init.headers).get("authorization")?.replace(/^Bearer /, ""), JSON.parse(init.body).query));
   }
+  const theirs = await granola.fetch(url, init);
+  if (theirs) return theirs;
   if (url !== RELAY) return realFetch(input, init);
   const { pushes } = JSON.parse(init.body);
   handed.push(...pushes);
@@ -132,6 +143,23 @@ const server = createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks);
+  if (req.url === "/__granola/meetings") {
+    for (const title of JSON.parse(body)) granola.meetings.push(granolaMeeting(createHash("sha256").update(title).digest("hex").slice(0, 14), title));
+    res.writeHead(200).end();
+    return;
+  }
+  if (req.url === "/__granola/sign-out") {
+    granola.signOut();
+    res.writeHead(200).end();
+    return;
+  }
+  if (req.url.startsWith("/__granola/page?")) {
+    const page = new URL(req.url, `http://localhost:${PORT}`).searchParams.get("of");
+    const link = (words, no) => `<p><a href="${granola.allow(page, { no }).replace(/&/g, "&amp;")}">${words}</a></p>`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><meta name="viewport" content="width=device-width"><title>Granola</title><h1>Let Doklin read your meetings?</h1>${link("Allow", false)}${link("Don’t allow", true)}`);
+    return;
+  }
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
     if (typeof v === "string") headers.set(k, v);
@@ -154,6 +182,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(500);
     res.end(String(e?.stack || e));
     return;
+  }
+  if (req.url === "/api/integrations/granola/sign-in" && response.ok) {
+    const { url } = await response.json();
+    response = Response.json({ url: `${origin}/__granola/page?of=${encodeURIComponent(url)}` });
   }
   const outHeaders = {};
   response.headers.forEach((v, k) => {

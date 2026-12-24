@@ -9,7 +9,7 @@
 // once its connection is gone. The apps read the names from `/api/meta`; the
 // worker and the browser version read them here.
 
-export type IntegrationId = "fireflies";
+export type IntegrationId = "fireflies" | "granola";
 
 export type Integration = {
   id: IntegrationId;
@@ -20,7 +20,17 @@ export type Integration = {
 
 export const FIREFLIES: Integration = { id: "fireflies", author: "x-fireflies", name: "Fireflies" };
 
-export const INTEGRATIONS: readonly Integration[] = [FIREFLIES];
+export const GRANOLA: Integration = { id: "granola", author: "x-granola", name: "Granola" };
+
+export const INTEGRATIONS: readonly Integration[] = [FIREFLIES, GRANOLA];
+
+/** How often a service that does not call is asked for what is new, in
+ *  minutes, for its person to choose from; and until they do. */
+export const CHECK_EVERY: readonly number[] = [15, 30, 60, 180, 360, 1440];
+export const CHECK_EVERY_DEFAULT = 180;
+
+/** How many of its folders there a connection can be limited to. */
+export const ONLY_MOST = 10;
 
 /** The integration whose notes are signed `id`, or null: a person's id, an
  *  agent's. */

@@ -493,6 +493,7 @@ export async function removeMember(env: Env, id: string): Promise<true | Refusal
       // is brought in. The notes stay.
       db.prepare(`DELETE FROM connections WHERE member_id = ? AND member_id ${here}`).bind(id),
       db.prepare(`DELETE FROM connection_items WHERE member_id = ? AND member_id ${here}`).bind(id),
+      db.prepare(`DELETE FROM connection_sign_ins WHERE member_id = ? AND member_id ${here}`).bind(id),
       // The Drive: what they had seen goes, and the links they made, and
       // their agents made, stop working. What they uploaded keeps their id.
       db.prepare(`DELETE FROM drive_seen WHERE member_id = ? AND member_id ${here}`).bind(id),

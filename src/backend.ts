@@ -56,7 +56,7 @@ import type {
   EveryPage,
   WorkerProgress,
 } from "./cloud";
-import type { Connection, IntegrationWebhook, IntegrationsAnswer, UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
+import type { Connection, IntegrationFolders, IntegrationWebhook, IntegrationsAnswer, UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
 import type { IntegrationId } from "./integrations";
 import type { WorkspaceDocument } from "./docLinks";
 import type {
@@ -612,6 +612,13 @@ export type IntegrationChange = {
   folder?: { space: string; dir: string };
   /** Whether private things are brought in too. */
   private?: boolean;
+  /** Whether what this person typed at the service is in its notes too. */
+  typed?: boolean;
+  /** How often one that is asked for what is new is, in minutes
+   *  (`CHECK_EVERY`, src/integrations.ts). */
+  every?: number;
+  /** The folders at the service it is limited to; none is everything. */
+  only?: Connection["only"];
   /** The time zone this person is in, by name: whose days its notes are
    *  called by. */
   zone?: string;
@@ -628,11 +635,18 @@ export interface CloudIntegrations {
   /** Connect with the API key this person made in the service, or replace
    *  the key. It goes to the domain and is never shown again. */
   key(root: string, service: IntegrationId, key: string): Promise<Connection>;
+  /** Open the service's own page in the browser, for this person to sign in
+   *  to it there. Their connection is made, or taken up again, once they
+   *  have: `list` says when. */
+  signIn(root: string, service: IntegrationId): Promise<void>;
   change(root: string, service: IntegrationId, change: IntegrationChange): Promise<Connection>;
+  /** The folders this person has at a service they signed in to. */
+  folders(root: string, service: IntegrationId): Promise<IntegrationFolders["folders"]>;
   /** What this person gives the service, to call the domain by. */
   webhook(root: string, service: IntegrationId): Promise<IntegrationWebhook>;
-  /** Bring in the one thing that has waited the longest. Asked again for as
-   *  long as `waiting` goes down. */
+  /** Bring in the one thing that has waited the longest, of a service that
+   *  is asked for what is new after asking it. Asked again for as long as
+   *  `waiting` goes down. */
   catchUp(root: string, service: IntegrationId): Promise<Connection>;
   /** Disconnect this person's account, or, with `memberId`, as an owner that
    *  person's. The notes stay. */

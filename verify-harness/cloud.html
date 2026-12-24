@@ -296,17 +296,31 @@
         // The integrations of the scripted domain (cloud-worker/src/
         // integrations.ts): what `cloud_integrations` lists, kept as real
         // state. Any key is taken but `bad`; a catch-up brings in one of
-        // `coming` a call. `hear` is the service's signed call reaching the
-        // domain, which is what finishes a connection. `error`, when a
-        // string, is what the next list rejects with.
+        // `coming` a call, and of one signed in to checks it first (`silent`:
+        // it doesn't answer). `hear` is the service's signed call reaching
+        // the domain, which is what finishes a connection, and `signedIn`
+        // somebody back from the service's own page. `error`, when a string,
+        // is what the next list rejects with.
         integrations: {
           connections: [],
           others: [],
           coming: [],
+          silent: false,
           error: null,
           hear: (service) => {
             const list = window.__cloud.integrations.connections;
             window.__cloud.integrations.connections = list.map((c) => (c.service === service ? { ...c, heardAt: Date.now(), unsigned: false } : c));
+          },
+          signedIn: (service) => {
+            const at = window.__cloud.integrations;
+            const was = at.connections.find((c) => c.service === service);
+            const now = was
+              ? { ...was, trouble: null, troubleAt: null }
+              : {
+                  service, how: "signin", account: { name: "", email: "ada@example.com" }, madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false,
+                  checks: { every: 180, last: null, next: null }, only: [], typed: false, trouble: null, troubleAt: null, waiting: 0, recent: [],
+                };
+            at.connections = [...at.connections.filter((c) => c.service !== service), now];
           },
         },
         // Who the scripted domain says is on the workspace.
@@ -727,6 +741,7 @@
                 { id: "a-helper", name: "Helper", person: people.me, workspaceAgent: false, integration: false, gone: false },
                 ...bots.map((x) => ({ id: x.id, name: x.name, person: null, workspaceAgent: true, integration: false, gone: false })),
                 { id: "x-fireflies", name: "Fireflies", person: null, workspaceAgent: false, integration: true, gone: false },
+                { id: "x-granola", name: "Granola", person: null, workspaceAgent: false, integration: true, gone: false },
               ]);
             }
             case "cloud_banners":
@@ -1061,25 +1076,51 @@
                 if (args.key === "bad") return Promise.reject("Fireflies doesn’t accept that API key. Copy it again, whole.");
                 const cured = was?.trouble === "key" ? { trouble: null, troubleAt: null } : {};
                 return put({
-                  ...(was ?? { service: args.service, madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false, trouble: null, troubleAt: null, waiting: 0, recent: [] }),
+                  ...(was ?? { service: args.service, how: "key", madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false, only: [], typed: false, trouble: null, troubleAt: null, waiting: 0, recent: [] }),
                   ...cured,
                   account: { name: "Ada Park", email: "ada@example.com" },
                 });
               }
               if (!was) return Promise.reject("That isn't connected any more. It may have been disconnected from another device.");
               if (cmd === "cloud_integration_change") {
-                const { folder, private: isPrivate } = args.change;
+                const { folder, private: isPrivate, typed, only, every } = args.change;
+                const checks = was.checks && {
+                  ...was.checks,
+                  ...(every === undefined ? {} : { every }),
+                  next: folder || was.checks.last === null ? Date.now() : was.checks.last + (every ?? was.checks.every) * 60_000,
+                };
                 return put({
                   ...was,
+                  ...(checks ? { checks } : {}),
+                  ...(typed === undefined ? {} : { typed }),
+                  ...(only === undefined ? {} : { only }),
                   ...(folder ? { folder, trouble: was.trouble === "key" ? "key" : null, troubleAt: was.trouble === "key" ? was.troubleAt : null } : {}),
                   ...(isPrivate === undefined ? {} : { private: isPrivate }),
                 });
               }
-              const came = at.coming.shift();
+              if (was.checks && !at.silent) {
+                // Asked first: everything that is coming is on its way.
+                const now = Date.now();
+                const listed = was.waiting === 0 ? at.coming.map(({ title, at: when }) => ({ state: "waiting", title, at: when })) : [];
+                Object.assign(was, {
+                  checks: { ...was.checks, last: now, next: now + was.checks.every * 60_000 },
+                  waiting: was.waiting + listed.length,
+                  recent: [...listed, ...was.recent],
+                  ...(was.trouble === "down" ? { trouble: null, troubleAt: null } : {}),
+                });
+              }
+              const came = at.silent ? undefined : at.coming.shift();
               if (!came) return put(was);
               const i = was.recent.findIndex((item) => item.state === "waiting");
               return put({ ...was, waiting: was.waiting - 1, recent: was.recent.map((item, n) => (n === i ? came : item)) });
             }
+            case "cloud_integration_sign_in":
+              return delay(80).then(() => `https://${args.service}.example/sign-in?state=1`);
+            case "cloud_integration_folders":
+              return delay(80).then(() => [
+                { id: "fol_1", name: "Sales" },
+                { id: "fol_2", name: "Standup" },
+              ]);
             case "cloud_integration_webhook":
               return Promise.resolve({ url: "https://notes.example.com/hooks/k7Qm2xV9tR4c", secret: "9f2c71e08ab44d5e" });
             case "cloud_integration_remove": {
