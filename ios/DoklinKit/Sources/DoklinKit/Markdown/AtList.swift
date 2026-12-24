@@ -4,11 +4,11 @@
 // space or punctuation; never inside a word (an email address stays one).
 // What is typed after it filters the list's groups: **Date**
 // (`Dates.offers`), **People** (`Mentions.offered`: those who can open the
-// document, a line, then everyone else) and **Documents**
-// (`DocLinks.offered`). A space when nothing matches ends the list and
-// leaves the text as typed, unless a date is being typed, which has a space
-// in it. A pick writes plain words: a date as it is said, `@Name`, or a
-// link (`DocLinks.wordsLink`).
+// document, a line, then everyone else), in a comment on a note **Your
+// agents** (`Agents.taggable`) and **Documents** (`DocLinks.offered`). A
+// space when nothing matches ends the list and leaves the text as typed,
+// unless a date is being typed, which has a space in it. A pick writes plain
+// words: a date as it is said, `@Name`, or a link (`DocLinks.wordsLink`).
 //
 // A port of src/atList.ts (`atOpens`, `atHolds`, `atRows`, `atEnded`,
 // `atNone`, `AT_GROUP`) and of what a document's row says
@@ -24,6 +24,7 @@ public enum AtRow: Equatable, Sendable {
     case date(DateOffer)
     /// `opens`: whether they can open the document.
     case person(MentionPerson, opens: Bool)
+    case agent(MentionPerson)
     case document(WorkspaceDocument)
 
     /// What its group of rows is called.
@@ -31,6 +32,7 @@ public enum AtRow: Equatable, Sendable {
         switch self {
         case .date: return "Date"
         case .person: return "People"
+        case .agent: return "Your agents"
         case .document: return "Documents"
         }
     }
@@ -58,19 +60,24 @@ public struct AtSource: Sendable {
     public var people: [MentionPerson]?
     /// Who can open the document, by member id; nil when everyone can.
     public var readers: Set<String>?
+    /// The person's own agents a tag here calls: none where a tag calls
+    /// nobody, as in a file's comments.
+    public var agents: [MentionPerson]
     /// Nil where a link has no place.
     public var documents: Documents?
 
-    public init(people: [MentionPerson]?, readers: Set<String>?, documents: Documents?) {
+    public init(people: [MentionPerson]?, readers: Set<String>?, agents: [MentionPerson] = [], documents: Documents?) {
         self.people = people
         self.readers = readers
+        self.agents = agents
         self.documents = documents
     }
 }
 
 public enum AtList {
-    /// How many people and how many documents the list shows.
+    /// How many people, how many agents and how many documents the list shows.
     static let peopleRows = 5
+    static let agentRows = 5
     static let documentRows = 6
     /// Past this many units after the `@`, it was not a pick.
     static let longest = 60
@@ -87,13 +94,16 @@ public enum AtList {
     }
 
     /// What the list offers for `query` on the day `today`: dates, then
-    /// people, then documents.
+    /// people, then the person's own agents, then documents.
     public static func rows(for query: String, from source: AtSource, today: Day) -> [AtRow] {
         var rows: [AtRow] = Dates.offers(for: query, today: today).map { AtRow.date($0) }
         if let people = source.people {
             for found in Mentions.offered(for: query, people: people, readers: source.readers).prefix(peopleRows) {
                 rows.append(AtRow.person(found.person, opens: found.opens))
             }
+        }
+        for found in Mentions.offered(for: query, people: source.agents, readers: nil).prefix(agentRows) {
+            rows.append(AtRow.agent(found.person))
         }
         if let documents = source.documents, let index = documents.index {
             for document in DocLinks.offered(for: query, note: documents.from, in: index, recent: documents.recent).prefix(documentRows) {

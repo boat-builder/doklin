@@ -608,6 +608,8 @@ public final class Workspaces {
             if let asked = event.decode(CloudPendingAdds.self) { adds[asked.root] = asked }
         case "cloud-notified":
             if let told = event.decode(CloudNotified.self) { notified(told.root, told.items) }
+        case "cloud-agent-tags":
+            if let told = event.decode(CloudAgentTags.self) { open[told.root]?.heard(told.tags, on: told.path) }
         case "cloud-drive-uploads", "cloud-drive-uploaded", "cloud-drive-loading":
             if let told = DriveEvent(event) { open[told.root]?.drive.heard(told) }
         case "cloud-removed":
@@ -854,6 +856,11 @@ public final class Workspace: Identifiable {
     public let drive: DriveModel
     /// Its integrations: what Settings and their own screens share.
     public let integrations: IntegrationsModel
+    /// The webhooks of this person's agents: what their screens share.
+    public let webhooks: WebhooksModel
+    /// What became of this person's tags of their agents, by the note's
+    /// path here, lowercased: as the engine last said.
+    private var agentTags: [String: [AgentTag]] = [:]
 
     public nonisolated var id: String { root }
 
@@ -863,6 +870,7 @@ public final class Workspace: Identifiable {
         self.device = device
         drive = DriveModel(root: root) { [weak device] in device?.dataDirectory }
         integrations = IntegrationsModel(root: root)
+        webhooks = WebhooksModel(root: root)
     }
 
     public var status: CloudStatus? { device?.status(root) }
@@ -916,8 +924,15 @@ public final class Workspace: Identifiable {
     }
 
     /// The agents of either kind, who put files in the Drive too.
-    public var agents: [MentionPerson] {
-        directory.filter { $0.person != nil || $0.workspaceAgent }.map { MentionPerson(id: $0.id, name: $0.name, gone: $0.gone) }
+    public var agents: [MentionPerson] { Agents.all(in: directory) }
+
+    /// This person's tags of their agents in the comments on the note at
+    /// `path`, as last heard.
+    func tags(on path: String) -> [AgentTag] { agentTags[path.lowercased()] ?? [] }
+
+    func heard(_ tags: [AgentTag], on path: String) {
+        let key = path.lowercased()
+        if tags != agentTags[key] { agentTags[key] = tags }
     }
 
     /// The agents and the integrations, which make and change documents:

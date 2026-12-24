@@ -97,9 +97,9 @@
     {"most": 45, "choices": [10, 30, 45, 50, 100, 200, 500]}
   ],
   "setups": [
-    {"setup": {"id": "grok", "name": "Grok Bot", "runs": "routine", "key": "key"}, "label": "Grok Bot", "ready": "Get the routine ready", "paste": "Paste the routine’s address and key"},
-    {"setup": {"id": "claude", "name": "Claude", "runs": "task", "key": "token"}, "label": "Claude", "ready": "Get the task ready", "paste": "Paste the task’s address and token"},
-    {"setup": {"id": "other", "name": "", "runs": "bot", "key": "key"}, "label": "Another address", "ready": "Get the bot ready", "paste": "Paste the bot’s address and key"}
+    {"setup": {"id": "grok", "name": "Grok Bot", "runs": "routine", "key": "key", "note": "", "keyless": false, "page": null, "lines": "", "paste": "", "find": "", "login": null}, "label": "Grok Bot", "ready": "Get the routine ready", "paste": "Paste the routine’s address and key"},
+    {"setup": {"id": "claude", "name": "Claude", "runs": "task", "key": "token", "note": "", "keyless": false, "page": null, "lines": "", "paste": "", "find": "", "login": null}, "label": "Claude", "ready": "Get the task ready", "paste": "Paste the task’s address and token"},
+    {"setup": {"id": "other", "name": "", "runs": "bot", "key": "key", "note": "", "keyless": false, "page": null, "lines": "", "paste": "", "find": "", "login": null}, "label": "Another address", "ready": "Get the bot ready", "paste": "Paste the bot’s address and key"}
   ],
   "calls": [
     {"call": {"id": "1", "kind": "tag", "state": "sent", "at": 1}, "note": "Pricing review", "folder": null, "title": "Tagged in Pricing review", "state": "Delivered", "tone": "ok"},

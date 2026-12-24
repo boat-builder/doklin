@@ -10,7 +10,7 @@
 // told apart by it alone, as a mention is, so a name a person has is theirs.
 //
 // Pure, so it is tested without an editor (verify-harness/webhooks.test.mjs).
-// The iPhone ports it (ios/DoklinKit/Sources/DoklinKit/Comments/Agents.swift):
+// The iPhone ports it (ios/DoklinKit/Sources/DoklinKit/Comments/DocAgents.swift):
 // change both; verify-harness/webhooks-fixture.json holds them to it.
 
 import type { CloudAgentTag, CloudPhase } from "./cloud";
