@@ -144,13 +144,16 @@
   /* Status: the dot (fill) and the ink (text on the sheet). Green is live
      or in sync, amber needs you, red is broken. Working is the accent.
      Tinted backgrounds mix the dot into transparent in the rule itself.
-     --on-fill is text or a glyph on any saturated fill (accent or status). */
+     --on-fill is text or a glyph on any saturated fill (accent or status);
+     words on red take --error-fill under them, where a dark theme's dot is
+     too pale to read white on. */
   --live: #0fa44d;
   --live-ink: #137738;
   --warn: #e89d00;
   --warn-ink: #945a00;
   --error: #d33b36;
   --error-ink: #be2e31;
+  --error-fill: #d33b36;
 
   --code-ink: #1f1e1d;
   --code-bg: #f8f8f6;
@@ -258,6 +261,7 @@
   --warn-ink: #8a5300;
   --error: #c8382f;
   --error-ink: #b02c2a;
+  --error-fill: #c8382f;
 
   --code-ink: #1f1e1d;
   --code-bg: #f3f1ec;
@@ -360,6 +364,7 @@
   --warn-ink: #f0ba59;
   --error: #f66d67;
   --error-ink: #fb817a;
+  --error-fill: #cf403b;
 
   --code-ink: #f0efec;
   --code-bg: #151515;

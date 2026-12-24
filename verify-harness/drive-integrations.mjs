@@ -148,15 +148,17 @@ await tid("integration-folder-find").fill("library/calls");
 const made = await folderRows();
 await tid("integration-folder-find").fill("found");
 const found = await folderRows();
+const into = await text("integration-folder-into");
 await chooseFolder("Founders / Deals");
 await tid("integration-folder-save").click();
 await shows("integration-step-webhook");
 const chosen = (await lastCall("cloud_integration_change")).args.change;
 step(
-  "step 2: My files / Meetings is offered, new and only yours; typing finds folders or names a new one, each with who opens it; private meetings stay off",
+  "step 2: My files / Meetings is offered, new and only yours; typing finds folders or names a new one, each with who opens it, and the one chosen is still said; private meetings stay off",
   offered[0] === "My files / Meetings · newOnly you *" &&
     made.join("|") === "Library / calls · newEveryone in Notes" &&
     found.join("|") === "FoundersYou and 1 other|Founders / DealsYou and 1 other|My files / found · newOnly you" &&
+    into === "Into My files / Meetings" &&
     chosen.folder.space === "s-founders" &&
     chosen.folder.dir === "Deals" &&
     chosen.private === false &&
@@ -383,6 +385,20 @@ const inSight = () =>
     const [tab, rail] = [el, el.closest(".cloud-rail")].map((e) => e.getBoundingClientRect());
     return tab.left >= rail.left - 1 && tab.right <= rail.right + 1;
   });
+// The window at the size a new one opens at: all of it on the screen, and
+// the gear's menu under the title bar, open at its end.
+await page.setViewportSize({ width: 960, height: 720 });
+const whole = await page.locator(".cloud-window").evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight);
+await closeCloud();
+await page.locator(".settings-fab").click();
+const menu = await page.locator(".settings-popover").evaluate((el) => {
+  const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar-h"));
+  return { under: el.getBoundingClientRect().top >= bar, atEnd: el.scrollTop + el.clientHeight >= el.scrollHeight - 1 };
+});
+step("a new window's size: the Cloud window is all on the screen, and the gear's menu stays under the title bar, open at its end", whole && menu.under && menu.atEnd, JSON.stringify({ whole, ...menu }));
+await tid("settings-cloud").click();
+await tid("cloud-page-integrations").click();
+await page.setViewportSize({ width: 640, height: 860 });
 const kept = await poll(inSight);
 await page.setViewportSize({ width: 480, height: 860 });
 const keptNarrower = await poll(inSight);
