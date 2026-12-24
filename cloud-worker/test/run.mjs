@@ -17449,7 +17449,7 @@ await test("webhooks: a tag is sent the moment it is written, with its person's 
   await withBot("tags", async ({ ask, ada, join, newAgent, bot, at, hook, mac, later, told, webhook, fidOfPath, db: base }) => {
     const bo = await join("Bo");
     const mine = await newAgent(bo.token, "Research bot", ["read", "comment"]);
-    await mac(ada.token, { "Pricing.md": "# Pricing\n\nThe secret number is 42.\n" });
+    await mac(ada.token, { "Pricing.md": "# Pricing\n\nThe secret word is Xylophone.\n" });
     const file = fidOfPath("Pricing.md");
     const tag = (more = {}, token = bo.token, id = mine.id) =>
       ask(`/api/auth/agents/${id}/tags`, token, { method: "POST", body: { space: "", file, thread: "t1", comment: 1000, said: "@Research bot check\nthis, please", ...more } });
@@ -17467,7 +17467,7 @@ await test("webhooks: a tag is sent the moment it is written, with its person's 
     for (const words of ["> @Research bot check\n> this, please", `doklin reply "${call.body.link}" t1 -m`, "Everyone in Acme can read the thread.", call.body.id]) {
       assert.ok(call.body.text.includes(words), `${words}\n\n${call.body.text}`);
     }
-    assert.ok(!JSON.stringify(call.body).includes("42") && !JSON.stringify(call.body).includes("Ada"));
+    assert.ok(!/Xylophone|Ada/.test(JSON.stringify(call.body)), "nothing of the note, nor who wrote it");
     assert.equal((await tag()).json.at, when, "asked again, it is not sent again");
     assert.equal(bot.calls.length, 1);
     assert.equal(base.value("SELECT said FROM webhook_calls"), null, "and what was said is not kept");
