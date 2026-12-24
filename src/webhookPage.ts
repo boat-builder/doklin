@@ -117,7 +117,8 @@ export const removeText = (agent: string): string =>
  *  name of a tag's note, null when it is not here. `folder`: the folder all
  *  its files were in, null when they were in several or it is not here. */
 export function callWords(call: WebhookCall, at: { note: string | null; folder: string | null }, now = Date.now()): { title: string; state: string; tone: Tone } {
-  const state = call.state === "sent" ? "Delivered" : call.state === "trying" ? "Trying again" : call.why === "key" ? "Key refused" : "Not delivered";
+  const sending = call.state === "trying" && !call.why;
+  const state = call.state === "sent" ? "Delivered" : sending ? "Sending" : call.state === "trying" ? "Trying again" : call.why === "key" ? "Key refused" : "Not delivered";
   let title: string;
   if (call.kind === "tag") title = at.note === null ? "Tagged in a note" : `Tagged in ${at.note}`;
   else {
@@ -125,5 +126,5 @@ export function callWords(call: WebhookCall, at: { note: string | null; folder: 
     const said = parts.map(({ kind, n }, i) => (i === 0 ? `${some(n, "file")} ${kind}` : `${n.toLocaleString()} ${kind}`)).join(", ");
     title = at.folder === null ? said : `${said} in ${at.folder}`;
   }
-  return { title, state: `${state} · ${bareDay(call.at, now)}`, tone: call.state === "sent" ? "ok" : "warn" };
+  return { title, state: `${state} · ${bareDay(call.at, now)}`, tone: call.state === "sent" || sending ? "ok" : "warn" };
 }

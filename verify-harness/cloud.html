@@ -1116,6 +1116,15 @@
                 if (no) return delay(60).then(() => Promise.reject(no));
                 const { host } = new URL(url);
                 const kept = was.webhook ?? { madeAt: Date.now(), most: 30, today: 0, folders: [] };
+                // A tag the old key was refused for is sent with a new one.
+                if (ask.key)
+                  for (const tags of Object.values(at.tags))
+                    for (const t of tags)
+                      if (t.agent === agent && t.why === "key") {
+                        t.state = "trying";
+                        delete t.why;
+                        void delay(3000).then(() => (t.state = "sent"));
+                      }
                 put({ ...kept, service: ask.service, name: at.services.find((s) => s.id === ask.service).name || host, host, paused: null, pausedAt: null, failingAt: null });
               } else if (ask.do === "most") put({ ...was.webhook, most: ask.most });
               else if (ask.do === "test") put({ ...was.webhook, failingAt: null });

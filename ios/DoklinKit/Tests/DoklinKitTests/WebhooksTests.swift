@@ -56,6 +56,13 @@ final class WebhooksTests: XCTestCase {
     private struct Most: Decodable { let most: Int; let choices: [Int] }
     private struct Setup: Decodable { let setup: WebhookSetup; let label: String; let ready: String; let paste: String }
     private struct Call: Decodable { let call: WebhookCall; let note: String?; let folder: String?; let title: String; let state: String; let tone: String }
+    private struct Asks: Decodable {
+        let about: String
+        let tags: [AgentTag]
+        let again: Int?
+        let unsettled: Bool
+    }
+
     private struct Fixture: Decodable {
         let callable: [Callable]
         let people: [Person]
@@ -66,6 +73,7 @@ final class WebhooksTests: XCTestCase {
         let byAgent: [ByAgent]
         let reach: [ReachCase]
         let lines: [Lines]
+        let asks: [Asks]
         let webhooks: [WebhookCase]
         let others: [Others]
         let folders: [FolderCase]
@@ -152,6 +160,10 @@ final class WebhooksTests: XCTestCase {
                 lines.map { Line(agent: $0.agent, icon: $0.icon.rawValue, text: $0.text, act: $0.act.map { Line.Act(label: $0.label, does: $0.does.rawValue) }) },
                 c.lines, c.about
             )
+        }
+        for c in fixture.asks {
+            XCTAssertEqual(Agents.askAgain(in: c.tags), c.again, "asked again: \(c.about)")
+            XCTAssertEqual(Agents.unsettled(c.tags), c.unsettled, "looked at again: \(c.about)")
         }
     }
 

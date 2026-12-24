@@ -280,6 +280,10 @@ export type CloudNotification = {
   read: boolean;
 };
 
+/** Whether an author's id (a notification's `actor`) is an agent's, which is
+ *  drawn as one. The iPhone's is `WhoWords.isAgent` (ios/DoklinKit). */
+export const isAgentId = (id: string): boolean => id.startsWith("a-");
+
 /** Where a row of the Notifications list says what it is about is: a
  *  private library, what others shared, or the section a mention's document
  *  is in. The iPhone's rows say the same (`NotificationWords.sub`,

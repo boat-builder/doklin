@@ -403,6 +403,15 @@ const menu = await page.locator(".settings-popover").evaluate((el) => {
   return { under: el.getBoundingClientRect().top >= bar, atEnd: el.scrollTop + el.clientHeight >= el.scrollHeight - 1 };
 });
 step("a new window's size: the Cloud window is all on the screen, and the gear's menu stays under the title bar, open at its end", whole && menu.under && menu.atEnd, JSON.stringify({ whole, ...menu }));
+// Every point across the menu is the menu's, where the sidebar's edge is too.
+const covered = await page.locator(".settings-popover").evaluate((el) => {
+  const box = el.getBoundingClientRect();
+  const y = el.querySelector(".settings-tiles").getBoundingClientRect().top + 12;
+  const over = [];
+  for (let x = Math.ceil(box.left) + 1; x < box.right - 1; x += 1) if (!el.contains(document.elementFromPoint(x, y))) over.push(x);
+  return over;
+});
+step("nothing lies over the gear's menu, the sidebar's edge least of all", covered.length === 0, JSON.stringify(covered));
 await tid("settings-cloud").click();
 await tid("cloud-page-integrations").click();
 await page.setViewportSize({ width: 640, height: 860 });

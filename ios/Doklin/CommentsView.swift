@@ -165,8 +165,7 @@ struct CommentsView: View {
         .modifier(DriveLinkOpening(workspace: model.workspace, ask: $driveLink, back: "Comments"))
         // A chip is named by its file, which is asked for once.
         .task(id: driveRefs) { await model.workspace.drive.know(driveRefs) }
-        // What became of the agents the reader's comments tag.
-        .task(id: model.tagsAsked) { await model.followTags(model.tagsAsked) }
+        .modifier(TagsFollowed(model: model))
     }
 
     /// The Drive files of this workspace the comments link to.
@@ -621,6 +620,23 @@ private struct CommentRow: View {
                 .foregroundStyle(Theme.text1)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// What became of the agents the reader's comments tag, asked while the
+/// comments show: once, while a call is on its way, and when they are looked
+/// at again, the sheet opened or the app come back to.
+private struct TagsFollowed: ViewModifier {
+    let model: CommentsModel
+
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: model.tagsAsked) { await model.followTags(model.tagsAsked) }
+            .task(id: phase == .active) {
+                if phase == .active { await model.lookAtTags() }
+            }
     }
 }
 

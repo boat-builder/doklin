@@ -131,10 +131,11 @@ public enum WebhookWords {
     public static func call(
         _ call: WebhookCall, note: String?, folder: String?, dates: HistoryDates = HistoryDates()
     ) -> (title: String, state: String, warns: Bool) {
+        let sending = call.state == .trying && call.why == nil
         let state: String
         switch call.state {
         case .sent: state = "Delivered"
-        case .trying, .waiting: state = "Trying again"
+        case .trying, .waiting: state = sending ? "Sending" : "Trying again"
         case .failed: state = call.why == .key ? "Key refused" : "Not delivered"
         }
         let title: String
@@ -148,7 +149,7 @@ public enum WebhookWords {
                 .joined(separator: ", ")
             title = folder.map { "\(said) in \($0)" } ?? said
         }
-        return (title, "\(state) · \(bareDay(call.at, dates))", call.state != .sent)
+        return (title, "\(state) · \(bareDay(call.at, dates))", call.state != .sent && !sending)
     }
 }
 

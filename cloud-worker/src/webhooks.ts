@@ -696,7 +696,7 @@ async function tested(line: Line, own: string): Promise<Response | null> {
 /** Set one up, or give it a new address or a new key: `url` left out keeps
  *  the address there is. Only what a test call was taken at is stored; the
  *  folders, and what waits, stay. */
-async function putWebhook(env: Env, url: URL, agent: string, body: Record<string, unknown>): Promise<Response | null> {
+async function putWebhook(env: Env, url: URL, ctx: ExecutionContext | undefined, agent: string, body: Record<string, unknown>): Promise<Response | null> {
   const db = await dbOf(env);
   const seal = await sealer(env);
   const now = Date.now();
@@ -712,7 +712,7 @@ async function putWebhook(env: Env, url: URL, agent: string, body: Record<string
   const line: Line = { service, url: at.href, key: given.key };
   const no = await tested(line, url.host);
   if (no) return no;
-  await db.batch([
+  const [, again] = await db.batch<TagRow>([
     db
       .prepare(
         `INSERT INTO webhooks (agent_id, service, url, key, host, domain, made_at, most)
@@ -720,13 +720,28 @@ async function putWebhook(env: Env, url: URL, agent: string, body: Record<string
          ON CONFLICT (agent_id) DO UPDATE SET service = excluded.service, url = excluded.url, key = excluded.key, host = excluded.host, domain = excluded.domain`,
       )
       .bind(agent, service, await seal.seal(line.url, sealedFor(agent, "url")), await seal.seal(line.key, sealedFor(agent, "key")), at.host, url.host, now),
-    // Tags the old key was refused for are sent with this one.
+    // Tags the old key was refused for are sent with this one: after the
+    // answer, and what that does not get to by the timer.
     db
-      .prepare("UPDATE webhook_calls SET state = 'trying', why = NULL, at = ?2, next_at = ?2 WHERE agent_id = ?1 AND state = 'failed' AND why = 'key' AND said IS NOT NULL AND at > ?3")
-      .bind(agent, now, now - TAG_KEPT_MS),
+      .prepare(
+        `UPDATE webhook_calls SET state = 'trying', why = NULL, at = ?2, next_at = ?3 WHERE agent_id = ?1 AND state = 'failed' AND why = 'key' AND said IS NOT NULL AND at > ?4
+         RETURNING agent_id, id, at, space_id, file_id, thread, comment, said`,
+      )
+      .bind(agent, now, now + CLAIM_MS, now - TAG_KEPT_MS),
     ...(was ? reached(db, was) : []),
   ]);
+  if (again.results.length > 0) ctx?.waitUntil(sendAgain(env, agent, again.results).catch(() => undefined));
   return null;
+}
+
+/** How many tags a new key sends itself: its request has made queries, and a
+ *  test call, of its own. */
+const SENT_AFTER = 5;
+
+async function sendAgain(env: Env, agent: string, tags: readonly TagRow[]): Promise<void> {
+  const s: Sending = { env, db: await dbOf(env), seal: await sealer(env), now: Date.now(), sights: new Map() };
+  const row = await rowStatement(s.db, agent).first<Row>();
+  if (row) await Promise.all(tags.slice(0, SENT_AFTER).map((tag) => sendTag(s, row, tag)));
 }
 
 /** A folder a request names, or what is wrong with it. */
@@ -826,7 +841,7 @@ export async function handleWebhook(request: Request, env: Env, url: URL, ctx: E
   const db = await dbOf(env);
   if (sub === undefined) {
     if (method === "GET") return now();
-    if (method === "PUT") return (await putWebhook(env, url, agent, body)) ?? now();
+    if (method === "PUT") return (await putWebhook(env, url, ctx, agent, body)) ?? now();
     if (method === "POST") {
       const { most } = body;
       if (!Number.isSafeInteger(most) || Number(most) < 1 || Number(most) > MOST_EVER) return json({ error: `Choose a number from 1 to ${MOST_EVER}.` }, 400);

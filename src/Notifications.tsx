@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { backend } from "./backend";
-import { notificationPlace, timeAgo, type CloudNotification, type CloudUnread } from "./cloud";
+import { isAgentId, notificationPlace, timeAgo, type CloudNotification, type CloudUnread } from "./cloud";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -194,7 +194,7 @@ export default function Notifications({
                   data-drive={item.drive ? (item.drive.file ?? item.drive.space) : undefined}
                   onClick={() => open(item)}
                 >
-                  <Avatar name={item.by} size={22} />
+                  <Avatar name={item.by} size={22} agent={isAgentId(item.actor)} />
                   <span className="notif-main">
                     <span className="notif-text">{item.text}</span>
                     <span className="notif-sub">
