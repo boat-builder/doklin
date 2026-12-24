@@ -103,13 +103,28 @@ public enum Agents {
         case .sent:
             return line(.sent, "Sent to \(name). Only you see this.")
         case .trying:
-            return line(.warn, "Couldn’t reach \(name). Trying again.", ("Try now", .again))
+            return tag.why == nil
+                ? line(.wait, "Sending to \(name)…")
+                : line(.warn, "Couldn’t reach \(name). Trying again.", ("Try now", .again))
         case .failed:
             return tag.why == .key
                 ? line(.warn, "The key for \(name) was refused.", ("Update key", .key))
                 : line(.warn, "Not delivered to \(name).", ("Try again", .again))
         }
     }
+
+    /// How soon to ask again what became of a note's tags, in seconds: a call
+    /// being made is answered in seconds, and one that nothing answered is
+    /// tried every five minutes. Nil when none is on its way.
+    public static func askAgain(in tags: [AgentTag]) -> Int? {
+        let trying = tags.filter { $0.state == .trying }
+        return trying.isEmpty ? nil : trying.contains { $0.why == nil } ? 10 : 60
+    }
+
+    /// Whether what a note's tags say may be out of date by the time the note
+    /// is looked at again: a refused key is put right on the agent's screen,
+    /// or on another device, which sends the tag and tells nobody here.
+    public static func unsettled(_ tags: [AgentTag]) -> Bool { tags.contains { $0.state == .trying || $0.state == .failed } }
 
     /// The lines under `comments[index]` of a thread, one for each agent it
     /// tags that was called: an entry the reader wrote. One that was sent,

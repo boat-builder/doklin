@@ -332,7 +332,14 @@ await poll(async () => (await line()).at(-1).startsWith("The key for Review bot 
 await tid("comment-tag-act").last().click();
 await shows("webhook-head");
 step("a refused key leads to the agent's own page", (await text("cloud-page-title")).startsWith("Review bot"));
+await tid("webhook-update-key").click();
+await tid("webhook-key").fill("rt-newest");
+await tid("webhook-save").click();
+await gone("webhook-save");
 await closeCloud();
+const resent = await poll(async () => ((await line()).at(-1).startsWith("Sending to Review bot") ? line() : null));
+await poll(async () => (await line()).at(-1).startsWith("Sent to Review bot."), 15000);
+step("a new key given there, the comment no longer says it was refused: the tag is on its way, then sent", resent.length === 3, JSON.stringify(resent));
 await say("no tag at all");
 step("a comment with no tag calls nobody", (await calls("cloud_agent_tag")).length === 4);
 
@@ -353,7 +360,7 @@ const answered = await poll(async () => {
 await page.screenshot({ path: `${SHOTS}webhooks-14-answered.png` });
 step(
   "its answer is marked as an agent's, and the lines of what was sent before it are gone",
-  answered.includes("Review botAgent") && (await line()).length === 1 && (await line())[0].startsWith("The key for"),
+  answered.includes("Review botAgent") && (await line()).length === 0,
   `${answered} ${JSON.stringify(await line())}`,
 );
 
@@ -366,6 +373,8 @@ await page.evaluate((id) => {
 }, BOT);
 await tid("bell").click();
 await poll(async () => (await tid("notification").count()) === 1);
+step("an agent's notification has a bot's picture, not a person's letters", (await tid("notification").locator(".avatar.is-agent .bot-mark").count()) === 1);
+await page.screenshot({ path: `${SHOTS}webhooks-15-told.png` });
 await tid("notification").click();
 await shows("webhook-trouble");
 step("a notification of a pause opens the page of the agent it is about", (await text("cloud-page-title")).startsWith("Review bot") && (await tid("webhook-fix").count()) === 1);

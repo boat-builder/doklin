@@ -132,12 +132,16 @@ struct NotificationRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Text(WhoWords.initials(item.by))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Theme.text2)
-                .frame(width: 26, height: 26)
-                .background(Theme.sunken, in: Circle())
-                .accessibilityHidden(true)
+            if WhoWords.isAgent(item.actor) {
+                AgentMark(name: item.by, size: 26)
+            } else {
+                Text(WhoWords.initials(item.by))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.text2)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.sunken, in: Circle())
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.text)
                     .font(.body.weight(item.read ? .regular : .semibold))

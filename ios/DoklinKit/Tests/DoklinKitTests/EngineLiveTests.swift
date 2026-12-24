@@ -1330,6 +1330,22 @@ final class EngineLiveTests: XCTestCase {
         await onComments.tag(scout.id, thread: "plain1", at: unheard.comments[unheardAt].at)
         try await eventually(device, root, "the agent, called again") { says("Sent to Scout. Only you see this.", at: unheardAt) }
 
+        // Its bot takes another key: the line says the one here was refused,
+        // and once she gives the new one the tag is sent. The comments, looked
+        // at again, say so.
+        try await ask("botKey?is=its-newer-key")
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        try await onComments.reply(to: "plain1", saying: "@Scout and the date?")
+        onComments.load()
+        let refusedAt = unheardAt + 1
+        try await eventually(device, root, "the key, refused") { says("The key for Scout was refused.", at: refusedAt) }
+        try await webhooks.ask(scout.id, .set(service: "grok", url: nil, key: "its-newer-key"))
+        for _ in 0..<20 where !says("Sent to Scout. Only you see this.", at: refusedAt) {
+            await onComments.lookAtTags()
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        XCTAssertTrue(says("Sent to Scout. Only you see this.", at: refusedAt), "the tag, sent with the new key")
+
         // A folder it is called about: a note she makes there is told of
         // once five minutes have gone by, by its path alone.
         let inProjects = IntegrationFolder(space: "", dir: "Projects")
@@ -1347,7 +1363,7 @@ final class EngineLiveTests: XCTestCase {
         let callsLater = try await standInBot().calls.dropFirst(callsBefore)
         XCTAssertEqual(callsLater.flatMap { $0.files ?? [] }.map { "\($0.change) \($0.path)" }, ["added Library/Projects/Untitled"])
         await webhooks.load(scout.id)
-        XCTAssertEqual(webhooks.answer(scout.id)?.recent.map(\.kind), [.files, .tag, .tag])
+        XCTAssertEqual(webhooks.answer(scout.id)?.recent.map(\.kind), [.files, .tag, .tag, .tag])
 
         // Removed: nothing calls it, and it is not hers to tag any more.
         try await webhooks.ask(scout.id, .remove)

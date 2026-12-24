@@ -15,9 +15,9 @@
 // is out, and Cloudflare knows of no token. Nor Fireflies: here one key opens
 // one account of it, FIREFLIES_KEY, and every meeting it is asked for is the
 // same one, an hour old. Nor anybody's bot: the one an agent's webhook can
-// call here is at BOT_URL and takes BOT_KEY. /__bot has what it was sent, and
-// `POST /__bot {"answers": false}` has nothing answer there until it is told
-// otherwise. Nor Granola: here a stand-in for it
+// call here is at BOT_URL and takes its own key. /__bot has both and what it
+// was sent, `POST /__bot {"answers": false}` has nothing answer there until it
+// is told otherwise, and `{"key": …}` has it take that key alone. Nor Granola: here a stand-in for it
 // (cloud-worker/test/fake-granola.mjs) lets anybody sign in. Its page to sign
 // in on is served here, at /__granola/page, two links to say yes or no by,
 // and an app that asks for the real one's address is given this one's. Its
@@ -101,8 +101,7 @@ function fireflies(key, query) {
 }
 // The bot, at an address of a service the worker knows by any name.
 const BOT_URL = "https://bot.example.com/routines/doklin";
-const BOT_KEY = "harness-bot-key";
-const bot = { answers: true, calls: [] };
+const bot = { answers: true, key: "harness-bot-key", calls: [] };
 const GRANOLA_KEY = "harness-granola-key";
 const granola = new FakeGranola();
 granola.keys = new Map([[GRANOLA_KEY, { name: "Sherin", email: granola.email }]]);
@@ -127,7 +126,7 @@ globalThis.fetch = async (input, init) => {
   }
   if (url === BOT_URL) {
     if (!bot.answers) throw new TypeError("nothing answers there");
-    if (new Headers(init.headers).get("authorization") !== `Bearer ${BOT_KEY}`) return new Response(null, { status: 401 });
+    if (new Headers(init.headers).get("authorization") !== `Bearer ${bot.key}`) return new Response(null, { status: 401 });
     bot.calls.push(JSON.parse(init.body));
     return new Response(null, { status: 200 });
   }
@@ -178,8 +177,8 @@ const server = createServer(async (req, res) => {
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks);
   if (req.url === "/__bot") {
-    if (req.method === "POST") bot.answers = JSON.parse(body.toString()).answers;
-    return json({ url: BOT_URL, key: BOT_KEY, ...bot });
+    if (req.method === "POST") Object.assign(bot, JSON.parse(body.toString()));
+    return json({ url: BOT_URL, ...bot });
   }
   if (req.url === "/__later") {
     ahead += JSON.parse(body.toString()).minutes * 60_000;

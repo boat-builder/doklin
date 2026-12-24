@@ -204,16 +204,16 @@ public final class CommentsModel {
     }
 
     /// The reader's comments that tag an agent and have no line yet: what
-    /// became of each is asked for once, when one shows. `trying`: a call
-    /// nothing answered is being tried again.
+    /// became of each is asked for once, when one shows. `again`: how soon
+    /// to ask again, in seconds, while a call is on its way.
     public struct TagsAsked: Equatable, Sendable {
         public let unsaid: [String]
-        public let trying: Bool
+        public let again: Int?
     }
 
     public var tagsAsked: TagsAsked {
         let own = taggable(on: .md)
-        guard !own.isEmpty else { return TagsAsked(unsaid: [], trying: false) }
+        guard !own.isEmpty else { return TagsAsked(unsaid: [], again: nil) }
         let tags = workspace.tags(on: path)
         let unsaid = threads(on: .md).flatMap { thread in
             thread.comments.filter(isMine).compactMap { entry -> String? in
@@ -223,21 +223,26 @@ public final class CommentsModel {
                 return said ? nil : "\(thread.id) \(at)"
             }
         }
-        return TagsAsked(unsaid: unsaid, trying: tags.contains { $0.state == .trying })
+        return TagsAsked(unsaid: unsaid, again: Agents.askAgain(in: tags))
     }
 
     /// Ask what became of the tags on this note: now, for a comment that
-    /// says nothing of its own, and each minute while one is being tried,
-    /// until this is cancelled. A tag that could not be asked about says
-    /// what was last known.
+    /// says nothing of its own, and again while one is on its way, until this
+    /// is cancelled. A tag that could not be asked about says what was last
+    /// known.
     public func followTags(_ asked: TagsAsked) async {
-        guard !asked.unsaid.isEmpty || asked.trying else { return }
         if !asked.unsaid.isEmpty { await tags("cloud_agent_tags") }
-        while asked.trying {
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
+        while let again = asked.again {
+            try? await Task.sleep(nanoseconds: UInt64(again) * 1_000_000_000)
             if Task.isCancelled { return }
             await tags("cloud_agent_tags")
         }
+    }
+
+    /// The comments are looked at again, after another screen or another
+    /// app: what they say of a tag may be out of date.
+    public func lookAtTags() async {
+        if Agents.unsettled(workspace.tags(on: path)) { await tags("cloud_agent_tags") }
     }
 
     /// Say that the comment written at `at` in `thread` tags `agent`, or try

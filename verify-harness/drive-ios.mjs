@@ -794,6 +794,7 @@ async function eventually(check) {
  *    /bot                  the bot an agent's webhook can call here: its address, its key, and
  *                          every call it was sent.
  *    /botAnswers?yes=<bool>  whether anything answers at that address from now on.
+ *    /botKey?is=<key>      the one key the bot takes from now on.
  *    /replies?login=<login>&path=<path>&thread=<id>&body=<words>
  *                          an agent, with the login it was given, replying in a thread.
  *    /later?minutes=<n>    the domain's clock moved on, and its timer run.
@@ -823,6 +824,7 @@ async function serveAsks() {
       "/hired": () => hired(url.searchParams.get("name") ?? ""),
       "/bot": () => harness("/__bot"),
       "/botAnswers": () => harness("/__bot", { answers: url.searchParams.get("yes") === "true" }),
+      "/botKey": () => harness("/__bot", { key: url.searchParams.get("is") }),
       "/replies": () => agentReplies(...["login", "path", "thread", "body"].map((name) => url.searchParams.get(name) ?? "")),
       "/later": () => harness("/__later", { minutes: Number(url.searchParams.get("minutes")) }),
       "/commented": () => commentedNote(url.searchParams.get("name") ?? ""),
