@@ -33,17 +33,20 @@ final class IntegrationsTests: XCTestCase {
     private struct Service: Decodable {
         struct Site: Decodable { let label: String; let url: String }
         struct Feature: Decodable { let icon: String; let title: String; let text: String }
-        struct Key: Decodable { let url: String; let `where`: String }
+        struct SignIn: Decodable { let none: String }
+        struct Key: Decodable { let url: String; let `where`: String; let better: String?; let none: String }
         struct Webhook: Decodable { let url: String; let events: [String] }
         struct Extra: Decodable { let what: String; let label: String; let hint: String }
-        let id: String, name: String, about: String, does: String, category: String, may: String, needs: String, none: String, folder: String
+        let id: String, name: String, about: String, does: String, category: String, may: String, needs: String, folder: String
         let website: Site
         let features: [Feature]
+        let signIn: SignIn?
         let key: Key?
         let webhook: Webhook?
+        let limits: Bool
         let extra: Extra
     }
-    private struct WordsCase: Decodable { let service: String; let how: String; let leave: String }
+    private struct WordsCase: Decodable { let service: String; let how: String; let leave: String; let first: String; let none: String; let onlyHint: String?; let made: String? }
     private struct EveryCase: Decodable { let minutes: Int; let words: String }
     private struct CheckCase: Decodable { let minutes: Int?; let words: String }
     private struct OnlyCase: Decodable { let there: [OutsideFolder]; let only: [OutsideFolder]; let words: String; let choices: [String] }
@@ -95,9 +98,11 @@ final class IntegrationsTests: XCTestCase {
         XCTAssertEqual(services.map(\.id), IntegrationService.all.map(\.id))
         for (want, got) in zip(services, IntegrationService.all) {
             XCTAssertEqual([got.name, got.about, got.does, got.category], [want.name, want.about, want.does, want.category])
-            XCTAssertEqual([got.may, got.needs, got.none, got.folder], [want.may, want.needs, want.none, want.folder])
+            XCTAssertEqual([got.may, got.needs, got.folder], [want.may, want.needs, want.folder])
             XCTAssertEqual([got.website.label, got.website.url], [want.website.label, want.website.url])
-            XCTAssertEqual([got.key?.url, got.key?.where], [want.key?.url, want.key?.where])
+            XCTAssertEqual(got.signIn?.none, want.signIn?.none)
+            XCTAssertEqual([got.key?.url, got.key?.where, got.key?.better, got.key?.none], [want.key?.url, want.key?.where, want.key?.better, want.key?.none])
+            XCTAssertEqual(got.limits, want.limits)
             XCTAssertEqual(got.webhook.map { [$0.url] + $0.events }, want.webhook.map { [$0.url] + $0.events })
             XCTAssertEqual([got.extra.what.rawValue, got.extra.label, got.extra.hint], [want.extra.what, want.extra.label, want.extra.hint])
             XCTAssertEqual(got.features.map { [$0.icon.rawValue, $0.title, $0.text] }, want.features.map { [$0.icon, $0.title, $0.text] })
@@ -119,13 +124,22 @@ final class IntegrationsTests: XCTestCase {
         }
     }
 
-    func testLeaving() throws {
+    /// What is said of a connection by the way it was made.
+    func testWays() throws {
         let fixture = try fixture()
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Self.data) as? [String: Any])
         let workspace = try XCTUnwrap(json["workspace"] as? String)
         for c in fixture.words {
             let one = try XCTUnwrap(IntegrationService.named(c.service))
             XCTAssertEqual(IntegrationWords.leave(one, how: c.how, workspace), c.leave)
+            XCTAssertEqual(one.signIn == nil ? "key" : "signin", c.first)
+            let connection = try JSONDecoder().decode(IntegrationConnection.self, from: JSONSerialization.data(withJSONObject: [
+                "service": c.service, "how": c.how, "account": ["name": "", "email": ""], "madeAt": 0, "private": false, "unsigned": false, "only": [String](),
+                "typed": false, "waiting": 0, "recent": [String](),
+            ]))
+            XCTAssertEqual(IntegrationWords.none(one, connection), c.none)
+            if let hint = c.onlyHint { XCTAssertEqual(IntegrationWords.onlyHint(one, connection), hint) }
+            if let made = c.made { XCTAssertEqual(IntegrationWords.made(one, connection), made) }
         }
     }
 

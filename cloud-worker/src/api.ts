@@ -225,7 +225,7 @@ import { wipeDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
-import { handleHook, handleIntegrations, handleSignedIn } from "./integrations";
+import { connectionsOf, handleHook, handleIntegrations, handleSignedIn, letGoOfThese } from "./integrations";
 import { UNKNOWN_LIMITS, isPlan, readDriveLimits, readLimits, recordUsage, setDriveLimits, setPlan, usedOf } from "./limits";
 import {
   AGENT_ID_RE,
@@ -656,7 +656,7 @@ async function signedIn(
   }
 
   if (section === "auth" && (parts.length === 3 || parts.length === 4)) {
-    return handleAuth(request, env, parts, auth);
+    return handleAuth(request, env, ctx, parts, auth);
   }
 
   if (section === "integrations") {
@@ -790,7 +790,7 @@ async function joinWithInvite(request: Request, env: Env): Promise<Response> {
 
 /** Everything else under /api/auth. Each kind names the action it is, and
  *  `can` decides (roles.ts) — only the People list is everybody's. */
-async function handleAuth(request: Request, env: Env, parts: string[], auth: Auth): Promise<Response> {
+async function handleAuth(request: Request, env: Env, ctx: ExecutionContext | undefined, parts: string[], auth: Auth): Promise<Response> {
   const kind = parts[2];
   const id = parts[3];
   const method = request.method;
@@ -829,10 +829,13 @@ async function handleAuth(request: Request, env: Env, parts: string[], auth: Aut
       return json({ error: "that is your own row — another owner has to change it" }, 409);
     }
     if (method === "PATCH") return changeRole(request, env, id);
+    const connected = await connectionsOf(env, id);
     const gone = await removeMember(env, id);
     if (gone === null) return noDatabase();
     if (gone === "superadmin") return json({ error: "the workspace's superadmin cannot be removed" }, 409);
-    return gone === true ? new Response(null, { status: 204 }) : json({ error: "no such member" }, 404);
+    if (gone !== true) return json({ error: "no such member" }, 404);
+    await letGoOfThese(env, ctx, connected);
+    return new Response(null, { status: 204 });
   }
 
   if (kind === "devices") {

@@ -9,10 +9,11 @@
 //                   may do there; an owner also sees who else connected
 //                   theirs, to disconnect it and nothing more
 //   connecting it   its steps, one open at a time: the account (its API key,
-//                   or signing in to it in the browser), the folder, and for
-//                   a service that calls, the webhook. What happens elsewhere,
-//                   the sign-in and the service's first signed call, the page
-//                   watches for, and moves on by itself
+//                   or signing in to it in the browser, whichever its person
+//                   picks where there are both), the folder, and for a
+//                   service whose key makes none, the webhook. What happens
+//                   elsewhere, the sign-in and the service's first signed
+//                   call, the page watches for, and moves on by itself
 //   connected       its folder, how often it is asked for what is new, what
 //                   it brings in, the account and the webhook, what came in
 //                   lately, and, when nothing arrives any more, why and the
@@ -40,14 +41,18 @@ import { INTEGRATIONS, type IntegrationId } from "./integrations";
 import {
   CHECK_LABEL,
   EVERY_CHOICES,
+  KEY_INSTEAD,
   ONLY_ALL,
   ONLY_FULL,
   SERVICES,
   accountLine,
   badgeOf,
   checkedWords,
+  firstWay,
   itemWords,
   leaveWords,
+  madeWords,
+  noneWords,
   onlyChoices,
   onlyFull,
   onlyHint,
@@ -55,6 +60,7 @@ import {
   onlyWords,
   serviceStory,
   signInHint,
+  signInInstead,
   stageOf,
   stepsLine,
   troubleOf,
@@ -335,7 +341,7 @@ export default function CloudIntegrations({
   // service's page was opened, until its account is there.
   const [signing, setSigning] = useState<{ service: IntegrationId; opened: boolean; error: string | null } | null>(null);
   const here = signing !== null && signing.service === at?.service ? signing : null;
-  const signedIn = mine !== null && mine.trouble !== "signin";
+  const signedIn = mine?.how === "signin" && mine.trouble !== "signin";
   const signIn: SigningIn = {
     opening: here !== null && !here.opened && here.error === null,
     waiting: here !== null && here.opened && !signedIn,
@@ -644,14 +650,25 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
   const stage = stageOf(connection);
   /** A done step opened again. */
   const [again, setAgain] = useState<"account" | "folder" | null>(null);
+  const [way, setWay] = useState(connection && !needsSignIn(connection) ? "key" : firstWay(service));
+  // The account is there, another way than before: its step is done.
+  const how = connection?.how;
+  const [was, setWas] = useState(how);
+  if (how !== was) {
+    setWas(how);
+    if (how) setWay("key");
+    setAgain(null);
+  }
   const open = again ?? stage;
   const done = (step: "account" | "folder") => open !== step && (step === "account" ? connection !== null : connection?.folder != null && stage !== "folder");
   const folder = connection?.folder ? pathOfFolder(cloud, connection.folder) : null;
-  const change = (step: "account" | "folder") => (
+  const change = (step: "account" | "folder", words = "Change") => (
     <button className="cloud-link" data-testid={`integration-change-${step}`} onClick={() => setAgain(step)}>
-      Change
+      {words}
     </button>
   );
+  // Signed in to, what is left to change is the way.
+  const changeAccount = () => change("account", how === "signin" ? KEY_INSTEAD : undefined);
   return (
     <ol className="integ-steps" data-testid="integration-steps">
       <Step
@@ -659,14 +676,10 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
         testid="integration-step-1"
         open={open === "account"}
         done={done("account")}
-        title={done("account") && connection ? accountLine(service, connection) : service.key ? "Paste your API key" : `Sign in to ${service.name}`}
-        change={service.key && change("account")}
+        title={done("account") && connection ? accountLine(service, connection) : way === "key" ? "Paste your API key" : `Sign in to ${service.name}`}
+        change={service.key && changeAccount()}
       >
-        {service.key ? (
-          <KeyForm {...parts} where={service.key} testid="integration-step-key" onSaved={() => setAgain(null)} onCancel={again === "account" ? () => setAgain(null) : null} />
-        ) : (
-          <SignIn {...parts} />
-        )}
+        <Account {...parts} connection={connection} way={way} onWay={setWay} testid="integration-step-key" onSaved={() => setAgain(null)} onCancel={again === "account" ? () => setAgain(null) : null} />
       </Step>
       <Step
         n={2}
@@ -687,8 +700,55 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
   );
 }
 
-/** Signing in to the service, on its own page: the first step, and what puts
- *  right one that signed its person out. */
+type KeySaved = { testid: string; onSaved: () => void; onCancel: (() => void) | null };
+
+/** Signed in to, and signed out there since. */
+const needsSignIn = (connection: Connection): boolean => connection.how === "signin" && connection.trouble === "signin";
+
+/** The account, by one of the ways to it, and the other where there are
+ *  both: the first step, and how it is put right or changed. */
+function Account({
+  connection,
+  way,
+  onWay,
+  testid,
+  onSaved,
+  onCancel,
+  ...parts
+}: Parts & KeySaved & { connection: Connection | null; way: Connection["how"]; onWay: (way: Connection["how"]) => void }) {
+  const { service } = parts;
+  const { key, signIn } = service;
+  if (way === "key" && key) {
+    return (
+      <div className="integ-form">
+        {key.better && <p className="integ-note">{key.better}</p>}
+        <KeyForm {...parts} where={key} testid={testid} onSaved={onSaved} onCancel={onCancel} />
+        {signIn && (connection?.how !== "signin" || needsSignIn(connection)) && (
+          <p className="integ-note">
+            <button className="cloud-link" data-testid="integration-way-signin" onClick={() => onWay("signin")}>
+              {signInInstead(service)}
+            </button>
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="integ-form">
+      <SignIn {...parts} />
+      {key && (
+        <p className="integ-note">
+          {key.better}{" "}
+          <button className="cloud-link" data-testid="integration-way-key" onClick={() => onWay("key")}>
+            {KEY_INSTEAD}
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Signing in to the service, on its own page. */
 function SignIn({ cloud, service, signIn }: Parts) {
   return (
     <div className="integ-form" data-testid="integration-step-sign-in">
@@ -709,7 +769,7 @@ function SignIn({ cloud, service, signIn }: Parts) {
   );
 }
 
-/** The API key, pasted: the first step, and how it is replaced. */
+/** The API key, pasted. */
 function KeyForm({
   where,
   integrations,
@@ -721,7 +781,7 @@ function KeyForm({
   testid,
   onSaved,
   onCancel,
-}: Parts & { where: NonNullable<ServicePage["key"]>; testid: string; onSaved: () => void; onCancel: (() => void) | null }) {
+}: Parts & KeySaved & { where: NonNullable<ServicePage["key"]> }) {
   const id = useId();
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -926,8 +986,15 @@ function Connected({
 }) {
   const { integrations, cloud, service, held, signIn } = parts;
   const { key, webhook, extra } = service;
+  const { how } = connection;
   /** What is open under its row. */
   const [open, setOpen] = useState<Under | null>(null);
+  /** The way to the account that is open there. */
+  const [way, setWay] = useState(how);
+  const account = (to: Connection["how"]) => {
+    setWay(to);
+    setOpen("account");
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toggle = (what: Under) => setOpen((was) => (was === what ? null : what));
@@ -959,10 +1026,19 @@ function Connected({
   const words = troubleWords(service, connection);
   const path = connection.folder && pathOfFolder(cloud, connection.folder);
   const lost = trouble === "folder" || path === null;
-  const signedOut = trouble === "signin";
+  const shut = trouble === "signin" || trouble === "key";
+  // The account is good again, or reached another way: there is nothing more
+  // to do under its row.
+  const reached = `${how} ${shut}`;
+  const [was, setWas] = useState(reached);
+  if (reached !== was) {
+    setWas(reached);
+    if (open === "account") setOpen(null);
+  }
   const fix = () => {
     if (trouble === "down") return void check();
-    setOpen(trouble === "key" || trouble === "signin" ? "account" : trouble === "secret" ? "webhook" : "folder");
+    if (shut) account(how);
+    else setOpen(trouble === "secret" ? "webhook" : "folder");
     if (trouble === "signin") signIn.open();
   };
   return (
@@ -1009,52 +1085,52 @@ function Connected({
             </div>
           )}
           {connection.checks && (
-            <>
-              <Row
-                title={CHECK_LABEL}
-                testid="integration-checks"
-                action={
-                  <span className="integ-row-actions">
-                    <select
-                      className="modal-field-input"
-                      aria-label={CHECK_LABEL}
-                      data-testid="integration-every"
-                      disabled={busy}
-                      value={connection.checks.every}
-                      onChange={(e) => void change({ every: Number(e.target.value) })}
-                    >
-                      {EVERY_CHOICES.map(({ minutes, words }) => (
-                        <option key={minutes} value={minutes}>
-                          {words}
-                        </option>
-                      ))}
-                    </select>
-                    <button className="modal-btn" data-testid="integration-check" disabled={checking || signedOut || lost} onClick={() => void check()}>
-                      {checking ? "Checking…" : "Check now"}
-                    </button>
-                  </span>
-                }
-              >
-                {checkedWords(connection)}
-              </Row>
-              <Row
-                title={onlyLabel(service)}
-                testid="integration-only"
-                action={
-                  <button className="modal-btn integ-pick" aria-expanded={open === "only"} data-testid="integration-only-change" disabled={signedOut} onClick={() => toggle("only")}>
-                    <span>{onlyWords(connection.only)}</span>
-                    <Icon name="down" size={12} />
+            <Row
+              title={CHECK_LABEL}
+              testid="integration-checks"
+              action={
+                <span className="integ-row-actions">
+                  <select
+                    className="modal-field-input"
+                    aria-label={CHECK_LABEL}
+                    data-testid="integration-every"
+                    disabled={busy}
+                    value={connection.checks.every}
+                    onChange={(e) => void change({ every: Number(e.target.value) })}
+                  >
+                    {EVERY_CHOICES.map(({ minutes, words }) => (
+                      <option key={minutes} value={minutes}>
+                        {words}
+                      </option>
+                    ))}
+                  </select>
+                  <button className="modal-btn" data-testid="integration-check" disabled={checking || shut || lost} onClick={() => void check()}>
+                    {checking ? "Checking…" : "Check now"}
                   </button>
-                }
-              >
-                {onlyHint(service)}
-              </Row>
-              {open === "only" && !signedOut && (
-                <div className="integ-under">
-                  <OnlyPicker {...parts} only={connection.only} disabled={busy} onChange={(only) => void change({ only })} />
-                </div>
-              )}
-            </>
+                </span>
+              }
+            >
+              {checkedWords(connection)}
+            </Row>
+          )}
+          {service.limits && (
+            <Row
+              title={onlyLabel(service)}
+              testid="integration-only"
+              action={
+                <button className="modal-btn integ-pick" aria-expanded={open === "only"} data-testid="integration-only-change" disabled={shut} onClick={() => toggle("only")}>
+                  <span>{onlyWords(connection.only)}</span>
+                  <Icon name="down" size={12} />
+                </button>
+              }
+            >
+              {onlyHint(service, connection)}
+            </Row>
+          )}
+          {service.limits && open === "only" && !shut && (
+            <div className="integ-under">
+              <OnlyPicker {...parts} only={connection.only} disabled={busy} onChange={(only) => void change({ only })} />
+            </div>
           )}
           <ExtraSwitch service={service} on={connection[extra.what]} disabled={busy} onFlip={() => void change({ [extra.what]: !connection[extra.what] })} />
         </div>
@@ -1073,9 +1149,9 @@ function Connected({
             testid="integration-account"
             action={
               // One that is refused has its button above.
-              key &&
+              how === "key" &&
               trouble !== "key" && (
-                <button className="modal-btn" aria-expanded={open === "account"} data-testid="integration-update-key" onClick={() => toggle("account")}>
+                <button className="modal-btn" aria-expanded={open === "account"} data-testid="integration-update-key" onClick={() => (open === "account" ? setOpen(null) : account("key"))}>
                   Update key
                 </button>
               )
@@ -1083,10 +1159,28 @@ function Connected({
           >
             {[connection.account.name, connection.account.email].filter((s) => s !== "").join(" · ") || `Your ${service.name} account`}
           </Row>
-          {open === "account" && (key || signedOut) && (
+          {how === "signin" && key && open !== "account" && (
+            <Row
+              title="Transcripts"
+              testid="integration-better"
+              action={
+                <button className="modal-btn" data-testid="integration-use-key" onClick={() => account("key")}>
+                  {KEY_INSTEAD}
+                </button>
+              }
+            >
+              {key.better}
+            </Row>
+          )}
+          {open === "account" && (
             <div className="integ-under">
-              {key ? <KeyForm {...parts} where={key} testid="integration-key-form" onSaved={() => setOpen(null)} onCancel={() => setOpen(null)} /> : <SignIn {...parts} />}
+              <Account {...parts} connection={connection} way={way} onWay={setWay} testid="integration-key-form" onSaved={() => setOpen(null)} onCancel={() => setOpen(null)} />
             </div>
+          )}
+          {how === "key" && !webhook && (
+            <Row title="Webhook" testid="integration-webhook">
+              {madeWords(service, connection)}
+            </Row>
           )}
           {webhook && (
             <Row
@@ -1115,7 +1209,7 @@ function Connected({
       <section className="integ-section" data-testid="integration-recent">
         <h3>Recent meetings</h3>
         {connection.recent.length === 0 ? (
-          <p className="integ-note">{parts.service.none}</p>
+          <p className="integ-note">{noneWords(service, connection)}</p>
         ) : (
           <div className="integ-rows">
             {connection.recent.map((item, i) => {

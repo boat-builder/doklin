@@ -7,9 +7,10 @@ import { oneLineOf, plainLine, plainLines, plainWords } from "./outsideText";
 
 /** Why something could not be read. `key`: the service does not take what
  *  opened its person's account. `gone`: it knows no such meeting, or none
- *  this person may read. `down`: it could not answer now. `refused`: it said
- *  no for a reason of its own. */
-export type Unread = "key" | "gone" | "down" | "refused";
+ *  that is this connection's to bring in. `unready`: it has none to read, and
+ *  may just not have one yet. `down`: it could not answer now. `refused`: it
+ *  said no for a reason of its own. */
+export type Unread = "key" | "gone" | "unready" | "down" | "refused";
 
 /** The account a connection is with, as the service names it. */
 export type Account = { name: string; email: string };
@@ -31,10 +32,13 @@ export type Meeting = {
   /** What its owner typed during it. */
   typed: string;
   turns: Turn[];
+  /** More was said there than `turns` holds. */
+  cut: boolean;
   /** Whether a summary may still come. */
   summaryComing: boolean;
 };
-export type Turn = { who: string; seconds: number; words: string[] };
+/** `seconds` into the meeting, or null where nobody knows. */
+export type Turn = { who: string; seconds: number | null; words: string[] };
 
 /** How a service's meetings are written down. */
 export type Look = {
@@ -65,7 +69,7 @@ const UNNAMED = /^(?:speaker|unknown(?: speaker)?)\s*(?:\d*|[a-z])$/i;
 const TURN_CHARS = 700;
 
 /** What was said, in turns: one speaker's sentences until another speaks. */
-export function turnsOf(sentences: Iterable<{ who: string; seconds: number; text: string }>): Turn[] {
+export function turnsOf(sentences: Iterable<{ who: string; seconds: number | null; text: string }>): Turn[] {
   const turns: Turn[] = [];
   let last: Turn | null = null;
   let length = 0;
@@ -74,7 +78,7 @@ export function turnsOf(sentences: Iterable<{ who: string; seconds: number; text
     if (words === "") continue;
     const who = said.trim();
     if (!last || last.who !== who || length > TURN_CHARS) {
-      last = { who, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 0, words: [] };
+      last = { who, seconds: seconds === null ? null : Number.isFinite(seconds) && seconds > 0 ? seconds : 0, words: [] };
       length = 0;
       turns.push(last);
     }
@@ -127,8 +131,10 @@ export function noteOf(m: Meeting, look: Look): string {
     blocks.push("## Transcript");
     for (const turn of m.turns) {
       const who = plainWords(turn.who) || "Speaker";
-      blocks.push(`**${who}** ${clock(turn.seconds)}\\\n${plainLine(turn.words.join(" "))}`);
+      const when = turn.seconds === null ? "" : ` ${clock(turn.seconds)}`;
+      blocks.push(`**${who}**${when}\\\n${plainLine(turn.words.join(" "))}`);
     }
+    if (m.cut) blocks.push("The transcript goes on at the link above.");
   }
   return `${blocks.join("\n\n")}\n`;
 }

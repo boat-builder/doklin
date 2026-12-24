@@ -8,7 +8,8 @@
 // what waited brought in, one a request; a recent meeting opened; a
 // connection that stopped, which the rail and its notification lead to, and
 // put right; disconnecting; and what an owner sees of the others'. Then the
-// same of a service that is signed in to and asked for what is new: Granola.
+// same of a service that is signed in to and asked for what is new, Granola,
+// and of going over to its API key, which makes its own webhook, and back.
 // What the page says is held in integrations.test.mjs; the worker's side in
 // cloud-worker/test/run.mjs.
 import { chromium } from "playwright";
@@ -425,6 +426,15 @@ await shot("15-granola-about");
 await tid("integration-connect").click();
 await shows("integration-step-sign-in");
 const head = await text("integration-head");
+const offer = await text("integration-step-1");
+await tid("integration-way-key").click();
+await shows("integration-step-key");
+await shot("15-granola-key");
+const keyStep = await text("integration-step-1");
+await tid("integration-get-key").click();
+const granolaKeys = await page.evaluate(() => window.__opened?.at(-1));
+await tid("integration-way-signin").click();
+await shows("integration-step-sign-in");
 await tid("integration-sign-in").click();
 await shows("integration-signing-in");
 const openedPages = () => page.evaluate(() => window.__opened ?? []);
@@ -437,17 +447,21 @@ await poll(async () => (await tid("integration-step-folder").count()) === 1, 150
 const signedStep = await text("integration-step-1");
 await shot("17-granola-folder");
 step(
-  "Granola: its page says what arrives and that a free account will do; Sign in opens its own page, the step waits, and moves on at once when its person is back",
+  "Granola: its page says what arrives and that a free account will do; its first step signs in, or takes an API key and says what that gives; Sign in opens its own page, the step waits, and moves on at once when its person is back",
   granolaAbout.includes("Notes in Granola") &&
-    granolaAbout.includes("Doklin fetches it at its next check. In Notes it becomes an ordinary note") &&
+    granolaAbout.includes("Doklin fetches it at its next check, or at once with an API key. In Notes it becomes an ordinary note") &&
     granolaAbout.includes("A free one will do.") &&
     head.includes("Two steps, about a minute.") &&
+    offer.includes("On a Business or Enterprise plan, an API key brings each meeting in as soon as Granola has written it up, with its transcript. Use an API key") &&
+    keyStep.includes("Paste your API key") &&
+    keyStep.endsWith("Sign in to Granola instead") &&
+    granolaKeys.startsWith("https://grano.la/app?path=") &&
     opened === "https://granola.example/sign-in?state=1" &&
     again === "Open the page again" &&
-    signedStep === "ada@example.com’s Granola account" &&
+    signedStep === "ada@example.com’s Granola accountUse an API key" &&
     (await tid("integration-step-3").count()) === 0 &&
     (await tid("integration-key").count()) === 0,
-  `${head} ~ ${opened} ~ ${signedStep}`,
+  `${head} ~ ${offer} ~ ${keyStep} ~ ${opened} ~ ${signedStep}`,
 );
 
 /* 13 — its folder, then the connected page: how often, now, which of its
@@ -551,13 +565,69 @@ step(
     (await tid("integration-signing-in").count()) === 0,
   `${noAnswer} ~ ${down.join(" ")} ~ ${out.join(" ")}`,
 );
+
+/* 15 — over to an API key, and, its plan over, back to signing in. */
+const better = await text("integration-better");
+await tid("integration-use-key").click();
+await shows("integration-key-form");
+const noWayBack = await tid("integration-way-signin").count();
+await shot("20-granola-use-key");
+await tid("integration-key").fill("grn_ada_0001");
+await tid("integration-key-save").click();
+await gone("integration-key-form");
+await shows("integration-update-key");
+await shot("21-granola-key");
+const byKey = {
+  account: await text("integration-account"),
+  webhook: await text("integration-webhook"),
+  only: await text("integration-only"),
+  recent: await tid("integration-item-open").count(),
+  left: (await tid("integration-checks").count()) + (await tid("integration-better").count()) + (await tid("integration-webhook-show").count()),
+};
+await tid("integration-only-change").click();
+await shows("integration-only-folders");
+await tid("integration-only-change").click();
+await patchGranola({ trouble: "key", troubleAt: Date.now() - 60_000 });
+await closeCloud();
+await openCloud();
+await tid("cloud-page-integrations").click();
+await tid("integration-open-granola").click();
+await shows("integration-trouble");
+const keyRefused = [await badge(), await text("integration-trouble"), await tid("integration-only-change").isDisabled()];
+await tid("integration-fix").click();
+await shows("integration-key-form");
+await shot("22-granola-key-refused");
+await tid("integration-way-signin").click();
+await tid("integration-sign-in").click();
+await shows("integration-signing-in");
+await page.evaluate(() => window.__cloud.integrations.signedIn("granola"));
+await gone("integration-trouble");
+await shows("integration-checks");
+step(
+  "with an API key: said to bring transcripts, it takes over on the same page, with nothing to copy and nothing to check, its folder and its notes as they were; refused, signing in again takes over from it",
+  better.includes("with its transcript") &&
+    noWayBack === 0 &&
+    byKey.account.includes("Ada Park") &&
+    byKey.webhook === "WebhookDoklin made it in Granola with your key." &&
+    byKey.only.includes("by the time Granola writes its summary") &&
+    byKey.recent === 3 &&
+    byKey.left === 0 &&
+    keyRefused[0] === "Needs a new key" &&
+    keyRefused[1].startsWith("Granola no longer accepts your API key") &&
+    keyRefused[2] === true &&
+    (await badge()) === "Connected" &&
+    (await tid("integration-step-sign-in").count()) === 0 &&
+    (await tid("integration-update-key").count()) === 0,
+  JSON.stringify({ better, noWayBack, byKey, keyRefused }),
+);
+
 await tid("integration-disconnect").click();
 const leaving = await text("integration-leave");
 await tid("integration-leave-yes").click();
 await shows("integration-about");
 step("Disconnect says Granola is signed out of", leaving.includes("Notes signs out of Granola") && (await badge()) === null, leaving);
 
-/* 15 — dark and narrow, connected. */
+/* 16 — dark and narrow, connected. */
 await page.evaluate(() => {
   window.__cloud.integrations.signedIn("granola");
   window.__cloud.integrations.connections = window.__cloud.integrations.connections.map((c) => (c.service === "granola" ? { ...c, folder: { space: "", dir: "Meetings" }, checks: { every: 180, last: Date.now(), next: Date.now() + 180 * 60_000 } } : c));
@@ -568,13 +638,13 @@ await openCloud();
 await tid("cloud-page-integrations").click();
 await tid("integration-open-granola").click();
 await shows("integration-recent");
-await shot("20-granola-dark");
+await shot("23-granola-dark");
 await page.setViewportSize({ width: 480, height: 860 });
-await shot("21-granola-narrow");
+await shot("24-granola-narrow");
 const granolaWide = await page.locator(".cloud-page-scroll").evaluate((el) => el.scrollWidth - el.clientWidth);
 step("Granola's page, narrow: nothing runs out sideways", granolaWide <= 0, `${granolaWide}px`);
 
-/* 16 — somebody who may not: no Integrations in the rail. */
+/* 17 — somebody who may not: no Integrations in the rail. */
 await closeCloud();
 await page.setViewportSize({ width: 1280, height: 860 });
 await page.evaluate(() => {

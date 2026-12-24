@@ -314,12 +314,14 @@
           signedIn: (service) => {
             const at = window.__cloud.integrations;
             const was = at.connections.find((c) => c.service === service);
-            const now = was
-              ? { ...was, trouble: null, troubleAt: null }
-              : {
-                  service, how: "signin", account: { name: "", email: "ada@example.com" }, madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false,
-                  checks: { every: 180, last: null, next: null }, only: [], typed: false, trouble: null, troubleAt: null, waiting: 0, recent: [],
-                };
+            const now = {
+              ...(was ?? { service, madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false, only: [], typed: false, waiting: 0, recent: [] }),
+              how: "signin",
+              account: { name: "", email: "ada@example.com" },
+              checks: was?.checks ?? { every: 180, last: null, next: null },
+              trouble: null,
+              troubleAt: null,
+            };
             at.connections = [...at.connections.filter((c) => c.service !== service), now];
           },
         },
@@ -1171,12 +1173,9 @@
               };
               if (cmd === "cloud_integration_key") {
                 if (args.key === "bad") return Promise.reject("Fireflies doesn’t accept that API key. Copy it again, whole.");
-                const cured = was?.trouble === "key" ? { trouble: null, troubleAt: null } : {};
-                return put({
-                  ...(was ?? { service: args.service, how: "key", madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false, only: [], typed: false, trouble: null, troubleAt: null, waiting: 0, recent: [] }),
-                  ...cured,
-                  account: { name: "Ada Park", email: "ada@example.com" },
-                });
+                const cured = ["key", "signin", "down"].includes(was?.trouble) ? { trouble: null, troubleAt: null } : {};
+                const { checks: _, ...rest } = was ?? { service: args.service, madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false, only: [], typed: false, trouble: null, troubleAt: null, waiting: 0, recent: [] };
+                return put({ ...rest, ...cured, how: "key", account: { name: "Ada Park", email: "ada@example.com" } });
               }
               if (!was) return Promise.reject("That isn't connected any more. It may have been disconnected from another device.");
               if (cmd === "cloud_integration_change") {

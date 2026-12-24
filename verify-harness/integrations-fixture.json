@@ -38,10 +38,12 @@
           "text": "Unless you turn them on in the settings."
         }
       ],
-      "none": "None yet. The next meeting you organise is a note here a few minutes after it ends.",
+      "signIn": null,
       "key": {
         "url": "https://app.fireflies.ai/integrations/custom/fireflies",
-        "where": "Copy it from Fireflies, under Integrations, Fireflies API."
+        "where": "Copy it from Fireflies, under Integrations, Fireflies API.",
+        "better": null,
+        "none": "None yet. The next meeting you organise is a note here a few minutes after it ends."
       },
       "webhook": {
         "url": "https://app.fireflies.ai/integrations/api/webhook",
@@ -50,6 +52,7 @@
           "meeting.summarized"
         ]
       },
+      "limits": false,
       "extra": {
         "what": "private",
         "label": "Include private meetings",
@@ -68,8 +71,8 @@
         "url": "https://www.granola.ai"
       },
       "may": "Read your Granola meetings. It changes nothing there.",
-      "needs": "A Granola account. A free one will do.",
-      "arrives": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check.",
+      "needs": "A Granola account. A free one will do. An API key needs a Business or Enterprise plan.",
+      "arrives": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check, or at once with an API key.",
       "note": {
         "link": "Notes in Granola",
         "headings": [
@@ -81,7 +84,7 @@
         {
           "icon": "list",
           "title": "The summary Granola wrote",
-          "text": "With who was there, and a link to the meeting in Granola."
+          "text": "With who was there, and a link to the meeting in Granola. With an API key, the transcript too."
         },
         {
           "icon": "folder",
@@ -91,12 +94,20 @@
         {
           "icon": "wait",
           "title": "Every 3 hours, or as often as you like",
-          "text": "And at once when you press Check now."
+          "text": "And at once when you press Check now. With an API key, always at once."
         }
       ],
-      "none": "None yet. The next meeting you record is a note here at the first check after Granola has written its summary.",
-      "key": null,
+      "signIn": {
+        "none": "None yet. The next meeting you record is a note here at the first check after Granola has written its summary."
+      },
+      "key": {
+        "url": "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fapi-keys",
+        "where": "Make one in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
+        "better": "On a Business or Enterprise plan, an API key brings each meeting in as soon as Granola has written it up, with its transcript.",
+        "none": "None yet. The next meeting you record is a note here as soon as Granola has written its summary."
+      },
       "webhook": null,
+      "limits": true,
       "extra": {
         "what": "typed",
         "label": "Include what you typed",
@@ -692,6 +703,131 @@
         "text": "Notes stopped arriving. Choose another folder, and the meetings from since then arrive too.",
         "button": "Choose a folder"
       }
+    },
+    {
+      "about": "a key that makes its own webhook",
+      "connection": {
+        "service": "granola",
+        "how": "key",
+        "account": {
+          "name": "Ada Lovelace",
+          "email": "ada@example.com"
+        },
+        "madeAt": 1,
+        "folder": null,
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "folder",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "and a folder chosen: there is no webhook to add",
+      "connection": {
+        "service": "granola",
+        "how": "key",
+        "account": {
+          "name": "Ada Lovelace",
+          "email": "ada@example.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Connected",
+        "tone": "ok"
+      },
+      "trouble": null
+    },
+    {
+      "about": "a call signed with something else is nobody's to put right there",
+      "connection": {
+        "service": "granola",
+        "how": "key",
+        "account": {
+          "name": "Ada Lovelace",
+          "email": "ada@example.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": true,
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Connected",
+        "tone": "ok"
+      },
+      "trouble": null
+    },
+    {
+      "about": "that key stopped",
+      "connection": {
+        "service": "granola",
+        "how": "key",
+        "account": {
+          "name": "Ada Lovelace",
+          "email": "ada@example.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "only": [],
+        "typed": false,
+        "trouble": "key",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Needs a new key",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "Granola no longer accepts your API key",
+        "text": "Notes stopped arriving. Paste a new key, and the meetings from since then arrive too.",
+        "button": "Update key"
+      }
     }
   ],
   "words": [
@@ -700,14 +836,30 @@
       "how": "key",
       "story": "When a meeting you organised is over, Fireflies sends it here. In Acme it becomes an ordinary note: searchable, on all your devices, and there for your agents to read.",
       "steps": "Three steps, about two minutes.",
-      "leave": "New meetings stop arriving, and Acme forgets your API key. The notes you have stay where they are."
+      "leave": "New meetings stop arriving, and Acme forgets your API key. The notes you have stay where they are.",
+      "first": "key",
+      "none": "None yet. The next meeting you organise is a note here a few minutes after it ends."
     },
     {
       "service": "granola",
       "how": "signin",
-      "story": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check. In Acme it becomes an ordinary note: searchable, on all your devices, and there for your agents to read.",
+      "story": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check, or at once with an API key. In Acme it becomes an ordinary note: searchable, on all your devices, and there for your agents to read.",
       "steps": "Two steps, about a minute.",
-      "leave": "New meetings stop arriving, and Acme signs out of Granola. The notes you have stay where they are."
+      "leave": "New meetings stop arriving, and Acme signs out of Granola. The notes you have stay where they are.",
+      "first": "signin",
+      "none": "None yet. The next meeting you record is a note here at the first check after Granola has written its summary.",
+      "onlyHint": "Which of your Granola folders meetings come from."
+    },
+    {
+      "service": "granola",
+      "how": "key",
+      "story": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check, or at once with an API key. In Acme it becomes an ordinary note: searchable, on all your devices, and there for your agents to read.",
+      "steps": "Two steps, about a minute.",
+      "leave": "New meetings stop arriving, and Acme forgets your API key. The notes you have stay where they are.",
+      "first": "signin",
+      "none": "None yet. The next meeting you record is a note here as soon as Granola has written its summary.",
+      "onlyHint": "Which of your Granola folders meetings come from. A meeting has to be in one by the time Granola writes its summary.",
+      "made": "Doklin made it in Granola with your key."
     }
   ],
   "every": [
