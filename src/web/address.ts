@@ -95,12 +95,18 @@ function driveLinkShow(ws: Workspace, link: URLSearchParams): DriveLinkShow {
 /** Where a link to a page of this domain leads, a click in a note's own way
  *  there (`Cloud.follow`): the file's path. Null for any other address.
  *  Throws the reason, as a sentence, for one that opens nothing, and for a
- *  Drive file's, which the app opens in the Drive. */
-export function followLink(ws: Workspace, url: string): string | null {
+ *  Drive file's, which the app opens in the Drive.
+ *
+ *  A page this browser holds is found at once. One it doesn't may have been
+ *  written a moment ago, and reach it on a poll: the worker is asked first
+ *  (`cloud_follow_link`, engine/src/cloud/mod.rs, does the same). */
+export async function followLink(ws: Workspace, url: string): Promise<string | null> {
   const own = ownLink(url);
   if (own === null) return null;
   const link = new URLSearchParams(own);
   if (isDriveFile(link.get("f"))) throw new Error(DRIVE_LINK);
+  ourWorkspace(ws, link);
+  if (heldPath(ws, link) === null) await ws.catchUp();
   return pathOfLink(ws, link);
 }
 
@@ -116,13 +122,15 @@ function ourWorkspace(ws: Workspace, link: URLSearchParams): string {
   return workspace;
 }
 
+/** The file a link's `s` and `f` name, by the lists held here. */
+const heldPath = (ws: Workspace, link: URLSearchParams): string | null => ws.pathOfFile(link.get("s") ?? "", link.get("f") ?? "");
+
 /** The file a link's `w`, `s` and `f` name. Says the same of a page that was
  *  deleted, one in a section this person is not in and one that never was. */
 function pathOfLink(ws: Workspace, link: URLSearchParams): string {
   ourWorkspace(ws, link);
-  const file = link.get("f") ?? "";
-  const path = ws.pathOfFile(link.get("s") ?? "", file);
-  if (!path) {
+  const path = heldPath(ws, link);
+  if (path === null) {
     throw new Error(
       `That page isn't one you can open in ${ws.name}: it may have been deleted, or moved where you can't see it.`,
     );

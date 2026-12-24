@@ -1719,11 +1719,25 @@ export class Workspace {
     this.hurry();
   }
 
-  /** Ask the worker whether anything moved, and take in what did; the beat
-   *  rides along when one is owed. One at a time: a second ask joins the
-   *  first. Only the tab that asks for its browser does (tabs.ts). */
+  /** Ask the worker whether anything moved, when this is the tab that asks
+   *  for its browser (tabs.ts). */
   pass(): Promise<void> {
     if (this.tabs && !this.tabs.leading()) return Promise.resolve();
+    return this.ask();
+  }
+
+  /** What is on the worker now, taken in before this resolves: for somebody
+   *  waiting on something that isn't held yet. An ask that is under way may
+   *  have been answered before it was there, so this one is made after it. */
+  async catchUp(): Promise<void> {
+    await this.passing;
+    await this.ask();
+  }
+
+  /** Ask the worker whether anything moved, and take in what did; the beat
+   *  rides along when one is owed. One at a time: a second ask joins the
+   *  first. */
+  private ask(): Promise<void> {
     this.passing ??= (async () => {
       try {
         const now = Date.now();

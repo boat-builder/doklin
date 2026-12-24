@@ -291,10 +291,10 @@ function cloudOf(ws: Workspace, saving: Saving): Cloud {
     async follow(url) {
       return followLink(ws, url);
     },
-    // A browser reads every file list whole as it opens, so what a link
-    // names is in them or nowhere: nothing to wait for.
+    // Nothing to wait for: following a link asks the worker, and what a
+    // link names is in the lists it answers with or nowhere.
     async awaitPage(url) {
-      const path = followLink(ws, url);
+      const path = await followLink(ws, url);
       if (path === null) throw new Error("That isn't a link to a page in Doklin.");
       return path;
     },

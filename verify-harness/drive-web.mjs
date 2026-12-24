@@ -115,6 +115,16 @@
 //   - a note this page saves without its link is off the list once the save
 //     is sent, and nothing is asked while the note itself is typed in.
 //
+// And *Integrations* (the `integrations` group), with serve-worker.mjs
+// standing in for Fireflies:
+//
+//   - Fireflies is connected in its three steps, a key it does not know and
+//     a call signed with another secret each refused, and disconnected;
+//   - the meeting it calls about opens from its page the moment it is there,
+//     before the next poll (`Workspace.catchUp`);
+//   - its folder and private meetings are the worker's, and still so after a
+//     reload.
+//
 // A real domain is https, and a Secure cookie needs it (WebKit keeps none
 // over http, localhost included), so the worker is driven through a TLS
 // front this file runs, with a certificate it makes for the run (`openssl`).
@@ -125,10 +135,10 @@
 //   (cd verify-harness && npm install && npx playwright install)   # once
 //   node verify-harness/drive-web.mjs                 # every engine installed
 //   ENGINES=chromium node verify-harness/drive-web.mjs
-//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, links, cache
+//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, links, integrations, cache
 import { chromium, firefox, webkit } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest, createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -141,7 +151,7 @@ import { readList } from "../cloud-worker/test/seed.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENGINES = { chromium, firefox, webkit };
 const wanted = (process.env.ENGINES ?? "chromium,firefox,webkit").split(",").map((s) => s.trim()).filter(Boolean);
-const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,links,cache").split(",").map((s) => s.trim()));
+const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,links,integrations,cache").split(",").map((s) => s.trim()));
 
 const results = [];
 const step = (name, ok, detail = "") => {
@@ -3392,6 +3402,104 @@ async function driveLinks(name) {
   await browser.close();
 }
 
+/* ---------- Integrations ---------- */
+
+/** What Fireflies says when a meeting is ready, to `url`, signed with `secret`. */
+async function meetingReady(url, secret, meeting) {
+  const body = JSON.stringify({ event: "meeting.summarized", timestamp: Date.now(), meeting_id: meeting });
+  const res = await fetch(`http://localhost:${WORKER_PORT}${new URL(url).pathname}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-hub-signature": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` },
+    body,
+  });
+  return res.status;
+}
+
+// Fireflies connected from a browser, with the worker's own answers and
+// serve-worker.mjs standing in for Fireflies. What the pages do with every
+// answer there is, drive-integrations.mjs holds.
+async function driveIntegrations(name) {
+  const say = (what, ok, detail) => step(`${name}, integrations: ${what}`, Boolean(ok), detail);
+  const browser = await ENGINES[name].launch();
+  const trouble = [];
+  const her = await signedIn(browser, trouble)("the owner");
+  await her.signIn(`doklin-invite ${ORIGIN} ${await deviceCode()}`);
+  const { page, at, text } = her;
+  const shows = (id, ms = 20_000) => at(id).waitFor({ timeout: ms }).then(() => true, () => false);
+  const FOLDER = `Meetings in ${name}`;
+  const openFireflies = async () => {
+    await page.locator(".settings-fab").click();
+    await at("settings-cloud").click();
+    await at("cloud-page-integrations").click();
+    await at("integration-open-fireflies").click();
+  };
+
+  /* 1 — the key */
+  await openFireflies();
+  await at("integration-connect").click();
+  await at("integration-key").fill("not-a-key-it-knows");
+  await at("integration-key-save").click();
+  const refused = (await shows("integration-key-error")) ? await text("integration-key-error") : "";
+  await at("integration-key").fill("harness-fireflies-key");
+  await at("integration-key-save").click();
+  say("a key Fireflies does not know is refused in words, and its own is taken", refused.includes("Fireflies") && (await shows("integration-step-folder")), refused);
+
+  /* 2 — a folder nobody made yet */
+  await at("integration-folder-find").fill(FOLDER);
+  await at("integration-folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
+  const isPrivate = await at("integration-private").getAttribute("aria-checked");
+  await at("integration-folder-save").click();
+  say("a new folder of My files is chosen, with private meetings off", isPrivate === "false" && (await shows("integration-step-webhook")), isPrivate);
+
+  /* 3 — the webhook: one signed with another secret, then Fireflies' own */
+  await until(async () => ((await at("integration-url").inputValue()) !== "" ? true : null));
+  const url = await at("integration-url").inputValue();
+  await at("integration-copy-secret").click();
+  const secret = await until(() => her.copied());
+  const wrong = await meetingReady(url, "another secret", `HARNESS${name}`);
+  const said = await until(async () => ((await text("integration-waiting")).includes("signed with another secret") ? true : null));
+  const right = await meetingReady(url, secret, `HARNESS${name}`);
+  const connected = await shows("integration-recent", 30_000);
+  const came = await until(async () => ((await text("integration-recent")).includes("Weekly sync") ? true : null));
+  say(
+    "a call signed with another secret is refused and said; Fireflies' own finishes the steps by itself, and the meeting is listed",
+    new URL(url).origin === ORIGIN && wrong === 401 && said && right === 200 && connected && came && (await text("integration-badge")) === "Connected",
+    `${url} ${wrong} ${right}`,
+  );
+
+  /* 4 — the meeting, as a note */
+  const open = at("integration-item-open").first();
+  const words = () => page.evaluate(() => document.querySelector(".editor-pane.is-focused .ProseMirror")?.innerText ?? "");
+  await open.click();
+  const opened = await until(async () => ((await words()).includes("The launch is on the 4th.") ? true : null), 30_000);
+  const shown = await words();
+  say("Open closes the window and opens the note, with its summary, action items and transcript", opened && ["Summary", "Action items", "Transcript"].every((part) => shown.includes(part)), shown.slice(0, 120));
+
+  /* 5 — the settings, kept by the worker */
+  await openFireflies();
+  await at("integration-private").click();
+  await until(async () => ((await at("integration-private").getAttribute("aria-checked")) === "true" ? true : null));
+  await at("integration-folder-change").click();
+  await at("integration-folder-find").fill("Projects");
+  await at("integration-folders").locator("li button", { hasText: "Library / Projects" }).first().click();
+  await until(async () => ((await text("integration-folder")).includes("Library / Projects") ? true : null));
+  await page.reload();
+  await page.locator(`[data-tree-path="${LIBRARY}/Home.md"]`).waitFor({ timeout: 60_000 });
+  await openFireflies();
+  await shows("integration-folder");
+  const kept = `${await text("integration-folder")}, private meetings ${await at("integration-private").getAttribute("aria-checked")}`;
+  say("another folder and private meetings are there after the page is loaded again", kept.includes("Library / Projects") && kept.endsWith("true"), kept);
+
+  /* 6 — disconnected */
+  await at("integration-disconnect").click();
+  await at("integration-leave-yes").click();
+  const ended = await shows("integration-about");
+  const after = await meetingReady(url, secret, `HARNESS${name}AFTER`);
+  say("Disconnect shows Fireflies as before it was connected, and its address answers no more", ended && after === 404, String(after));
+  say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
+  await browser.close();
+}
+
 let driven = 0;
 if (parts.has("files")) await driveFiles();
 for (const name of wanted) {
@@ -3407,6 +3515,7 @@ for (const name of wanted) {
   if (parts.has("tags")) await driveTags(name);
   if (parts.has("boards")) await driveBoards(name);
   if (parts.has("links")) await driveLinks(name);
+  if (parts.has("integrations")) await driveIntegrations(name);
 }
 if (wanted.includes("chromium") && parts.has("cache")) await driveCache();
 
