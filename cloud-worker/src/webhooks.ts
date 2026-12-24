@@ -690,7 +690,7 @@ const noWebhook = (): Response => json({ error: "That agent has no webhook yet."
 /** Make a test call. Null when it was taken, or what its person is told. */
 async function tested(line: Line, own: string): Promise<Response | null> {
   const went = await send(line, testCall(await callId("test", Date.now(), line.url)));
-  return went.went === "sent" ? null : json({ error: whyNot(line, went, own), why: went.went }, 422);
+  return went.went === "sent" ? null : json({ error: whyNot(line, went, own) }, 422);
 }
 
 /** Set one up, or give it a new address or a new key: `url` left out keeps
@@ -706,9 +706,9 @@ async function putWebhook(env: Env, url: URL, agent: string, body: Record<string
   const service = kept ? kept.service : serviceOf(body.service);
   if (!service) return json({ error: "Say where your bot runs: Grok Bot, Claude, or another address." }, 400);
   const at = kept ? new URL(kept.url) : addressOf(service, body.url, url.host);
-  if (typeof at === "string") return json({ error: at, field: "url" }, 400);
+  if (typeof at === "string") return json({ error: at }, 400);
   const given = keyOf(service, body.key);
-  if (typeof given === "string") return json({ error: given, field: "key" }, 400);
+  if (typeof given === "string") return json({ error: given }, 400);
   const line: Line = { service, url: at.href, key: given.key };
   const no = await tested(line, url.host);
   if (no) return no;

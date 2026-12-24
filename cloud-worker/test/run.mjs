@@ -17357,22 +17357,22 @@ await test("webhooks: setting one up — a wrong address or key is a sentence, a
 
     const put = (body, token = bo.token, id = mine.id) => ask(at(id), token, { method: "PUT", body });
     const good = { service: "grok", url: bot.url, key: bot.key };
-    for (const [body, field, words] of [
-      [{ ...good, url: "" }, "url", /Paste the routine's address/],
-      [{ ...good, url: "bot" }, "url", /not a web address/],
-      [{ ...good, url: "http://bot.example.org/" }, "url", /has to start with https/],
-      [{ ...good, url: "https://me:secret@bot.example.org/" }, "url", /without a name or a password/],
-      [{ ...good, url: "https://ff.example.com/hook" }, "url", /this workspace's own address/],
-      [{ ...good, url: "https://localhost/hook" }, "url", /public name/],
-      [{ ...good, url: "https://10.0.0.4/hook" }, "url", /public name/],
-      [{ ...good, url: "https://nas.local/hook" }, "url", /public name/],
-      [{ ...good, service: "claude" }, "url", /starts with https:\/\/api\.anthropic\.com\/ and ends with \/fire/],
-      [{ ...good, key: " " }, "key", /Paste the routine's key/],
-      [{ ...good, key: "two words" }, "key", /doesn't look like a key/],
-      [{ ...good, service: "slack" }, undefined, /Say where your bot runs/],
+    for (const [body, words] of [
+      [{ ...good, url: "" }, /Paste the routine's address/],
+      [{ ...good, url: "bot" }, /not a web address/],
+      [{ ...good, url: "http://bot.example.org/" }, /has to start with https/],
+      [{ ...good, url: "https://me:secret@bot.example.org/" }, /without a name or a password/],
+      [{ ...good, url: "https://ff.example.com/hook" }, /this workspace's own address/],
+      [{ ...good, url: "https://localhost/hook" }, /public name/],
+      [{ ...good, url: "https://10.0.0.4/hook" }, /public name/],
+      [{ ...good, url: "https://nas.local/hook" }, /public name/],
+      [{ ...good, service: "claude" }, /starts with https:\/\/api\.anthropic\.com\/ and ends with \/fire/],
+      [{ ...good, key: " " }, /Paste the routine's key/],
+      [{ ...good, key: "two words" }, /doesn't look like a key/],
+      [{ ...good, service: "slack" }, /Say where your bot runs/],
     ]) {
       const no = await put(body);
-      assert.deepEqual([no.status, no.json.field], [400, field], no.text);
+      assert.equal(no.status, 400, no.text);
       assert.match(no.json.error, words);
     }
     assert.equal(bot.calls.length, 0);

@@ -470,8 +470,8 @@ GET    /api/auth/agents/<id>/webhook  WebhookAnswer: {webhook: {service, name, h
        added, changed, removed, lost?}]}|null, waiting, recent: [WebhookCall], services:
        [WebhookSetup]} (`src/wire.ts`); so does every change below
 PUT    /api/auth/agents/<id>/webhook  {service: grok|claude|other, url, key}, or {key} over the
-       address there is: a test call, and stored once that was taken. 400 {field: url|key} what is
-       wrong with one; 422 {why: key|down} the call was not taken, with a sentence
+       address there is: a test call, and stored once that was taken. 400 what is wrong
+       with one; 422 the call was not taken, and why
 POST   /api/auth/agents/<id>/webhook  {most}: calls about notes a day, 1 to 500
 DELETE /api/auth/agents/<id>/webhook  everything of it goes
 POST   /api/auth/agents/<id>/webhook/test  a test call; 422 as above

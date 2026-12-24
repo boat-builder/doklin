@@ -357,7 +357,23 @@ step(
   `${answered} ${JSON.stringify(await line())}`,
 );
 
-/* 11 — a note's text offers none. */
+/* 11 — told that it is paused: the notification leads to its page. */
+await patchHook({ paused: "limit", pausedAt: Date.now() });
+await page.evaluate((id) => {
+  window.__told = [
+    { id: "n-1", kind: "webhook", actor: id, by: "Review bot", text: "Review bot is paused: it was called about files 30 times in a day", name: null, path: null, dir: false, section: null, library: false, at: Date.now() - 60_000, read: false },
+  ];
+}, BOT);
+await tid("bell").click();
+await poll(async () => (await tid("notification").count()) === 1);
+await tid("notification").click();
+await shows("webhook-trouble");
+step("a notification of a pause opens the page of the agent it is about", (await text("cloud-page-title")).startsWith("Review bot") && (await tid("webhook-fix").count()) === 1);
+await patchHook({ paused: null, pausedAt: null });
+await closeCloud();
+await page.locator('[title="Back to files"]').click();
+
+/* 12 — a note's text offers none. */
 await page.locator(`${EDITOR} p`).last().click();
 await page.keyboard.press("End");
 await page.keyboard.type(" @rev");
@@ -366,7 +382,7 @@ const inText = await menu();
 step("the list in a note's text has no agents", agentsIn(inText).length === 0 && !JSON.stringify(inText).includes("Review bot"), JSON.stringify(inText));
 await page.keyboard.press("Escape");
 
-/* 12 — Claude: a login to keep there. */
+/* 13 — Claude: a login to keep there. */
 await openAgents();
 await tid(`agent-webhook-${BOT}`).click();
 await tid("webhook-move").click();
@@ -384,7 +400,7 @@ step(
 await tid("webhook-back").click();
 await shows("webhook-badge");
 
-/* 13 — removed. */
+/* 14 — removed. */
 await tid("webhook-remove").click();
 await shows("webhook-leave");
 await shot("16-remove");
