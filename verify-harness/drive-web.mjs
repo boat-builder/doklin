@@ -3539,8 +3539,8 @@ async function driveIntegrations(name) {
   await yes.close();
   const next = await shows("integration-step-folder");
   say("the page Granola goes back to says whose Doklin it is, and its button alone connects: the app goes on by itself", whose.includes("Sherin’s Doklin") && !early && next, whose);
-  await at("integration-folder-find").fill(FOLDER);
-  await at("integration-folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
+  await at("folder-find").fill(FOLDER);
+  await at("folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
   await at("integration-folder-save").click();
   await shows("integration-check");
   await has(`Pricing ${name}`);
