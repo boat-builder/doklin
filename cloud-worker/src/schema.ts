@@ -909,7 +909,7 @@ const STEPS: readonly Step[] = [
          made_at       INTEGER NOT NULL,
          heard_at      INTEGER,                 -- the last call signed with the secret
          unsigned_at   INTEGER,                 -- the last call that was not
-         trouble       TEXT,                    -- 'key' | 'folder' | 'full' | 'down'
+         trouble       TEXT,                    -- 'key' | 'signin' | 'folder' | 'full' | 'down'
          trouble_at    INTEGER,
          PRIMARY KEY (member_id, service)
        ) WITHOUT ROWID`,
@@ -918,7 +918,7 @@ const STEPS: readonly Step[] = [
          service       TEXT NOT NULL,
          item          TEXT NOT NULL,           -- the service's own id for it
          state         TEXT NOT NULL,           -- 'waiting' | 'in' | 'left'
-         why           TEXT,                    -- 'summary' | 'private' | 'key' | 'folder' | 'full' | 'down'
+         why           TEXT,                    -- 'summary' | 'private' | what trouble says
          title         TEXT,
          at            INTEGER,                 -- when it took place, once known
          told_at       INTEGER NOT NULL,        -- when the service first said it is ready

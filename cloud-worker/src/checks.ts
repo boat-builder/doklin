@@ -81,7 +81,7 @@ async function reachOf(run: Run, service: Service, row: Row, now: number): Promi
 }
 
 /** The connections a check has something to ask for. */
-const CHECKED = "how = 'signin' AND space_id IS NOT NULL AND trouble IS NOT 'key'";
+const CHECKED = "how = 'signin' AND space_id IS NOT NULL AND trouble IS NOT 'signin'";
 
 const letGo = (db: D1Database, member: string, service: Service): D1PreparedStatement =>
   db.prepare("UPDATE connections SET checking_until = 0 WHERE member_id = ?1 AND service = ?2").bind(member, service.id);
@@ -145,7 +145,7 @@ export async function check(run: Run, service: Service, member: string, { most, 
     if (typeof reach === "string" || typeof listed === "string") {
       if (reach === "key" || listed === "key") {
         // Unless its person signed in again while the old one was refused.
-        if ((await rowOf(db, member, service))?.key === row.key) await db.batch(troubled(db, member, service, "key", now));
+        if ((await rowOf(db, member, service))?.key === row.key) await db.batch(troubled(db, member, service, "signin", now));
       } else if (row.trouble === null && now - Math.max(row.checked_at ?? 0, row.chosen_at ?? 0) > row.every * MINUTE_MS + QUIET_MS) {
         await db.batch(troubled(db, member, service, "down", now));
       }

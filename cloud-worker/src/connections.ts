@@ -108,6 +108,10 @@ export const DUE = `i.state = 'waiting' AND i.claimed_until < ?1 AND NOT (i.why 
 export const untold = (db: D1Database, member: string, service: Service): D1PreparedStatement =>
   db.prepare("DELETE FROM notifications WHERE member_id = ?1 AND kind = 'integration' AND actor = ?2").bind(member, service.author);
 
+/** The service takes what its person gave it no longer: a folder does not put
+ *  that right, a new key or signing in again does. */
+export const TURNED_AWAY = "trouble IN ('key', 'signin')";
+
 /** `trouble` is why nothing arrives, from now: its person is told of it
  *  once, however many things then wait on it. */
 export const troubled = (db: D1Database, member: string, service: Service, trouble: IntegrationTrouble, now: number): D1PreparedStatement[] => {
@@ -333,7 +337,8 @@ export async function bringIn(run: Run, service: Service, member: string, asked:
       await settle({ state: "waiting", why: "down" });
       return "again";
     }
-    await settle({ state: "waiting", why: "key" }, ...troubled(db, member, service, "key", now));
+    const why = row.how === "signin" ? "signin" : "key";
+    await settle({ state: "waiting", why }, ...troubled(db, member, service, why, now));
     return "stuck";
   }
   if (meeting.private && row.private === 0) {

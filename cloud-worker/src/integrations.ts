@@ -33,7 +33,7 @@
 
 import type { Auth } from "./auth";
 import { checkNow, foldersThere, onlyIn, signOut } from "./checks";
-import { DUE, bringIn, placeOf, placeOfRow, rowOf, sealedFor, takeUp, untold, type Row, type Run } from "./connections";
+import { DUE, TURNED_AWAY, bringIn, placeOf, placeOfRow, rowOf, sealedFor, takeUp, untold, type Row, type Run } from "./connections";
 import { randomHex } from "./crypto";
 import { pathProblem } from "./documents";
 import type { Env } from "./env";
@@ -62,7 +62,7 @@ import { serviceBy, type Service } from "./services";
 import { OPEN_CTE } from "./spaces";
 import type { Connection, IntegrationItem, IntegrationWebhook, IntegrationsAnswer, OthersConnection } from "./wire";
 import { dbOf } from "./workspace";
-import { CHECK_EVERY, GRANOLA, type IntegrationId } from "../../src/integrations";
+import { CHECK_EVERY, GRANOLA, ONLY_MOST, type IntegrationId } from "../../src/integrations";
 
 /** How many the page lists. */
 const RECENT = 10;
@@ -199,22 +199,17 @@ async function putKey(env: Env, service: Service, keyed: NonNullable<Service["ke
            heard_at = CASE WHEN secret = excluded.secret THEN heard_at END,
            unsigned_at = CASE WHEN secret = excluded.secret THEN unsigned_at END,
            secret = excluded.secret,
-           trouble_at = CASE WHEN trouble IS NOT 'key' THEN trouble_at END,
-           trouble = nullif(trouble, 'key')`,
+           trouble_at = CASE WHEN NOT ${TURNED_AWAY} THEN trouble_at END, trouble = CASE WHEN NOT ${TURNED_AWAY} THEN trouble END`,
       )
       .bind(member, service.id, was?.hook ?? randomHex(HOOK_BYTES), secret, await seal.seal(key, sealedFor(member, service, "key")), account.name, account.email, Date.now()),
-    ...(was?.trouble === "key" ? [untold(db, member, service)] : []),
+    ...(was?.trouble === "key" || was?.trouble === "signin" ? [untold(db, member, service)] : []),
   ]);
   return answered(env, db, service, member);
 }
 
-/** How many folders there a connection can be limited to: each is asked for
- *  on its own. */
-const MAX_ONLY = 10;
-
 /** The folders `only` names, or null when it is no such list. */
 function onlyOf(only: unknown): { id: string; name: string }[] | null {
-  if (!Array.isArray(only) || only.length > MAX_ONLY) return null;
+  if (!Array.isArray(only) || only.length > ONLY_MOST) return null;
   const folders = only.map((raw) => {
     const { id, name } = (raw ?? {}) as Record<string, unknown>;
     return typeof id === "string" && isFolder(id) && typeof name === "string" ? { id, name: oneLineOf(name).slice(0, 200) } : null;
@@ -244,7 +239,7 @@ async function patch(env: Env, service: Service, member: string, body: Record<st
   if (every !== undefined && !CHECK_EVERY.includes(every as number)) return json({ error: `every is one of ${CHECK_EVERY.join(", ")} minutes` }, 400);
   if (typed !== undefined && typeof typed !== "boolean") return json({ error: "typed must be true or false" }, 400);
   const limited = only === undefined ? undefined : onlyOf(only);
-  if (limited === null) return json({ error: `only is a list of folders, {id, name}, ${MAX_ONLY} at most` }, 400);
+  if (limited === null) return json({ error: `only is a list of folders, {id, name}, ${ONLY_MOST} at most` }, 400);
   const sets: D1PreparedStatement[] = [];
   const set = (sql: string, ...values: unknown[]): void =>
     void sets.push(db.prepare(`UPDATE connections SET ${sql} WHERE member_id = ?1 AND service = ?2`).bind(member, service.id, ...values));
@@ -263,7 +258,7 @@ async function patch(env: Env, service: Service, member: string, body: Record<st
       db
         .prepare(
           `UPDATE connections SET space_id = ?3, dir = ?4, chosen_at = ?5, check_at = CASE WHEN how = 'signin' THEN ?5 END,
-             trouble_at = CASE WHEN trouble IS 'key' THEN trouble_at END, trouble = CASE WHEN trouble IS 'key' THEN trouble END
+             trouble_at = CASE WHEN ${TURNED_AWAY} THEN trouble_at END, trouble = CASE WHEN ${TURNED_AWAY} THEN trouble END
             WHERE member_id = ?1 AND service = ?2`,
         )
         .bind(member, service.id, place.where.space, place.dir, now),
@@ -416,8 +411,7 @@ export async function handleSignedIn(request: Request, env: Env, url: URL, ctx: 
            ON CONFLICT (member_id, service) DO UPDATE SET
              how = 'signin', secret = '', key = excluded.key, account_name = excluded.account_name, account_email = excluded.account_email,
              check_at = CASE WHEN space_id IS NOT NULL THEN ?7 END,
-             trouble_at = CASE WHEN trouble IS NOT 'key' THEN trouble_at END,
-             trouble = nullif(trouble, 'key')`,
+             trouble_at = CASE WHEN NOT ${TURNED_AWAY} THEN trouble_at END, trouble = CASE WHEN NOT ${TURNED_AWAY} THEN trouble END`,
         )
         .bind(member, service.id, randomHex(HOOK_BYTES), await seal.seal(JSON.stringify(tokens), sealedFor(member, service, "key")), account.name, account.email, now),
       db

@@ -7188,6 +7188,42 @@ body.tree-dragging.tree-drag-invalid * {
   white-space: nowrap;
 }
 
+.integ-row-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.integ-row-actions select {
+  width: auto;
+}
+
+/* The folders there, to tick. */
+.integ-checks {
+  max-height: 200px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--sheet);
+  overflow-y: auto;
+}
+
+.integ-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-md);
+  color: var(--text-1);
+}
+
+.integ-checks .integ-note {
+  padding: 4px 8px;
+}
+
 .integ-item {
   display: flex;
   align-items: center;
@@ -7248,7 +7284,7 @@ body.tree-dragging.tree-drag-invalid * {
   font-weight: 600;
 }
 
-/* The three steps. */
+/* The steps. */
 .integ-steps {
   margin: -14px 0 0;
   padding: 0;

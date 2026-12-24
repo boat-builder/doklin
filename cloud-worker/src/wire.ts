@@ -342,11 +342,11 @@ export type MetaAnswer = {
 };
 
 /** Why an integration's notes stopped arriving, for its person to put right:
- *  the service takes its key, or its sign-in, no longer, its folder can't be
- *  opened, or the section the folder is in holds all the documents it may.
- *  And `down`, which is not theirs to: the service has not answered for a
- *  day. */
-export type IntegrationTrouble = "key" | "folder" | "full" | "down";
+ *  the service takes its key no longer, or signed them out (`signin`), its
+ *  folder can't be opened, or the section the folder is in holds all the
+ *  documents it may. And `down`, which is not theirs to: the service has not
+ *  answered for a day. */
+export type IntegrationTrouble = "key" | "signin" | "folder" | "full" | "down";
 
 /** One thing a service said is ready: a meeting. `in` is a note now,
  *  `waiting` is on its way, `left` was left out. `title` is null for one

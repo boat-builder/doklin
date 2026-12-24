@@ -82,6 +82,12 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_integration_key" => {
             json(cloud::cloud_integration_key(core, a.get("root")?, a.get("service")?, a.get("key")?).await?)
         }
+        "cloud_integration_sign_in" => {
+            json(cloud::cloud_integration_sign_in(core, a.get("root")?, a.get("service")?).await?)
+        }
+        "cloud_integration_folders" => {
+            json(cloud::cloud_integration_folders(core, a.get("root")?, a.get("service")?).await?)
+        }
         "cloud_integration_change" => {
             json(cloud::cloud_integration_change(core, a.get("root")?, a.get("service")?, a.get("change")?).await?)
         }

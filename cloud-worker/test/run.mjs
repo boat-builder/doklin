@@ -17530,9 +17530,9 @@ await test("granola: signed out there, its person is told once, and signing in a
     await later(37 * HOUR, async () => {
       await timer();
       await timer();
-      assert.equal((await mine(ada.token)).trouble, "key");
+      assert.equal((await mine(ada.token)).trouble, "signin");
       const [one, ...more] = await told(ada.token);
-      assert.deepEqual([one.trouble, more.length], ["key", 0]);
+      assert.deepEqual([one.trouble, more.length], ["signin", 0]);
       assert.equal((await ask("/api/integrations/granola/folders", ada.token, { method: "POST" })).json.error, "Granola signed you out. Sign in again, and then choose.");
       assert.equal(await timer(), 1, "and it is asked no more");
       const { say } = await signIn(ada.token);
@@ -17559,7 +17559,7 @@ await test("granola: more than a run of the timer has the queries for goes on in
     assert.equal(paths().length, 5);
     assert.equal(base.value("SELECT COUNT(*) FROM connections WHERE check_at < ?", Date.now() + 60 * MINUTE), 0, "and then each waits its three hours");
     // Ada is signed out there: hers stops, and Bo's goes on.
-    base.run("UPDATE connections SET trouble = 'key', check_at = 1 WHERE member_id = ?", ada.member.id);
+    base.run("UPDATE connections SET trouble = 'signin', check_at = 1 WHERE member_id = ?", ada.member.id);
     granola.meetings.push(granolaMeeting("Last", "The last one", { made: Date.now() + 1000, at: Date.now() - 1000 }));
     await later(4 * 60 * MINUTE, timer);
     assert.ok(paths().some((p) => p.includes("The last one")));

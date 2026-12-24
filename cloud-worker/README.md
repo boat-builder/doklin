@@ -448,7 +448,7 @@ DELETE /api/integrations/<service>/<memberId>  → 204: an owner, anybody's (`in
 
 `Connection` (`src/wire.ts`) = {service, how: key|signin, account: {name, email}, madeAt,
 folder|null, private, heardAt|null, unsigned, checks?: {every, last|null, next|null}, only, typed,
-trouble: key|folder|full|down|null, troubleAt, waiting, recent: [{state: in|waiting|left, why?,
+trouble: key|signin|folder|full|down|null, troubleAt, waiting, recent: [{state: in|waiting|left, why?,
 title|null, at, note?: {space, file}}]}, `recent` the last ten, newest first. `checks`: signed in to. The key is in no answer. `unsigned`: the last call was signed with something else.
 
 - A call is answered once the meeting is a note or is waiting in a row, so nothing is lost of
@@ -1121,13 +1121,18 @@ notifications (id n-… minted by the table, member_id, kind shared|mention|tagg
 push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
                every route that ends a sign-in deletes its row, and a send joins `tokens`
-connections   ((member_id, service) PK, hook UNIQUE, secret, key, account_name, account_email,
-               space_id, dir, chosen_at, private, zone, made_at, heard_at, unsigned_at, trouble,
+connections   ((member_id, service) PK, how key|signin, hook UNIQUE, secret, key, account_name,
+               account_email, space_id, dir, chosen_at, private, zone, made_at, heard_at,
+               unsigned_at, every, check_at, checked_at, checking_until, folders, typed, trouble,
                trouble_at)   a person's account with another service; secret and key sealed;
-               space_id NULL until a folder is chosen, '' Library
+               space_id NULL until a folder is chosen, '' Library; for one signed in to, check_at
+               = when it is checked next, checking_until = held by the request that does
 connection_items ((member_id, service, item) PK, state waiting|in|left, why, title, at, told_at,
-               space_id, file_id, claimed_until)   what the service said is ready; space_id and
-               file_id = its note; by (member_id, service, told_at), the waiting ones by told_at
+               changed_at, space_id, file_id, claimed_until)   what the service said is ready;
+               space_id and file_id = its note; changed_at = as the service listed it, for one
+               signed in to; by (member_id, service, told_at), the waiting ones by told_at
+connection_sign_ins (state PK, member_id, service, begun, made_at)   a sign-in on its way, `state`
+               hashed and `begun` sealed; good 15 minutes, once
 settings      (key PK, value)           key plan: free | paid; key push: on | off, absent = on;
                                         keys cloudflare.account, cloudflare.script: where the
                                         worker found itself; release.latest; a wipe keeps it

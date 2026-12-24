@@ -29,6 +29,9 @@ export const INTEGRATIONS: readonly Integration[] = [FIREFLIES, GRANOLA];
 export const CHECK_EVERY: readonly number[] = [15, 30, 60, 180, 360, 1440];
 export const CHECK_EVERY_DEFAULT = 180;
 
+/** How many of its folders there a connection can be limited to. */
+export const ONLY_MOST = 10;
+
 /** The integration whose notes are signed `id`, or null: a person's id, an
  *  agent's. */
 export const integrationBy = (id: string | null | undefined): Integration | null => INTEGRATIONS.find((one) => one.author === id) ?? null;

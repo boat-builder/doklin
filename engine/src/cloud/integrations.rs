@@ -4,12 +4,13 @@
 //! their own account, to choose where its notes go, to stop. The notes
 //! arrive as any other does, by sync.
 //!
-//! A service's API key goes up once and is never answered: nothing of a
-//! connection is kept on this device.
+//! A service's API key goes up once and is never answered, and a sign-in to
+//! one is only ever the domain's: nothing of a connection is kept on this
+//! device.
 
 use std::sync::Arc;
 
-use super::remote::{Connection, IntegrationChange, IntegrationWebhook, Integrations, RemoteError};
+use super::remote::{Connection, IntegrationChange, IntegrationWebhook, Integrations, OutsideFolder, RemoteError};
 use super::{flows, workspace_call};
 use crate::Core;
 
@@ -25,6 +26,25 @@ pub async fn cloud_integrations(core: &Arc<Core>, root: String) -> Result<Integr
 pub async fn cloud_integration_key(core: &Arc<Core>, root: String, service: String, key: String) -> Result<Connection, String> {
     let call = workspace_call(core, &root)?;
     call.remote.set_integration_key(&service, key.trim()).await.map_err(|e| describe(&call.domain, e))
+}
+
+/// The page this person signs in to a service on, in the browser. Their
+/// connection is made, or taken up again, once they come back from it.
+pub async fn cloud_integration_sign_in(core: &Arc<Core>, root: String, service: String) -> Result<String, String> {
+    let call = workspace_call(core, &root)?;
+    match call.remote.sign_in_integration(&service).await {
+        Ok(url) => Ok(url),
+        // There is nothing yet to be gone: the worker doesn't know the service.
+        Err(RemoteError::NotFound) => Err(format!("{} runs an older version of Doklin's worker, which can't do this yet. Its admin updates it in the Cloud window, under Worker.", call.domain)),
+        Err(e) => Err(describe(&call.domain, e)),
+    }
+}
+
+/// This person's folders at a service they signed in to, to limit what comes
+/// in to some of them.
+pub async fn cloud_integration_folders(core: &Arc<Core>, root: String, service: String) -> Result<Vec<OutsideFolder>, String> {
+    let call = workspace_call(core, &root)?;
+    call.remote.integration_folders(&service).await.map_err(|e| describe(&call.domain, e))
 }
 
 /// Change where a connection's notes go, or what it brings in.
@@ -45,8 +65,9 @@ pub async fn cloud_integration_webhook(core: &Arc<Core>, root: String, service: 
     call.remote.integration_webhook(&service).await.map_err(|e| describe(&call.domain, e))
 }
 
-/// Bring in the one thing that has waited the longest. Asked again for as
-/// long as `waiting` goes down.
+/// Bring in the one thing that has waited the longest, after asking a
+/// service that is asked for what is new. Asked again for as long as
+/// `waiting` goes down.
 pub async fn cloud_integration_catch_up(core: &Arc<Core>, root: String, service: String) -> Result<Connection, String> {
     let call = workspace_call(core, &root)?;
     call.remote.catch_up_integration(&service).await.map_err(|e| describe(&call.domain, e))
@@ -81,7 +102,7 @@ fn describe(domain: &str, e: RemoteError) -> String {
 mod tests {
     use super::*;
 
-    const ANSWER: &str = r#"{"connections":[{"service":"fireflies","account":{"name":"Maya Chen","email":""},"madeAt":5,"folder":{"space":"","dir":"Meetings"},"private":false,"heardAt":null,"unsigned":true,"trouble":"key","troubleAt":9,"waiting":2,"recent":[{"state":"left","why":"private","title":null,"at":7},{"state":"in","title":"2026-12-23 Standup","at":8,"note":{"space":"","file":"f-1"}}]}],"others":[{"service":"fireflies","member":"m-2","madeAt":6,"folder":null,"hidden":true},{"service":"fireflies","member":"m-3","madeAt":7,"folder":null}]}"#;
+    const ANSWER: &str = r#"{"connections":[{"service":"fireflies","how":"key","account":{"name":"Maya Chen","email":""},"madeAt":5,"folder":{"space":"","dir":"Meetings"},"private":false,"heardAt":null,"unsigned":true,"only":[],"typed":false,"trouble":"key","troubleAt":9,"waiting":2,"recent":[{"state":"left","why":"private","title":null,"at":7},{"state":"in","title":"2026-12-23 Standup","at":8,"note":{"space":"","file":"f-1"}}]},{"service":"granola","how":"signin","account":{"name":"","email":"maya@acme.com"},"madeAt":6,"folder":null,"private":false,"heardAt":null,"unsigned":false,"checks":{"every":180,"last":8,"next":null},"only":[{"id":"fol_1","name":"Sales"}],"typed":true,"trouble":null,"troubleAt":null,"waiting":0,"recent":[]}],"others":[{"service":"fireflies","member":"m-2","madeAt":6,"folder":null,"hidden":true},{"service":"fireflies","member":"m-3","madeAt":7,"folder":null}]}"#;
 
     /// The apps are told what the worker answered, as it spells it
     /// (cloud-worker/src/wire.ts): the frontend reads both with one type.
@@ -96,7 +117,9 @@ mod tests {
 
     #[test]
     fn a_change_sends_only_what_it_names() {
-        let change: IntegrationChange = serde_json::from_str(r#"{"private":true}"#).unwrap();
-        assert_eq!(serde_json::to_string(&change).unwrap(), r#"{"private":true}"#);
+        for sent in [r#"{"private":true}"#, r#"{"typed":false,"every":60,"only":[]}"#] {
+            let change: IntegrationChange = serde_json::from_str(sent).unwrap();
+            assert_eq!(serde_json::to_string(&change).unwrap(), sent);
+        }
     }
 }

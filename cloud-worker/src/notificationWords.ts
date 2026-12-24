@@ -58,6 +58,10 @@ export function integrationText(service: string, trouble: IntegrationTrouble | n
   switch (trouble) {
     case "key":
       return `${service} no longer accepts your API key, so nothing new arrives. Paste a new key`;
+    case "signin":
+      return `${service} signed you out, so nothing new arrives. Sign in again`;
+    case "down":
+      return `${service} hasn't answered for a day, so nothing new arrives. Doklin keeps trying`;
     case "folder":
       return `The folder ${service} puts your notes in can't be opened. Choose another one`;
     case "full":
