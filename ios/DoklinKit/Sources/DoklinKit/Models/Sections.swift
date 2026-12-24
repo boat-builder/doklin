@@ -158,11 +158,14 @@ public enum Sections {
     /// case, as the disk compares them. The Mac's `placeOf` (src/cloud.ts) —
     /// change both.
     public static func place(of path: String, in status: CloudStatus?) -> Place {
-        guard let status else { return .library }
+        status.map { place(of: path, among: $0.spaces) } ?? .library
+    }
+
+    static func place(of path: String, among spaces: [SpaceStatus]) -> Place {
         let lower = path.lowercased()
         let stem = documentStem(lower)
         var found: SpaceStatus?
-        for space in status.spaces where !space.path.isEmpty {
+        for space in spaces where !space.path.isEmpty {
             let at = space.path.lowercased()
             // A shared document holds its own files, and is itself where it is.
             let holds = space.kind == .document

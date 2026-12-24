@@ -394,8 +394,8 @@ const drive = {
 } as unknown as DriveBackend;
 
 const people = [
-  { id: ME, name: "Sherin", person: null, workspaceAgent: false, gone: false },
-  { id: MAYA, name: "Maya", person: null, workspaceAgent: false, gone: false },
+  { id: ME, name: "Sherin", person: null, workspaceAgent: false, integration: false, gone: false },
+  { id: MAYA, name: "Maya", person: null, workspaceAgent: false, integration: false, gone: false },
 ];
 
 installBackend({ device: MAC ? "Mac" : "browser", drive, cloud: { directory: async () => people } } as unknown as Backend);

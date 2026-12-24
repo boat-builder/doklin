@@ -36,7 +36,9 @@
 // here, sharing a folder and a document, what is shared with this person,
 // leaving and deleting for everyone, a private library made, managed,
 // deleted, restored and taken over; HistoryUITests: a note's versions, the
-// workspace's moments, recently deleted; CommentsUITests: a thread read,
+// workspace's moments, recently deleted; IntegrationsUITests: Fireflies
+// connected in its three steps, a meeting that arrives as a note, its folder
+// changed, and disconnected; CommentsUITests: a thread read,
 // started, answered and removed, a note published and stopped, published
 // pages; TagsUITests: a tag made, set and renamed, a note found by it;
 // BoardUITests: a folder shown as a board, cards moved and made, shown as a
@@ -47,14 +49,14 @@
 // and listed by the domain, then opened),
 // each then checked against what it left on the domain. A journey asks this script, at an address it
 // serves, for what only the domain's side can do: its line, another device
-// editing a document, another person sharing a folder with this one, and
-// something shared deleted elsewhere. What was on screen at each step is printed (the
+// editing a document, another person sharing a folder with this one,
+// something shared deleted elsewhere, and Fireflies calling. What was on screen at each step is printed (the
 // lines that begin `UI>`), and the whole xcodebuild log and the screenshots
 // are left in $DOKLIN_DRIVE_OUT (a temporary folder when unset; the path is
 // printed). DOKLIN_ONLY=<class> runs one class; DOKLIN_SIMULATOR=<udid>
 // picks the simulator rather than the newest iPhone.
 import { execFileSync, spawn } from "node:child_process";
-import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { createWriteStream, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
@@ -165,6 +167,20 @@ async function editingElsewhere(path) {
   });
   if (!res.ok) throw new Error(`could not say another device is editing ${path}: ${res.status} ${await res.text()}`);
   return `editing ${path}`;
+}
+
+/** Fireflies' call that a meeting of Sherin's is ready, signed with the
+ *  secret her connection gives it: what its Send Test Event does, and every
+ *  meeting after it. serve-worker.mjs stands in for the meeting itself. */
+async function meetingReady() {
+  const given = await fetch(`${WORKER}/api/integrations/fireflies/webhook`, { headers: asOwner });
+  if (!given.ok) throw new Error(`Sherin has not connected Fireflies: ${given.status} ${await given.text()}`);
+  const { url, secret } = await given.json();
+  const body = JSON.stringify({ event: "meeting.summarized", timestamp: Date.now(), meeting_id: "HARNESSWEEKLY" });
+  const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+  const res = await fetch(`${WORKER}${new URL(url).pathname}`, { method: "POST", headers: { "content-type": "application/json", "x-hub-signature": signature }, body });
+  if (!res.ok) throw new Error(`Fireflies' call was refused: ${res.status} ${await res.text()}`);
+  return "a meeting is ready";
 }
 
 /** The shared folder called `name`, which Sherin keeps in her My files,
@@ -604,6 +620,20 @@ const ON_THE_DOMAIN = {
     console.log("the note with a view is on the domain as the app left it");
     return true;
   },
+  // The meeting Fireflies called about, a note of Fireflies' in Sherin's My
+  // files, which stays now that she has disconnected it.
+  IntegrationsUITests: async () => {
+    const mine = (await (await fetch(`${WORKER}/api/spaces/private`, { method: "PUT", headers: asOwner })).json()).space;
+    const { files } = await listOf(asOwner, `/api/spaces/${mine.id}`);
+    const note = Object.values(files).find((file) => /^Meetings\/\d{4}-\d\d-\d\d Weekly sync\.md$/.test(file.path));
+    const { connections } = await (await fetch(`${WORKER}/api/integrations`, { headers: asOwner })).json();
+    if (note?.by !== "x-fireflies" || connections.length > 0) {
+      console.error(`the meeting is not Fireflies' note in My files, or Fireflies is still connected: ${JSON.stringify({ files, connections })}`);
+      return false;
+    }
+    console.log("the meeting Fireflies called about is a note on the domain, and Fireflies is disconnected");
+    return true;
+  },
   // The table the app made, in the bytes a Mac writes (compact, as a table
   // made in the editor is): the column the panel moved left of the other and
   // made yellow (the colour is in its header cell), and what was typed once
@@ -657,6 +687,7 @@ async function eventually(check) {
  *    /read?id=<notification>&to=<address>&secret=<hex>
  *                          Sherin reading a notification on another device of hers: the word of
  *                          what is left that the relay was handed for her phone, as it opens it.
+ *    /meeting              Fireflies calling: a meeting of Sherin's is ready.
  *    /viewed?name=<name>   a note in Library with a custom view, as an agent leaves one on her Mac.
  *    /held?path=<rel>      whether Library holds a file at `path` on the domain, once synced. */
 async function serveAsks() {
@@ -675,6 +706,7 @@ async function serveAsks() {
       "/pushed": () => pushedTo(url.searchParams.get("to") ?? "", url.searchParams.get("id") ?? "", url.searchParams.get("secret") ?? ""),
       "/mentions": () => cyMentionsSherin(url.searchParams.get("name") ?? ""),
       "/read": () => readElsewhere(url.searchParams.get("id") ?? "", url.searchParams.get("to") ?? "", url.searchParams.get("secret") ?? ""),
+      "/meeting": () => meetingReady(),
       "/viewed": () => viewedNote(url.searchParams.get("name") ?? ""),
       "/held": () => heldOnTheDomain(url.searchParams.get("path") ?? ""),
     };

@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { backend } from "./backend";
 import type { DirectoryPerson } from "./cloud";
-import { peopleOf, type Person } from "./docPeople";
+import { isPerson, peopleOf, type Person } from "./docPeople";
 
 export type DriveNames = {
   /** This person's own id: what "You" is said for. Null until the domain said. */
@@ -41,7 +41,7 @@ export const named = (rows: DirectoryPerson[], me: string | null): DriveNames =>
     me,
     plain,
     name: (id) => (id === me ? "You" : plain(id)),
-    people: rows.filter((row) => row.person === null && !row.workspaceAgent && !row.gone),
+    people: rows.filter((row) => isPerson(row) && !row.gone),
     agents: rows.filter((row) => (row.person !== null || row.workspaceAgent) && !row.gone),
     mentioned: peopleOf(rows),
   };

@@ -584,7 +584,7 @@ async function patch(env: Env, member: string, body: Record<string, unknown>): P
     if (dir.split("/").length >= MAX_PATH_DEPTH) return json({ error: "That folder is too deep to put a note in. Choose one further up." }, 400);
     const now = Date.now();
     const place = await placeOf(env, db, member, { space, dir, since: now });
-    if (!place) return json({ error: "You can't open that folder any more. Choose another one." }, 404);
+    if (!place) return json({ error: "You can't open that folder any more. Choose another one." }, 409);
     sets.push(
       db
         .prepare(

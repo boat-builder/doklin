@@ -16,6 +16,7 @@
 //! tags.rs       the tags Library's list holds: its rules, and the changes queued
 //! remote.rs     the Remote trait; HttpRemote (the real worker)
 //! flows.rs      bind + upload, download, wipe — generic, tested
+//! integrations.rs  what the Integrations page asks of the domain
 //! invite.rs     the invite code and the paste blob — the grammar, and the
 //!               only place a code is ever in the clear
 //! layout.rs     the Library layout, and each device's one move into it
@@ -46,6 +47,7 @@ pub mod drive_uploads;
 mod engine;
 mod flows;
 pub use flows::Wiped;
+mod integrations;
 pub mod invite;
 pub mod layout;
 pub mod link;
@@ -98,6 +100,10 @@ pub use drive::{
     cloud_drive_upload_cancel, cloud_drive_upload_pause, cloud_drive_uploads, cloud_drive_versions,
 };
 pub use config::device_display_name;
+pub use integrations::{
+    cloud_integration_catch_up, cloud_integration_change, cloud_integration_key, cloud_integration_remove,
+    cloud_integration_webhook, cloud_integrations,
+};
 pub use terminal::log_cli_in;
 
 use config::{

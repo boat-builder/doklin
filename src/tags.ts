@@ -722,19 +722,20 @@ export function newlyTagged(before: ReadonlyMap<string, string>, after: Readonly
  *  counted, since their name still filters. The value is then spelled as
  *  that person's name is. Any other is left to be held to its words.
  *  Created by and Edited by are asked the same, and can also name one of
- *  `agents`, who make and change documents and are put in no tag. */
+ *  `bots`, the agents and the integrations, which make and change documents
+ *  and are put in no tag. */
 export function personFilters(
   filters: TagFilter[],
   list: readonly TagDef[],
   people: readonly Person[],
   me: Person | null,
-  agents: readonly Person[] = [],
+  bots: readonly Person[] = [],
 ): TagFilter[] {
   return filters.map((f) => {
     const kind = f.value === null ? undefined : tagNamed(f.name, list)?.kind;
     if (kind !== "person" && kind !== "createdBy" && kind !== "editedBy") return f;
     const key = foldName(f.value!);
-    const among = kind === "person" ? people : [...people, ...agents];
+    const among = kind === "person" ? people : [...people, ...bots];
     const named = key === "me" && me ? [me] : among.filter((p) => foldName(p.name) === key);
     return named.length === 1 ? { ...f, value: named[0].name, person: named[0].id } : f;
   });

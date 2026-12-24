@@ -47,7 +47,6 @@ import type {
 import type { DocumentChange, TreeNode } from "../backend";
 import { factsOf, type DocFacts, type TagDef } from "../tags";
 import { isBoardsFile } from "../boards";
-import { integrationBy } from "../integrations";
 import type {
   CloudAppliedEvent,
   CloudConflictEvent,
@@ -286,7 +285,7 @@ export class Workspace {
     this.name = workspace.name;
     this.root = `/${folderName(workspace.name)}`;
     this.limits = meta.limits;
-    for (const p of meta.people) this.people.set(p.id, p.name);
+    this.learnNames(meta);
   }
 
   /** The workspace this domain holds, read whole: every section's list.
@@ -317,6 +316,12 @@ export class Workspace {
     return this.people.get(by) ?? by;
   }
 
+  /** What everything that signs work here is called, by its id: people,
+   *  agents and integrations (`Meta::names`, engine/src/cloud/remote.rs). */
+  private learnNames(meta: MetaAnswer): void {
+    for (const p of [...meta.people, ...meta.integrations]) this.people.set(p.id, p.name);
+  }
+
   /** The person at this browser, by their id. */
   get me(): string {
     return this.meta.you.memberId;
@@ -330,7 +335,7 @@ export class Workspace {
     this.peopleAt = Date.now();
     const meta = await askJson<MetaAnswer>("GET", "/api/meta");
     this.meta = meta;
-    for (const p of meta.people) this.people.set(p.id, p.name);
+    this.learnNames(meta);
     this.restate();
     return meta;
   }
@@ -1273,8 +1278,8 @@ export class Workspace {
       name = path === null ? null : splitName(nameIn(path))[0];
     }
     if (row.kind === "integration") {
-      // About no place: the integration, and why it stopped (`Integrations`).
-      const by = integrationBy(row.actor)?.name ?? this.nameOf(row.actor);
+      // About no place: it opens the integration's page.
+      const by = this.nameOf(row.actor);
       return { id: row.id, kind: row.kind, actor: row.actor, by, text: integrationText(by, row.trouble ?? null), name, path, dir, section: null, library, drive, at: row.at, read: row.read };
     }
     const by = this.nameOf(row.actor);
@@ -1403,19 +1408,23 @@ export class Workspace {
     if (items.length > 0) tell(this.notifiedHeard, { root: this.root, items, front: document.hasFocus() });
   }
 
-  /** The workspace's people and agents: whom a mention can mean. `fresh`
+  /** The workspace's people, whom a mention can mean, with its agents and
+   *  integrations, for the names of what they wrote. `fresh`
    *  is somebody about to pick one: the domain is asked again first when
    *  it was last asked a while ago, once a gap at most
    *  (`Engine::directory`, engine/src/cloud/engine.rs). */
   async directory(fresh: boolean): Promise<DirectoryPerson[]> {
     if (fresh && Date.now() - this.peopleAt >= DIRECTORY_MIN_GAP_MS) await this.probe().catch(() => {});
-    return this.meta.people.map((p) => ({
+    const people = this.meta.people.map((p) => ({
       id: p.id,
       name: p.name,
       person: p.person ?? null,
       workspaceAgent: p.workspaceAgent === true,
+      integration: false,
       gone: p.gone === true,
     }));
+    const integrations = this.meta.integrations.map((p) => ({ ...p, person: null, workspaceAgent: false, integration: true, gone: false }));
+    return [...people, ...integrations];
   }
 
   /** Whether this browser shows banners for what its person is told: they

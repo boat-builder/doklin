@@ -148,7 +148,7 @@ final class NoteEditorDrive {
             return workspace.directory.map { person -> [String: Any] in
                 [
                     "id": person.id, "name": person.name, "person": person.person.map { $0 as Any } ?? nothing,
-                    "workspaceAgent": person.workspaceAgent, "gone": person.gone,
+                    "workspaceAgent": person.workspaceAgent, "integration": person.integration, "gone": person.gone,
                 ]
             }
 

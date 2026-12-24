@@ -194,7 +194,7 @@
         joinError: null,
         // What this Mac's credential may do, as the status reports it: every
         // action for the superadmin. A drive narrows it to a member's.
-        can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"],
+        can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "integrations.own", "integrations.manage", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"],
         // The key cloud_mint_token answers: what the setup and recovery
         // prompts carry, and what cloud_recover is asked to trade.
         token: "ab".repeat(32),
@@ -293,6 +293,22 @@
           seq: 0,
           error: null,
         },
+        // The integrations of the scripted domain (cloud-worker/src/
+        // integrations.ts): what `cloud_integrations` lists, kept as real
+        // state. Any key is taken but `bad`; a catch-up brings in one of
+        // `coming` a call. `hear` is the service's signed call reaching the
+        // domain, which is what finishes a connection. `error`, when a
+        // string, is what the next list rejects with.
+        integrations: {
+          connections: [],
+          others: [],
+          coming: [],
+          error: null,
+          hear: (service) => {
+            const list = window.__cloud.integrations.connections;
+            window.__cloud.integrations.connections = list.map((c) => (c.service === service ? { ...c, heardAt: Date.now(), unsigned: false } : c));
+          },
+        },
         // Who the scripted domain says is on the workspace.
         // The stub keeps this as real state — an invite adds a row, a
         // revoke takes one away — so a drive watches the list move rather
@@ -302,7 +318,7 @@
           // device row like anybody's.
           role: "superadmin",
           me: "m-owner",
-          can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"],
+          can: ["work", "people.see", "people.invite", "people.recover", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "integrations.own", "integrations.manage", "pages.manage", "libraries.recover", "usage.see", "workspace.manage"],
           deviceId: "d-this-mac",
           // The row in `devices` that is this Mac's own credential: never
           // offered for signing out.
@@ -706,10 +722,11 @@
               const people = window.__cloud.people;
               const bots = window.__cloud.agents.list.filter((x) => x.memberId === null);
               return Promise.resolve([
-                ...people.members.map((m) => ({ id: m.id, name: m.name || m.email, person: null, workspaceAgent: false, gone: false })),
-                { id: "m-gone", name: "Dana Old", person: null, workspaceAgent: false, gone: true },
-                { id: "a-helper", name: "Helper", person: people.me, workspaceAgent: false, gone: false },
-                ...bots.map((x) => ({ id: x.id, name: x.name, person: null, workspaceAgent: true, gone: false })),
+                ...people.members.map((m) => ({ id: m.id, name: m.name || m.email, person: null, workspaceAgent: false, integration: false, gone: false })),
+                { id: "m-gone", name: "Dana Old", person: null, workspaceAgent: false, integration: false, gone: true },
+                { id: "a-helper", name: "Helper", person: people.me, workspaceAgent: false, integration: false, gone: false },
+                ...bots.map((x) => ({ id: x.id, name: x.name, person: null, workspaceAgent: true, integration: false, gone: false })),
+                { id: "x-fireflies", name: "Fireflies", person: null, workspaceAgent: false, integration: true, gone: false },
               ]);
             }
             case "cloud_banners":
@@ -1025,6 +1042,57 @@
                 x.id === args.agentId ? { ...x, machines: x.machines.filter((m) => m.id !== args.tokenId) } : x,
               );
               return Promise.resolve(null);
+            }
+            case "cloud_integrations": {
+              const { connections, others, error } = window.__cloud.integrations;
+              window.__cloud.integrations.error = null;
+              return error ? Promise.reject(error) : Promise.resolve(structuredClone({ connections, others }));
+            }
+            case "cloud_integration_key":
+            case "cloud_integration_change":
+            case "cloud_integration_catch_up": {
+              const at = window.__cloud.integrations;
+              const was = at.connections.find((c) => c.service === args.service);
+              const put = (connection) => {
+                at.connections = [...at.connections.filter((c) => c.service !== args.service), connection];
+                return delay(80).then(() => structuredClone(connection));
+              };
+              if (cmd === "cloud_integration_key") {
+                if (args.key === "bad") return Promise.reject("Fireflies doesn’t accept that API key. Copy it again, whole.");
+                const cured = was?.trouble === "key" ? { trouble: null, troubleAt: null } : {};
+                return put({
+                  ...(was ?? { service: args.service, madeAt: Date.now(), folder: null, private: false, heardAt: null, unsigned: false, trouble: null, troubleAt: null, waiting: 0, recent: [] }),
+                  ...cured,
+                  account: { name: "Ada Park", email: "ada@example.com" },
+                });
+              }
+              if (!was) return Promise.reject("That isn't connected any more. It may have been disconnected from another device.");
+              if (cmd === "cloud_integration_change") {
+                const { folder, private: isPrivate } = args.change;
+                return put({
+                  ...was,
+                  ...(folder ? { folder, trouble: was.trouble === "key" ? "key" : null, troubleAt: was.trouble === "key" ? was.troubleAt : null } : {}),
+                  ...(isPrivate === undefined ? {} : { private: isPrivate }),
+                });
+              }
+              const came = at.coming.shift();
+              if (!came) return put(was);
+              const i = was.recent.findIndex((item) => item.state === "waiting");
+              return put({ ...was, waiting: was.waiting - 1, recent: was.recent.map((item, n) => (n === i ? came : item)) });
+            }
+            case "cloud_integration_webhook":
+              return Promise.resolve({ url: "https://notes.example.com/hooks/k7Qm2xV9tR4c", secret: "9f2c71e08ab44d5e" });
+            case "cloud_integration_remove": {
+              const at = window.__cloud.integrations;
+              if (args.memberId === null) at.connections = at.connections.filter((c) => c.service !== args.service);
+              else at.others = at.others.filter((o) => o.member !== args.memberId);
+              return Promise.resolve(null);
+            }
+            // A page's link: the file `__cloud.linked` has for its id.
+            case "cloud_follow_link": {
+              const file = new URLSearchParams(args.url.split("#")[1]).get("f");
+              const path = window.__cloud.linked?.[file];
+              return path ? Promise.resolve(path) : Promise.reject("That page isn't on this Mac yet. It will be in a moment.");
             }
             case "cloud_device_code": {
               // A string here is what the next call rejects with.

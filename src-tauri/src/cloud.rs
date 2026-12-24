@@ -16,7 +16,9 @@ use doklin_engine::cloud::drive_cache::CacheUsage;
 use doklin_engine::cloud::drive_uploads::UploadJob;
 use doklin_engine::cloud::invite::Pasted;
 use doklin_engine::cloud::pace::DriveLimits;
-use doklin_engine::cloud::remote::{AgentLists, EveryPages, MemberRecord, UnownedLibrary};
+use doklin_engine::cloud::remote::{
+    AgentLists, Connection, EveryPages, IntegrationChange, IntegrationWebhook, Integrations, MemberRecord, UnownedLibrary,
+};
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
     PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
@@ -171,6 +173,46 @@ pub(crate) async fn cloud_agent_revoke_machine(
     token_id: String,
 ) -> Result<(), String> {
     cloud::cloud_agent_revoke_machine(&core(&app)?, root, agent_id, token_id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integrations(app: AppHandle, root: String) -> Result<Integrations, String> {
+    cloud::cloud_integrations(&core(&app)?, root).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integration_key(app: AppHandle, root: String, service: String, key: String) -> Result<Connection, String> {
+    cloud::cloud_integration_key(&core(&app)?, root, service, key).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integration_change(
+    app: AppHandle,
+    root: String,
+    service: String,
+    change: IntegrationChange,
+) -> Result<Connection, String> {
+    cloud::cloud_integration_change(&core(&app)?, root, service, change).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integration_webhook(app: AppHandle, root: String, service: String) -> Result<IntegrationWebhook, String> {
+    cloud::cloud_integration_webhook(&core(&app)?, root, service).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integration_catch_up(app: AppHandle, root: String, service: String) -> Result<Connection, String> {
+    cloud::cloud_integration_catch_up(&core(&app)?, root, service).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_integration_remove(
+    app: AppHandle,
+    root: String,
+    service: String,
+    member_id: Option<String>,
+) -> Result<(), String> {
+    cloud::cloud_integration_remove(&core(&app)?, root, service, member_id).await
 }
 
 #[tauri::command]

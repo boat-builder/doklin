@@ -5,6 +5,7 @@
 //! cloud-worker/README.md, JSON over HTTPS with this device's token as bearer.
 //! Nothing outside this module holds a token or opens a connection.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,11 @@ pub struct Meta {
     /// The People list — addresses, devices, roles — is a route of its own.
     #[serde(default)]
     pub people: Vec<Person>,
+    /// The integrations, by the ids their notes are signed with, connected
+    /// here or not (src/integrations.ts). Apart from `people`: they are
+    /// nobody.
+    #[serde(default)]
+    pub integrations: Vec<Person>,
     /// The domain's plan's limits (`super::pace`), for a bearer that is
     /// somebody's sign-in. A worker that answers none predates them.
     #[serde(default)]
@@ -66,6 +72,15 @@ pub struct Meta {
     /// switch (`PUT /api/settings/push`). None from a worker that predates it.
     #[serde(default)]
     pub push: Option<bool>,
+}
+
+impl Meta {
+    /// What everything that signs work here is called, by its id: people,
+    /// agents and integrations. What a `by` and a notification's actor are
+    /// read with.
+    pub fn names(&self) -> BTreeMap<String, String> {
+        self.people.iter().chain(&self.integrations).map(|p| (p.id.clone(), p.name.clone())).collect()
+    }
 }
 
 /// Who the bearer is. `member_id` is the id this Mac's work is signed with.
@@ -125,6 +140,9 @@ pub enum NotificationKind {
     /// A private library was left with nobody: said to the superadmin, who
     /// can take it over.
     Unowned,
+    /// What an integration of theirs brings in stopped arriving
+    /// (`trouble`): the actor is the integration.
+    Integration,
 }
 
 /// One notification as the worker tells it: ids, and no name of anything
@@ -157,6 +175,10 @@ pub struct NotificationRecord {
     /// `file`. Its name is `name`, and a file's id `file`.
     #[serde(default)]
     pub drive: Option<String>,
+    /// An `integration` one's reason (`IntegrationTrouble`,
+    /// cloud-worker/src/wire.ts). None once it is settled.
+    #[serde(default)]
+    pub trouble: Option<String>,
     pub at: u64,
     #[serde(default)]
     pub read: bool,
@@ -290,6 +312,136 @@ pub struct DeviceRecord {
     pub device_name: Option<String>,
     #[serde(default)]
     pub created_at: u64,
+}
+
+/* ---------- Integrations ---------- */
+
+/// Where an integration's notes go: a section ("" Library) and a folder of
+/// it ("" its top), which nobody may have made yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationFolder {
+    #[serde(default)]
+    pub space: String,
+    #[serde(default)]
+    pub dir: String,
+}
+
+/// The account a connection is with, as its service names it: either may be
+/// "".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationAccount {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+/// The note a thing became: its section and its file there, which is what a
+/// link to a page names it by (link.rs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationNote {
+    #[serde(default)]
+    pub space: String,
+    #[serde(default)]
+    pub file: String,
+}
+
+/// One thing a service said is ready: `in` is a note now, `waiting` is on
+/// its way, `left` was left out (`IntegrationItem`,
+/// cloud-worker/src/wire.ts).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationItem {
+    #[serde(default)]
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<IntegrationNote>,
+}
+
+/// This person's own connection with a service (`Connection`,
+/// cloud-worker/src/wire.ts, whose words say what each is). The apps are told
+/// it as it came: the frontend reads it with the worker's own type, the
+/// iPhone with its own (`Connection`, Payloads.swift): change all three.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection {
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub account: IntegrationAccount,
+    #[serde(default)]
+    pub made_at: u64,
+    #[serde(default)]
+    pub folder: Option<IntegrationFolder>,
+    #[serde(default)]
+    pub private: bool,
+    #[serde(default)]
+    pub heard_at: Option<u64>,
+    #[serde(default)]
+    pub unsigned: bool,
+    #[serde(default)]
+    pub trouble: Option<String>,
+    #[serde(default)]
+    pub trouble_at: Option<u64>,
+    #[serde(default)]
+    pub waiting: u32,
+    #[serde(default)]
+    pub recent: Vec<IntegrationItem>,
+}
+
+/// Somebody else's connection, as an owner is shown it: whose, and the
+/// folder, unless it is one the owner can't open (`hidden`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OthersConnection {
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub member: String,
+    #[serde(default)]
+    pub made_at: u64,
+    #[serde(default)]
+    pub folder: Option<IntegrationFolder>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+/// `GET /api/integrations`: this person's own connections, and to an owner
+/// everybody else's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Integrations {
+    #[serde(default)]
+    pub connections: Vec<Connection>,
+    #[serde(default)]
+    pub others: Vec<OthersConnection>,
+}
+
+/// What changes of a connection: any of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<IntegrationFolder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private: Option<bool>,
+    /// The time zone its person is in, by name: the days its notes are
+    /// called by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+}
+
+/// What a service is to be given to call the domain by. Shown to its person
+/// and kept nowhere here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationWebhook {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub secret: String,
 }
 
 /* ---------- Agents ---------- */
@@ -1056,6 +1208,69 @@ impl HttpRemote {
             .map_err(transport_err)?;
         let res = status_of(res).await?;
         res.json::<serde_json::Value>().await.map_err(transport_err)
+    }
+}
+
+/// A person's integrations (`/api/integrations…`). Inherent for the reason
+/// the agent routes are: the engine brings nothing in, the domain does. Only
+/// the Integrations page's commands call these (integrations.rs).
+impl HttpRemote {
+    /// `GET /api/integrations`.
+    pub async fn list_integrations(&self) -> RemoteResult<Integrations> {
+        self.integration(reqwest::Method::GET, "", None).await
+    }
+
+    /// `PUT /api/integrations/<service>/key`: connect with `key`, or replace
+    /// the one there is. A key the service refuses is refused in a sentence.
+    pub async fn set_integration_key(&self, service: &str, key: &str) -> RemoteResult<Connection> {
+        self.connection(reqwest::Method::PUT, &format!("/{}/key", service), Some(json!({ "key": key }))).await
+    }
+
+    /// `PATCH /api/integrations/<service>`.
+    pub async fn update_integration(&self, service: &str, change: &IntegrationChange) -> RemoteResult<Connection> {
+        self.connection(reqwest::Method::PATCH, &format!("/{}", service), Some(json!(change))).await
+    }
+
+    /// `GET /api/integrations/<service>/webhook`.
+    pub async fn integration_webhook(&self, service: &str) -> RemoteResult<IntegrationWebhook> {
+        self.integration(reqwest::Method::GET, &format!("/{}/webhook", service), None).await
+    }
+
+    /// `POST /api/integrations/<service>/catch-up`: the one thing that has
+    /// waited the longest is brought in.
+    pub async fn catch_up_integration(&self, service: &str) -> RemoteResult<Connection> {
+        self.connection(reqwest::Method::POST, &format!("/{}/catch-up", service), Some(json!({}))).await
+    }
+
+    /// `DELETE /api/integrations/<service>`: this person's own, or with
+    /// `member`, an owner's to do, that person's.
+    pub async fn delete_integration(&self, service: &str, member: Option<&str>) -> RemoteResult<()> {
+        let tail = member.map(|member| format!("/{}", member)).unwrap_or_default();
+        let request = self.request(reqwest::Method::DELETE, &format!("integrations/{}{}", service, tail));
+        status_of(request.send().await.map_err(transport_err)?).await.map(|_| ())
+    }
+
+    /// A call whose answer is `{connection}`.
+    async fn connection(&self, method: reqwest::Method, tail: &str, body: Option<serde_json::Value>) -> RemoteResult<Connection> {
+        #[derive(Deserialize)]
+        struct Answer {
+            connection: Connection,
+        }
+        self.integration::<Answer>(method, tail, body).await.map(|answer| answer.connection)
+    }
+
+    async fn integration<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        tail: &str,
+        body: Option<serde_json::Value>,
+    ) -> RemoteResult<T> {
+        let mut request = self.request(method, &format!("integrations{}", tail));
+        if let Some(body) = body {
+            request = request.header("content-type", "application/json").body(serde_json::to_vec(&body).unwrap_or_default());
+        }
+        let res = status_of(request.send().await.map_err(transport_err)?).await?;
+        res.json::<T>().await.map_err(|e| RemoteError::Other(format!("the domain's integrations didn't parse: {}", e)))
     }
 }
 

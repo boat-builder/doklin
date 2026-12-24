@@ -84,11 +84,8 @@ public struct DriveDestination: Equatable, Sendable {
     /// The link as Copy link writes it: the key a note's sidecar files it
     /// under (`driveDestinationUrl`).
     public var key: String {
-        var out = "https://doklin.cc/open#d=\(domain.replacingOccurrences(of: ":", with: "%3A"))&w=\(workspace)"
-        if !space.isEmpty { out += "&s=\(space)" }
-        out += "&f=\(file)"
-        if let version { out += "&v=\(version)" }
-        return out
+        let link = DocLinks.pageLink(domain: domain, workspace: workspace, space: space, file: file)
+        return version.map { "\(link)&v=\($0)" } ?? link
     }
 }
 
@@ -106,6 +103,17 @@ public struct DriveTarget: Decodable, Equatable, Hashable, Sendable {
         self.space = space
         self.file = file
         self.version = version
+    }
+}
+
+/* ---------- A page's link ---------- */
+
+public extension DocLinks {
+    /// *Copy link* of the page, or the Drive file, `file` names: in the
+    /// section `space`, "" for Library (`pageLinkUrl`, src/pageLink.ts).
+    static func pageLink(domain: String, workspace: String, space: String, file: String) -> String {
+        let head = "https://doklin.cc/open#d=\(domain.replacingOccurrences(of: ":", with: "%3A"))&w=\(workspace)"
+        return "\(head)\(space.isEmpty ? "" : "&s=\(space)")&f=\(file)"
     }
 }
 

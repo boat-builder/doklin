@@ -12,7 +12,9 @@
 // listed at /__relay for a driver to read. Nothing a harness does reaches
 // the real one. Nor GitHub's releases or Cloudflare's API, which the worker
 // asks when it updates itself (cloud-worker/src/update.ts): here no release
-// is out, and Cloudflare knows of no token.
+// is out, and Cloudflare knows of no token. Nor Fireflies: here one key opens
+// one account of it, FIREFLIES_KEY, and every meeting it is asked for is the
+// same one, an hour old.
 //
 //   node verify-harness/serve-worker.mjs [--no-app] [--seed views]   # http://localhost:8787
 //
@@ -52,6 +54,35 @@ const worker = withAssets((await import(`${pathToFileURL(out.pathname).href}?t=$
 // Where the worker posts a phone's notifications, as its own source says.
 const RELAY = /^export const RELAY = "([^"]+)";$/m.exec(readFileSync(new URL("../cloud-worker/src/push.ts", import.meta.url), "utf8"))?.[1];
 if (!RELAY) throw new Error("cloud-worker/src/push.ts does not say where the relay is");
+
+// Where the worker asks Fireflies, the same way.
+const FIREFLIES = /^const API = "([^"]+)";$/m.exec(readFileSync(new URL("../cloud-worker/src/fireflies.ts", import.meta.url), "utf8"))?.[1];
+if (!FIREFLIES) throw new Error("cloud-worker/src/fireflies.ts does not say where Fireflies is");
+const FIREFLIES_KEY = "harness-fireflies-key";
+/** What Fireflies answers a question asked with `key`. */
+function fireflies(key, query) {
+  if (key !== FIREFLIES_KEY) return { data: null, errors: [{ code: "auth_failed", message: "Invalid API key" }] };
+  if (query.includes("transcripts(")) return { data: { user: { name: "Sherin", email: "sherin@example.com" }, transcripts: [] } };
+  return {
+    data: {
+      transcript: {
+        title: "Weekly sync",
+        date: Date.now() - 3_600_000,
+        duration: 42,
+        privacy: "link",
+        transcript_url: "https://app.fireflies.ai/view/weekly",
+        speakers: [{ name: "Maya" }],
+        meeting_attendees: [{ displayName: "Omar" }],
+        sentences: [
+          { speaker_name: "Maya", text: "Shall we start?", start_time: 1 },
+          { speaker_name: "Omar", text: "The launch is on the 4th.", start_time: 65 },
+        ],
+        summary: { overview: "- The launch is on the 4th.", short_summary: "", action_items: "**Omar**\nWrite the release notes" },
+        meeting_info: { summary_status: "processed" },
+      },
+    },
+  };
+}
 /** Every notification the worker handed the relay, oldest first: `{to, env, kind, id, sealed, key}`. */
 const handed = [];
 const realFetch = globalThis.fetch;
@@ -59,6 +90,9 @@ globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (url.startsWith("https://github.com/boat-builder/doklin/releases/") || url.startsWith("https://api.cloudflare.com/")) {
     return new Response("Not Found", { status: 404 });
+  }
+  if (url === FIREFLIES) {
+    return Response.json(fireflies(new Headers(init.headers).get("authorization")?.replace(/^Bearer /, ""), JSON.parse(init.body).query));
   }
   if (url !== RELAY) return realFetch(input, init);
   const { pushes } = JSON.parse(init.body);

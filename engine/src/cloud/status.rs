@@ -434,6 +434,9 @@ pub struct DirectoryPerson {
     pub person: Option<String>,
     /// A workspace agent: nobody's — never a person, and never mentioned.
     pub workspace_agent: bool,
+    /// An integration, by the id its notes are signed with: nobody, so never
+    /// a person and never mentioned.
+    pub integration: bool,
     /// A person who was removed: still the name on what they wrote, and
     /// offered nowhere.
     pub gone: bool,

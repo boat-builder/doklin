@@ -265,7 +265,7 @@ public final class SearchModel {
         let people = workspace.mentionable
         let me = people.first { $0.id == workspace.status?.meId }
         let tags = Tags.withSpans(
-            Tags.personFilters(split.tags, list: list, people: people, me: me, agents: workspace.agents),
+            Tags.personFilters(split.tags, list: list, people: people, me: me, bots: workspace.bots),
             spanOf: { Tags.localSpan($0) }
         )
         guard !query.isEmpty || !tags.isEmpty else {

@@ -139,7 +139,7 @@ final class TagsTests: XCTestCase {
             XCTAssertEqual(
                 Tags.personFilters(
                     filters(c["filters"]), list: defs(c["list"]), people: people, me: person(c["me"]),
-                    agents: (c["agents"] as? [Any] ?? []).compactMap(person)
+                    bots: (c["agents"] as? [Any] ?? []).compactMap(person)
                 ), filters(c["out"]),
                 "who \(c["filters"] ?? "") asks for"
             )
