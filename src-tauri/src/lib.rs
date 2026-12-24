@@ -2067,6 +2067,8 @@ pub fn run() {
             cloud::cloud_agent_tags,
             cloud::cloud_integrations,
             cloud::cloud_integration_key,
+            cloud::cloud_integration_sign_in,
+            cloud::cloud_integration_folders,
             cloud::cloud_integration_change,
             cloud::cloud_integration_webhook,
             cloud::cloud_integration_catch_up,

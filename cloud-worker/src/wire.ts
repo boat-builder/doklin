@@ -346,9 +346,11 @@ export type MetaAnswer = {
 };
 
 /** Why an integration's notes stopped arriving, for its person to put right:
- *  the service takes its key no longer, its folder can't be opened, or the
- *  section the folder is in holds all the documents it may. */
-export type IntegrationTrouble = "key" | "folder" | "full";
+ *  the service takes its key no longer, or signed them out (`signin`), its
+ *  folder can't be opened, or the section the folder is in holds all the
+ *  documents it may. And `down`, which is not theirs to: the service has not
+ *  answered for a day. */
+export type IntegrationTrouble = "key" | "signin" | "folder" | "full" | "down";
 
 /** One thing a service said is ready: a meeting. `in` is a note now,
  *  `waiting` is on its way, `left` was left out. `title` is null for one
@@ -367,10 +369,13 @@ export type IntegrationItem = {
 };
 
 /** Somebody's own connection, as they are shown it (integrations.ts). It is
- *  made in three steps: the key (it exists), the folder (`folder`), and the
- *  service's first signed call (`heardAt`). */
+ *  made in steps: the key or the sign-in (it exists), the folder (`folder`),
+ *  and for a service that calls its first signed call (`heardAt`). */
 export type Connection = {
   service: IntegrationId;
+  /** How the account is reached: by an API key, and the service calls, or
+   *  signed in to, and it is asked (`checks`). */
+  how: "key" | "signin";
   /** The account, as the service names it: either may be "". */
   account: { name: string; email: string };
   madeAt: number;
@@ -383,6 +388,14 @@ export type Connection = {
   heardAt: number | null;
   /** Its last call was not: the signing secret there is another one, or none. */
   unsigned: boolean;
+  /** For one signed in to: how often it is asked for what is new, in minutes
+   *  (`CHECK_EVERY`, src/integrations.ts), when it last answered, and when it
+   *  is asked next. */
+  checks?: { every: number; last: number | null; next: number | null };
+  /** The folders at the service it is limited to; none is everything. */
+  only: { id: string; name: string }[];
+  /** Whether what its person typed at the service is in the notes too. */
+  typed: boolean;
   trouble: IntegrationTrouble | null;
   /** Since when. */
   troubleAt: number | null;
@@ -404,6 +417,12 @@ export type IntegrationsAnswer = { connections: Connection[]; others: OthersConn
 /** `GET /api/integrations/<service>/webhook`: what its person gives the
  *  service, to call the domain by. */
 export type IntegrationWebhook = { url: string; secret: string };
+
+/** `POST /api/integrations/<service>/sign-in`: the page to open. */
+export type IntegrationSignIn = { url: string };
+
+/** `POST /api/integrations/<service>/folders`: its person's folders there. */
+export type IntegrationFolders = { folders: { id: string; name: string }[] };
 
 /* ---------- An agent's webhook (webhooks.ts) ---------- */
 

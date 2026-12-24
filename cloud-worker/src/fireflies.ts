@@ -1,6 +1,4 @@
-// Fireflies, the service whose meetings become notes (integrations.ts has
-// everything that is no service's own: the connection, what arrived, where
-// it goes).
+// Fireflies, one of the services whose meetings become notes (services.ts).
 //
 // It calls the domain when a meeting is ready (its Webhooks v2) and says no
 // more than which: the worker then reads the meeting with its person's API
@@ -16,8 +14,11 @@
 // sent again after 30 s, 2 min, 10 min, 30 min and 2 h; any other, and one
 // that takes more than 30 s, is the last word.
 
-import { sha256Hex, timingEq } from "./crypto";
-import { oneLineOf, plainLine, plainLines, plainWords } from "./outsideText";
+import { timingEq } from "./crypto";
+import { peopleOf, turnsOf, type Account, type Meeting, type Unread } from "./meeting";
+import { oneLineOf } from "./outsideText";
+import type { Ready, Service } from "./services";
+import { FIREFLIES } from "../../src/integrations";
 
 const API = "https://api.fireflies.ai/graphql";
 /** How long an answer is waited for: well inside the 30 s Fireflies waits
@@ -27,49 +28,19 @@ const PATIENCE_MS = 20_000;
 const KEY_RE = /^[\x21-\x7e]{8,512}$/;
 const MEETING_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** Why something could not be read. `key`: Fireflies does not take the key.
- *  `gone`: it knows no such meeting, or none this key may read. `down`: it
- *  could not answer now. `refused`: it said no for a reason of its own. */
-export type Unread = "key" | "gone" | "down" | "refused";
-
-export type Account = { name: string; email: string };
-
-/** A meeting, as far as a note needs it. */
-export type Meeting = {
-  id: string;
-  title: string;
-  /** When it began, in ms. */
-  at: number;
-  minutes: number | null;
-  /** Only some of the people in the workspace's Fireflies can open it there. */
-  private: boolean;
-  url: string;
-  people: string[];
-  turns: Turn[];
-  summary: string;
-  actions: string;
-  /** Whether a summary may still come. */
-  summaryComing: boolean;
-};
-type Turn = { who: string; seconds: number; words: string[] };
-
 /* ---------- Its calls ---------- */
 
 /** Whether `body` was signed with `secret`. */
-export async function signedBy(secret: string, body: Uint8Array, header: string | null): Promise<boolean> {
-  const said = /^sha256=([a-f0-9]{64})$/i.exec(header?.trim() ?? "");
+async function signed(secret: string, body: Uint8Array, headers: Headers): Promise<boolean> {
+  const said = /^sha256=([a-f0-9]{64})$/i.exec(headers.get("x-hub-signature")?.trim() ?? "");
   if (!said) return false;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const made = new Uint8Array(await crypto.subtle.sign("HMAC", key, body));
   return timingEq([...made].map((b) => b.toString(16).padStart(2, "0")).join(""), said[1].toLowerCase());
 }
 
-/** What a call says: the meeting that is ready. `summarized`: its summary
- *  is too. `again`: it was ready before, and has changed. Null for a call
- *  about anything else. */
-export type Ready = { item: string; summarized: boolean; again: boolean };
-
-export function readyIn(body: Uint8Array): Ready | null {
+/** What a call says: the meeting that is ready. */
+function ready(body: Uint8Array): Ready | null {
   let said: unknown;
   try {
     said = JSON.parse(new TextDecoder().decode(body));
@@ -122,7 +93,7 @@ async function ask(key: string, query: string, variables: Record<string, unknown
  * that may not say whose it is still works, and its meeting's organiser is
  * the answer, when there is a meeting.
  */
-export async function accountOf(key: string): Promise<Account | Unread> {
+async function accountOf(key: string): Promise<Account | Unread> {
   if (!KEY_RE.test(key)) return "key";
   const answer = await ask(key, "query { user { name email } transcripts(mine: true, limit: 1) { organizer_email } }");
   if (typeof answer === "string") return answer;
@@ -151,7 +122,7 @@ const MEETING = `query Meeting($id: String!) {
 }`;
 
 /** A meeting, read with its person's key. */
-export async function readMeeting(key: string, id: string): Promise<Meeting | Unread> {
+async function read(key: string, id: string): Promise<Meeting | Unread> {
   const answer = await ask(key, MEETING, { id });
   if (typeof answer === "string") return answer;
   const found = answer.data.transcript;
@@ -165,22 +136,27 @@ export async function readMeeting(key: string, id: string): Promise<Meeting | Un
   const status = textOf(objectOf(t.meeting_info).summary_status);
   const minutes = Number(t.duration);
   const at = Number(t.date);
-  const { turns, speakers } = turnsOf(listOf(t.sentences));
+  const turns = turnsOf(
+    listOf(t.sentences).map((raw) => {
+      const one = objectOf(raw);
+      return { who: textOf(one.speaker_name), seconds: Number(one.start_time), text: textOf(one.text) };
+    }),
+  );
   return {
-    id,
     title: oneLineOf(textOf(t.title)),
     at: Number.isFinite(at) && at > 0 ? at : Date.now(),
     minutes: Number.isFinite(minutes) && minutes > 0 ? Math.max(1, Math.round(minutes)) : null,
     private: !OPEN.has(textOf(t.privacy).toLowerCase()),
     url: addressOf(textOf(t.transcript_url), id),
     people: peopleOf([
-      ...speakers,
+      ...turns.map((turn) => turn.who),
       ...listOf(t.speakers).map((s) => textOf(objectOf(s).name)),
       ...listOf(t.meeting_attendees).map((a) => textOf(objectOf(a).displayName) || textOf(objectOf(a).name)),
     ]),
     turns,
     summary: overview,
     actions,
+    typed: "",
     summaryComing: overview === "" && actions === "" && status !== "skipped" && status !== "failed",
   };
 }
@@ -196,97 +172,14 @@ function addressOf(said: string, id: string): string {
   return `https://app.fireflies.ai/view/${id}`;
 }
 
-/** The names of who was there, each once: nobody by an address, and no
- *  voice Fireflies could not put a name to. */
-function peopleOf(names: readonly string[]): string[] {
-  const seen = new Map<string, string>();
-  for (const raw of names) {
-    const name = oneLineOf(raw);
-    if (name === "" || name.includes("@") || UNNAMED.test(name)) continue;
-    if (!seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
-  }
-  return [...seen.values()];
-}
-const UNNAMED = /^(?:speaker|unknown(?: speaker)?)\s*\d*$/i;
-
-/** How long one turn runs, in characters, before the next sentence starts a
- *  paragraph and a time of its own: a talk is then still something to find
- *  a place in. */
-const TURN_CHARS = 700;
-
-/** What was said, in turns: one speaker's sentences until another speaks. */
-function turnsOf(sentences: readonly unknown[]): { turns: Turn[]; speakers: string[] } {
-  const turns: Turn[] = [];
-  const speakers = new Set<string>();
-  let last: Turn | null = null;
-  let length = 0;
-  for (const raw of sentences) {
-    const one = objectOf(raw);
-    const words = textOf(one.text).trim();
-    if (words === "") continue;
-    const who = textOf(one.speaker_name).trim();
-    if (!last || last.who !== who || length > TURN_CHARS) {
-      const seconds = Number(one.start_time);
-      last = { who, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 0, words: [] };
-      length = 0;
-      turns.push(last);
-      speakers.add(who);
-    }
-    last.words.push(words);
-    length += words.length;
-  }
-  return { turns, speakers: [...speakers] };
-}
-
-/* ---------- The note ---------- */
-
-/** How many of the people are named in the note's first line. */
-const MOST_NAMED = 12;
-
-const clock = (seconds: number): string => {
-  const s = Math.floor(seconds);
-  const two = (n: number): string => String(n).padStart(2, "0");
-  const minutes = Math.floor(s / 60);
-  return minutes < 60 ? `${two(minutes)}:${two(s % 60)}` : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(s % 60)}`;
+export const FIREFLIES_SERVICE: Service = {
+  ...FIREFLIES,
+  look: { link: "Recording in Fireflies", headings: false },
+  keyed: {
+    accountOf,
+    read,
+    signed,
+    ready,
+    refused: "Fireflies doesn't accept that key. Copy it again from Fireflies, under Integrations, Fireflies API.",
+  },
 };
-
-const lasted = (minutes: number): string => {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  const said = [
-    ...(hours > 0 ? [`${hours} ${hours === 1 ? "hour" : "hours"}`] : []),
-    ...(rest > 0 ? [`${rest} ${rest === 1 ? "minute" : "minutes"}`] : []),
-  ];
-  return said.join(" ");
-};
-
-/** Whether there is anything of a meeting to write down yet. */
-export const saysSomething = (m: Meeting): boolean => m.turns.length > 0 || m.summary !== "" || m.actions !== "";
-
-/** A meeting as a note's text. Its title is the note's name. */
-export function noteOf(m: Meeting): string {
-  const named = m.people.slice(0, MOST_NAMED);
-  const more = m.people.length - named.length;
-  const people = named.map(plainWords).join(", ") + (more > 0 ? ` and ${more} ${more === 1 ? "other" : "others"}` : "");
-  // An address with a bracket in it would end the link early.
-  const url = m.url.replace(/[()<>\s\\]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
-  const blocks = [[`[Recording in Fireflies](${url})`, ...(m.minutes === null ? [] : [lasted(m.minutes)]), ...(people === "" ? [] : [people])].join(" · ")];
-  const summary = plainLines(m.summary);
-  const actions = plainLines(m.actions, true);
-  if (summary !== "") blocks.push("## Summary", summary);
-  if (actions !== "") blocks.push("## Action items", actions);
-  if (m.turns.length > 0) {
-    blocks.push("## Transcript");
-    for (const turn of m.turns) {
-      const who = plainWords(turn.who) || "Speaker";
-      blocks.push(`**${who}** ${clock(turn.seconds)}\\\n${plainLine(turn.words.join(" "))}`);
-    }
-  }
-  return `${blocks.join("\n\n")}\n`;
-}
-
-/** The id the note of a meeting has in the section `space`: the meeting's
- *  own, so that it is one note there however often it is brought in, by
- *  whosever connection, and stays deleted once somebody deleted it. */
-export const noteIdOf = async (meeting: string, space: string): Promise<string> =>
-  `f-${(await sha256Hex(`fireflies\n${meeting}\n${space}`)).slice(0, 12)}`;

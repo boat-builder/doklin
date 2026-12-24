@@ -182,6 +182,7 @@
 //   Integrations: another service's things as notes here (integrations.ts lists the routes).
 //
 //   POST   /api/hooks/<hook>         NO BEARER — above the gate: a service's call, signed
+//   *      /api/integrations/granola/signed-in   NO BEARER — a browser back from Granola's sign-in
 //   *      /api/integrations…        anyone; their own connections — an owner sees whose there are
 //                                    and may disconnect any
 //
@@ -224,7 +225,7 @@ import { wipeDrive } from "./driveSweep";
 import type { Env } from "./env";
 import { listEveryPage, takeDownPage } from "./everyPage";
 import { json, readJsonObject } from "./http";
-import { handleHook, handleIntegrations } from "./integrations";
+import { handleHook, handleIntegrations, handleSignedIn } from "./integrations";
 import { UNKNOWN_LIMITS, isPlan, readDriveLimits, readLimits, recordUsage, setDriveLimits, setPlan, usedOf } from "./limits";
 import {
   AGENT_ID_RE,
@@ -335,6 +336,9 @@ export async function handleApi(
   // Another service calling, which is no client of ours: its address is what
   // it is answered on, and its signature (integrations.ts).
   if (parts.length === 3 && parts[1] === "hooks") return handleHook(request, env, ctx, parts[2]);
+  // And a browser on its way back from signing in to one: what it came back
+  // with says whose sign-in it is.
+  if (parts.join("/") === "api/integrations/granola/signed-in") return handleSignedIn(request, env, url, ctx);
 
   // A client older than the release marked mandatory, or a browser tab of
   // another release, is turned away before anything else, a join and a login

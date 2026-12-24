@@ -268,8 +268,9 @@ struct RouteView: View {
                 switch part {
                 case nil: IntegrationView(service: service, workspace: workspace, path: $path)
                 case .folder: IntegrationFolderView(service: service, workspace: workspace)
-                case .key: IntegrationKeyView(service: service, workspace: workspace)
-                case .webhook: IntegrationWebhookView(service: service, workspace: workspace)
+                case .only: IntegrationOnlyView(service: service, workspace: workspace)
+                case .key: if let key = service.key { IntegrationKeyView(service: service, where: key, workspace: workspace) }
+                case .webhook: if let webhook = service.webhook { IntegrationWebhookView(service: service, webhook: webhook, workspace: workspace) }
                 }
             }
         case .webhook(let agent, let part):

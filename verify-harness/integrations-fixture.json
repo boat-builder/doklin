@@ -13,6 +13,14 @@
       },
       "may": "Read your Fireflies meetings. It changes nothing there.",
       "needs": "A Fireflies account",
+      "arrives": "When a meeting you organised is over, Fireflies sends it here.",
+      "note": {
+        "link": "Recording in Fireflies",
+        "headings": [
+          "Summary",
+          "Action items"
+        ]
+      },
       "features": [
         {
           "icon": "list",
@@ -30,6 +38,7 @@
           "text": "Unless you turn them on in the settings."
         }
       ],
+      "none": "None yet. The next meeting you organise is a note here a few minutes after it ends.",
       "key": {
         "url": "https://app.fireflies.ai/integrations/custom/fireflies",
         "where": "Copy it from Fireflies, under Integrations, Fireflies API."
@@ -41,6 +50,58 @@
           "meeting.summarized"
         ]
       },
+      "extra": {
+        "what": "private",
+        "label": "Include private meetings",
+        "hint": "Meetings that only you, or only their participants, can open in Fireflies."
+      },
+      "folder": "Meetings"
+    },
+    {
+      "id": "granola",
+      "name": "Granola",
+      "about": "Meeting notes",
+      "does": "Every meeting you record, as a note with the summary Granola wrote.",
+      "category": "Meetings",
+      "website": {
+        "label": "granola.ai",
+        "url": "https://www.granola.ai"
+      },
+      "may": "Read your Granola meetings. It changes nothing there.",
+      "needs": "A Granola account. A free one will do.",
+      "arrives": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check.",
+      "note": {
+        "link": "Notes in Granola",
+        "headings": [
+          "Summary",
+          "Next steps"
+        ]
+      },
+      "features": [
+        {
+          "icon": "list",
+          "title": "The summary Granola wrote",
+          "text": "With who was there, and a link to the meeting in Granola."
+        },
+        {
+          "icon": "folder",
+          "title": "In the folder you choose",
+          "text": "Everyone who can open that folder can read the notes."
+        },
+        {
+          "icon": "wait",
+          "title": "Every 3 hours, or as often as you like",
+          "text": "And at once when you press Check now."
+        }
+      ],
+      "none": "None yet. The next meeting you record is a note here at the first check after Granola has written its summary.",
+      "key": null,
+      "webhook": null,
+      "extra": {
+        "what": "typed",
+        "label": "Include what you typed",
+        "hint": "Your own notes in Granola, under its summary."
+      },
       "folder": "Meetings"
     }
   ],
@@ -48,7 +109,7 @@
     {
       "about": "nothing yet",
       "connection": null,
-      "stage": "key",
+      "stage": "account",
       "badge": null,
       "trouble": null
     },
@@ -56,6 +117,7 @@
       "about": "a key",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -65,6 +127,8 @@
         "private": false,
         "heardAt": null,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": null,
         "troubleAt": null,
         "waiting": 0,
@@ -81,6 +145,7 @@
       "about": "a key and a folder",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -93,6 +158,8 @@
         "private": false,
         "heardAt": null,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": null,
         "troubleAt": null,
         "waiting": 0,
@@ -109,6 +176,7 @@
       "about": "called with another secret before it was ever right",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -121,6 +189,8 @@
         "private": false,
         "heardAt": null,
         "unsigned": true,
+        "only": [],
+        "typed": false,
         "trouble": null,
         "troubleAt": null,
         "waiting": 0,
@@ -137,6 +207,7 @@
       "about": "the key stopped before it was finished",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -149,12 +220,14 @@
         "private": false,
         "heardAt": null,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": "key",
         "troubleAt": 4,
         "waiting": 0,
         "recent": []
       },
-      "stage": "key",
+      "stage": "account",
       "badge": {
         "text": "Not finished",
         "tone": "warn"
@@ -165,6 +238,7 @@
       "about": "the folder went before it was finished",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -177,6 +251,8 @@
         "private": false,
         "heardAt": null,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": "folder",
         "troubleAt": 4,
         "waiting": 0,
@@ -193,6 +269,7 @@
       "about": "connected",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -205,6 +282,8 @@
         "private": false,
         "heardAt": 5,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": null,
         "troubleAt": null,
         "waiting": 0,
@@ -221,6 +300,7 @@
       "about": "connected, and the last call signed with another secret",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -233,6 +313,8 @@
         "private": false,
         "heardAt": 5,
         "unsigned": true,
+        "only": [],
+        "typed": false,
         "trouble": null,
         "troubleAt": null,
         "waiting": 0,
@@ -253,6 +335,7 @@
       "about": "the key stopped",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -265,6 +348,8 @@
         "private": false,
         "heardAt": 5,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": "key",
         "troubleAt": null,
         "waiting": 0,
@@ -285,6 +370,7 @@
       "about": "the key stopped, which is said before the secret",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -297,6 +383,8 @@
         "private": false,
         "heardAt": 5,
         "unsigned": true,
+        "only": [],
+        "typed": false,
         "trouble": "key",
         "troubleAt": null,
         "waiting": 0,
@@ -317,6 +405,7 @@
       "about": "the folder can't be opened",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -329,6 +418,8 @@
         "private": false,
         "heardAt": 5,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": "folder",
         "troubleAt": null,
         "waiting": 0,
@@ -349,6 +440,7 @@
       "about": "the section is full",
       "connection": {
         "service": "fireflies",
+        "how": "key",
         "account": {
           "name": "Maya Chen",
           "email": "maya@acme.com"
@@ -361,6 +453,8 @@
         "private": false,
         "heardAt": 5,
         "unsigned": false,
+        "only": [],
+        "typed": false,
         "trouble": "full",
         "troubleAt": null,
         "waiting": 0,
@@ -376,6 +470,679 @@
         "text": "Notes stopped arriving. Its section holds all the notes it can. Choose another folder, and the meetings from since then arrive too.",
         "button": "Choose a folder"
       }
+    },
+    {
+      "about": "signed in",
+      "connection": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": null,
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": null,
+          "next": null
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "folder",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "signed out again before a folder was chosen",
+      "connection": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": null,
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": null,
+          "next": null
+        },
+        "only": [],
+        "typed": false,
+        "trouble": "signin",
+        "troubleAt": 4,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "account",
+      "badge": {
+        "text": "Not finished",
+        "tone": "warn"
+      },
+      "trouble": null
+    },
+    {
+      "about": "signed in, and a folder chosen: it does not call",
+      "connection": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": null,
+          "next": null
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Connected",
+        "tone": "ok"
+      },
+      "trouble": null
+    },
+    {
+      "about": "signed out",
+      "connection": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": "signin",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Signed out",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "Granola signed you out",
+        "text": "Notes stopped arriving. Sign in again, and the meetings from since then arrive too.",
+        "button": "Sign in"
+      }
+    },
+    {
+      "about": "not answering for a day",
+      "connection": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": "down",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Not answering",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "Granola isn’t answering",
+        "text": "Notes stopped arriving. Doklin keeps trying, and the meetings from since then arrive once it answers.",
+        "button": "Check now"
+      }
+    },
+    {
+      "about": "signed in, and the folder can't be opened",
+      "connection": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": "folder",
+        "troubleAt": null,
+        "waiting": 0,
+        "recent": []
+      },
+      "stage": "connected",
+      "badge": {
+        "text": "Needs a folder",
+        "tone": "warn"
+      },
+      "trouble": {
+        "title": "You can’t open the folder any more",
+        "text": "Notes stopped arriving. Choose another folder, and the meetings from since then arrive too.",
+        "button": "Choose a folder"
+      }
+    }
+  ],
+  "words": [
+    {
+      "service": "fireflies",
+      "how": "key",
+      "story": "When a meeting you organised is over, Fireflies sends it here. In Acme it becomes an ordinary note: searchable, on all your devices, and there for your agents to read.",
+      "steps": "Three steps, about two minutes.",
+      "leave": "New meetings stop arriving, and Acme forgets your API key. The notes you have stay where they are."
+    },
+    {
+      "service": "granola",
+      "how": "signin",
+      "story": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check. In Acme it becomes an ordinary note: searchable, on all your devices, and there for your agents to read.",
+      "steps": "Two steps, about a minute.",
+      "leave": "New meetings stop arriving, and Acme signs out of Granola. The notes you have stay where they are."
+    }
+  ],
+  "every": [
+    {
+      "minutes": 15,
+      "words": "Every 15 minutes"
+    },
+    {
+      "minutes": 30,
+      "words": "Every 30 minutes"
+    },
+    {
+      "minutes": 60,
+      "words": "Every hour"
+    },
+    {
+      "minutes": 180,
+      "words": "Every 3 hours"
+    },
+    {
+      "minutes": 360,
+      "words": "Every 6 hours"
+    },
+    {
+      "minutes": 1440,
+      "words": "Once a day"
+    }
+  ],
+  "checks": [
+    {
+      "minutes": null,
+      "words": "Not checked yet."
+    },
+    {
+      "minutes": -7,
+      "words": "The first check is in a few minutes."
+    },
+    {
+      "minutes": 5,
+      "words": "The first check is in a few minutes."
+    },
+    {
+      "minutes": 13,
+      "words": "The first check is in about 15 minutes."
+    },
+    {
+      "minutes": 54,
+      "words": "The first check is in about 55 minutes."
+    },
+    {
+      "minutes": 55,
+      "words": "The first check is in about an hour."
+    },
+    {
+      "minutes": 89,
+      "words": "The first check is in about an hour."
+    },
+    {
+      "minutes": 90,
+      "words": "The first check is in about 2 hours."
+    },
+    {
+      "minutes": 180,
+      "words": "The first check is in about 3 hours."
+    },
+    {
+      "minutes": 1440,
+      "words": "The first check is in about 24 hours."
+    }
+  ],
+  "only": [
+    {
+      "there": [
+        {
+          "id": "fol_1",
+          "name": "Sales"
+        },
+        {
+          "id": "fol_2",
+          "name": "Standup"
+        }
+      ],
+      "only": [],
+      "words": "All meetings",
+      "choices": [
+        "Sales",
+        "Standup"
+      ]
+    },
+    {
+      "there": [
+        {
+          "id": "fol_1",
+          "name": "Sales"
+        },
+        {
+          "id": "fol_2",
+          "name": "Standup"
+        }
+      ],
+      "only": [
+        {
+          "id": "fol_2",
+          "name": "Standup"
+        }
+      ],
+      "words": "Standup",
+      "choices": [
+        "Sales",
+        "Standup"
+      ]
+    },
+    {
+      "there": [
+        {
+          "id": "fol_1",
+          "name": "Sales"
+        },
+        {
+          "id": "fol_2",
+          "name": "Standup"
+        }
+      ],
+      "only": [
+        {
+          "id": "fol_3",
+          "name": "Old"
+        },
+        {
+          "id": "fol_1",
+          "name": "Sales"
+        }
+      ],
+      "words": "2 folders",
+      "choices": [
+        "Sales",
+        "Standup",
+        "Old"
+      ]
+    }
+  ],
+  "onlyFull": {
+    "at": 10,
+    "words": "10 folders at most."
+  },
+  "answers": [
+    {
+      "about": "the same as before",
+      "before": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 2,
+        "recent": []
+      },
+      "after": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 2,
+        "recent": []
+      },
+      "unanswered": true
+    },
+    {
+      "about": "still not answering",
+      "before": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 2,
+        "recent": []
+      },
+      "after": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": "down",
+        "troubleAt": 3,
+        "waiting": 2,
+        "recent": []
+      },
+      "unanswered": true
+    },
+    {
+      "about": "checked",
+      "before": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 2,
+        "recent": []
+      },
+      "after": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 2,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 2,
+        "recent": []
+      },
+      "unanswered": false
+    },
+    {
+      "about": "one more brought in",
+      "before": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 2,
+        "recent": []
+      },
+      "after": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 1,
+        "recent": []
+      },
+      "unanswered": false
+    },
+    {
+      "about": "signed out, which says so",
+      "before": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": null,
+        "troubleAt": null,
+        "waiting": 2,
+        "recent": []
+      },
+      "after": {
+        "service": "granola",
+        "how": "signin",
+        "account": {
+          "name": "",
+          "email": "maya@acme.com"
+        },
+        "madeAt": 1,
+        "folder": {
+          "space": "",
+          "dir": "Meetings"
+        },
+        "private": false,
+        "heardAt": null,
+        "unsigned": false,
+        "checks": {
+          "every": 180,
+          "last": 1,
+          "next": 2
+        },
+        "only": [],
+        "typed": false,
+        "trouble": "signin",
+        "troubleAt": 3,
+        "waiting": 2,
+        "recent": []
+      },
+      "unanswered": false
     }
   ],
   "items": [

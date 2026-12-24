@@ -116,14 +116,19 @@
 //     is sent, and nothing is asked while the note itself is typed in.
 //
 // And *Integrations* (the `integrations` group), with serve-worker.mjs
-// standing in for Fireflies:
+// standing in for Fireflies and for Granola:
 //
 //   - Fireflies is connected in its three steps, a key it does not know and
 //     a call signed with another secret each refused, and disconnected;
 //   - the meeting it calls about opens from its page the moment it is there,
 //     before the next poll (`Workspace.catchUp`);
 //   - its folder and private meetings are the worker's, and still so after a
-//     reload.
+//     reload;
+//   - Granola is signed in to in a tab of its own, whose last page says whose
+//     Doklin it is and connects only by its button, and the app's page goes
+//     on by itself; *Check now* brings in what Granola has written up since;
+//     no there connects nothing; signed out there, the page says so, and
+//     signing in again brings in what came meanwhile.
 //
 // And the agents Doklin calls (the `webhooks` group), with serve-worker.mjs
 // standing in for a bot, and moving the worker's clock on:
@@ -3428,8 +3433,8 @@ async function meetingReady(url, secret, meeting) {
   return res.status;
 }
 
-// Fireflies connected from a browser, with the worker's own answers and
-// serve-worker.mjs standing in for Fireflies. What the pages do with every
+// Fireflies and Granola connected from a browser, with the worker's own
+// answers and serve-worker.mjs standing in for both. What the pages do with every
 // answer there is, drive-integrations.mjs holds.
 async function driveIntegrations(name) {
   const say = (what, ok, detail) => step(`${name}, integrations: ${what}`, Boolean(ok), detail);
@@ -3509,6 +3514,61 @@ async function driveIntegrations(name) {
   const ended = await shows("integration-about");
   const after = await meetingReady(url, secret, `HARNESS${name}AFTER`);
   say("Disconnect shows Fireflies as before it was connected, and its address answers no more", ended && after === 404, String(after));
+
+  /* 7 — Granola, signed in to in a tab of its own */
+  const has = (title) => fetch(`http://localhost:${WORKER_PORT}/__granola/meetings`, { method: "POST", body: JSON.stringify([title]) });
+  /** Granola's page, which `from` opens, gone through as far as the domain's. */
+  const signIn = async (from, answer) => {
+    const [tab] = await Promise.all([page.context().waitForEvent("page"), at(from).click()]);
+    await tab.getByRole("link", { name: answer, exact: true }).click();
+    await tab.locator("h1").waitFor();
+    return tab;
+  };
+  const listed = (title) => until(async () => ((await text("integration-recent")).includes(title) ? true : null));
+  await at("integration-back").click();
+  await at("integration-go-granola").click();
+  const no = await signIn("integration-sign-in", "Don’t allow");
+  const nothing = await no.locator("body").innerText();
+  await no.close();
+  say("no on Granola's page connects nothing, in words", nothing.includes("Nothing was connected") && (await shows("integration-signing-in")), nothing);
+  const yes = await signIn("integration-sign-in", "Allow");
+  const whose = await yes.locator("body").innerText();
+  const early = await at("integration-step-folder").isVisible();
+  await yes.getByRole("button", { name: "Connect" }).click();
+  await yes.getByRole("heading", { name: "Granola is connected" }).waitFor();
+  await yes.close();
+  const next = await shows("integration-step-folder");
+  say("the page Granola goes back to says whose Doklin it is, and its button alone connects: the app goes on by itself", whose.includes("Sherin’s Doklin") && !early && next, whose);
+  await at("integration-folder-find").fill(FOLDER);
+  await at("integration-folders").locator("li button", { hasText: `My files / ${FOLDER}` }).first().click();
+  await at("integration-folder-save").click();
+  await shows("integration-check");
+  await has(`Pricing ${name}`);
+  await at("integration-check").click();
+  const priced = await listed(`Pricing ${name}`);
+  say("Check now brings in what Granola has written up since", priced && (await text("integration-badge")) === "Connected", await text("integration-recent"));
+  await at("integration-only-change").click();
+  await at("integration-only-folders").getByLabel("Sales").click();
+  await at("integration-every").selectOption("60");
+  const limited = await until(async () => ((await text("integration-only")).includes("Sales") && (await at("integration-every").inputValue()) === "60" ? true : null));
+  await at("integration-only-folders").getByLabel("All meetings").click();
+  await until(async () => ((await text("integration-only")).includes("All meetings") ? true : null));
+  say("how often, and the folders there, are the person's to choose", limited, await text("integration-only"));
+
+  /* 8 — signed out at Granola, and in again */
+  await fetch(`http://localhost:${WORKER_PORT}/__granola/sign-out`, { method: "POST" });
+  await has(`Hiring ${name}`);
+  await at("integration-check").click();
+  const told = (await shows("integration-trouble")) ? await text("integration-trouble") : "";
+  const again = await signIn("integration-fix", "Allow");
+  await again.getByRole("button", { name: "Connect" }).click();
+  await again.getByRole("heading", { name: "Granola is connected" }).waitFor();
+  await again.close();
+  const hired = await listed(`Hiring ${name}`);
+  say("signed out there, the page says so; signing in again brings in what came meanwhile", told.includes("signed you out") && hired && (await text("integration-badge")) === "Connected", told);
+  await at("integration-disconnect").click();
+  await at("integration-leave-yes").click();
+  say("Disconnect shows Granola as before it was connected", await shows("integration-about"));
   say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
   await browser.close();
 }

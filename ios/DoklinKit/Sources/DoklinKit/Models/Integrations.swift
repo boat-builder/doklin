@@ -5,9 +5,11 @@
 // service's own words and addresses, how far a connection has come, the
 // folders its notes can go in, and when something was.
 //
-// Everybody connects their own account, by hand: the key, the folder, the
-// webhook. The domain does the rest. The key goes to it once and is never
-// shown again; nothing of a connection is kept on this device.
+// Everybody connects their own account, by hand: the account (its API key, or
+// signing in to it on its own page), the folder, and for a service that
+// calls, the webhook. The domain does the rest. A key goes to it once and is
+// never shown again, and a sign-in is only ever the domain's; nothing of a
+// connection is kept on this device.
 
 import Foundation
 import Observation
@@ -17,7 +19,7 @@ import Observation
 /// What a service's screens say of it (`ServicePage`, src/integrationsPage.ts,
 /// and its `Integration`, src/integrations.ts).
 public struct IntegrationService: Equatable, Sendable, Identifiable {
-    public enum Icon: String, Equatable, Sendable { case list, folder, lock }
+    public enum Icon: String, Equatable, Sendable { case list, folder, lock, wait }
 
     public struct Feature: Equatable, Sendable {
         public let icon: Icon
@@ -42,6 +44,15 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
         public let events: [String]
     }
 
+    /// What is in the notes only once its person turns it on.
+    public struct Extra: Equatable, Sendable {
+        public enum What: String, Equatable, Sendable { case `private`, typed }
+
+        public let what: What
+        public let label: String
+        public let hint: String
+    }
+
     public let id: String
     /// What signs the notes it brings in.
     public let author: String
@@ -56,8 +67,14 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
     public let may: String
     public let needs: String
     public let features: [Feature]
-    public let key: Key
-    public let webhook: Webhook
+    /// Said while it has brought nothing in.
+    public let none: String
+    /// Nil: they sign in to it on its own page, and it is asked for what is
+    /// new every so often.
+    public let key: Key?
+    /// Nil: there is none to add.
+    public let webhook: Webhook?
+    public let extra: Extra
     /// What the folder offered first is called.
     public let folder: String
 
@@ -76,12 +93,36 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
             Feature(icon: .folder, title: "In the folder you choose", text: "Everyone who can open that folder can read the notes."),
             Feature(icon: .lock, title: "Private meetings stay out", text: "Unless you turn them on in the settings."),
         ],
+        none: "None yet. The next meeting you organise is a note here a few minutes after it ends.",
         key: Key(url: "https://app.fireflies.ai/integrations/custom/fireflies", where: "Copy it from Fireflies, under Integrations, Fireflies API."),
         webhook: Webhook(url: "https://app.fireflies.ai/integrations/api/webhook", events: ["meeting.transcribed", "meeting.summarized"]),
+        extra: Extra(what: .private, label: "Include private meetings", hint: "Meetings that only you, or only their participants, can open in Fireflies."),
         folder: "Meetings"
     )
 
-    public static let all: [IntegrationService] = [fireflies]
+    public static let granola = IntegrationService(
+        id: "granola",
+        author: "x-granola",
+        name: "Granola",
+        about: "Meeting notes",
+        does: "Every meeting you record, as a note with the summary Granola wrote.",
+        category: "Meetings",
+        website: Site(label: "granola.ai", url: "https://www.granola.ai"),
+        may: "Read your Granola meetings. It changes nothing there.",
+        needs: "A Granola account. A free one will do.",
+        features: [
+            Feature(icon: .list, title: "The summary Granola wrote", text: "With who was there, and a link to the meeting in Granola."),
+            Feature(icon: .folder, title: "In the folder you choose", text: "Everyone who can open that folder can read the notes."),
+            Feature(icon: .wait, title: "Every 3 hours, or as often as you like", text: "And at once when you press Check now."),
+        ],
+        none: "None yet. The next meeting you record is a note here at the first check after Granola has written its summary.",
+        key: nil,
+        webhook: nil,
+        extra: Extra(what: .typed, label: "Include what you typed", hint: "Your own notes in Granola, under its summary."),
+        folder: "Meetings"
+    )
+
+    public static let all: [IntegrationService] = [fireflies, granola]
 
     public static func named(_ id: String) -> IntegrationService? { all.first { $0.id == id } }
 
@@ -91,25 +132,26 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
 
 /* ---------- How far a connection has come ---------- */
 
-/// The step a connection waits on, or `connected` (`stageOf`): it is made in
-/// three, the key (there is a connection), the folder, and the service's
-/// first signed call. Until that call, a key or a folder that stopped
-/// working is a step to take again.
+/// The step a connection waits on, or `connected` (`stageOf`). It is made of
+/// the account (there is a connection), the folder, and, for a service that
+/// calls, its first signed call. Until the last of them, an account or a
+/// folder that stopped working is a step to take again.
 public enum IntegrationStage: String, Equatable, Sendable {
-    case key, folder, webhook, connected
+    case account, folder, webhook, connected
 
     public static func of(_ connection: IntegrationConnection?) -> IntegrationStage {
-        guard let connection else { return .key }
-        if connection.heardAt != nil, connection.folder != nil { return .connected }
-        if connection.trouble == "key" { return .key }
+        guard let connection else { return .account }
+        if connection.folder != nil, connection.signedInTo || connection.heardAt != nil { return .connected }
+        if connection.trouble == "key" || connection.trouble == "signin" { return .account }
         return connection.folder == nil || connection.trouble != nil ? .folder : .webhook
     }
 }
 
-/// Why nothing arrives: what the domain says, or that the service signs its
-/// calls with another secret than ours (`troubleOf`).
+/// Why nothing arrives: what the domain says, or, where it says nothing,
+/// that the service signs its calls with another secret than ours
+/// (`troubleOf`).
 public enum IntegrationTrouble: Equatable, Sendable {
-    case key, folder, full, secret
+    case key, signin, folder, full, down, secret
 
     /// A connection still being made has only its step to say.
     public static func of(_ connection: IntegrationConnection) -> IntegrationTrouble? {
@@ -117,8 +159,23 @@ public enum IntegrationTrouble: Equatable, Sendable {
         switch connection.trouble {
         case nil: return connection.unsigned ? .secret : nil
         case "key": return .key
+        case "signin": return .signin
         case "full": return .full
+        case "down": return .down
         default: return .folder
+        }
+    }
+}
+
+extension IntegrationConnection {
+    /// Its account is one its person signed in to, rather than gave a key of.
+    public var signedInTo: Bool { how == "signin" }
+
+    /// Whether `extra` is in its notes.
+    public func has(_ extra: IntegrationService.Extra) -> Bool {
+        switch extra.what {
+        case .private: return `private`
+        case .typed: return typed
         }
     }
 }
@@ -132,9 +189,15 @@ public enum IntegrationWords {
         "Connect the tools you use, and what they make arrives in \(workspace) as notes."
     }
 
-    public static let privateLabel = "Include private meetings"
-    public static func privateHint(_ service: IntegrationService) -> String {
-        "Meetings that only you, or only their participants, can open in \(service.name)."
+    /// Over the button that opens its page to sign in on. The page is over
+    /// this app, and closes by itself.
+    public static func signInHint(_ service: IntegrationService, _ workspace: String) -> String {
+        "Sign in to \(service.name) on the page that opens, and let Doklin read your meetings. \(workspace) keeps the sign-in encrypted."
+    }
+
+    /// What disconnecting does.
+    public static func leave(_ service: IntegrationService, how: String, _ workspace: String) -> String {
+        "New meetings stop arriving, and \(workspace) \(how == "signin" ? "signs out of \(service.name)" : "forgets your API key"). The notes you have stay where they are."
     }
 
     /// Under a page the workspace keeps an API key from.
@@ -143,8 +206,6 @@ public enum IntegrationWords {
     /// What the folder step says of a folder.
     public static let folderHint = "Every meeting becomes a note here. Everyone who can open the folder can read them."
 
-    public static let noRecent = "None yet. The next meeting you organise is a note here a few minutes after it ends."
-
     /// The tag under a service's name; `warns` for one with something to do.
     public static func badge(_ connection: IntegrationConnection?) -> (text: String, warns: Bool)? {
         guard let connection else { return nil }
@@ -152,6 +213,8 @@ public enum IntegrationWords {
         switch IntegrationTrouble.of(connection) {
         case nil: return ("Connected", false)
         case .key: return ("Needs a new key", true)
+        case .signin: return ("Signed out", true)
+        case .down: return ("Not answering", true)
         case .secret: return ("Needs its secret", true)
         case .folder, .full: return ("Needs a folder", true)
         }
@@ -169,6 +232,16 @@ public enum IntegrationWords {
             return (
                 "\(service.name) no longer accepts your API key",
                 "\(since) Paste a new key, and the meetings from since then arrive too.", "Update key"
+            )
+        case .signin:
+            return (
+                "\(service.name) signed you out",
+                "\(since) Sign in again, and the meetings from since then arrive too.", "Sign in"
+            )
+        case .down:
+            return (
+                "\(service.name) isn’t answering",
+                "\(since) Doklin keeps trying, and the meetings from since then arrive once it answers.", "Check now"
             )
         case .folder:
             return (
@@ -197,6 +270,66 @@ public enum IntegrationWords {
     public static func account(_ service: IntegrationService, _ account: IntegrationAccount) -> String {
         let who = account.name.isEmpty ? account.email : account.name
         return "\(who.isEmpty ? "Your" : whose(who)) \(service.name) account"
+    }
+
+    public static let checkLabel = "Check for new meetings"
+
+    /// How often a service can be asked for what is new, in minutes
+    /// (`CHECK_EVERY`, src/integrations.ts).
+    public static let everyChoices = [15, 30, 60, 180, 360, 1440]
+
+    /// How often, by name.
+    public static func every(_ minutes: Int) -> String {
+        switch minutes {
+        case 1440: return "Once a day"
+        case 60: return "Every hour"
+        case 61...: return "Every \(minutes / 60) hours"
+        default: return "Every \(minutes) minutes"
+        }
+    }
+
+    /// When it was last asked, and when it is asked next.
+    public static func checked(_ checks: IntegrationChecks, dates: HistoryDates = HistoryDates()) -> String {
+        let next = checks.next.map { soon($0, dates.now) }
+        guard let last = checks.last else { return next.map { "The first check is \($0)." } ?? "Not checked yet." }
+        return "Last checked \(when(last, dates: dates))." + (next.map { " The next check is \($0)." } ?? "")
+    }
+
+    /// How far off a check is: "in a few minutes", "in about 3 hours".
+    private static func soon(_ at: Int, _ now: Date) -> String {
+        let minutes = (Double(at) - now.timeIntervalSince1970 * 1000) / 60_000
+        if minutes <= 5 { return "in a few minutes" }
+        if minutes < 55 { return "in about \(Int((minutes / 5).rounded()) * 5) minutes" }
+        return minutes < 90 ? "in about an hour" : "in about \(Int((minutes / 60).rounded())) hours"
+    }
+
+    /// Whether *Check now*, which made `after` of `before`, got no answer.
+    /// What its person is to put right first says so itself.
+    public static func unanswered(_ before: IntegrationConnection, _ after: IntegrationConnection) -> Bool {
+        (after.trouble == nil || after.trouble == "down") && after.waiting >= before.waiting && after.checks?.last == before.checks?.last
+    }
+
+    public static func unanswered(_ service: IntegrationService) -> String {
+        "\(service.name) didn’t answer. Doklin tries again within half an hour."
+    }
+
+    public static func onlyLabel(_ service: IntegrationService) -> String { "\(service.name) folders" }
+    public static func onlyHint(_ service: IntegrationService) -> String { "Which of your \(service.name) folders meetings come from." }
+    public static let onlyAll = "All meetings"
+    /// The most of them (`ONLY_MOST`, src/integrations.ts).
+    private static let onlyMost = 10
+    public static func onlyFull(_ only: [OutsideFolder]) -> Bool { only.count >= onlyMost }
+    public static let onlyFull = "\(onlyMost) folders at most."
+
+    /// The folders there it is limited to, as its row says them.
+    public static func only(_ only: [OutsideFolder]) -> String {
+        only.isEmpty ? onlyAll : only.count == 1 ? only[0].name : "\(only.count) folders"
+    }
+
+    /// The folders there to choose from: those there are, and any chosen
+    /// that is gone since, to take off.
+    public static func onlyChoices(_ there: [OutsideFolder], _ only: [OutsideFolder]) -> [OutsideFolder] {
+        there + only.filter { one in !there.contains { $0.id == one.id } }
     }
 
     /// One of the recent meetings: its words, and what is said of one that
@@ -332,6 +465,26 @@ public enum IntegrationFolders {
 
 /* ---------- Asking the domain ---------- */
 
+/// One thing that changes of a connection.
+public enum IntegrationChange: Equatable, Sendable {
+    case folder(IntegrationFolder)
+    /// What its service leaves out until its person turns it on.
+    case extra(IntegrationService.Extra.What, Bool)
+    /// How often it is asked for what is new, in minutes.
+    case every(Int)
+    /// The folders there that things come from, none for all of them.
+    case only([OutsideFolder])
+
+    var field: (String, JSONValue) {
+        switch self {
+        case .folder(let folder): return ("folder", .object(["space": .string(folder.space), "dir": .string(folder.dir)]))
+        case .extra(let what, let on): return (what.rawValue, .bool(on))
+        case .every(let minutes): return ("every", .int(minutes))
+        case .only(let folders): return ("only", .array(folders.map { .object(["id": .string($0.id), "name": .string($0.name)]) }))
+        }
+    }
+}
+
 /// A workspace's connections, which Settings' row and the integrations'
 /// screens share: what the domain last answered, and the changes made to
 /// this person's own.
@@ -346,7 +499,8 @@ public final class IntegrationsModel {
     /// An answer that was on its way when something changed is older than
     /// the change, and says nothing.
     @ObservationIgnored private var turn = 0
-    @ObservationIgnored private var catching = false
+    /// The services being asked for what is new, or for what waits.
+    private var asked: Set<String> = []
 
     public init(root: String) {
         self.root = root
@@ -366,7 +520,7 @@ public final class IntegrationsModel {
     public var badge: (fix: Bool, connected: Int) { Self.badge(lists) }
 
     nonisolated static func badge(_ lists: Integrations?) -> (fix: Bool, connected: Int) {
-        let mine = lists?.connections ?? []
+        let mine = lists?.connections.filter { IntegrationService.named($0.service) != nil } ?? []
         return (mine.contains { IntegrationTrouble.of($0) != nil }, mine.filter { IntegrationStage.of($0) == .connected }.count)
     }
 
@@ -408,28 +562,62 @@ public final class IntegrationsModel {
         try await change(service, "cloud_integration_key", ["key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))])
     }
 
-    /// Change where its notes go, or whether private things come too: with
-    /// the time zone this person is in, whose days its notes are called by.
-    public func change(_ service: IntegrationService, folder: IntegrationFolder? = nil, isPrivate: Bool? = nil) async throws {
-        var what: [String: JSONValue] = ["zone": .string(TimeZone.current.identifier)]
-        if let folder { what["folder"] = .object(["space": .string(folder.space), "dir": .string(folder.dir)]) }
-        if let isPrivate { what["private"] = .bool(isPrivate) }
+    /// The page this person signs in to `service` on. Their connection is
+    /// there, or taken up again, once they are done with it (`signedIn`).
+    public func signIn(_ service: IntegrationService) async throws -> URL {
+        let page: String = try await Engine.shared.call("cloud_integration_sign_in", arguments(service))
+        guard let url = URL(string: page), url.scheme == "https" || url.scheme == "http" else {
+            throw DoklinError("\(service.name)’s page to sign in on couldn’t be opened.")
+        }
+        return url
+    }
+
+    /// Whether the domain has an account at `service` it can still read.
+    public func signedIn(_ service: IntegrationService) -> Bool {
+        mine(service).map { $0.trouble != "signin" } ?? false
+    }
+
+    /// Change a connection: with the time zone this person is in, whose
+    /// days its notes are called by.
+    public func change(_ service: IntegrationService, _ changes: IntegrationChange...) async throws {
+        let what = Dictionary(changes.map(\.field) + [("zone", .string(TimeZone.current.identifier))]) { _, last in last }
         try await change(service, "cloud_integration_change", ["change": .object(what)])
     }
 
-    /// Bring in what waits, one a request, for as long as fewer wait after
-    /// each. What is left then is the domain's to try, once a day.
+    /// This person's folders at `service`, to limit what comes in to some.
+    public func folders(_ service: IntegrationService) async throws -> [OutsideFolder] {
+        try await Engine.shared.call("cloud_integration_folders", arguments(service))
+    }
+
+    public func checking(_ service: IntegrationService) -> Bool { asked.contains(service.id) }
+
+    /// Ask `service` for what is new, and bring it in: the connection as it
+    /// is then. Nil while it is being asked already.
+    @discardableResult
+    public func check(_ service: IntegrationService) async throws -> IntegrationConnection? {
+        try await bringIn(service, waiting: .max)
+    }
+
+    /// Bring in what waits. What is left then is the domain's to try.
     public func catchUp(_ service: IntegrationService) async {
-        guard !catching, let now = mine(service), now.waiting > 0, now.trouble == nil, now.folder != nil else { return }
-        catching = true
-        defer { catching = false }
-        var left = now.waiting
-        while let next: IntegrationConnection = try? await Engine.shared.call("cloud_integration_catch_up", arguments(service)),
-              mine(service) != nil
-        {
-            put(next)
-            if next.waiting == 0 || next.waiting >= left || next.trouble != nil { return }
-            left = next.waiting
+        guard let now = mine(service), now.waiting > 0, now.trouble == nil, now.folder != nil else { return }
+        _ = try? await bringIn(service, waiting: now.waiting)
+    }
+
+    /// One a request, for as long as fewer wait after each. A service that
+    /// is asked for what is new is asked first.
+    private func bringIn(_ service: IntegrationService, waiting: Int) async throws -> IntegrationConnection? {
+        guard !asked.contains(service.id) else { return nil }
+        asked.insert(service.id)
+        defer { asked.remove(service.id) }
+        var left = waiting
+        while true {
+            let now: IntegrationConnection = try await Engine.shared.call("cloud_integration_catch_up", arguments(service))
+            // Disconnected meanwhile.
+            guard mine(service) != nil else { return nil }
+            put(now)
+            if now.waiting == 0 || now.waiting >= left || now.trouble != nil { return now }
+            left = now.waiting
         }
     }
 
@@ -445,13 +633,24 @@ public final class IntegrationsModel {
         await load()
     }
 
-    /// The last step is done by a call that arrives at the domain: ask
-    /// whether one did, now, every few seconds and then less often, until
-    /// it did or this is cancelled.
-    public func watch(_ service: IntegrationService) async {
+    /// Wait for the service's first signed call.
+    public func watchForCall(_ service: IntegrationService) async {
+        await watch { IntegrationStage.of(self.mine(service)) != .webhook }
+    }
+
+    /// Wait for this person to be done on the service's page.
+    public func watchForSignIn(_ service: IntegrationService) async {
+        await watch { self.signedIn(service) }
+    }
+
+    /// Both are done by something that arrives at the domain: ask whether it
+    /// did, now, every few seconds and then less often, until it did or this
+    /// is cancelled.
+    private func watch(until done: () -> Bool) async {
         let since = Clock.now
-        while !Task.isCancelled, IntegrationStage.of(mine(service)) == .webhook {
+        while !Task.isCancelled, !done() {
             await load()
+            if done() { return }
             try? await Task.sleep(nanoseconds: Clock.now - since < 5 * 60_000 ? 3_000_000_000 : 20_000_000_000)
         }
     }

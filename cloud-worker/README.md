@@ -417,10 +417,11 @@ DELETE /api/push  → 204: no longer, however often it is said
   `MAX_SECTIONS_READ` sections a telling; past that, and for a file no list has, the
   sentence names the section.
 
-## Integrations (`src/integrations.ts`, `src/fireflies.ts`; `integrations.own`)
+## Integrations (`src/integrations.ts`, `src/services.ts`; `integrations.own`)
 
 What they are and their rules: [docs/cloud-people-agents.md](../docs/cloud-people-agents.md),
-*Integrations*. `<service>` is `fireflies`, the one there is (`src/integrations.ts`); any other `404`.
+*Integrations*. `<service>` is `fireflies`, reached by an API key, or `granola`, signed in to
+(`src/integrations.ts`); any other `404`, and so is a route of the way it isn't reached.
 
 ```
 POST   /api/hooks/<hook>  no bearer; the service's call. 32 hex digits, minted here. 404 an
@@ -433,19 +434,27 @@ GET    /api/integrations  {connections: [Connection], others: [{service, member,
        owner can't open the folder, which is not said
 PUT    /api/integrations/<service>/key  {key} → {connection}: made, or its key replaced (the
        address and the secret stay). 400 a key the service does not take, 503 it can't be reached
-PATCH  /api/integrations/<service>  {folder?: {space, dir}, private?, zone?} → {connection};
+POST   /api/integrations/<service>/sign-in  → {url}: the service's page, for the app to open in a
+       browser: the first step, and how it is signed in to again. 503 it can't be reached
+GET    /api/integrations/<service>/signed-in  no bearer; where the browser comes back to, with
+       ?code&state: a page that says whose Doklin it is, and whose button POSTs the same. 410 a
+       sign-in that is over: used, a quarter of an hour old, or nobody's
+POST   /api/integrations/<service>/folders  → {folders: [{id, name}]}: its person's there. 409 it
+       signed them out, 503 not now
+PATCH  /api/integrations/<service>  {folder?: {space, dir}, private?, zone?, every?, only?: [{id,
+       name}], typed?} → {connection}; `every` is one of `CHECK_EVERY` minutes, `only` ten at most;
        400 a path no note could have, 404 a section the caller can't open
 GET    /api/integrations/<service>/webhook  {url, secret}: what its person gives the service
 POST   /api/integrations/<service>/catch-up  → {connection}: the one that has waited longest is
-       brought in; asked again while `waiting` goes down
+       brought in; asked again while `waiting` goes down. One signed in to is asked first what is new
 DELETE /api/integrations/<service>  → 204; 404 not connected
 DELETE /api/integrations/<service>/<memberId>  → 204: an owner, anybody's (`integrations.manage`)
 ```
 
-`Connection` (`src/wire.ts`) = {service, account: {name, email}, madeAt, folder|null, private,
-heardAt|null, unsigned, trouble: key|folder|full|null, troubleAt, waiting, recent: [{state:
-in|waiting|left, why?, title|null, at, note?: {space, file}}]}, `recent` the last ten, newest
-first. The key is in no answer. `unsigned`: the last call was signed with something else.
+`Connection` (`src/wire.ts`) = {service, how: key|signin, account: {name, email}, madeAt,
+folder|null, private, heardAt|null, unsigned, checks?: {every, last|null, next|null}, only, typed,
+trouble: key|signin|folder|full|down|null, troubleAt, waiting, recent: [{state: in|waiting|left, why?,
+title|null, at, note?: {space, file}}]}, `recent` the last ten, newest first. `checks`: signed in to. The key is in no answer. `unsigned`: the last call was signed with something else.
 
 - A call is answered once the meeting is a note or is waiting in a row, so nothing is lost of
   one answered 2xx. A row is held (`claimed_until`, 60 s) by the request bringing it in; a
@@ -453,10 +462,13 @@ first. The key is in no answer. `unsigned`: the last call was signed with someth
   section, so a request cut off after the commit, and two connections into one section, end at
   one note.
 - A request brings one in: about 20 D1 queries, two bucket calls and one to the service.
-- `key` and `secret` are sealed (`src/seal.ts`: AES-256-GCM, bound to the row and column) with
-  `keys/seal`, made on first use.
-- This worker's requests to other hosts: Fireflies here, the bots people have it call
-  (*Webhooks*), the push relay (*Push*), and
+- A check (`src/checks.ts`) is a duty of the timer (*The timer*): two accounts a run, and two
+  notes an account while the queries last; what is left has the account checked on the next run.
+  About five queries and four requests to the service, and for each note what bringing one in takes.
+- `key` (an API key, or a sign-in's tokens as JSON), `secret` and a sign-in on its way (`begun`) are
+  sealed (`src/seal.ts`: AES-256-GCM, bound to the row and column) with `keys/seal`, made on first use.
+- This worker's requests to other hosts: Fireflies and Granola here, the bots people
+  have it call (*Webhooks*), the push relay (*Push*), and
   Cloudflare and GitHub for the superadmin (*Updating itself*, *The account's usage*).
 
 ## Webhooks (`src/webhooks.ts`; `agents.own`)
@@ -1161,13 +1173,18 @@ notifications (id n-… minted by the table, member_id, kind shared|mention|tagg
 push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
                every route that ends a sign-in deletes its row, and a send joins `tokens`
-connections   ((member_id, service) PK, hook UNIQUE, secret, key, account_name, account_email,
-               space_id, dir, chosen_at, private, zone, made_at, heard_at, unsigned_at, trouble,
+connections   ((member_id, service) PK, how key|signin, hook UNIQUE, secret, key, account_name,
+               account_email, space_id, dir, chosen_at, private, zone, made_at, heard_at,
+               unsigned_at, every, check_at, checked_at, checking_until, folders, typed, trouble,
                trouble_at)   a person's account with another service; secret and key sealed;
-               space_id NULL until a folder is chosen, '' Library
+               space_id NULL until a folder is chosen, '' Library; for one signed in to, check_at
+               = when it is checked next, checking_until = held by the request that does
 connection_items ((member_id, service, item) PK, state waiting|in|left, why, title, at, told_at,
-               space_id, file_id, claimed_until)   what the service said is ready; space_id and
-               file_id = its note; by (member_id, service, told_at), the waiting ones by told_at
+               changed_at, space_id, file_id, claimed_until)   what the service said is ready;
+               space_id and file_id = its note; changed_at = as the service listed it, for one
+               signed in to; by (member_id, service, told_at), the waiting ones by told_at
+connection_sign_ins (state PK, member_id, service, begun, made_at)   a sign-in on its way, `state`
+               hashed and `begun` sealed; good 15 minutes, once
 webhooks      (agent_id PK, service, url, key, host, domain, made_at, most, day, calls, files_at,
                failing_at, paused, paused_at, claimed_until)   where an agent is called; url and
                key sealed; `calls` about notes on `day`; `domain` this one, for the links in a call

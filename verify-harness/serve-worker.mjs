@@ -17,7 +17,13 @@
 // same one, an hour old. Nor anybody's bot: the one an agent's webhook can
 // call here is at BOT_URL and takes BOT_KEY. /__bot has what it was sent, and
 // `POST /__bot {"answers": false}` has nothing answer there until it is told
-// otherwise.
+// otherwise. Nor Granola: here a stand-in for it
+// (cloud-worker/test/fake-granola.mjs) lets anybody sign in. Its page to sign
+// in on is served here, at /__granola/page, two links to say yes or no by,
+// and an app that asks for the real one's address is given this one's. A
+// driver POSTs the titles of meetings it has now written up to
+// /__granola/meetings, and to /__granola/sign-out to have everybody signed
+// out there.
 //
 // `POST /__later {"minutes": 6}` moves the worker's clock on and has its
 // timer run (cloud-worker/src/everyFive.ts), which nothing else here does.
@@ -32,12 +38,14 @@
 // app would at setup, for the superadmin's device sign-in, which the seed is
 // written with and which is printed — `superadmin token: <hex>` — for a
 // driver that needs to act as them.
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { withAssets } from "../cloud-worker/test/assets.mjs";
 import { FakeCache, FakeR2 } from "../cloud-worker/test/fake-r2.mjs";
 import { FakeD1 } from "../cloud-worker/test/fake-d1.mjs";
+import { FakeGranola, granolaMeeting } from "../cloud-worker/test/fake-granola.mjs";
 import { VIEW_SEED_FILES, VIEW_SEED_PUBLIC, seedThroughApi } from "../cloud-worker/test/seed.mjs";
 import { WEB_DIR, buildWeb, bundleWorker } from "../scripts/bundle-worker.mjs";
 
@@ -93,6 +101,7 @@ function fireflies(key, query) {
 const BOT_URL = "https://bot.example.com/routines/doklin";
 const BOT_KEY = "harness-bot-key";
 const bot = { answers: true, calls: [] };
+const granola = new FakeGranola();
 /** Every notification the worker handed the relay, oldest first: `{to, env, kind, id, sealed, key}`. */
 const handed = [];
 const realFetch = globalThis.fetch;
@@ -110,6 +119,8 @@ globalThis.fetch = async (input, init) => {
     bot.calls.push(JSON.parse(init.body));
     return new Response(null, { status: 200 });
   }
+  const theirs = await granola.fetch(url, init);
+  if (theirs) return theirs;
   if (url !== RELAY) return realFetch(input, init);
   const { pushes } = JSON.parse(init.body);
   handed.push(...pushes);
@@ -163,6 +174,23 @@ const server = createServer(async (req, res) => {
     await worker.scheduled({ scheduledTime: TIMER_AT }, env, ctx);
     return json({ now: Date.now() });
   }
+  if (req.url === "/__granola/meetings") {
+    for (const title of JSON.parse(body)) granola.meetings.push(granolaMeeting(createHash("sha256").update(title).digest("hex").slice(0, 14), title));
+    res.writeHead(200).end();
+    return;
+  }
+  if (req.url === "/__granola/sign-out") {
+    granola.signOut();
+    res.writeHead(200).end();
+    return;
+  }
+  if (req.url.startsWith("/__granola/page?")) {
+    const page = new URL(req.url, `http://localhost:${PORT}`).searchParams.get("of");
+    const link = (words, no) => `<p><a href="${granola.allow(page, { no }).replace(/&/g, "&amp;")}">${words}</a></p>`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><meta name="viewport" content="width=device-width"><title>Granola</title><h1>Let Doklin read your meetings?</h1>${link("Allow", false)}${link("Don’t allow", true)}`);
+    return;
+  }
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
     if (typeof v === "string") headers.set(k, v);
@@ -185,6 +213,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(500);
     res.end(String(e?.stack || e));
     return;
+  }
+  if (req.url === "/api/integrations/granola/sign-in" && response.ok) {
+    const { url } = await response.json();
+    response = Response.json({ url: `${origin}/__granola/page?of=${encodeURIComponent(url)}` });
   }
   const outHeaders = {};
   response.headers.forEach((v, k) => {

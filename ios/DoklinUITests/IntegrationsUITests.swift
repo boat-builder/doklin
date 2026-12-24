@@ -4,7 +4,10 @@
 // refused in words, then one it knows; the folder; the webhook's address and
 // secret, and the call that moves the screen on by itself. Then the meeting
 // that call was about, opened as the note it became; the settings changed;
-// and Fireflies disconnected, its note still here.
+// and Fireflies disconnected, its note still here. Then Granola, in its two:
+// signed in to on its own page in iOS's sheet, which closes by itself once
+// the domain has the account; the folder; and a meeting brought in by
+// *Check now*.
 
 import XCTest
 
@@ -22,9 +25,13 @@ final class IntegrationsUITests: UITestCase {
         marked("integration-key-save").tap()
     }
 
-    func testFirefliesConnectedAMeetingArrivesAndDisconnected() throws {
+    func testBothConnectedTheirMeetingsArriveAndDisconnected() throws {
         launchAndJoin()
+        try fireflies()
+        try granola()
+    }
 
+    private func fireflies() throws {
         setting("Integrations")
         expect(text(containing: "what they make arrives in"), "what integrations are")
         record("integrations")
@@ -85,5 +92,48 @@ final class IntegrationsUITests: UITestCase {
         expect(marked("integration-connect"), "Connect, once it is disconnected")
         browse()
         reveal(marked("entry-Meetings"), "the folder the first call made, still under My files")
+    }
+
+    private func granola() throws {
+        setting("Integrations")
+        expect(marked("integration-granola"), "Granola in the list").tap()
+        expect(text(containing: "Every meeting you record"), "what Granola does here")
+        marked("integration-connect").tap()
+        expect(text(containing: "Step 1 of 2"), "the first step")
+        record("Granola, to sign in to")
+        marked("integration-sign-in").tap()
+
+        // iOS asks whether the app may use the page; then Granola's own
+        // (serve-worker.mjs's), and the domain's, which says whose Doklin
+        // the meetings go to.
+        expect(XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"], "iOS asking about the page").tap()
+        expect(app.webViews.links["Allow"].firstMatch, "Granola's page").tap()
+        expect(app.webViews.buttons["Connect"].firstMatch, "the domain's page after it")
+        record("the domain's page, over the app")
+        app.webViews.buttons["Connect"].firstMatch.tap()
+        expect(text(containing: "Step 2 of 2"), "the second step, once the page closed by itself")
+        XCTAssertTrue(marked("integration-folder-My files/Meetings").isSelected, "the folder offered first")
+        marked("integration-folder-save").tap()
+        expectGone(marked("integration-folder-save"), "the steps, done", timeout: 45)
+        XCTAssertEqual(expect(marked("integration-badge"), "Granola's badge").label, "Connected")
+
+        // A meeting Granola has written up since: here once it is asked.
+        try ask("granolaHas?title=Pricing")
+        reveal(marked("integration-check"), "Check now").tap()
+        let meeting = reveal(marked("integration-item"), "the meeting, among the recent ones")
+        XCTAssertTrue(meeting.label.contains("Pricing"), meeting.label)
+        record("Granola, connected")
+
+        // Only the meetings of one of the folders there.
+        reveal(marked("integration-only"), "Granola's folders").tap()
+        expect(marked("integration-only-Sales"), "a folder there").tap()
+        waits(for: marked("integration-only-Sales"), "selected == true AND label CONTAINS %@", "Sales", "the folder, chosen")
+        record("Granola's folders")
+        back()
+        waits(for: expect(marked("integration-only"), "the folders' row, back"), "label CONTAINS %@", "Sales", "the folder in its row")
+
+        reveal(marked("integration-disconnect"), "Disconnect").tap()
+        answer("Disconnect")
+        expect(marked("integration-connect"), "Connect, once it is disconnected")
     }
 }

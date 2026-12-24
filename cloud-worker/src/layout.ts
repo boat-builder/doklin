@@ -74,6 +74,9 @@ export const INTEGRATION_ID_RE = /^x-[a-z][a-z0-9-]{1,30}$/;
 /** What a service calls a connection by (`/api/hooks/<it>`): minted by the
  *  worker, and known to the service and the person who set it up. */
 export const HOOK_RE = /^[a-f0-9]{32}$/;
+/** A sign-in with a service on its way (granolaSignIn.ts): what the service
+ *  hands back to say which. Minted by the worker, good once. */
+export const SIGN_IN_RE = /^[a-f0-9]{64}$/;
 /** A Drive file's id, a Drive folder's, and a version's, which is also the
  *  upload's that becomes it: minted by the worker. The `d-` alone says a
  *  file id is the Drive's, never a document's (`f-`, `newFileId`). */

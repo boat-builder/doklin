@@ -572,7 +572,12 @@ const access: CloudAccess = {
 const integrations: CloudIntegrations = {
   list: (root) => invoke("cloud_integrations", { root }),
   key: (root, service, key) => invoke("cloud_integration_key", { root, service, key }),
+  async signIn(root, service) {
+    const url = await invoke<string>("cloud_integration_sign_in", { root, service });
+    await invoke<void>("open_external", { url });
+  },
   change: (root, service, change) => invoke("cloud_integration_change", { root, service, change }),
+  folders: (root, service) => invoke("cloud_integration_folders", { root, service }),
   webhook: (root, service) => invoke("cloud_integration_webhook", { root, service }),
   catchUp: (root, service) => invoke("cloud_integration_catch_up", { root, service }),
   disconnect: (root, service, memberId) => invoke("cloud_integration_remove", { root, service, memberId }),

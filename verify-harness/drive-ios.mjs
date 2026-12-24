@@ -38,9 +38,10 @@
 // deleted, restored and taken over; HistoryUITests: a note's versions, the
 // workspace's moments, recently deleted; IntegrationsUITests: Fireflies
 // connected in its three steps, a meeting that arrives as a note, its folder
-// changed, and disconnected; WebhooksUITests: an agent's webhook set up, a
-// folder added to it, the agent tagged in a comment and its answer read, and
-// the webhook removed; CommentsUITests: a thread read,
+// changed, and disconnected, and Granola signed in to, checked and
+// disconnected; WebhooksUITests: an agent's webhook set up, a folder added to
+// it, the agent tagged in a comment and its answer read, and the webhook
+// removed; CommentsUITests: a thread read,
 // started, answered and removed, a note published and stopped, published
 // pages; TagsUITests: a tag made, set and renamed, a note found by it;
 // BoardUITests: a folder shown as a board, cards moved and made, shown as a
@@ -214,6 +215,31 @@ async function agentReplies(login, path, thread, body) {
   });
   if (!res.ok) throw new Error(`the agent could not reply on ${path}: ${res.status} ${await res.text()}`);
   return `replied on ${path}`;
+}
+
+/** The page a phone was given to sign in to Granola on, gone through as a
+ *  browser would: yes there, and Connect on the domain's own page after it. */
+async function signedInToGranola(page) {
+  const linked = async (url, link) => {
+    const html = await (await fetch(url)).text();
+    const found = link.exec(html)?.[1]?.replace(/&amp;/g, "&");
+    if (!found) throw new Error(`${url} has nothing to press:\n${html}`);
+    return { found, html };
+  };
+  const { found: back } = await linked(page, /<a href="([^"]+)">Allow</);
+  const { html } = await linked(back, /(<button class="button" type="submit">Connect)/);
+  const form = new URLSearchParams([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(([, name, value]) => [name, value]));
+  const at = new URL(back);
+  const res = await fetch(`${at.origin}${at.pathname}`, { method: "POST", headers: { origin: at.origin }, body: form });
+  if (!res.ok) throw new Error(`the domain did not connect Granola: ${res.status} ${await res.text()}`);
+  return "signed in to Granola";
+}
+
+/** A meeting of Sherin's that Granola has just written up. */
+async function granolaHas(title) {
+  const res = await fetch(`${WORKER}/__granola/meetings`, { method: "POST", body: JSON.stringify([title]) });
+  if (!res.ok) throw new Error(`the stand-in for Granola took no meeting: ${res.status}`);
+  return `Granola has ${title}`;
 }
 
 /** The shared folder called `name`, which Sherin keeps in her My files,
@@ -660,18 +686,19 @@ const ON_THE_DOMAIN = {
     console.log("the note with a view is on the domain as the app left it");
     return true;
   },
-  // The meeting Fireflies called about, a note of Fireflies' in Sherin's My
-  // files, which stays now that she has disconnected it.
+  // The meetings Fireflies called about and Granola was asked for, notes of
+  // theirs in Sherin's My files, which stay now that she has disconnected
+  // both.
   IntegrationsUITests: async () => {
     const mine = (await (await fetch(`${WORKER}/api/spaces/private`, { method: "PUT", headers: asOwner })).json()).space;
     const { files } = await listOf(asOwner, `/api/spaces/${mine.id}`);
-    const note = Object.values(files).find((file) => /^Meetings\/\d{4}-\d\d-\d\d Weekly sync\.md$/.test(file.path));
+    const by = (title) => Object.values(files).find((file) => new RegExp(`^Meetings/\\d{4}-\\d\\d-\\d\\d ${title}\\.md$`).test(file.path))?.by;
     const { connections } = await (await fetch(`${WORKER}/api/integrations`, { headers: asOwner })).json();
-    if (note?.by !== "x-fireflies" || connections.length > 0) {
-      console.error(`the meeting is not Fireflies' note in My files, or Fireflies is still connected: ${JSON.stringify({ files, connections })}`);
+    if (by("Weekly sync") !== "x-fireflies" || by("Pricing") !== "x-granola" || connections.length > 0) {
+      console.error(`the meetings are not notes of Fireflies' and Granola's in My files, or one is still connected: ${JSON.stringify({ files, connections })}`);
       return false;
     }
-    console.log("the meeting Fireflies called about is a note on the domain, and Fireflies is disconnected");
+    console.log("the meetings are notes of Fireflies' and Granola's on the domain, and both are disconnected");
     return true;
   },
   // What the bot was sent as the app was used: a test, then the comment that
@@ -762,6 +789,8 @@ async function eventually(check) {
  *                          an agent, with the login it was given, replying in a thread.
  *    /later?minutes=<n>    the domain's clock moved on, and its timer run.
  *    /commented?name=<name>  a note in Library with a comment on it.
+ *    /signedIn?page=<url>  the page a phone was given to sign in to Granola on, gone through elsewhere.
+ *    /granolaHas?title=<title>  a meeting of Sherin's that Granola has written up.
  *    /viewed?name=<name>   a note in Library with a custom view, as an agent leaves one on her Mac.
  *    /held?path=<rel>      whether Library holds a file at `path` on the domain, once synced. */
 async function serveAsks() {
@@ -787,6 +816,8 @@ async function serveAsks() {
       "/replies": () => agentReplies(...["login", "path", "thread", "body"].map((name) => url.searchParams.get(name) ?? "")),
       "/later": () => harness("/__later", { minutes: Number(url.searchParams.get("minutes")) }),
       "/commented": () => commentedNote(url.searchParams.get("name") ?? ""),
+      "/signedIn": () => signedInToGranola(url.searchParams.get("page") ?? ""),
+      "/granolaHas": () => granolaHas(url.searchParams.get("title") ?? ""),
       "/viewed": () => viewedNote(url.searchParams.get("name") ?? ""),
       "/held": () => heldOnTheDomain(url.searchParams.get("path") ?? ""),
     };

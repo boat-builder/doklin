@@ -8,24 +8,28 @@
 //   its page        before it is connected: what arrives, where, and what it
 //                   may do there; an owner also sees who else connected
 //                   theirs, to disconnect it and nothing more
-//   connecting it   three steps, one open at a time: the API key, the
-//                   folder, the webhook. The last is done when the service's
-//                   first signed call arrives, which the page watches for,
-//                   and then it shows the connected page by itself
-//   connected       its folder, private meetings (off until turned on), the
-//                   account and the webhook, what came in lately, and, when
-//                   nothing arrives any more, why and the one thing to do
+//   connecting it   its steps, one open at a time: the account (its API key,
+//                   or signing in to it in the browser), the folder, and for
+//                   a service that calls, the webhook. What happens elsewhere,
+//                   the sign-in and the service's first signed call, the page
+//                   watches for, and moves on by itself
+//   connected       its folder, how often it is asked for what is new, what
+//                   it brings in, the account and the webhook, what came in
+//                   lately, and, when nothing arrives any more, why and the
+//                   one thing to do
 //
-// Everybody connects their own account. The key goes to the domain once and
-// is never shown again, here or anywhere. Nothing waits here for an answer:
-// what is left out is left out by the setting, and only said.
+// Everybody connects their own account. A key goes to the domain once and is
+// never shown again, here or anywhere, and a sign-in is only ever the
+// domain's. Nothing waits here for an answer: what is left out is left out by
+// the setting, and only said.
 //
 // The iPhone has the same pages (ios/Doklin/IntegrationsView.swift): change
 // both.
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Connection, IntegrationWebhook, IntegrationsAnswer, OthersConnection } from "../cloud-worker/src/wire";
 import firefliesLogo from "./assets/integrations/fireflies.svg";
+import granolaLogo from "./assets/integrations/granola.svg";
 import Avatar from "./Avatar";
 import { backend, type CloudIntegrations as Integrations, type IntegrationChange } from "./backend";
 import { whenAt, whenRow, type CloudStatus } from "./cloud";
@@ -33,16 +37,29 @@ import { folderAt, folderIcon, folderWords, offeredFolder, pathOfFolder, whoOpen
 import { FolderPicker, Icon, Row, Step } from "./cloudParts";
 import { INTEGRATIONS, type IntegrationId } from "./integrations";
 import {
-  PRIVATE_LABEL,
+  CHECK_LABEL,
+  EVERY_CHOICES,
+  ONLY_ALL,
+  ONLY_FULL,
   SERVICES,
   accountLine,
   badgeOf,
+  checkedWords,
   itemWords,
-  privateHint,
+  leaveWords,
+  onlyChoices,
+  onlyFull,
+  onlyHint,
+  onlyLabel,
+  onlyWords,
   serviceStory,
+  signInHint,
   stageOf,
+  stepsLine,
   troubleOf,
   troubleWords,
+  unanswered,
+  unansweredWords,
   whose,
   type ServicePage,
 } from "./integrationsPage";
@@ -50,7 +67,7 @@ import { pageLinkUrl } from "./pageLink";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const LOGOS: Record<IntegrationId, string> = { fireflies: firefliesLogo };
+const LOGOS: Record<IntegrationId, string> = { fireflies: firefliesLogo, granola: granolaLogo };
 
 /** Which service's page shows, null the list. `connecting`: its steps.
  *  `leaving`: it asks whether to disconnect. */
@@ -124,18 +141,30 @@ function Badge({ connection }: { connection: Connection | null }) {
   );
 }
 
-function PrivateSwitch({ service, on, disabled, onFlip }: { service: ServicePage; on: boolean; disabled?: boolean; onFlip: () => void }) {
+/** What is in the notes only once its person turns it on. */
+function ExtraSwitch({ service: { extra }, on, disabled, onFlip }: { service: ServicePage; on: boolean; disabled?: boolean; onFlip: () => void }) {
   return (
     <Row
-      title={PRIVATE_LABEL}
+      title={extra.label}
       action={
-        <button type="button" role="switch" className="switch" aria-checked={on} aria-label={PRIVATE_LABEL} data-testid="integration-private" disabled={disabled} onClick={onFlip}>
+        <button type="button" role="switch" className="switch" aria-checked={on} aria-label={extra.label} data-testid={`integration-${extra.what}`} disabled={disabled} onClick={onFlip}>
           <span />
         </button>
       }
     >
-      {privateHint(service)}
+      {extra.hint}
     </Row>
+  );
+}
+
+/** What happens elsewhere is waited for: the page moves on by itself. */
+function Waiting({ children, testid }: { children: ReactNode; testid: string }) {
+  return (
+    <div className="integ-waiting" role="status" data-testid={testid}>
+      <span className="integ-waiting-dot" aria-hidden />
+      <b>{children}</b>
+      <span className="integ-note">This page moves on by itself.</span>
+    </div>
   );
 }
 
@@ -169,7 +198,7 @@ export function IntegrationHead({
             {steps ? `Connect ${service.name}` : service.name}
             {!steps && <Badge connection={mine} />}
           </h2>
-          <p className="integ-note">{steps ? "Three steps, about two minutes." : service.about}</p>
+          <p className="integ-note">{steps ? stepsLine(service) : service.about}</p>
         </div>
         {!steps && held.lists !== null && (
           <div className="integ-head-actions">
@@ -201,8 +230,19 @@ type Parts = {
   copy: (key: string, text: string) => void;
   copied: string | null;
   onOpenExternal: (url: string) => void;
+  signIn: SigningIn;
   /** Bring in what waited, once what held it back is put right. */
   catchUp: (connection: Connection) => void;
+};
+
+/** Signing in to a service, on its own page in the browser. */
+type SigningIn = {
+  open: () => void;
+  /** The page is being opened. */
+  opening: boolean;
+  /** It is open, and its person is not back from it. */
+  waiting: boolean;
+  error: string | null;
 };
 
 export default function CloudIntegrations({
@@ -244,27 +284,38 @@ export default function CloudIntegrations({
   }, []);
 
   // What waits is brought in one a request, for as long as fewer wait after
-  // each. What is left then is the domain's to try, once a day.
+  // each; what is left then is the domain's to try. A service that is asked
+  // for what is new is asked first, so `check` is this with nothing waiting
+  // too. The connection as it is then, or null while another call does it.
   const catching = useRef(false);
-  const catchUp = useCallback(
-    async (connection: Connection) => {
-      if (catching.current || connection.waiting === 0 || connection.trouble !== null || connection.folder === null) return;
+  const [checking, setChecking] = useState(false);
+  const check = useCallback(
+    async (connection: Connection, waiting = Infinity): Promise<Connection | null> => {
+      if (catching.current) return null;
       catching.current = true;
+      setChecking(true);
       try {
-        for (let left = connection.waiting; ; ) {
+        for (let left = waiting; ; ) {
           const now = await integrations.catchUp(root, connection.service);
-          if (gone.current) return;
+          if (gone.current) return now;
           put(now);
-          if (now.waiting === 0 || now.waiting >= left || now.trouble !== null) return;
+          if (now.waiting === 0 || now.waiting >= left || now.trouble !== null) return now;
           left = now.waiting;
         }
-      } catch {
-        // Still waiting, as the page says.
       } finally {
         catching.current = false;
+        setChecking(false);
       }
     },
     [integrations, root, put],
+  );
+  const catchUp = useCallback(
+    async (connection: Connection) => {
+      if (connection.waiting === 0 || connection.trouble !== null || connection.folder === null) return;
+      // What fails is still waiting, as the page says.
+      await check(connection, connection.waiting).catch(() => null);
+    },
+    [check],
   );
 
   // Once each time a service's page opens.
@@ -279,9 +330,47 @@ export default function CloudIntegrations({
     void catchUp(mine);
   }, [showing, at, mine, catchUp]);
 
-  // The last step is done by a call that arrives at the domain: it is asked
-  // whether one did, while the step shows.
-  const watching = showing && at !== null && at.connecting && stage === "webhook";
+  // Signing in happens in the browser, and ends at the domain. Which
+  // service's page was opened, until its account is there.
+  const [signing, setSigning] = useState<{ service: IntegrationId; opened: boolean; error: string | null } | null>(null);
+  const here = signing !== null && signing.service === at?.service ? signing : null;
+  const signedIn = mine !== null && mine.trouble !== "signin";
+  const signIn: SigningIn = {
+    opening: here !== null && !here.opened && here.error === null,
+    waiting: here !== null && here.opened && !signedIn,
+    error: here?.error ?? null,
+    open: () => {
+      if (at === null) return;
+      const { service } = at;
+      const now = (opened: boolean, error: string | null) => !gone.current && setSigning({ service, opened, error });
+      now(false, null);
+      integrations.signIn(root, service).then(
+        () => now(true, null),
+        (e) => now(false, errText(e)),
+      );
+    },
+  };
+  // Back from it: what came while its person was signed out comes in now.
+  useEffect(() => {
+    if (!here?.opened || !signedIn) return;
+    setSigning(null);
+    if (mine.folder !== null) void check(mine).catch(() => null);
+  }, [here, signedIn, mine, check]);
+
+  // The sign-in, and the last step of a service that calls, are done by
+  // something that arrives at the domain: it is asked whether it did, while
+  // the page waits for it, and at once when its person comes back here.
+  const watching = showing && at !== null && ((at.connecting && stage === "webhook") || signIn.waiting);
+  useEffect(() => {
+    if (!watching) return;
+    const back = () => void (document.visibilityState === "visible" && load());
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [watching, load]);
   useEffect(() => {
     if (!watching) return;
     const since = Date.now();
@@ -349,18 +438,20 @@ export default function CloudIntegrations({
   }
 
   const service = SERVICES[at.service];
-  const parts: Parts = { integrations, cloud, service, held, copy, copied, onOpenExternal, catchUp: (c) => void catchUp(c) };
+  const parts: Parts = { integrations, cloud, service, held, copy, copied, onOpenExternal, signIn, catchUp: (c) => void catchUp(c) };
   const others = held.lists.others.filter((o) => o.service === at.service);
   const steps = at.connecting && stage !== "connected";
   return (
     <div className="integ-page" key={at.service}>
-      {at.leaving && mine && !steps && <Leave {...parts} onDone={() => onAt(integrationPage(at.service))} />}
+      {at.leaving && mine && !steps && <Leave {...parts} connection={mine} onDone={() => onAt(integrationPage(at.service))} />}
       {steps ? (
         <Steps {...parts} connection={mine} />
       ) : mine && stage === "connected" ? (
         <Connected
           {...parts}
           connection={mine}
+          checking={checking}
+          onCheck={() => check(mine)}
           onOpenNote={(note) => onOpenLink(pageLinkUrl({ domain: cloud.domain, workspace: cloud.wsId, space: note.space, file: note.file }))}
         />
       ) : (
@@ -388,12 +479,12 @@ function About({ cloud, service, onOpenExternal }: Parts) {
           <div className="integ-preview-note">
             <span className="integ-preview-title">{dayHere()} Weekly sync</span>
             <span className="integ-preview-line">
-              <span>Recording in {service.name}</span> · 42 minutes · Maya, Omar
+              <span>{service.note.link}</span> · 42 minutes · Maya, Omar
             </span>
-            <span className="integ-preview-heading">Summary</span>
+            <span className="integ-preview-heading">{service.note.headings[0]}</span>
             <i style={{ width: "82%" }} />
             <i style={{ width: "60%" }} />
-            <span className="integ-preview-heading">Action items</span>
+            <span className="integ-preview-heading">{service.note.headings[1]}</span>
             <i style={{ width: "54%" }} />
           </div>
         </div>
@@ -513,7 +604,7 @@ function Others({ integrations, cloud, service, held, others }: Parts & { others
   );
 }
 
-function Leave({ integrations, cloud, service, held, onDone }: Parts & { onDone: () => void }) {
+function Leave({ integrations, cloud, service, held, connection, onDone }: Parts & { connection: Connection; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const leave = async () => {
@@ -531,9 +622,7 @@ function Leave({ integrations, cloud, service, held, onDone }: Parts & { onDone:
   return (
     <div className="cloud-card" data-testid="integration-leave">
       <div className="cloud-card-title">Disconnect {service.name}?</div>
-      <p className="integ-note">
-        New meetings stop arriving, and {cloud.name} forgets your API key. The notes you have stay where they are.
-      </p>
+      <p className="integ-note">{leaveWords(service, connection, cloud.name)}</p>
       <div className="modal-buttons">
         <button className="modal-btn is-danger-solid" data-testid="integration-leave-yes" disabled={busy} onClick={() => void leave()}>
           Disconnect
@@ -547,25 +636,36 @@ function Leave({ integrations, cloud, service, held, onDone }: Parts & { onDone:
   );
 }
 
-/* ---------- The three steps ---------- */
+/* ---------- The steps ---------- */
 
 function Steps({ connection, ...parts }: Parts & { connection: Connection | null }) {
   const { service, cloud } = parts;
   const stage = stageOf(connection);
   /** A done step opened again. */
-  const [again, setAgain] = useState<"key" | "folder" | null>(null);
+  const [again, setAgain] = useState<"account" | "folder" | null>(null);
   const open = again ?? stage;
-  const done = (step: "key" | "folder") => open !== step && (step === "key" ? connection !== null : connection?.folder != null && stage !== "folder");
+  const done = (step: "account" | "folder") => open !== step && (step === "account" ? connection !== null : connection?.folder != null && stage !== "folder");
   const folder = connection?.folder ? pathOfFolder(cloud, connection.folder) : null;
-  const change = (step: "key" | "folder") => (
+  const change = (step: "account" | "folder") => (
     <button className="cloud-link" data-testid={`integration-change-${step}`} onClick={() => setAgain(step)}>
       Change
     </button>
   );
   return (
     <ol className="integ-steps" data-testid="integration-steps">
-      <Step n={1} testid="integration-step-1" open={open === "key"} done={done("key")} title={done("key") && connection ? accountLine(service, connection) : "Paste your API key"} change={change("key")}>
-        <KeyForm {...parts} testid="integration-step-key" onSaved={() => setAgain(null)} onCancel={again === "key" ? () => setAgain(null) : null} />
+      <Step
+        n={1}
+        testid="integration-step-1"
+        open={open === "account"}
+        done={done("account")}
+        title={done("account") && connection ? accountLine(service, connection) : service.key ? "Paste your API key" : `Sign in to ${service.name}`}
+        change={service.key && change("account")}
+      >
+        {service.key ? (
+          <KeyForm {...parts} where={service.key} testid="integration-step-key" onSaved={() => setAgain(null)} onCancel={again === "account" ? () => setAgain(null) : null} />
+        ) : (
+          <SignIn {...parts} />
+        )}
       </Step>
       <Step
         n={2}
@@ -577,15 +677,40 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
       >
         {connection && <FolderStep {...parts} connection={connection} onSaved={() => setAgain(null)} />}
       </Step>
-      <Step n={3} testid="integration-step-3" open={open === "webhook"} done={false} title={`Add the webhook in ${service.name}`}>
-        <WebhookStep {...parts} unsigned={connection?.unsigned === true} />
-      </Step>
+      {service.webhook && (
+        <Step n={3} testid="integration-step-3" open={open === "webhook"} done={false} title={`Add the webhook in ${service.name}`}>
+          <WebhookStep {...parts} webhook={service.webhook} unsigned={connection?.unsigned === true} />
+        </Step>
+      )}
     </ol>
+  );
+}
+
+/** Signing in to the service, on its own page: the first step, and what puts
+ *  right one that signed its person out. */
+function SignIn({ cloud, service, signIn }: Parts) {
+  return (
+    <div className="integ-form" data-testid="integration-step-sign-in">
+      <p className="integ-note">{signInHint(service, cloud.name)}</p>
+      <div className="integ-actions">
+        <button className={`modal-btn integ-out${signIn.waiting ? "" : " is-primary"}`} data-testid="integration-sign-in" disabled={signIn.opening} onClick={signIn.open}>
+          {signIn.waiting ? "Open the page again" : `Sign in to ${service.name}`}
+          <Icon name="out" size={12} />
+        </button>
+      </div>
+      {signIn.waiting && <Waiting testid="integration-signing-in">Waiting for you to sign in…</Waiting>}
+      {signIn.error && (
+        <div className="modal-error" data-testid="integration-sign-in-error">
+          {signIn.error}
+        </div>
+      )}
+    </div>
   );
 }
 
 /** The API key, pasted: the first step, and how it is replaced. */
 function KeyForm({
+  where,
   integrations,
   cloud,
   service,
@@ -595,7 +720,7 @@ function KeyForm({
   testid,
   onSaved,
   onCancel,
-}: Parts & { testid: string; onSaved: () => void; onCancel: (() => void) | null }) {
+}: Parts & { where: NonNullable<ServicePage["key"]>; testid: string; onSaved: () => void; onCancel: (() => void) | null }) {
   const id = useId();
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -619,7 +744,7 @@ function KeyForm({
   };
   return (
     <form className="integ-form" data-testid={testid} onSubmit={(e) => void save(e)}>
-      <p className="integ-note">{service.key.where}</p>
+      <p className="integ-note">{where.where}</p>
       <label className="modal-field-label" htmlFor={id}>
         API key
       </label>
@@ -636,7 +761,7 @@ function KeyForm({
           value={key}
           onChange={(e) => setKey(e.target.value)}
         />
-        <button type="button" className="modal-btn integ-out" data-testid="integration-get-key" onClick={() => onOpenExternal(service.key.url)}>
+        <button type="button" className="modal-btn integ-out" data-testid="integration-get-key" onClick={() => onOpenExternal(where.url)}>
           Get your key
           <Icon name="out" size={12} />
         </button>
@@ -663,11 +788,12 @@ function KeyForm({
 
 const zoneHere = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** The folder, and whether private meetings come too. */
+/** The folder, and what else comes into it. */
 function FolderStep({ integrations, connection, onSaved, ...parts }: Parts & { connection: Connection; onSaved: () => void }) {
   const { cloud, service, held } = parts;
   const [path, setPath] = useState(() => (connection.folder && pathOfFolder(cloud, connection.folder)) ?? offeredFolder(cloud, service.folder));
-  const [isPrivate, setPrivate] = useState(connection.private);
+  const { what } = service.extra;
+  const [extra, setExtra] = useState(connection[what]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
@@ -676,7 +802,7 @@ function FolderStep({ integrations, connection, onSaved, ...parts }: Parts & { c
     setBusy(true);
     setError(null);
     try {
-      const changed = await integrations.change(cloud.root, service.id, { folder, private: isPrivate, zone: zoneHere() });
+      const changed = await integrations.change(cloud.root, service.id, { folder, [what]: extra, zone: zoneHere() });
       held.put(changed);
       onSaved();
       parts.catchUp(changed);
@@ -690,7 +816,7 @@ function FolderStep({ integrations, connection, onSaved, ...parts }: Parts & { c
       <p className="integ-note">Every meeting becomes a note here. Everyone who can open the folder can read them.</p>
       <FolderPicker cloud={cloud} name={service.folder} chosen={path} onChoose={setPath} />
       <div className="integ-rows">
-        <PrivateSwitch service={service} on={isPrivate} onFlip={() => setPrivate((on) => !on)} />
+        <ExtraSwitch service={service} on={extra} onFlip={() => setExtra((on) => !on)} />
       </div>
       <div className="integ-actions">
         <button className="modal-btn is-primary" data-testid="integration-folder-save" disabled={busy} onClick={() => void save()}>
@@ -706,7 +832,9 @@ function FolderStep({ integrations, connection, onSaved, ...parts }: Parts & { c
   );
 }
 
-function WebhookStep({ unsigned, ...parts }: Parts & { unsigned: boolean }) {
+type WebhookPage = NonNullable<ServicePage["webhook"]>;
+
+function WebhookStep({ webhook, unsigned, ...parts }: Parts & { webhook: WebhookPage; unsigned: boolean }) {
   const { service, cloud, onOpenExternal } = parts;
   return (
     <div className="integ-form" data-testid="integration-step-webhook">
@@ -714,38 +842,35 @@ function WebhookStep({ unsigned, ...parts }: Parts & { unsigned: boolean }) {
         This is how {service.name} tells {cloud.name} that a meeting is ready. Open its webhook page and fill it in with these.
       </p>
       <div className="integ-actions">
-        <button className="modal-btn integ-out" data-testid="integration-open-webhook" onClick={() => onOpenExternal(service.webhook.url)}>
+        <button className="modal-btn integ-out" data-testid="integration-open-webhook" onClick={() => onOpenExternal(webhook.url)}>
           Open {whose(service.name)} webhook page
           <Icon name="out" size={12} />
         </button>
       </div>
       <WebhookFields {...parts} />
       <p className="integ-note">
-        <Events service={service} />, save, then press <b>Send Test Event</b>.
+        <Events webhook={webhook} />, save, then press <b>Send Test Event</b>.
       </p>
-      <div className={`integ-waiting${unsigned ? " is-warn" : ""}`} role="status" data-testid="integration-waiting">
-        <span className="integ-waiting-dot" aria-hidden />
-        {unsigned ? (
+      {unsigned ? (
+        <div className="integ-waiting is-warn" role="status" data-testid="integration-waiting">
+          <span className="integ-waiting-dot" aria-hidden />
           <span>
             <b>{service.name} called, signed with another secret.</b> Copy the signing secret above into the webhook again, save, and send the test once more.
           </span>
-        ) : (
-          <>
-            <b>Waiting for {whose(service.name)} test…</b>
-            <span className="integ-note">This page moves on by itself.</span>
-          </>
-        )}
-      </div>
+        </div>
+      ) : (
+        <Waiting testid="integration-waiting">Waiting for {whose(service.name)} test…</Waiting>
+      )}
     </div>
   );
 }
 
 /** "Tick `a` and `b`". */
-function Events({ service }: { service: ServicePage }) {
+function Events({ webhook }: { webhook: WebhookPage }) {
   return (
     <>
       Tick{" "}
-      {service.webhook.events.map((event, i) => (
+      {webhook.events.map((event, i) => (
         <span key={event}>
           {i > 0 && " and "}
           <code>{event}</code>
@@ -793,20 +918,36 @@ function WebhookFields({ integrations, cloud, service, copy, copied }: Parts) {
 
 /* ---------- Connected ---------- */
 
-function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: Connection; onOpenNote: (note: { space: string; file: string }) => void }) {
-  const { integrations, cloud, service, held } = parts;
+type Under = "folder" | "only" | "account" | "webhook";
+
+function Connected({
+  connection,
+  checking,
+  onCheck,
+  onOpenNote,
+  ...parts
+}: Parts & {
+  connection: Connection;
+  /** The service is being asked for what is new. */
+  checking: boolean;
+  /** Ask it now: the connection as it is then. */
+  onCheck: () => Promise<Connection | null>;
+  onOpenNote: (note: { space: string; file: string }) => void;
+}) {
+  const { integrations, cloud, service, held, signIn } = parts;
+  const { key, webhook, extra } = service;
   /** What is open under its row. */
-  const [open, setOpen] = useState<"folder" | "key" | "webhook" | null>(null);
+  const [open, setOpen] = useState<Under | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const toggle = (what: "folder" | "key" | "webhook") => setOpen((was) => (was === what ? null : what));
+  const toggle = (what: Under) => setOpen((was) => (was === what ? null : what));
   const change = async (what: IntegrationChange) => {
     setBusy(true);
     setError(null);
     try {
       const changed = await integrations.change(cloud.root, service.id, { ...what, zone: zoneHere() });
       held.put(changed);
-      setOpen(null);
+      if (what.folder) setOpen(null);
       parts.catchUp(changed);
     } catch (e) {
       setError(errText(e));
@@ -814,11 +955,26 @@ function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: C
       setBusy(false);
     }
   };
+  const check = async () => {
+    setError(null);
+    try {
+      const now = await onCheck();
+      if (now && unanswered(connection, now)) setError(unansweredWords(service));
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
 
   const trouble = troubleOf(connection);
   const words = troubleWords(service, connection);
   const path = connection.folder && pathOfFolder(cloud, connection.folder);
   const lost = trouble === "folder" || path === null;
+  const signedOut = trouble === "signin";
+  const fix = () => {
+    if (trouble === "down") return void check();
+    setOpen(trouble === "key" || trouble === "signin" ? "account" : trouble === "secret" ? "webhook" : "folder");
+    if (trouble === "signin") signIn.open();
+  };
   return (
     <>
       {words && (
@@ -828,7 +984,7 @@ function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: C
             <span className="integ-row-title">{words.title}</span>
             <span className="integ-note">{words.text}</span>
           </div>
-          <button className="modal-btn is-primary" data-testid="integration-fix" onClick={() => setOpen(trouble === "key" ? "key" : trouble === "secret" ? "webhook" : "folder")}>
+          <button className="modal-btn is-primary" data-testid="integration-fix" disabled={trouble === "down" && checking} onClick={fix}>
             {words.button}
           </button>
         </div>
@@ -862,9 +1018,61 @@ function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: C
               />
             </div>
           )}
-          <PrivateSwitch service={service} on={connection.private} disabled={busy} onFlip={() => void change({ private: !connection.private })} />
+          {connection.checks && (
+            <>
+              <Row
+                title={CHECK_LABEL}
+                testid="integration-checks"
+                action={
+                  <span className="integ-row-actions">
+                    <select
+                      className="modal-field-input"
+                      aria-label={CHECK_LABEL}
+                      data-testid="integration-every"
+                      disabled={busy}
+                      value={connection.checks.every}
+                      onChange={(e) => void change({ every: Number(e.target.value) })}
+                    >
+                      {EVERY_CHOICES.map(({ minutes, words }) => (
+                        <option key={minutes} value={minutes}>
+                          {words}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="modal-btn" data-testid="integration-check" disabled={checking || signedOut || lost} onClick={() => void check()}>
+                      {checking ? "Checking…" : "Check now"}
+                    </button>
+                  </span>
+                }
+              >
+                {checkedWords(connection)}
+              </Row>
+              <Row
+                title={onlyLabel(service)}
+                testid="integration-only"
+                action={
+                  <button className="modal-btn integ-pick" aria-expanded={open === "only"} data-testid="integration-only-change" disabled={signedOut} onClick={() => toggle("only")}>
+                    <span>{onlyWords(connection.only)}</span>
+                    <Icon name="down" size={12} />
+                  </button>
+                }
+              >
+                {onlyHint(service)}
+              </Row>
+              {open === "only" && !signedOut && (
+                <div className="integ-under">
+                  <OnlyPicker {...parts} only={connection.only} disabled={busy} onChange={(only) => void change({ only })} />
+                </div>
+              )}
+            </>
+          )}
+          <ExtraSwitch service={service} on={connection[extra.what]} disabled={busy} onFlip={() => void change({ [extra.what]: !connection[extra.what] })} />
         </div>
-        {error && <div className="modal-error">{error}</div>}
+        {error && (
+          <div className="modal-error" data-testid="integration-error">
+            {error}
+          </div>
+        )}
       </section>
 
       <section className="integ-section">
@@ -875,8 +1083,9 @@ function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: C
             testid="integration-account"
             action={
               // One that is refused has its button above.
+              key &&
               trouble !== "key" && (
-                <button className="modal-btn" aria-expanded={open === "key"} data-testid="integration-update-key" onClick={() => toggle("key")}>
+                <button className="modal-btn" aria-expanded={open === "account"} data-testid="integration-update-key" onClick={() => toggle("account")}>
                   Update key
                 </button>
               )
@@ -884,27 +1093,29 @@ function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: C
           >
             {[connection.account.name, connection.account.email].filter((s) => s !== "").join(" · ") || `Your ${service.name} account`}
           </Row>
-          {open === "key" && (
+          {open === "account" && (key || signedOut) && (
             <div className="integ-under">
-              <KeyForm {...parts} testid="integration-key-form" onSaved={() => setOpen(null)} onCancel={() => setOpen(null)} />
+              {key ? <KeyForm {...parts} where={key} testid="integration-key-form" onSaved={() => setOpen(null)} onCancel={() => setOpen(null)} /> : <SignIn {...parts} />}
             </div>
           )}
-          <Row
-            title="Webhook"
-            testid="integration-webhook"
-            action={
-              <button className="modal-btn" aria-expanded={open === "webhook"} data-testid="integration-webhook-show" onClick={() => toggle("webhook")}>
-                {open === "webhook" ? "Hide details" : "Show details"}
-              </button>
-            }
-          >
-            {connection.heardAt !== null && `Last heard from ${service.name} ${whenAt(connection.heardAt)}`}
-          </Row>
-          {open === "webhook" && (
+          {webhook && (
+            <Row
+              title="Webhook"
+              testid="integration-webhook"
+              action={
+                <button className="modal-btn" aria-expanded={open === "webhook"} data-testid="integration-webhook-show" onClick={() => toggle("webhook")}>
+                  {open === "webhook" ? "Hide details" : "Show details"}
+                </button>
+              }
+            >
+              {connection.heardAt !== null && `Last heard from ${service.name} ${whenAt(connection.heardAt)}`}
+            </Row>
+          )}
+          {webhook && open === "webhook" && (
             <div className="integ-under integ-form">
               <WebhookFields {...parts} />
               <p className="integ-note">
-                What the webhook in {service.name} is filled in with. <Events service={service} />.
+                What the webhook in {service.name} is filled in with. <Events webhook={webhook} />.
               </p>
             </div>
           )}
@@ -914,7 +1125,7 @@ function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: C
       <section className="integ-section" data-testid="integration-recent">
         <h3>Recent meetings</h3>
         {connection.recent.length === 0 ? (
-          <p className="integ-note">None yet. The next meeting you organise is a note here a few minutes after it ends.</p>
+          <p className="integ-note">{parts.service.none}</p>
         ) : (
           <div className="integ-rows">
             {connection.recent.map((item, i) => {
@@ -940,3 +1151,42 @@ function Connected({ connection, onOpenNote, ...parts }: Parts & { connection: C
     </>
   );
 }
+
+/** The folders this person has at the service, to limit what comes in to
+ *  some of them. */
+function OnlyPicker({ integrations, cloud, service, only, disabled, onChange }: Parts & { only: Connection["only"]; disabled: boolean; onChange: (only: Connection["only"]) => void }) {
+  const { root } = cloud;
+  const [there, setThere] = useState<Connection["only"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    integrations
+      .folders(root, service.id)
+      .then((folders) => live && setThere(folders))
+      .catch((e) => live && setError(errText(e)));
+    return () => {
+      live = false;
+    };
+  }, [integrations, root, service.id]);
+  if (error) return <div className="modal-error">{error}</div>;
+  if (there === null) return <p className="integ-note">Asking {service.name}…</p>;
+  const choices = onlyChoices(there, only);
+  const option = (key: string, name: string, on: boolean, off: boolean, next: Connection["only"]) => (
+    <label key={key} className="integ-check">
+      <input type="checkbox" checked={on} disabled={disabled || off} onChange={() => onChange(next)} />
+      <span>{name}</span>
+    </label>
+  );
+  return (
+    <div className="integ-checks" role="group" aria-label={onlyLabel(service)} data-testid="integration-only-folders">
+      {option("", ONLY_ALL, only.length === 0, only.length === 0, [])}
+      {choices.map((one) => {
+        const on = only.some((o) => o.id === one.id);
+        return option(one.id, one.name, on, !on && onlyFull(only), on ? only.filter((o) => o.id !== one.id) : [...only, one]);
+      })}
+      {choices.length === 0 && <p className="integ-note">You have no folders in {service.name}.</p>}
+      {onlyFull(only) && <p className="integ-note">{ONLY_FULL}</p>}
+    </div>
+  );
+}
+

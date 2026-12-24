@@ -895,7 +895,7 @@ const STEPS: readonly Step[] = [
     sql: [
       `CREATE TABLE IF NOT EXISTS connections (
          member_id     TEXT NOT NULL,           -- m-xxxxxxxx: whose account it is
-         service       TEXT NOT NULL,           -- 'fireflies' (src/integrations.ts)
+         service       TEXT NOT NULL,           -- 'fireflies' | 'granola' (src/integrations.ts)
          hook          TEXT NOT NULL UNIQUE,    -- 32 hex digits
          secret        TEXT NOT NULL,           -- sealed
          key           TEXT NOT NULL,           -- sealed
@@ -909,7 +909,7 @@ const STEPS: readonly Step[] = [
          made_at       INTEGER NOT NULL,
          heard_at      INTEGER,                 -- the last call signed with the secret
          unsigned_at   INTEGER,                 -- the last call that was not
-         trouble       TEXT,                    -- 'key' | 'folder' | 'full'
+         trouble       TEXT,                    -- 'key' | 'signin' | 'folder' | 'full' | 'down'
          trouble_at    INTEGER,
          PRIMARY KEY (member_id, service)
        ) WITHOUT ROWID`,
@@ -918,7 +918,7 @@ const STEPS: readonly Step[] = [
          service       TEXT NOT NULL,
          item          TEXT NOT NULL,           -- the service's own id for it
          state         TEXT NOT NULL,           -- 'waiting' | 'in' | 'left'
-         why           TEXT,                    -- 'summary' | 'private' | 'key' | 'folder' | 'full' | 'down'
+         why           TEXT,                    -- 'summary' | 'private' | what trouble says
          title         TEXT,
          at            INTEGER,                 -- when it took place, once known
          told_at       INTEGER NOT NULL,        -- when the service first said it is ready
@@ -1025,6 +1025,44 @@ const STEPS: readonly Step[] = [
       `CREATE INDEX IF NOT EXISTS webhook_calls_trying ON webhook_calls(next_at) WHERE state = 'trying'`,
       // A thread's: whether an answer in it is one somebody waits for.
       `CREATE INDEX IF NOT EXISTS webhook_calls_file ON webhook_calls(space_id, file_id, thread) WHERE kind = 'tag'`,
+    ],
+  },
+  {
+    // A connection by signing in (`how`; integrations.ts), beside one by an
+    // API key: its `key` is then a pair of tokens, sealed as a key is, and
+    // its `secret` nothing. The service does not call, so it is asked
+    // (checks.ts): every `every` minutes, next at `check_at`, which is NULL
+    // while there is nothing to ask for; `checked_at` is the last time it
+    // answered, and `checking_until` one request's hold on the account.
+    // `folders` are the ones there it is limited to, [{id, name}], [] for
+    // none; `typed`, whether what its person typed is in the note too.
+    //
+    // An item's `changed_at` is when the service said it last changed: one
+    // that waits for its summary is read again once that moves on.
+    //
+    // `connection_sign_ins` is a row per sign-in on its way, for a quarter
+    // of an hour: what the browser comes back with, by its hash, whose it
+    // is, and what the worker keeps to itself of it (`begun`), sealed.
+    to: 28,
+    tables: ["connection_sign_ins"],
+    columns: [
+      { table: "connections", name: "how", type: "TEXT NOT NULL DEFAULT 'key'" },
+      { table: "connections", name: "every", type: "INTEGER NOT NULL DEFAULT 180" },
+      { table: "connections", name: "check_at", type: "INTEGER" },
+      { table: "connections", name: "checked_at", type: "INTEGER" },
+      { table: "connections", name: "checking_until", type: "INTEGER NOT NULL DEFAULT 0" },
+      { table: "connections", name: "folders", type: "TEXT NOT NULL DEFAULT '[]'" },
+      { table: "connections", name: "typed", type: "INTEGER NOT NULL DEFAULT 0" },
+      { table: "connection_items", name: "changed_at", type: "INTEGER" },
+    ],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS connection_sign_ins (
+         state     TEXT PRIMARY KEY,
+         member_id TEXT NOT NULL,
+         service   TEXT NOT NULL,
+         begun     TEXT NOT NULL,           -- sealed
+         made_at   INTEGER NOT NULL
+       ) WITHOUT ROWID`,
     ],
   },
 ];
