@@ -78,7 +78,7 @@ export const SERVICES: Record<IntegrationId, ServicePage> = {
     website: { label: "granola.ai", url: "https://www.granola.ai" },
     may: "Read your Granola meetings. It changes nothing there.",
     needs: "A Granola account. A free one will do.",
-    arrives: "Doklin asks Granola every few hours for the meetings you recorded since.",
+    arrives: "When Granola has written up a meeting you recorded, Doklin fetches it at its next check.",
     note: { link: "Notes in Granola", headings: ["Summary", "Next steps"] },
     features: [
       { icon: "list", title: "The summary Granola wrote", text: "With who was there, and a link to the meeting in Granola." },
