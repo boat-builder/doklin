@@ -265,6 +265,18 @@ export default function CloudPanel({
   useEffect(() => {
     setVisited((v) => (v.has(shown) ? v : new Set(v).add(shown)));
   }, [shown]);
+  // In a narrow window the rail is a row that scrolls (App.css): the page
+  // shown is kept in sight on it, whatever opened that page and however the
+  // window is sized. Observing measures once at the start.
+  const rail = useRef<HTMLElement>(null);
+  const railed = cloud !== null;
+  useEffect(() => {
+    const nav = rail.current;
+    if (!railed || !nav) return;
+    const sized = new ResizeObserver(() => nav.querySelector(".is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    sized.observe(nav);
+    return () => sized.disconnect();
+  }, [shown, railed]);
   const go = (p: CloudPage) => {
     if (held) return;
     // The rail leads to the list, also from a service's own page.
@@ -341,7 +353,7 @@ export default function CloudPanel({
       ) : null;
     body = (
       <div className="cloud-window-grid">
-        <nav className="cloud-rail" aria-label="Cloud pages" data-testid="cloud-rail">
+        <nav className="cloud-rail" ref={rail} aria-label="Cloud pages" data-testid="cloud-rail">
           <div className="cloud-rail-head">
             <span className="ws-tile cloud-rail-tile" aria-hidden>
               {(c.name.trim().charAt(0) || "?").toUpperCase()}
