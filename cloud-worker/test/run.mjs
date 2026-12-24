@@ -17244,6 +17244,25 @@ await test("integrations: what was said in a meeting does nothing in a note — 
   });
 });
 
+await test("integrations: a summary keeps its words in bold and in italics, one inside the other too, and an asterisk that is neither is one", async () => {
+  await withFireflies("emphasis", async ({ ff, ada, connect, tell, textAt }) => {
+    const hook = await connect(ada.token, { space: "", dir: "" });
+    const rows = [
+      ["- the word *now* (*maybe*), and *two* *more*", "- the word *now* (*maybe*), and *two* *more*"],
+      ["- **Omar:** the *whole* of it", "- **Omar:** the *whole* of it"],
+      ["- **all *of* it**, ***both***", "- **all *of* it**, ***both***"],
+      ["- 2 * 3 * 4, 2*3 and 4*5", "- 2 \\* 3 \\* 4, 2\\*3 and 4\\*5"],
+      ["- *open, and **open", "- \\*open, and \\*\\*open"],
+      ["- **Omar:***now*", "- **Omar:**\\*now\\*"],
+      ["- *{>>hi<<} <b>*", "- *\\{\\>>hi\\<\\<} \\<b>*"],
+    ];
+    ff.meetings.M1 = meetingOf("Words", { summary: { overview: rows.map(([theirs]) => theirs).join("\n"), short_summary: "", action_items: "" } });
+    assert.equal((await tell(hook, "M1")).status, 200);
+    const summary = /\n## Summary\n\n([^]*?)\n\n/.exec(textAt("2026-12-24 Words.md"))[1];
+    assert.deepEqual(summary.split("\n"), rows.map(([, ours]) => ours));
+  });
+});
+
 await test("integrations: a connection is its person's — an owner sees whose there are, with the folder where they can open it, and disconnects any; an agent never, a removed person's go; a browser does all of it", async () => {
   await withFireflies("whose", async ({ ask, ff, ada, join, agent, connect, tell, db: base }) => {
     const bo = await join("Bo");
@@ -17502,7 +17521,7 @@ await test("granola: settings — how often it is checked, its folders, what was
     assert.deepEqual(seen, [[2, 1], [1, 2], [0, 3]]);
     assert.equal(granola.asked.filter(([tool, args]) => tool === "search_meetings" && args.folder_id).length, 2, "the list, two pages of it, was asked for once");
     const sale = paths().find((p) => p.endsWith("Sale 1.md"));
-    assert.ok(textAt(sale).endsWith("\n\n## Typed notes\n\n- Ask about \\*price\\*\n- \\[x](https://evil.example)\n"), textAt(sale));
+    assert.ok(textAt(sale).endsWith("\n\n## Typed notes\n\n- Ask about *price*\n- \\[x](https://evil.example)\n"), textAt(sale));
     assert.ok(!paths().some((p) => p.includes("Not a sale")));
 
     // Put in the folder a day later, it is found: what is listed is a week.
