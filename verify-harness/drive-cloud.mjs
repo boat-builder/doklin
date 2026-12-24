@@ -69,7 +69,11 @@ const browser = await chromium.launch(
 const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 const page = await context.newPage();
-page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
+const pageErrors = [];
+page.on("pageerror", (e) => {
+  pageErrors.push(e.message);
+  console.log("PAGEERROR:", e.message);
+});
 
 const PORT = process.env.PORT ?? "1420";
 await page.goto(`http://localhost:${PORT}/verify-harness/cloud.html`);
@@ -229,13 +233,13 @@ step(
 await page.locator(".cloud-choice", { hasText: "A domain of my own" }).click();
 await poll(async () => (await tid("endpoint-input").inputValue()) === "https://notes.example.com");
 
-/* 5 — probe: an unreachable domain shows the engine's words */
+/* 5 — probe: an unreachable domain shows the engine's words, as a sentence */
 await setCloud({ probe: "couldn't reach notes.example.com: connection refused" });
 await tid("probe-button").click();
 await poll(async () => (await tid("setup-error").count()) === 1);
 step(
-  "probe failure shows the engine's message",
-  (await tid("setup-error").textContent()).includes("couldn't reach notes.example.com"),
+  "probe failure shows the engine's message, as a sentence",
+  (await tid("setup-error").textContent()) === "Couldn't reach notes.example.com: connection refused.",
 );
 
 /* 6 — probe: a fresh domain → Connect & upload */
@@ -1349,7 +1353,7 @@ await poll(async () => (await tid("sync-status").count()) === 1);
    opens. A download that dies after the code is spent offers the download
    again, never another redeem */
 await setStatuses([]); // back to a Mac with nothing connected
-await setCloud({ marker: null, invite: { ...INVITE, error: "that invite code doesn't work." } });
+await setCloud({ marker: null, invite: { ...INVITE, error: "that code doesn't work — it may have been used already, or run out. Get a fresh one." } });
 await openPanelFromGear();
 await tid("join-with-invite").click();
 await poll(async () => (await dialog("Join a workspace").count()) === 1);
@@ -1361,7 +1365,7 @@ const pasteFilledBoth = (await tid("code-input").inputValue()) === INVITE.code;
 await tid("redeem-button").click();
 await poll(async () => (await tid("setup-error").count()) === 1);
 const refusedKindly =
-  (await tid("setup-error").textContent()).includes("doesn't work") &&
+  (await tid("setup-error").textContent()).startsWith("That code doesn't work") &&
   (await tid("redeem-button").count()) === 1 &&
   (await tid("redeemed-as").count()) === 0 &&
   (await tid("code-input").isEnabled());
@@ -1490,9 +1494,36 @@ step(
     joinDoor === "Join a workspace…",
   wsListed.join(" · "),
 );
+/* …where the window made smaller keeps the tab in front whole */
+await page.locator('[data-tree-path="/docs/Library/other.md"]').click();
+await poll(async () => (await page.locator(".tab.is-active .tab-label").innerText()) === "other" && (await page.locator(".ProseMirror").count()) === 1);
+await settle();
+const wide = page.viewportSize();
+await page.setViewportSize({ width: 620, height: wide.height });
+await settle();
+const cutOff = await page.evaluate(() => {
+  const [strip, tab] = [".tab-strip", ".tab.is-active"].map((s) => document.querySelector(s).getBoundingClientRect());
+  return { overflows: document.querySelector(".tab-strip").scrollWidth > strip.width + 1, left: Math.round(tab.left - strip.left), right: Math.round(strip.right - tab.right) };
+});
+await page.screenshot({ path: SHOTS + "cloud-09c-narrower.png" });
+await page.setViewportSize(wide);
+await settle();
+step("a window made smaller keeps the tab in front whole", cutOff.overflows && cutOff.left >= 0 && cutOff.right >= 0, JSON.stringify(cutOff));
+
+/* …and back with a note open, to a workspace with no tab of its own: its
+   editor closes as the window says whose Drive links it shows now */
 await page.locator(".sidebar-header-button").click();
 await tid("sidebar-menu-workspace").filter({ hasText: "Notes" }).click();
-await poll(async () => (await page.locator(".sidebar-header-name").textContent()) === "Notes");
+await poll(async () => (await page.locator(".sidebar-header-name").count()) === 0 || (await page.locator(".sidebar-header-name").textContent()) === "Notes");
+await settle();
+step(
+  "switcher, with a note open: the workspace with no tab of its own opens, its sidebar there and no note open",
+  (await page.locator(".sidebar-header-name").count()) === 1 &&
+    (await page.locator(".tab").count()) === 0 &&
+    (await page.locator(".ProseMirror").count()) === 0 &&
+    pageErrors.length === 0,
+  pageErrors.join(" | "),
+);
 await setStatuses((await page.evaluate(() => window.__cloud.statuses)).filter((s) => s.root !== "/docs"));
 
 /* 24 — People, devices and agents: a page each in the Cloud window, under
@@ -2138,6 +2169,8 @@ step(
   "…and it is not shown again by the list being read a second time",
   (await tid("access-removed").count()) === 0,
 );
+
+step("nothing in the whole walk threw", pageErrors.length === 0, pageErrors.join(" | "));
 
 await browser.close();
 const failed = results.filter((r) => !r.ok);

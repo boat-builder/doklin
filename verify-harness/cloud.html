@@ -936,7 +936,7 @@
               if (typeof inv.error === "string") return Promise.reject(inv.error);
               if (args.code !== inv.code) {
                 return Promise.reject(
-                  "that invite code doesn't work \u2014 it may have been used already, or run out. Ask for a fresh one.",
+                  "that code doesn't work \u2014 it may have been used already, or run out. Get a fresh one.",
                 );
               }
               return Promise.resolve({ endpoint: inv.endpoint, token: inv.token, ...inv.member });

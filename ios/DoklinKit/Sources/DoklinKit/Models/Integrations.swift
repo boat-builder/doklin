@@ -137,7 +137,7 @@ public struct IntegrationService: Equatable, Sendable, Identifiable {
         signIn: SignIn(none: "None yet. The next meeting you record is a note here at the first check after Granola has written its summary."),
         key: Key(
             url: "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fapi-keys",
-            where: "Make one in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
+            where: "Make a key in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
             better: "On a Business or Enterprise plan, an API key brings each meeting in as soon as Granola has written it up, with its transcript.",
             none: "None yet. The next meeting you record is a note here as soon as Granola has written its summary."
         ),
@@ -690,6 +690,16 @@ public final class IntegrationsModel {
     /// Wait for this person to be done on the service's page.
     public func watchForSignIn(_ service: IntegrationService) async {
         await watch { self.signedIn(service) }
+    }
+
+    /// While `service` is connected and its screen is up: what came in, and
+    /// when it was asked, every so often (`FOLLOW_MS`,
+    /// src/CloudIntegrations.tsx: change both).
+    public func follow(_ service: IntegrationService) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            if !Task.isCancelled, IntegrationStage.of(mine(service)) == .connected { await load() }
+        }
     }
 
     /// Both are done by something that arrives at the domain: ask whether it

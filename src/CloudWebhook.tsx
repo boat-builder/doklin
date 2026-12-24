@@ -404,6 +404,15 @@ function LineForm({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What was said of the line before is not said of this one.
+  const typeUrl = (to: string) => {
+    setUrl(to);
+    setError(null);
+  };
+  const typeKey = (to: string) => {
+    setKey(to);
+    setError(null);
+  };
   const name = serviceLabel(setup);
   const ready = (!address || url.trim() !== "") && (setup.keyless || key.trim() !== "");
   const save = async (e: FormEvent) => {
@@ -442,14 +451,14 @@ function LineForm({
             placeholder="https://"
             data-testid="webhook-url"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => typeUrl(e.target.value)}
           />
         </>
       )}
       <label className="modal-field-label" htmlFor={`${id}-key`}>
         {setup.keyless ? `${label}, if it asks for one` : label}
       </label>
-      <SecretInput id={`${id}-key`} autoFocus={!address} placeholder="Paste it here" data-testid="webhook-key" value={key} onValue={setKey} />
+      <SecretInput id={`${id}-key`} autoFocus={!address} placeholder="Paste it here" data-testid="webhook-key" value={key} onValue={typeKey} />
       {error && (
         <div className="modal-error" role="alert" data-testid="webhook-line-error">
           {error}
@@ -689,7 +698,7 @@ function Settings({ webhook, setup, onMove, ...parts }: Parts & { webhook: Webho
           title="Most calls about files in a day"
           testid="webhook-most"
           action={
-            <select className="modal-field-input webhook-most" aria-label="Most calls about files in a day" data-testid="webhook-most-pick" value={webhook.most} disabled={busy} onChange={(e) => void put({ do: "most", most: Number(e.target.value) }, null)}>
+            <select className="modal-field-input" aria-label="Most calls about files in a day" data-testid="webhook-most-pick" value={webhook.most} disabled={busy} onChange={(e) => void put({ do: "most", most: Number(e.target.value) }, null)}>
               {mostChoices(webhook.most).map((n) => (
                 <option key={n} value={n}>
                   {n}

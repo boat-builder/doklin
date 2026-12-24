@@ -148,11 +148,10 @@ final class IntegrationsUITests: UITestCase {
         XCTAssertFalse(marked("integration-use-key").exists, "a key offered, with one given")
         XCTAssertFalse(marked("integration-check").exists, "Check now, with a key")
         record("Granola, with a key")
+        // The screen stays up: what arrives is there by itself.
+        let newest = reveal(marked("integration-item"), "the newest of the recent ones")
         try ask("granolaCalls?title=Budget")
-        back()
-        expect(marked("integration-granola"), "Granola in the list, again").tap()
-        let called = reveal(marked("integration-item"), "the newest of the recent ones")
-        waits(for: called, "label CONTAINS %@", "Budget", "the meeting Granola called about")
+        waits(for: newest, "label CONTAINS %@", "Budget", "the meeting Granola called about", timeout: 60)
 
         reveal(marked("integration-disconnect"), "Disconnect").tap()
         answer("Disconnect")

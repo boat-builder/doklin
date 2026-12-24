@@ -17451,7 +17451,11 @@ await test("granola: a check makes a note of each meeting taken down since conne
     assert.equal(base.rows("SELECT by_id FROM files WHERE path = ?", name)[0].by_id, "x-granola");
     let connection = await mine(ada.token);
     assert.ok(connection.checks.last !== null && connection.checks.next - Date.now() > 179 * MINUTE, "the next one in three hours");
-    assert.deepEqual(connection.recent.map((r) => [r.state, r.why ?? null, r.title]).sort(), [["in", null, `${day} Weekly "sync" & <launch>`], ["waiting", "summary", `${day} Just over`]].sort());
+    assert.deepEqual(
+      connection.recent.map((r) => [r.state, r.why ?? null, r.title]),
+      [["waiting", "summary", `${day} Just over`], ["in", null, `${day} Weekly "sync" & <launch>`]],
+      "in the order of when they were",
+    );
     assert.equal(connection.waiting, 0, "one that waits for its summary can't be hurried");
 
     // Not its time: a query a duty, and Granola is not asked.
@@ -17504,6 +17508,13 @@ await test("granola: settings — how often it is checked, its folders, what was
 
     const folders = await ask("/api/integrations/granola/folders", ada.token, { method: "POST" });
     assert.deepEqual(folders.json, { folders: [{ id: "fol_sales00000001", name: "Sales" }, { id: "fol_standup000001", name: "Standup" }] });
+    // Two of one name say what tells them apart.
+    granola.folders.push({ id: "fol_sales00000002", title: "sales", space: "spa_acme0000000001" }, { id: "fol_standup000002", title: "Standup", parent: "fol_sales00000001" });
+    assert.deepEqual(
+      (await ask("/api/integrations/granola/folders", ada.token, { method: "POST" })).json.folders.map((f) => f.name),
+      ["Sales (only you)", "Standup (only you)", "sales (everyone in the workspace)", "Standup (in Sales)"],
+    );
+    granola.folders.length = 2;
     const only = [{ id: "fol_sales00000001", name: "Sales" }];
     assert.deepEqual((await patch({ only, typed: true })).json.connection.only, only);
 
@@ -17741,6 +17752,13 @@ await test("granola: with a key, a meeting is a note as soon as Granola says it 
     // Not Ada's own, though Granola tells of it; and not of the folders chosen.
     const folders = await ask("/api/integrations/granola/folders", ada.token, { method: "POST" });
     assert.deepEqual(folders.json, { folders: [{ id: "fol_sales00000001", name: "Sales" }, { id: "fol_standup000001", name: "Standup" }] });
+    // Two of one name say what tells them apart.
+    granola.folders.push({ id: "fol_sales00000002", title: "Sales", space: "spa_acme0000000001" }, { id: "fol_standup000002", title: "Standup", parent: "fol_sales00000001" });
+    granola.spaces = [{ id: "spa_acme0000000001", name: "Acme" }];
+    assert.deepEqual(
+      (await ask("/api/integrations/granola/folders", ada.token, { method: "POST" })).json.folders.map((f) => f.name),
+      ["Sales", "Standup", "Sales (in Acme)", "Standup (in Sales)"],
+    );
     await ask("/api/integrations/granola", ada.token, { method: "PATCH", body: { only: [{ id: "fol_sales00000001", name: "Sales" }], typed: true } });
     const [shared, other, sale] = [
       granolaMeeting("shared", "Somebody else's", { shared: true, folders: ["fol_sales00000001"] }),

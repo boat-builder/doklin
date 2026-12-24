@@ -6892,6 +6892,9 @@ body.tree-dragging.tree-drag-invalid * {
   font-size: var(--fs-sm);
   line-height: 1.45;
   color: var(--text-2);
+  /* No word alone on the last line. */
+  text-wrap: balance;
+  text-wrap: pretty;
 }
 
 .integ-icon {
@@ -7265,12 +7268,15 @@ body.tree-dragging.tree-drag-invalid * {
 .integ-row-actions {
   display: inline-flex;
   flex: none;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
 }
 
-.integ-row-actions select {
+/* Said in the size of the buttons beside it. */
+.integ-row select {
   width: auto;
+  padding: 5px 8px;
+  font-size: var(--fs-sm);
 }
 
 /* The folders there, to tick. */
@@ -7638,10 +7644,6 @@ body.tree-dragging.tree-drag-invalid * {
 
 .webhook-adding {
   padding: 14px;
-}
-
-.webhook-most {
-  width: auto;
 }
 
 /* What a banner holds under its words. */

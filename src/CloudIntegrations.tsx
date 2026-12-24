@@ -76,6 +76,12 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const LOGOS: Record<IntegrationId, string> = { fireflies: firefliesLogo, granola: granolaLogo };
 
+/** How often the domain is asked, while it is watched: for what somebody is
+ *  waiting to see happen, for five minutes at most, and otherwise. */
+const SOON_MS = 3000;
+const SOON_FOR_MS = 5 * 60_000;
+const FOLLOW_MS = 20_000;
+
 /** Which service's page shows, null the list. `connecting`: its steps.
  *  `leaving`: it asks whether to disconnect. */
 export type IntegrationAt = { service: IntegrationId; connecting: boolean; leaving: boolean } | null;
@@ -88,6 +94,8 @@ export type IntegrationsHeld = {
   lists: IntegrationsAnswer | null;
   error: string | null;
   load: () => Promise<void>;
+  /** How long ago the domain last said, in milliseconds. */
+  age: () => number;
   /** This person's connection as a change of it was answered. */
   put: (connection: Connection) => void;
 };
@@ -102,6 +110,7 @@ export function useIntegrations(root: string | null): IntegrationsHeld {
   // An answer that was on its way when something changed is older than the
   // change, and says nothing.
   const turn = useRef(0);
+  const heard = useRef(0);
   const load = useCallback(async () => {
     if (root === null || !integrations) return;
     turn.current += 1;
@@ -109,6 +118,7 @@ export function useIntegrations(root: string | null): IntegrationsHeld {
     try {
       const answer = await integrations.list(root);
       if (turn.current !== mine) return;
+      heard.current = Date.now();
       setLists(answer);
       setError(null);
     } catch (e) {
@@ -118,12 +128,14 @@ export function useIntegrations(root: string | null): IntegrationsHeld {
   useEffect(() => void load(), [load]);
   const put = useCallback((connection: Connection) => {
     turn.current += 1;
+    heard.current = Date.now();
     setLists((was) => ({
       connections: [...(was?.connections ?? []).filter((c) => c.service !== connection.service), connection],
       others: was?.others ?? [],
     }));
   }, []);
-  return { lists, error, load, put };
+  const age = useCallback(() => Date.now() - heard.current, []);
+  return { lists, error, load, age, put };
 }
 
 const mineOf = (held: IntegrationsHeld, service: IntegrationId): Connection | null =>
@@ -278,7 +290,7 @@ export default function CloudIntegrations({
   onOpenLink: (url: string) => void;
 }) {
   const { root } = cloud;
-  const { load, put } = held;
+  const { load, age, put } = held;
   const mine = at && mineOf(held, at.service);
   const stage = stageOf(mine);
 
@@ -366,8 +378,11 @@ export default function CloudIntegrations({
 
   // The sign-in, and the last step of a service that calls, are done by
   // something that arrives at the domain: it is asked whether it did, while
-  // the page waits for it, and at once when its person comes back here.
-  const watching = showing && at !== null && ((at.connecting && stage === "webhook") || signIn.waiting);
+  // the page waits for it. A connected service's page follows what comes in,
+  // and when it was asked. Either is asked at once when its person comes
+  // back here.
+  const waiting = showing && at !== null && ((at.connecting && stage === "webhook") || signIn.waiting);
+  const watching = waiting || (showing && at !== null && stage === "connected");
   useEffect(() => {
     if (!watching) return;
     const back = () => void (document.visibilityState === "visible" && load());
@@ -382,21 +397,20 @@ export default function CloudIntegrations({
     if (!watching) return;
     const since = Date.now();
     let timer = 0;
-    const next = () => {
-      timer = window.setTimeout(
-        () => {
-          const asked = document.visibilityState === "visible" ? load() : Promise.resolve();
-          void asked.then(() => !gone.current && timer !== 0 && next());
-        },
-        Date.now() - since < 5 * 60_000 ? 3000 : 20_000,
-      );
+    const every = () => (waiting && Date.now() - since < SOON_FOR_MS ? SOON_MS : FOLLOW_MS);
+    const next = (after: number) => {
+      timer = window.setTimeout(() => {
+        const asked = document.visibilityState === "visible" ? load() : Promise.resolve();
+        void asked.then(() => !gone.current && timer !== 0 && next(every()));
+      }, after);
     };
-    next();
+    // What was said before the page opened may be old by now.
+    next(Math.max(0, every() - age()));
     return () => {
       window.clearTimeout(timer);
       timer = 0;
     };
-  }, [watching, load]);
+  }, [watching, waiting, load, age]);
 
   if (held.lists === null) {
     return (
@@ -486,7 +500,8 @@ function About({ cloud, service, onOpenExternal }: Parts) {
           <div className="integ-preview-note">
             <span className="integ-preview-title">{dayHere()} Weekly sync</span>
             <span className="integ-preview-line">
-              <span>{service.note.link}</span> · 42 minutes · Maya, Omar
+              <span>{service.note.link}</span>
+              {service.note.length && ` · ${service.note.length}`} · Maya, Omar
             </span>
             <span className="integ-preview-heading">{service.note.headings[0]}</span>
             <i style={{ width: "82%" }} />
@@ -679,7 +694,7 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
         title={done("account") && connection ? accountLine(service, connection) : way === "key" ? "Paste your API key" : `Sign in to ${service.name}`}
         change={service.key && changeAccount()}
       >
-        <Account {...parts} connection={connection} way={way} onWay={setWay} testid="integration-step-key" onSaved={() => setAgain(null)} onCancel={again === "account" ? () => setAgain(null) : null} />
+        <Account {...parts} connection={connection} way={way} onWay={setWay} choosing testid="integration-step-key" onSaved={() => setAgain(null)} onCancel={again === "account" ? () => setAgain(null) : null} />
       </Step>
       <Step
         n={2}
@@ -706,22 +721,25 @@ type KeySaved = { testid: string; onSaved: () => void; onCancel: (() => void) | 
 const needsSignIn = (connection: Connection): boolean => connection.how === "signin" && connection.trouble === "signin";
 
 /** The account, by one of the ways to it, and the other where there are
- *  both: the first step, and how it is put right or changed. */
+ *  both: the first step, and how it is put right or changed. `choosing`: it
+ *  says what a key gives over signing in; where it does not, the page has
+ *  that in a row of its own. */
 function Account({
   connection,
   way,
   onWay,
+  choosing,
   testid,
   onSaved,
   onCancel,
   ...parts
-}: Parts & KeySaved & { connection: Connection | null; way: Connection["how"]; onWay: (way: Connection["how"]) => void }) {
+}: Parts & KeySaved & { connection: Connection | null; way: Connection["how"]; onWay: (way: Connection["how"]) => void; choosing: boolean }) {
   const { service } = parts;
   const { key, signIn } = service;
   if (way === "key" && key) {
     return (
       <div className="integ-form">
-        {key.better && <p className="integ-note">{key.better}</p>}
+        {choosing && key.better && <p className="integ-note">{key.better}</p>}
         <KeyForm {...parts} where={key} testid={testid} onSaved={onSaved} onCancel={onCancel} />
         {signIn && (connection?.how !== "signin" || needsSignIn(connection)) && (
           <p className="integ-note">
@@ -735,8 +753,8 @@ function Account({
   }
   return (
     <div className="integ-form">
-      <SignIn {...parts} />
-      {key && (
+      <SignIn {...parts} onCancel={onCancel} />
+      {choosing && key && (
         <p className="integ-note">
           {key.better}{" "}
           <button className="cloud-link" data-testid="integration-way-key" onClick={() => onWay("key")}>
@@ -749,7 +767,7 @@ function Account({
 }
 
 /** Signing in to the service, on its own page. */
-function SignIn({ cloud, service, signIn }: Parts) {
+function SignIn({ cloud, service, signIn, onCancel }: Parts & Pick<KeySaved, "onCancel">) {
   return (
     <div className="integ-form" data-testid="integration-step-sign-in">
       <p className="integ-note">{signInHint(service, cloud.name)}</p>
@@ -758,6 +776,11 @@ function SignIn({ cloud, service, signIn }: Parts) {
           {signIn.waiting ? "Open the page again" : `Sign in to ${service.name}`}
           <Icon name="out" size={12} />
         </button>
+        {onCancel && (
+          <button className="modal-btn" data-testid="integration-sign-in-cancel" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
       </div>
       {signIn.waiting && <Waiting testid="integration-signing-in">Waiting for you to sign in…</Waiting>}
       {signIn.error && (
@@ -786,6 +809,11 @@ function KeyForm({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What was said of the key before is not said of this one.
+  const type = (to: string) => {
+    setKey(to);
+    setError(null);
+  };
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (key.trim() === "" || busy) return;
@@ -810,7 +838,7 @@ function KeyForm({
         API key
       </label>
       <div className="integ-field">
-        <SecretInput id={id} autoFocus placeholder="Paste it here" data-testid="integration-key" value={key} onValue={setKey} />
+        <SecretInput id={id} autoFocus placeholder="Paste it here" data-testid="integration-key" value={key} onValue={type} />
         <button type="button" className="modal-btn integ-out" data-testid="integration-get-key" onClick={() => onOpenExternal(where.url)}>
           Get your key
           <Icon name="out" size={12} />
@@ -1035,6 +1063,13 @@ function Connected({
     setWas(reached);
     if (open === "account") setOpen(null);
   }
+  // Signed in to, a key is given under the row that says what it is for.
+  const byBetter = open === "account" && how === "signin" && way === "key";
+  const accountForm = open === "account" && (
+    <div className="integ-under">
+      <Account {...parts} connection={connection} way={way} onWay={setWay} choosing={false} testid="integration-key-form" onSaved={() => setOpen(null)} onCancel={() => setOpen(null)} />
+    </div>
+  );
   const fix = () => {
     if (trouble === "down") return void check();
     if (shut) account(how);
@@ -1159,12 +1194,13 @@ function Connected({
           >
             {[connection.account.name, connection.account.email].filter((s) => s !== "").join(" · ") || `Your ${service.name} account`}
           </Row>
-          {how === "signin" && key && open !== "account" && (
+          {!byBetter && accountForm}
+          {how === "signin" && key && (
             <Row
               title="Transcripts"
               testid="integration-better"
               action={
-                <button className="modal-btn" data-testid="integration-use-key" onClick={() => account("key")}>
+                <button className="modal-btn" aria-expanded={byBetter} data-testid="integration-use-key" onClick={() => (byBetter ? setOpen(null) : account("key"))}>
                   {KEY_INSTEAD}
                 </button>
               }
@@ -1172,11 +1208,7 @@ function Connected({
               {key.better}
             </Row>
           )}
-          {open === "account" && (
-            <div className="integ-under">
-              <Account {...parts} connection={connection} way={way} onWay={setWay} testid="integration-key-form" onSaved={() => setOpen(null)} onCancel={() => setOpen(null)} />
-            </div>
-          )}
+          {byBetter && accountForm}
           {how === "key" && !webhook && (
             <Row title="Webhook" testid="integration-webhook">
               {madeWords(service, connection)}

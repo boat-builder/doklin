@@ -7,6 +7,8 @@
 //     selection back a frame after it is drawn);
 //   - an editor closed within 200ms of an edit leaves no page error (the
 //     change report waits that long);
+//   - an editor closed as the window changes workspace, and told of it at
+//     once, leaves no page error (its view is closed by then);
 //   - the last editor still holds the note and takes typing.
 // Needs a vite dev server for THIS tree (PORT, default 1420).
 //   ENGINE=webkit   run in WebKit (on a Mac)
@@ -108,6 +110,19 @@ let note = "";
   }
   await sleep(600);
   none("app: an editor closed within 200ms of an edit leaves no error", taken());
+
+  // Each editor closed as the window goes to another workspace, which
+  // tells every editor in the same turn.
+  for (let i = 0; i < 5; i++) {
+    const opened = await page.evaluate(() => window.__opened);
+    await page.evaluate(() => {
+      window.__reopen();
+      window.__elsewhere();
+    });
+    await page.waitForFunction((want) => window.__opened > want, opened);
+  }
+  await sleep(300);
+  none("app: an editor closed as the window changes workspace leaves no error", taken());
 
   await endOfItem(page, "item 3");
   await page.keyboard.type("!");

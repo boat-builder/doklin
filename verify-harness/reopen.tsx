@@ -4,11 +4,14 @@
 // right after an edit, leaves no error behind.
 //
 //   window.__reopen()      the editor closed at once and made again
+//   window.__elsewhere()   the window shows another workspace: every editor
+//                          is told, for the Drive links it shows
 //   window.__opened        how many editors have drawn their note
 //   window.__afterReady    called as each one has, in the same frame
 import { StrictMode, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { driveLinks } from "../src/driveLinks";
 import Editor from "../src/Editor";
 import "../src/App.css";
 import "./harness.css";
@@ -18,6 +21,7 @@ declare global {
     __md: string;
     __opened: number;
     __reopen: () => void;
+    __elsewhere: () => void;
     __afterReady?: () => void;
   }
 }
@@ -36,6 +40,12 @@ const NOTE = `${Array.from({ length: 30 }, (_, i) => `- item ${i + 1}\n  - neste
 
 window.__md = "";
 window.__opened = 0;
+
+let workspaces = 0;
+window.__elsewhere = () => {
+  const workspace = `w-${++workspaces}`;
+  driveLinks.setHome({ root: `/${workspace}`, domain: "notes.example.com", workspace, me: null });
+};
 
 function Harness() {
   const [round, setRound] = useState(0);

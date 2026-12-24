@@ -68,7 +68,8 @@ import type { Connection, IntegrationItem, IntegrationWebhook, IntegrationsAnswe
 import { dbOf } from "./workspace";
 import { CHECK_EVERY, GRANOLA, ONLY_MOST, type IntegrationId } from "../../src/integrations";
 
-/** How many the page lists. */
+/** How many the page lists: those that took place last, whichever way round
+ *  they came in. */
 const RECENT = 10;
 /** The largest call read: one says a few words. */
 const MAX_CALL_BYTES = 64 * 1024;
@@ -133,7 +134,7 @@ async function shown(env: Env, db: D1Database, service: Service, row: Row): Prom
       db
         .prepare(
           `SELECT state, why, title, IFNULL(at, told_at) AS at, space_id, file_id FROM connection_items
-            WHERE member_id = ?1 AND service = ?2 ORDER BY told_at DESC, item LIMIT ${RECENT}`,
+            WHERE member_id = ?1 AND service = ?2 ORDER BY IFNULL(at, told_at) DESC, item LIMIT ${RECENT}`,
         )
         .bind(row.member_id, service.id),
       db.prepare(`SELECT COUNT(*) AS n FROM connection_items i WHERE ${DUE} AND i.member_id = ?2 AND i.service = ?3`).bind(Date.now(), row.member_id, service.id),
