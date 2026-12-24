@@ -166,6 +166,14 @@ impl HttpRemote {
 mod tests {
     use super::*;
 
+    /// The person reads the domain's own sentence, with no status before it.
+    #[test]
+    fn a_key_the_bot_refuses_is_said_as_the_domain_says_it() {
+        let said = "Grok Bot refused the key. Copy it from the routine again.";
+        let refused = super::super::remote::failure_of(422, None, &json!({ "error": said }).to_string());
+        assert_eq!(describe("docs.example.com", refused), said);
+    }
+
     /// As src/cloud.ts and Payloads.swift write them.
     #[test]
     fn an_ask_is_read_as_the_apps_write_it() {

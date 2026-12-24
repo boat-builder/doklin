@@ -59,13 +59,14 @@ final class WebhooksUITests: UITestCase {
         type("not-its-key\n", into: reveal(key, "the key's field"))
         // What it says is under the field, which may be at the screen's edge.
         app.swipeUp()
-        waits(for: expect(marked("webhook-problem"), "the key refused, and why"), "label CONTAINS %@", "refused the key", "why it was refused")
+        waits(for: expect(marked("webhook-problem"), "the key refused, and why"), "label BEGINSWITH %@", "Grok Bot refused the key", "why it was refused")
         record("a webhook's key, refused")
         type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + bot.key, into: key)
         marked("webhook-save").tap()
         expectGone(key, "the set-up, done once the bot answered")
         expect(marked("webhook-taken"), "that it answered")
         XCTAssertEqual(expect(marked("webhook-badge"), "the webhook's badge").label, "Webhook on")
+        expectNoPasswordKept("the bot's key")
         record("a webhook, on")
 
         // A folder it is called about, and what about: the last of its
@@ -74,7 +75,9 @@ final class WebhooksUITests: UITestCase {
         expect(marked("webhook-folder-choose"), "which folder").tap()
         reveal(marked("webhook-folder-Library/Projects"), "a folder of Library's").tap()
         expect(text(containing: "in the last 30 days"), "how many files that comes to")
-        tick(app.switches["webhook-kind-changed"].firstMatch)
+        let more = app.switches["webhook-kind-changed"].firstMatch
+        tick(more)
+        waits(for: more, "value == %@", "1", "changed files, ticked")
         record("a folder to be called about")
         reveal(marked("webhook-folder-save"), "Add folder").tap()
         let folder = expect(marked("webhook-folder"), "the folder's row")

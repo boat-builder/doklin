@@ -329,6 +329,20 @@ class UITestCase: XCTestCase {
         }
     }
 
+    /// What was pasted into the screen that just went is a service's key, and
+    /// iOS doesn't offer to keep it as a password. It offers a few seconds
+    /// after a screen it takes for a sign-in has gone, over everything: said
+    /// here, and sent away, so the rest of the journey still tells its own.
+    func expectNoPasswordKept(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let offer = app.staticTexts["Save Password?"]
+        guard offer.waitForExistence(timeout: 8) else { return }
+        record("offered — \(what) as a password")
+        continueAfterFailure = true
+        XCTFail("iOS offered to keep \(what) as a password", file: file, line: line)
+        continueAfterFailure = false
+        app.buttons["Not Now"].firstMatch.tap()
+    }
+
     /// Wait for something to go.
     func expectGone(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)

@@ -1692,7 +1692,9 @@ pub(crate) fn failure_of(status: u16, retry_after: Option<u64>, body: &str) -> R
     // update the worker") rather than a code with a sentence stapled to it.
     let said = |fallback: &str| body_error(&v).unwrap_or_else(|| fallback.to_string());
     match status {
-        400 => RemoteError::Other(said("the domain refused that")),
+        // 422 is something pasted that another service would not take: a
+        // bot's key (cloud-worker/src/webhooks.ts).
+        400 | 422 => RemoteError::Other(said("the domain refused that")),
         // Two refusals share the status, and only the body tells them apart:
         // `removed: true` is said of a credential an owner took away, and of
         // nothing else. Anything that is not exactly that — no body, a
