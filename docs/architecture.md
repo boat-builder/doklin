@@ -813,7 +813,7 @@ The `@` list:
   are native and ask a port (`Markdown/AtList.swift`), held to
   `verify-harness/at-fixture.json`: **change both**.
 
-Agents in the comments (`src/docAgents.ts`, `src/useAgentTags.ts`):
+Agents in the comments (`src/docAgents.ts` ⇄ `DocAgents.swift`, `src/useAgentTags.ts`):
 
 - **A tag of an agent is words in the sidecar and nothing else**: no record,
   no id. It is a pill for the one person whose agent it is, in what they
