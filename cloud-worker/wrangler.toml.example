@@ -39,10 +39,11 @@ routes = [{ pattern = "notes.example.com", custom_domain = true }]
 [assets]
 directory = "doklin-cloud-web"
 
-# Once a day the worker deletes stored copies no manifest has named for a day
-# (src/sweep.ts). The account has five cron triggers on Workers Free; this is one.
+# Every five minutes the worker does what is due (src/everyFive.ts), and once a
+# day it deletes stored copies no file list has named for a day (src/sweep.ts).
+# The account has five cron triggers on Workers Free; this is one.
 [triggers]
-crons = ["17 3 * * *"]
+crons = ["*/5 * * * *"]
 
 [[r2_buckets]]
 binding = "DATA"                          # the worker reads env.DATA — leave as is

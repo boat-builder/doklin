@@ -7,8 +7,9 @@
 //               /api/web, a signed-in browser's (web.ts)
 //   everything  the visitor's — no auth, GET/HEAD only; see public.ts
 //   else
-// and one daily run, the cron trigger wrangler.toml declares: the sweep of
-// stored copies no file's row points at (sweep.ts).
+// and a run every five minutes, the cron trigger wrangler.toml declares: once
+// a day the sweep of stored copies no file's row points at (sweep.ts), and
+// else whatever is due (everyFive.ts).
 //
 // The worker holds no page content of its own: the bucket holds the synced
 // workspace's content-addressed blobs, D1 its file lists (files.ts), and a
@@ -17,6 +18,7 @@
 
 import { handleApi } from "./api";
 import type { Env } from "./env";
+import { everyFive, isSweep } from "./everyFive";
 import { handlePublic } from "./public";
 import { sweep } from "./sweep";
 import { DbDown } from "./workspace";
@@ -53,7 +55,11 @@ export default {
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
   },
 
-  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    if (!isSweep(controller.scheduledTime)) {
+      for (const did of await everyFive(env, controller.scheduledTime)) console.log(did);
+      return;
+    }
     const r = await sweep(env, Date.now());
     console.log(
       `sweep: ${r.deleted} copies deleted; ${r.swept} of ${r.sections} sections swept` +

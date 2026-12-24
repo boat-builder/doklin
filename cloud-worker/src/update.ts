@@ -564,14 +564,14 @@ async function stage(env: Env, now: number): Promise<Response> {
     return json({ error: cloudflareRefused(`take the worker of ${row.tag}`, uploaded) }, 502);
   }
 
-  // The daily sweep's schedule is the script's, not a version's: set only
+  // The timer's schedule is the script's, not a version's: set only
   // when a release changes it.
   const schedules = await cloudflare(token, `${at}/schedules`);
   const now_ = ((schedules.result as { schedules?: { cron?: unknown }[] } | null)?.schedules ?? []).map((s) => s.cron).filter((c) => typeof c === "string");
-  if (schedules.status !== 200) return json({ error: cloudflareRefused("say when the daily sweep runs", schedules) }, 502);
+  if (schedules.status !== 200) return json({ error: cloudflareRefused("say when the worker's timer runs", schedules) }, 502);
   if (JSON.stringify([...now_].sort()) !== JSON.stringify([...kept.crons].sort())) {
     const set = await cloudflare(token, `${at}/schedules`, jsonInit("PUT", kept.crons.map((cron) => ({ cron }))));
-    if (set.status !== 200) return json({ error: cloudflareRefused("change when the daily sweep runs", set) }, 502);
+    if (set.status !== 200) return json({ error: cloudflareRefused("change when the worker's timer runs", set) }, 502);
   }
 
   const staged = await deploy(token, at, [
