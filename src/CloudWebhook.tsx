@@ -26,6 +26,7 @@ import { backend, type CloudWebhooks } from "./backend";
 import type { CloudStatus, WebhookAsk } from "./cloud";
 import { folderAt, folderIcon, folderWords, pathOfFolder, whoOpens } from "./cloudFolders";
 import { FolderPicker, Icon, Row, Step } from "./cloudParts";
+import { SecretInput } from "./SecretInput";
 import { documentName } from "./docLinks";
 import { pageLinkUrl } from "./pageLink";
 import {
@@ -448,18 +449,7 @@ function LineForm({
       <label className="modal-field-label" htmlFor={`${id}-key`}>
         {setup.keyless ? `${label}, if it asks for one` : label}
       </label>
-      <input
-        id={`${id}-key`}
-        className="modal-field-input"
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        autoFocus={!address}
-        placeholder="Paste it here"
-        data-testid="webhook-key"
-        value={key}
-        onChange={(e) => setKey(e.target.value)}
-      />
+      <SecretInput id={`${id}-key`} autoFocus={!address} placeholder="Paste it here" data-testid="webhook-key" value={key} onValue={setKey} />
       {error && (
         <div className="modal-error" role="alert" data-testid="webhook-line-error">
           {error}

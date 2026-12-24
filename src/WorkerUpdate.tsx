@@ -23,6 +23,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { WorkerAnswer } from "../cloud-worker/src/wire";
 import type { CloudWorker } from "./backend";
 import { BUNDLED_WORKER_VERSION, workerAhead, workerBehind, workerStepLine, type CloudStatus, type WorkerProgress } from "./cloud";
+import { SecretInput } from "./SecretInput";
 import { RELEASES_PAGE } from "./updater";
 
 /** Where the superadmin makes the token: Cloudflare's dashboard. */
@@ -185,15 +186,11 @@ export default function WorkerUpdate({
               <div className="cloud-step-title">Paste it here</div>
               <div className="cloud-step-note">{PASTE_NOTE}</div>
               <div className="modal-field">
-                <input
-                  className="modal-field-input"
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
+                <SecretInput
                   aria-label="Cloudflare API token"
                   data-testid="worker-token"
                   value={paste}
-                  onChange={(e) => setPaste(e.target.value)}
+                  onValue={setPaste}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && paste.trim() && !connecting) void connect();
                   }}
