@@ -58,6 +58,10 @@ for (const { there, only, words, choices } of fx.only) {
   same(page.onlyWords(only), words, `folders there: ${words}`);
   same(page.onlyChoices(there, only).map((one) => one.name), choices, `folders there to choose from, with ${words}`);
 }
+{
+  const chosen = (n) => Array.from({ length: n }, (_, i) => ({ id: `fol_${i}`, name: `Folder ${i}` }));
+  same([page.onlyFull(chosen(fx.onlyFull.at - 1)), page.onlyFull(chosen(fx.onlyFull.at)), page.ONLY_FULL], [false, true, fx.onlyFull.words], "the most folders there");
+}
 for (const { about, before, after, unanswered } of fx.answers) same(page.unanswered(before, after), unanswered, `Check now: ${about}`);
 for (const { item, words } of fx.items) same(page.itemWords(item), words, `item ${JSON.stringify(item)}`);
 for (const { account, line } of fx.accounts) same(page.accountLine(fireflies, { account }), line, `account ${JSON.stringify(account)}`);

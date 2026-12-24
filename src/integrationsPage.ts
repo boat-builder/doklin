@@ -8,7 +8,7 @@
 
 import type { Connection, IntegrationItem, IntegrationTrouble, IntegrationsAnswer } from "../cloud-worker/src/wire";
 import { LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR, audienceLine, clockTime, placeOf, type CloudStatus } from "./cloud";
-import { CHECK_EVERY, INTEGRATIONS, type IntegrationId } from "./integrations";
+import { CHECK_EVERY, INTEGRATIONS, ONLY_MOST, type IntegrationId } from "./integrations";
 
 /* ---------- A service ---------- */
 
@@ -250,6 +250,8 @@ export const unansweredWords = (service: ServicePage): string => `${service.name
 export const onlyLabel = (service: ServicePage): string => `${service.name} folders`;
 export const onlyHint = (service: ServicePage): string => `Which of your ${service.name} folders meetings come from.`;
 export const ONLY_ALL = "All meetings";
+export const onlyFull = (only: Connection["only"]): boolean => only.length >= ONLY_MOST;
+export const ONLY_FULL = `${ONLY_MOST} folders at most.`;
 
 /** The folders there it is limited to, as its button says them. */
 export const onlyWords = (only: Connection["only"]): string => (only.length === 0 ? ONLY_ALL : only.length === 1 ? only[0].name : `${only.length} folders`);

@@ -33,11 +33,12 @@ import granolaLogo from "./assets/integrations/granola.svg";
 import Avatar from "./Avatar";
 import { backend, type CloudIntegrations as Integrations, type IntegrationChange, type TreeNode } from "./backend";
 import type { CloudStatus } from "./cloud";
-import { INTEGRATIONS, ONLY_MOST, type IntegrationId } from "./integrations";
+import { INTEGRATIONS, type IntegrationId } from "./integrations";
 import {
   CHECK_LABEL,
   EVERY_CHOICES,
   ONLY_ALL,
+  ONLY_FULL,
   SERVICES,
   accountLine,
   badgeOf,
@@ -50,6 +51,7 @@ import {
   leaveWords,
   offeredFolder,
   onlyChoices,
+  onlyFull,
   onlyHint,
   onlyLabel,
   onlyWords,
@@ -1234,10 +1236,10 @@ function OnlyPicker({ integrations, cloud, service, only, disabled, onChange }: 
       {option("", ONLY_ALL, only.length === 0, only.length === 0, [])}
       {choices.map((one) => {
         const on = only.some((o) => o.id === one.id);
-        return option(one.id, one.name, on, !on && only.length >= ONLY_MOST, on ? only.filter((o) => o.id !== one.id) : [...only, one]);
+        return option(one.id, one.name, on, !on && onlyFull(only), on ? only.filter((o) => o.id !== one.id) : [...only, one]);
       })}
       {choices.length === 0 && <p className="integ-note">You have no folders in {service.name}.</p>}
-      {only.length >= ONLY_MOST && <p className="integ-note">{ONLY_MOST} folders at most.</p>}
+      {onlyFull(only) && <p className="integ-note">{ONLY_FULL}</p>}
     </div>
   );
 }

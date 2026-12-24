@@ -632,11 +632,29 @@ public struct IntegrationItem: Decodable, Equatable, Sendable {
     public let note: IntegrationNote?
 }
 
+/// When a service that calls nobody is asked for what is new
+/// (`IntegrationChecks`, cloud-worker/src/wire.ts).
+public struct IntegrationChecks: Decodable, Equatable, Sendable {
+    /// How often, in minutes.
+    public let every: Int
+    /// When it last answered, and when it is asked next.
+    public let last: Int?
+    public let next: Int?
+}
+
+/// A folder this person has at a service.
+public struct OutsideFolder: Decodable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+}
+
 /// This person's own connection with a service. Mirrors `Connection`
 /// (cloud-worker/src/wire.ts, whose words say what each is ⇄
 /// engine/src/cloud/remote.rs): change all three.
 public struct IntegrationConnection: Decodable, Equatable, Sendable {
     public let service: String
+    /// How its account is reached: `key`, or `signin` for one signed in to.
+    public let how: String
     public let account: IntegrationAccount
     public let madeAt: Int
     public let folder: IntegrationFolder?
@@ -646,7 +664,14 @@ public struct IntegrationConnection: Decodable, Equatable, Sendable {
     public let heardAt: Int?
     /// Its last call was not.
     public let unsigned: Bool
-    /// `key`, `folder` or `full`: why its notes stopped arriving.
+    /// Nil for a service that calls.
+    public let checks: IntegrationChecks?
+    /// The folders there that things come from, none for all of them.
+    public let only: [OutsideFolder]
+    /// Whether what its person typed there is in the notes too.
+    public let typed: Bool
+    /// `key`, `signin`, `folder`, `full` or `down`: why its notes stopped
+    /// arriving.
     public let trouble: String?
     public let troubleAt: Int?
     /// How many things can be asked for again now.

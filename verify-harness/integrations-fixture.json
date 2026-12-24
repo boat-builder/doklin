@@ -849,6 +849,10 @@
       ]
     }
   ],
+  "onlyFull": {
+    "at": 10,
+    "words": "10 folders at most."
+  },
   "answers": [
     {
       "about": "the same as before",
