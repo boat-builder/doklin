@@ -65,6 +65,7 @@ for (const c of fx.byAgent) same(agents.byAgent(c.author, fx.agents, fx.people),
 same(agents.byAgent("Bo Li", [...fx.agents, { id: "a-3", name: "Bo Li", gone: false }], fx.people), false, "a person's name is a person's");
 for (const c of fx.reach) same(agents.reachOf(c.phase), c.reach, `reach: ${c.phase}`);
 for (const c of fx.lines) same(agents.tagLines("t-1", c.comments, c.index, c.tags, fx.agents, c.reach), c.lines, `under a tag: ${c.about}`);
+for (const c of fx.asks) same([agents.askAgainIn(c.tags), agents.unsettled(c.tags)], [c.again, c.unsettled], `asked again: ${c.about}`);
 
 /* ---------- The page ---------- */
 for (const c of fx.webhooks) {

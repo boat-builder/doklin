@@ -86,13 +86,28 @@ function lineOf(tag: CloudAgentTag, name: string, reach: Reach): TagLine {
     case "sent":
       return line("sent", `Sent to ${name}. Only you see this.`);
     case "trying":
-      return line("warn", `Couldn’t reach ${name}. Trying again.`, { label: "Try now", does: "again" });
+      return tag.why
+        ? line("warn", `Couldn’t reach ${name}. Trying again.`, { label: "Try now", does: "again" })
+        : line("wait", `Sending to ${name}…`);
     case "failed":
       return tag.why === "key"
         ? line("warn", `The key for ${name} was refused.`, { label: "Update key", does: "key" })
         : line("warn", `Not delivered to ${name}.`, { label: "Try again", does: "again" });
   }
 }
+
+/** How soon to ask again what became of a note's tags, in seconds: a call
+ *  being made is answered in seconds, and one that nothing answered is tried
+ *  every five minutes. Null when none is on its way. */
+export function askAgainIn(tags: CloudAgentTag[]): number | null {
+  const trying = tags.filter((tag) => tag.state === "trying");
+  return trying.length === 0 ? null : trying.some((tag) => !tag.why) ? 10 : 60;
+}
+
+/** Whether what a note's tags say may be out of date by the time the note is
+ *  looked at again: a refused key is put right on the agent's page, or on
+ *  another device, which sends the tag and tells nobody here. */
+export const unsettled = (tags: CloudAgentTag[]): boolean => tags.some((tag) => tag.state === "trying" || tag.state === "failed");
 
 /**
  * The lines under `comments[index]` of a thread, one for each agent it tags

@@ -4,7 +4,8 @@
 // the agent to keep; a folder added, and what it is called about there
 // changed. Then the agent tagged in a comment, what became of that said
 // under it, its answer read in the thread and opened from the notification
-// it sent; the calls listed; and the webhook removed.
+// it sent; a tag its key was refused for, sent with a new one; the calls
+// listed; and the webhook removed.
 
 import XCTest
 
@@ -128,6 +129,27 @@ final class WebhooksUITests: UITestCase {
         tab("Notifications")
         expect(marked("notification-answered"), "the notification of the answer", timeout: 60).tap()
         expect(text(containing: "and more after it"), "the note, from the notification")
+
+        // Tagged again, once its bot takes another key: the line leads to
+        // where the new one goes, and then says the comment was sent.
+        try ask("botKey?is=its-newer-key")
+        marked("comments").tap()
+        expect(marked("comments-list"), "the comments sheet, again").swipeUp()
+        expect(marked("reply-to-plain1"), "Reply, again").tap()
+        type("@Sco", into: reply)
+        tap(marked("agent-Scout"), "the agent in the list", for: tagging, "the agent, tagged again")
+        reply.typeText("and date it.")
+        marked("send-reply").tap()
+        waits(for: expect(marked("tag-line"), "what became of the second tag"), "label BEGINSWITH %@", "The key for Scout was refused", "the key, refused", timeout: 60)
+        record("an agent tagged, its key refused")
+        reveal(marked("tag-line-act"), "Update key").tap()
+        type("its-newer-key\n", into: expect(key, "the new key's field"))
+        expectGone(key, "the new key's screen, once the bot answered")
+        marked("comments").tap()
+        expect(marked("comments-list"), "the comments sheet, after the new key").swipeUp()
+        waits(for: expect(marked("tag-line"), "what became of the tag then"), "label CONTAINS %@", "Sent to Scout", "the tag, sent with the new key", timeout: 60)
+        record("a tag sent with the new key")
+        app.buttons["Done"].firstMatch.tap()
 
         // What was called about, and the webhook removed.
         openWebhook()

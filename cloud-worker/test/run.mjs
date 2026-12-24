@@ -18173,8 +18173,7 @@ await test("webhooks: a tag is sent the moment it is written, with its person's 
     bot.says = 200;
     assert.equal((await ask(at(mine.id), bo.token, { method: "PUT", body: { key: "bot-key-02" } })).status, 200);
     assert.deepEqual([await troubles(), (await webhook(bo.token, mine.id)).webhook.paused], [[], null]);
-    await later(5);
-    assert.deepEqual((await tags()).filter(([, state]) => state !== "sent"), []);
+    assert.deepEqual((await tags()).filter(([, state]) => state !== "sent"), [], "sent with the new key, before the timer runs");
 
     // Its answer in the thread is told to whoever tagged it, and to nobody else.
     const doc = "Library/Pricing";

@@ -3400,7 +3400,9 @@ input[type="checkbox"]:focus-visible {
   right: -2px;
   width: 5px;
   cursor: col-resize;
-  z-index: 30;
+  /* Over the sidebar's own rows and heads, under any menu (from 20 up): a
+     menu wider than the sidebar lies across this edge. */
+  z-index: 3;
 }
 
 .sidebar-resize:hover {
@@ -8156,6 +8158,13 @@ body.tree-dragging.tree-drag-invalid * {
   align-items: baseline;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* A bot has no letters to sit on the name's line: it is centred on it, and
+   makes it no taller. */
+.cloud-person-head .avatar.is-agent {
+  align-self: center;
+  margin-block: -4px;
 }
 
 .cloud-person-name {

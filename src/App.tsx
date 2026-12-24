@@ -7416,7 +7416,7 @@ export default function App() {
   // The agents in the active document's comments (src/docAgents.ts). A
   // comment posted here that tags one of the reader's own calls it, through
   // the backend; one said anew calls those it did not tag before.
-  const agentTags = useAgentTags(activeFilePath);
+  const agentTags = useAgentTags(activeFilePath, cloudPage !== null);
   const { ask: askForTags, tag: tagAgent } = agentTags;
   const ownAgents = useMemo(() => taggable(callableAgents, personRecords), [callableAgents, personRecords]);
   const reach = reachOf(cloudForRoot?.phase ?? "offline");
