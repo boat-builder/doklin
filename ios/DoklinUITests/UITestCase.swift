@@ -81,9 +81,9 @@ class UITestCase: XCTestCase {
     }
 
     /// Wait for an element on screen to say `words`, as `format` reads it.
-    func waits(for element: XCUIElement, _ format: String, _ words: String, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    func waits(for element: XCUIElement, _ format: String, _ words: String, _ what: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
         let met = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, words), object: element)
-        if XCTWaiter().wait(for: [met], timeout: 20) != .completed {
+        if XCTWaiter().wait(for: [met], timeout: timeout) != .completed {
             record("never — \(what)")
             XCTFail("\(what) never happened: \(element.label)", file: file, line: line)
         }
