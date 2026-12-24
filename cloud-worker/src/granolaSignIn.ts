@@ -25,11 +25,12 @@
 // a while; the other is traded for the next pair, and is good once. They are
 // the connection's `key`, sealed.
 
-import { randomHex, sha256Hex } from "./crypto";
-import { MCP } from "./granola";
+import { randomHex, sha256Hex, toBase64 } from "./crypto";
+import { MCP } from "./granolaMcp";
 import { SIGN_IN_RE } from "./layout";
 import { escapeHtml } from "./http";
 import { oneLineOf } from "./outsideText";
+import { jsonOf, textOf } from "./said";
 import { shell } from "./static";
 
 const AUTH = "https://mcp-auth.granola.ai";
@@ -51,9 +52,7 @@ export type Begun = { client: string; verifier: string };
 
 export const callbackOf = (origin: string): string => `${origin}/api/integrations/granola/signed-in`;
 
-const base64Url = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const objectOf = (v: unknown): Record<string, unknown> => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
+const base64Url = (bytes: Uint8Array): string => toBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 /* ---------- What Granola is asked ---------- */
 
@@ -62,14 +61,8 @@ type Answer = { status: number; said: Record<string, unknown> };
 async function ask(path: string, init: RequestInit): Promise<Answer | null> {
   try {
     const res = await fetch(`${AUTH}${path}`, { ...init, signal: AbortSignal.timeout(PATIENCE_MS) });
-    const body = await res.text();
-    let said: unknown = null;
-    try {
-      said = JSON.parse(body);
-    } catch {
-      // nothing it says in words is used
-    }
-    return { status: res.status, said: objectOf(said) };
+    // Nothing it says in words is used.
+    return { status: res.status, said: jsonOf(await res.text()) };
   } catch {
     return null;
   }
@@ -149,12 +142,8 @@ export async function giveUp(t: Tokens): Promise<void> {
 
 /** Tokens as they are kept, read back. */
 export function tokensIn(kept: string | null): Tokens | null {
-  try {
-    const { client, access, refresh, until } = objectOf(JSON.parse(kept ?? ""));
-    return typeof client === "string" && typeof access === "string" && typeof refresh === "string" && typeof until === "number" ? { client, access, refresh, until } : null;
-  } catch {
-    return null;
-  }
+  const { client, access, refresh, until } = jsonOf(kept ?? "");
+  return typeof client === "string" && typeof access === "string" && typeof refresh === "string" && typeof until === "number" ? { client, access, refresh, until } : null;
 }
 
 /* ---------- The page the browser comes back to ---------- */

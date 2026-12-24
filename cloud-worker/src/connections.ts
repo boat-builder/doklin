@@ -30,7 +30,7 @@ import { Refusal, commit, isFull, type Committed } from "./commit";
 import { StoredIndex, nameOf } from "./documents";
 import type { Env } from "./env";
 import { FileList, readHead } from "./files";
-import { SIGN_IN_MS } from "./granolaSignIn";
+import { SIGN_IN_MS, giveUp, tokensIn } from "./granolaSignIn";
 import { blobKey, contentTypeOf } from "./layout";
 import { noteIdOf, noteOf, saysSomething } from "./meeting";
 import type { Queries } from "./schema";
@@ -66,6 +66,9 @@ export type Row = {
   member_id: string;
   service: string;
   hook: string;
+  /** The webhook the worker made at the service, by its id there; "" for one
+   *  its person made, and for none. */
+  hook_id: string;
   secret: string;
   key: string;
   account_name: string;
@@ -84,7 +87,8 @@ export type Row = {
   how: "key" | "signin";
   /** One signed in to is asked for what is new (checks.ts): every so many
    *  minutes, next at `check_at` and last at `checked_at`; `checking_until`
-   *  is one request's hold on it. */
+   *  is one request's hold on it. With a key, `checked_at` is null, but for
+   *  as long as what was ready before the key is still to be listed. */
   every: number;
   check_at: number | null;
   checked_at: number | null;
@@ -96,6 +100,15 @@ export type Row = {
 
 /** What each sealed column is sealed for: its own row. */
 export const sealedFor = (member: string, service: Service, column: "secret" | "key"): string => `${member} ${service.id} ${column}`;
+
+/** The folders there a connection is limited to; none is all of them. */
+export function onlyIn(row: Row): { id: string; name: string }[] {
+  try {
+    return JSON.parse(row.folders) as { id: string; name: string }[];
+  } catch {
+    return [];
+  }
+}
 
 export const rowOf = (db: D1Database, member: string, service: Service): Promise<Row | null> =>
   db.prepare("SELECT * FROM connections WHERE member_id = ?1 AND service = ?2").bind(member, service.id).first<Row>();
@@ -317,15 +330,21 @@ export async function bringIn(run: Run, service: Service, member: string, asked:
 
   const before = await rowOf(db, member, service);
   const key = before && !read && (await run.seal.open(before.key, sealedFor(member, service, "key")));
-  const meeting = read ? await read(item) : key && service.keyed ? await service.keyed.read(key, item) : "key";
+  const wanted = before && { email: before.account_email, only: onlyIn(before).map((one) => one.id) };
+  const meeting = read ? await read(item) : key && wanted && service.keyed ? await service.keyed.read(key, item, wanted) : "key";
   if (meeting === "gone") {
-    // A test's, or deleted there since: nothing waits on it.
+    // A test's, deleted there since, or not this connection's: nothing waits on it.
     await db.prepare("DELETE FROM connection_items WHERE member_id = ?1 AND service = ?2 AND item = ?3").bind(member, service.id, item).run();
     return "done";
   }
   if (meeting === "down" || meeting === "refused") {
     await settle({ state: "waiting", why: "down" });
     return meeting === "down" ? "again" : "waiting";
+  }
+  const longEnough = now - held.told_at >= SUMMARY_WAIT_MS;
+  if (meeting === "unready") {
+    await settle(longEnough ? { state: "left", why: "summary" } : { state: "waiting", why: "summary" });
+    return longEnough ? "done" : "again";
   }
 
   // The row again: reading a meeting takes a while, and its person may have
@@ -349,7 +368,6 @@ export async function bringIn(run: Run, service: Service, member: string, asked:
   const name = noteName(meeting.title, meeting.at, row.zone);
   const known = { title: name, at: meeting.at };
   if (row.typed === 0) meeting.typed = "";
-  const longEnough = now - held.told_at >= SUMMARY_WAIT_MS;
   if (!saysSomething(meeting) || (meeting.summaryComing && !longEnough)) {
     if (read && longEnough) {
       // Nothing is asked about it again until the service lists it changed.
@@ -409,6 +427,21 @@ export async function takeUp(run: Run, service: Service, member: string, but = "
     .bind(Date.now(), member, service.id, but)
     .first<{ item: string }>();
   if (next) await bringIn(run, service, member, waited(next.item));
+}
+
+/** A connection that ends, or is made another way, lets go of its account at
+ *  the service: the tokens of a sign-in are given up, and the webhook made
+ *  there with a key is deleted, with that key or, if it is taken no longer,
+ *  with `newer`, another of the same person's. */
+export async function letGoOf(seal: Sealer, service: Service, row: Row, newer?: string): Promise<void> {
+  const held = await seal.open(row.key, sealedFor(row.member_id, service, "key"));
+  if (row.how === "signin") {
+    const tokens = tokensIn(held);
+    if (tokens) await giveUp(tokens);
+    return;
+  }
+  if (row.hook_id === "") return;
+  for (const key of [held, newer]) if (key && (await service.keyed?.close?.(key, row.hook_id))) return;
 }
 
 /* ---------- The daily run ---------- */

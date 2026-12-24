@@ -32,6 +32,7 @@
 
 import type { Auth } from "./auth";
 import { readWorkspace } from "./bucket";
+import { fromBase64, toBase64 } from "./crypto";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, MY_FILES_FOLDER } from "./layout";
@@ -120,18 +121,6 @@ export type SealedRead = {
 };
 
 /* ---------- Sealing ---------- */
-
-const fromBase64 = (text: string): Uint8Array => {
-  const raw = atob(text);
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
-  return bytes;
-};
-const toBase64 = (bytes: Uint8Array): string => {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s);
-};
 
 /**
  * `payload`, sealed with a device's key: AES-256-GCM under a nonce of its

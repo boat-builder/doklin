@@ -15,16 +15,19 @@
 //
 //   GET    /api/integrations                    {connections, others}: the caller's own, and to an
 //                                               owner everybody else's, without what they brought in
-//   PUT    /api/integrations/<service>/key      {key} → {connection}: the first step, and how a key
-//                                               is replaced. 400 when the service does not take it
-//   POST   /api/integrations/<service>/sign-in  → {url}: the first step for one signed in to, and how
-//                                               it is signed in to again (granolaSignIn.ts)
+//   PUT    /api/integrations/<service>/key      {key} → {connection}: the first step, how a key is
+//                                               replaced, and how one signed in to goes over to a
+//                                               key. 400 when the service does not take it
+//   POST   /api/integrations/<service>/sign-in  → {url}: the first step for one signed in to, how it
+//                                               is signed in to again, and how one with a key goes
+//                                               over to that (granolaSignIn.ts)
 //   *      /api/integrations/<service>/signed-in   NO BEARER — where the browser comes back to
 //                                               (`handleSignedIn`)
 //   PATCH  /api/integrations/<service>          {folder?: {space, dir}, private?, zone?, every?, only?,
 //                                               typed?} → {connection}
 //   POST   /api/integrations/<service>/folders  → {folders: [{id, name}]}: the ones there, for `only`
-//   GET    /api/integrations/<service>/webhook  {url, secret}: what the service is to be given
+//   GET    /api/integrations/<service>/webhook  {url, secret}: what the service is to be given, where
+//                                               its key does not do that (services.ts, `open`)
 //   POST   /api/integrations/<service>/catch-up → {connection}: what has waited the longest is brought
 //                                               in now, one a request; asked again while `waiting`
 //                                               goes down. A service that is asked is asked first
@@ -32,12 +35,12 @@
 //   DELETE /api/integrations/<service>/<memberId>   an owner's, of anybody's (204)
 
 import type { Auth } from "./auth";
-import { checkNow, foldersThere, onlyIn, signOut } from "./checks";
-import { DUE, TURNED_AWAY, bringIn, placeOf, placeOfRow, rowOf, sealedFor, takeUp, untold, type Row, type Run } from "./connections";
+import { checkNow, foldersThere, listedRows, sinceOf } from "./checks";
+import { DUE, TURNED_AWAY, bringIn, letGoOf, onlyIn, placeOf, placeOfRow, rowOf, sealedFor, takeUp, untold, type Row, type Run } from "./connections";
 import { randomHex } from "./crypto";
 import { pathProblem } from "./documents";
 import type { Env } from "./env";
-import { isFolder } from "./granola";
+import { isFolder } from "./granolaIds";
 import {
   SIGN_IN_MS,
   askingPage,
@@ -57,8 +60,9 @@ import { json, readJsonObject } from "./http";
 import { HOOK_RE, MAX_PATH_DEPTH, MEMBER_ID_RE, SPACE_ID_RE } from "./layout";
 import { oneLineOf } from "./outsideText";
 import { can, refusal } from "./roles";
+import { withDb } from "./schema";
 import { sealer } from "./seal";
-import { serviceBy, type Service } from "./services";
+import { serviceBy, type Keyed, type Service } from "./services";
 import { OPEN_CTE } from "./spaces";
 import type { Connection, IntegrationItem, IntegrationWebhook, IntegrationsAnswer, OthersConnection } from "./wire";
 import { dbOf } from "./workspace";
@@ -110,9 +114,7 @@ export async function handleHook(request: Request, env: Env, ctx: ExecutionConte
     if (went === "done" || went === "waiting") {
       // The service answered and this call wrote nothing, so one that has
       // waited longer may go in on it.
-      const rest = takeUp(run, service, row.member_id, ready.item).catch(() => undefined);
-      if (ctx) ctx.waitUntil(rest);
-      else await rest;
+      await later(ctx, takeUp(run, service, row.member_id, ready.item));
     }
     return heard(went === "in" || went === "done" ? 200 : 202);
   } catch {
@@ -175,35 +177,93 @@ async function answered(env: Env, db: D1Database, service: Service, member: stri
   return row ? json({ connection: await shown(env, db, service, row) }) : notConnected(service);
 }
 
-/** The first step, and how a key is replaced. The address and the secret
- *  stay as they are for a key that is: the service has them. */
-async function putKey(env: Env, service: Service, keyed: NonNullable<Service["keyed"]>, member: string, body: Record<string, unknown>): Promise<Response> {
-  const key = typeof body.key === "string" ? body.key.trim() : "";
-  const account = key === "" ? "key" : await keyed.accountOf(key);
-  if (account === "key") return json({ error: keyed.refused }, 400);
-  if (account === "down") return json({ error: `${service.name} isn't answering. Try again in a moment.` }, 503);
-  if (typeof account === "string") return json({ error: `That key may not read your meetings. Make one in ${service.name} that may.` }, 400);
+/** What an account that has just answered puts right. */
+const ANSWERED = "trouble IN ('key', 'signin', 'down')";
 
+/** The notification that notes stopped arriving, gone once nothing is wrong. */
+const toldOnlyIfWrong = (db: D1Database, member: string, service: Service): D1PreparedStatement =>
+  db
+    .prepare(
+      `DELETE FROM notifications WHERE member_id = ?1 AND kind = 'integration' AND actor = ?3
+         AND EXISTS (SELECT 1 FROM connections c WHERE c.member_id = ?1 AND c.service = ?2 AND c.trouble IS NULL)`,
+    )
+    .bind(member, service.id, service.author);
+
+/** After the answer, where there is something to do it after it. */
+async function later(ctx: ExecutionContext | undefined, work: Promise<unknown>): Promise<void> {
+  const done = work.catch(() => undefined);
+  if (ctx) ctx.waitUntil(done);
+  else await done;
+}
+
+/**
+ * The first step, how a key is replaced, and how a connection signed in to
+ * goes over to one. Where its person made the webhook, the address and the
+ * secret stay as they are: the service has them. Where the key makes it,
+ * each key makes its own, at an address of its own: so what is ready while
+ * one takes over from the other is told to one of the two that is good. The
+ * other is deleted then. And what was ready before that and nobody was told
+ * of, since the last check or while a key was refused, is listed once.
+ */
+async function putKey(run: Run, url: URL, service: Service, keyed: Keyed, member: string, body: Record<string, unknown>): Promise<Response> {
+  const { env, ctx, seal } = run;
+  const key = typeof body.key === "string" ? body.key.trim() : "";
+  const fresh = randomHex(HOOK_BYTES);
+  const opened = await keyed.open(key, `${url.origin}/api/hooks/${fresh}`);
+  const down = json({ error: `${service.name} isn't answering. Try again in a moment.` }, 503);
+  if (opened === "down") return down;
+  if ("no" in opened) return json({ error: opened.no }, 400);
+
+  const { account, webhook } = opened;
+  const place = sealedFor(member, service, "secret");
   const db = await dbOf(env);
-  const seal = await sealer(env);
-  const was = await rowOf(db, member, service);
-  const kept = was !== null && (await seal.open(was.secret, sealedFor(member, service, "secret"))) !== null;
-  const secret = kept ? was.secret : await seal.seal(randomHex(SECRET_BYTES), sealedFor(member, service, "secret"));
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO connections (member_id, service, hook, secret, key, account_name, account_email, made_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT (member_id, service) DO UPDATE SET
-           key = excluded.key, account_name = excluded.account_name, account_email = excluded.account_email,
-           heard_at = CASE WHEN secret = excluded.secret THEN heard_at END,
-           unsigned_at = CASE WHEN secret = excluded.secret THEN unsigned_at END,
-           secret = excluded.secret,
-           trouble_at = CASE WHEN NOT ${TURNED_AWAY} THEN trouble_at END, trouble = CASE WHEN NOT ${TURNED_AWAY} THEN trouble END`,
-      )
-      .bind(member, service.id, was?.hook ?? randomHex(HOOK_BYTES), secret, await seal.seal(key, sealedFor(member, service, "key")), account.name, account.email, Date.now()),
-    ...(was?.trouble === "key" || was?.trouble === "signin" ? [untold(db, member, service)] : []),
-  ]);
+  let old: Row | undefined;
+  try {
+    const was = webhook ? null : await rowOf(db, member, service);
+    const kept = was !== null && was.how === "key" && (await seal.open(was.secret, place)) !== null;
+    const secret = kept ? was.secret : await seal.seal(webhook?.secret ?? randomHex(SECRET_BYTES), place);
+    const [before] = await db.batch<Row>([
+      db.prepare("SELECT * FROM connections WHERE member_id = ?1 AND service = ?2").bind(member, service.id),
+      db
+        .prepare(
+          `INSERT INTO connections (member_id, service, how, hook, hook_id, secret, key, account_name, account_email, made_at)
+             VALUES (?1, ?2, 'key', ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+           ON CONFLICT (member_id, service) DO UPDATE SET
+             how = 'key', hook = excluded.hook, hook_id = excluded.hook_id,
+             key = excluded.key, account_name = excluded.account_name, account_email = excluded.account_email,
+             heard_at = CASE WHEN secret = excluded.secret THEN heard_at END,
+             unsigned_at = CASE WHEN secret = excluded.secret THEN unsigned_at END,
+             secret = excluded.secret, check_at = NULL, checked_at = IFNULL(checked_at, trouble_at),
+             trouble_at = CASE WHEN NOT ${ANSWERED} THEN trouble_at END, trouble = CASE WHEN NOT ${ANSWERED} THEN trouble END`,
+        )
+        .bind(
+          member,
+          service.id,
+          was?.hook ?? fresh,
+          webhook?.id ?? "",
+          secret,
+          await seal.seal(key, sealedFor(member, service, "key")),
+          account.name,
+          account.email,
+          Date.now(),
+        ),
+      toldOnlyIfWrong(db, member, service),
+    ]);
+    old = before.results[0];
+  } catch (e) {
+    if (webhook) await later(ctx, Promise.resolve(keyed.close?.(key, webhook.id)));
+    throw e;
+  }
+  if (old) {
+    await later(ctx, letGoOf(seal, service, old, key));
+    const now = Date.now();
+    const missed = (await keyed.madeSince?.(key, account.email, sinceOf(old, now))) ?? [];
+    if (missed === "down") return down;
+    await db.batch([
+      listedRows(db, member, service, missed, now),
+      db.prepare("UPDATE connections SET checked_at = NULL WHERE member_id = ?1 AND service = ?2 AND how = 'key'").bind(member, service.id),
+    ]);
+  }
   return answered(env, db, service, member);
 }
 
@@ -262,12 +322,7 @@ async function patch(env: Env, service: Service, member: string, body: Record<st
             WHERE member_id = ?1 AND service = ?2`,
         )
         .bind(member, service.id, place.where.space, place.dir, now),
-      db
-        .prepare(
-          `DELETE FROM notifications WHERE member_id = ?1 AND kind = 'integration' AND actor = ?3
-             AND EXISTS (SELECT 1 FROM connections c WHERE c.member_id = ?1 AND c.service = ?2 AND c.trouble IS NULL)`,
-        )
-        .bind(member, service.id, service.author),
+      toldOnlyIfWrong(db, member, service),
     );
   }
   if (isPrivate !== undefined) set("private = ?3", isPrivate ? 1 : 0);
@@ -285,6 +340,7 @@ async function patch(env: Env, service: Service, member: string, body: Record<st
 async function webhook(env: Env, url: URL, service: Service, member: string): Promise<Response> {
   const row = await rowOf(await dbOf(env), member, service);
   if (!row || row.how !== "key") return notConnected(service);
+  if (row.hook_id !== "") return json({ error: `${service.name} has this already: the key told it.` }, 404);
   const secret = await (await sealer(env)).open(row.secret, sealedFor(member, service, "secret"));
   if (secret === null) return json({ error: "The signing secret can't be read any more. Update the key, and there is a new one." }, 409);
   const answer: IntegrationWebhook = { url: `${url.origin}/api/hooks/${row.hook}`, secret };
@@ -294,8 +350,8 @@ async function webhook(env: Env, url: URL, service: Service, member: string): Pr
 /** A connection gone, its key with it, and what is known of what it brought
  *  in. The notes stay. The address the service still calls is nobody's from
  *  here. */
-async function disconnect(env: Env, ctx: ExecutionContext | undefined, service: Service, member: string): Promise<Response> {
-  const db = await dbOf(env);
+async function disconnect(run: Run, service: Service, member: string): Promise<Response> {
+  const db = await dbOf(run.env);
   const was = await rowOf(db, member, service);
   if (!was) return notConnected(service);
   await db.batch([
@@ -303,10 +359,28 @@ async function disconnect(env: Env, ctx: ExecutionContext | undefined, service: 
     db.prepare("DELETE FROM connection_items WHERE member_id = ?1 AND service = ?2").bind(member, service.id),
     untold(db, member, service),
   ]);
-  const out = signOut({ env, ctx, seal: await sealer(env) }, service, was).catch(() => undefined);
-  if (ctx) ctx.waitUntil(out);
-  else await out;
+  await later(run.ctx, letGoOf(run.seal, service, was));
   return new Response(null, { status: 204 });
+}
+
+/** What a person has connected: read before they are removed, since their
+ *  connections go with them, and let go of at the services after. */
+export const connectionsOf = async (env: Env, member: string): Promise<Row[]> =>
+  (await withDb(env, (db) => db.prepare("SELECT * FROM connections WHERE member_id = ?1").bind(member).all<Row>()))?.results ?? [];
+
+export async function letGoOfThese(env: Env, ctx: ExecutionContext | undefined, rows: readonly Row[]): Promise<void> {
+  if (rows.length === 0) return;
+  await later(
+    ctx,
+    sealer(env).then((seal) =>
+      Promise.all(
+        rows.map((row) => {
+          const service = serviceBy(row.service);
+          return service && letGoOf(seal, service, row);
+        }),
+      ),
+    ),
+  );
 }
 
 /** The caller's own connections, and for an owner everybody else's: whose,
@@ -396,31 +470,28 @@ export async function handleSignedIn(request: Request, env: Env, url: URL, ctx: 
     const reach = await service.signedIn!.reach(tokens.access);
     const account = typeof reach === "string" ? reach : await reach.account();
     if (typeof account === "string") {
-      const undone = giveUp(tokens);
-      if (ctx) ctx.waitUntil(undone);
-      else await undone;
+      await later(ctx, giveUp(tokens));
       return account === "down" ? downPage() : refusedPage();
     }
     const member = whose.member_id;
     const now = Date.now();
-    await db.batch([
+    const [before] = await db.batch<Row>([
+      db.prepare("SELECT * FROM connections WHERE member_id = ?1 AND service = ?2").bind(member, service.id),
       db
         .prepare(
           `INSERT INTO connections (member_id, service, how, hook, secret, key, account_name, account_email, made_at)
              VALUES (?1, ?2, 'signin', ?3, '', ?4, ?5, ?6, ?7)
            ON CONFLICT (member_id, service) DO UPDATE SET
-             how = 'signin', secret = '', key = excluded.key, account_name = excluded.account_name, account_email = excluded.account_email,
-             check_at = CASE WHEN space_id IS NOT NULL THEN ?7 END,
-             trouble_at = CASE WHEN NOT ${TURNED_AWAY} THEN trouble_at END, trouble = CASE WHEN NOT ${TURNED_AWAY} THEN trouble END`,
+             how = 'signin', secret = '', hook_id = '', key = excluded.key, account_name = excluded.account_name, account_email = excluded.account_email,
+             check_at = CASE WHEN space_id IS NOT NULL THEN ?7 END, checked_at = IFNULL(checked_at, trouble_at),
+             trouble_at = CASE WHEN NOT ${ANSWERED} THEN trouble_at END, trouble = CASE WHEN NOT ${ANSWERED} THEN trouble END`,
         )
         .bind(member, service.id, randomHex(HOOK_BYTES), await seal.seal(JSON.stringify(tokens), sealedFor(member, service, "key")), account.name, account.email, now),
-      db
-        .prepare(
-          `DELETE FROM notifications WHERE member_id = ?1 AND kind = 'integration' AND actor = ?3
-             AND EXISTS (SELECT 1 FROM connections c WHERE c.member_id = ?1 AND c.service = ?2 AND c.trouble IS NULL)`,
-        )
-        .bind(member, service.id, service.author),
+      toldOnlyIfWrong(db, member, service),
     ]);
+    // A key it had until now, with the webhook that made.
+    const [old] = before.results;
+    if (old?.how === "key") await later(ctx, letGoOf(seal, service, old));
     return donePage();
   } catch {
     return downPage();
@@ -429,10 +500,16 @@ export async function handleSignedIn(request: Request, env: Env, url: URL, ctx: 
 
 /** The folders its person has at the service. */
 async function folders(run: Run, service: Service, member: string): Promise<Response> {
-  const there = await foldersThere(run, service, member);
+  const row = await rowOf(await dbOf(run.env), member, service);
+  if (!row) return notConnected(service);
+  const byKey = row.how === "key";
+  const key = byKey ? await run.seal.open(row.key, sealedFor(member, service, "key")) : null;
+  const there = !byKey ? await foldersThere(run, service, member) : key && service.keyed?.folders ? await service.keyed.folders(key) : "key";
   if (typeof there !== "string") return json({ folders: there });
   if (there === "gone") return notConnected(service);
-  if (there === "key") return json({ error: `${service.name} signed you out. Sign in again, and then choose.` }, 409);
+  if (there === "key") {
+    return json({ error: byKey ? `${service.name} no longer accepts your API key. Update it, and then choose.` : `${service.name} signed you out. Sign in again, and then choose.` }, 409);
+  }
   if (there === "busy") return json({ error: `${service.name} is being checked right now. Try again in a moment.` }, 503, { "retry-after": "5" });
   return json({ error: `${service.name} isn't answering. Try again in a moment.` }, 503);
 }
@@ -457,22 +534,22 @@ export async function handleIntegrations(request: Request, env: Env, url: URL, c
   const running = async (): Promise<Run> => ({ env, ctx, seal: await sealer(env) });
   if (what === undefined) {
     if (method === "PATCH") return read((body) => patch(env, service, member, body));
-    return method === "DELETE" ? disconnect(env, ctx, service, member) : notThat();
+    return method === "DELETE" ? disconnect(await running(), service, member) : notThat();
   }
   const { keyed, signedIn } = service;
-  if (what === "key" && keyed) return method === "PUT" ? read((body) => putKey(env, service, keyed, member, body)) : notThat();
+  if (what === "key" && keyed) return method === "PUT" ? read(async (body) => putKey(await running(), url, service, keyed, member, body)) : notThat();
   if (what === "webhook" && keyed) return method === "GET" ? webhook(env, url, service, member) : notThat();
   if (what === "sign-in" && signedIn) return method === "POST" ? signIn(env, url, service, member) : notThat();
-  if (what === "folders" && signedIn) return method === "POST" ? folders(await running(), service, member) : notThat();
+  if (what === "folders" && (signedIn || keyed?.folders)) return method === "POST" ? folders(await running(), service, member) : notThat();
   if (what === "catch-up") {
     if (method !== "POST") return notThat();
     const run = await running();
-    if (signedIn && (await rowOf(await dbOf(env), member, service))?.how === "signin") await checkNow(run, service, member);
+    if ((await rowOf(await dbOf(env), member, service))?.how === "signin") await checkNow(run, service, member);
     else await takeUp(run, service, member);
     return answered(env, await dbOf(env), service, member);
   }
   if (!MEMBER_ID_RE.test(what)) return nothing();
   if (method !== "DELETE") return notThat();
   if (what !== member && !can(auth.role, "integrations.manage")) return json({ error: refusal("integrations.manage") }, 403);
-  return disconnect(env, ctx, service, what);
+  return disconnect(await running(), service, what);
 }

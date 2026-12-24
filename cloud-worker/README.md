@@ -420,31 +420,37 @@ DELETE /api/push  → 204: no longer, however often it is said
 ## Integrations (`src/integrations.ts`, `src/services.ts`; `integrations.own`)
 
 What they are and their rules: [docs/cloud-people-agents.md](../docs/cloud-people-agents.md),
-*Integrations*. `<service>` is `fireflies`, reached by an API key, or `granola`, signed in to
-(`src/integrations.ts`); any other `404`, and so is a route of the way it isn't reached.
+*Integrations*. `<service>` is `fireflies`, reached by an API key, or `granola`, signed in to or
+by an API key (`src/integrations.ts`); any other `404`, and so is a route of a way it isn't reached.
 
 ```
 POST   /api/hooks/<hook>  no bearer; the service's call. 32 hex digits, minted here. 404 an
        address that is nobody's; 413 past 64 KB; 429 a loop (`DEVICE_LIMIT`); 401 not signed
-       with the connection's secret (`X-Hub-Signature: sha256=<hex HMAC-SHA256 of the body>`).
+       with the connection's secret (Fireflies: `X-Hub-Signature: sha256=<hex HMAC-SHA256 of the
+       body>`; Granola: Standard Webhooks, and no more than five minutes old).
        200 heard, and done: a note, one there already, one left out, or nothing to do with a
        note. 202 heard, and it waits here. 503 + Retry-After: to be sent again
 GET    /api/integrations  {connections: [Connection], others: [{service, member, madeAt,
        folder|null, hidden?}]}: the caller's own; `others` to an owner, else []. `hidden`: the
        owner can't open the folder, which is not said
-PUT    /api/integrations/<service>/key  {key} → {connection}: made, or its key replaced (the
-       address and the secret stay). 400 a key the service does not take, 503 it can't be reached
+PUT    /api/integrations/<service>/key  {key} → {connection}: made, its key replaced, or one signed
+       in to gone over to a key. Where the key makes the webhook (`hook_id`), each makes a new one,
+       with an address of its own, the old is deleted, and what was ready before it and nobody was
+       told of waits; else the address and the secret stay. 400 a key that does not do, in words for
+       its person, 503 it can't be reached
 POST   /api/integrations/<service>/sign-in  → {url}: the service's page, for the app to open in a
-       browser: the first step, and how it is signed in to again. 503 it can't be reached
+       browser: the first step, how it is signed in to again, and how one with a key goes over to
+       that. 503 it can't be reached
 GET    /api/integrations/<service>/signed-in  no bearer; where the browser comes back to, with
        ?code&state: a page that says whose Doklin it is, and whose button POSTs the same. 410 a
        sign-in that is over: used, a quarter of an hour old, or nobody's
 POST   /api/integrations/<service>/folders  → {folders: [{id, name}]}: its person's there. 409 it
-       signed them out, 503 not now
+       signed them out or no longer takes their key, 503 not now
 PATCH  /api/integrations/<service>  {folder?: {space, dir}, private?, zone?, every?, only?: [{id,
        name}], typed?} → {connection}; `every` is one of `CHECK_EVERY` minutes, `only` ten at most;
        400 a path no note could have, 404 a section the caller can't open
-GET    /api/integrations/<service>/webhook  {url, secret}: what its person gives the service
+GET    /api/integrations/<service>/webhook  {url, secret}: what its person gives the service. 404
+       where a key made the webhook
 POST   /api/integrations/<service>/catch-up  → {connection}: the one that has waited longest is
        brought in; asked again while `waiting` goes down. One signed in to is asked first what is new
 DELETE /api/integrations/<service>  → 204; 404 not connected
@@ -461,7 +467,8 @@ title|null, at, note?: {space, file}}]}, `recent` the last ten, newest first. `c
   second call meanwhile is 503. The note's id is `f-` + 12 hex of sha256 of service, item and
   section, so a request cut off after the commit, and two connections into one section, end at
   one note.
-- A request brings one in: about 20 D1 queries, two bucket calls and one to the service.
+- A request brings one in: about 20 D1 queries, two bucket calls and one to the service, or, for a
+  long transcript of Granola's, up to 37 (`PAGES`) in the time it waits for an answer.
 - A check (`src/checks.ts`) is a duty of the timer (*The timer*): two accounts a run, and two
   notes an account while the queries last; what is left has the account checked on the next run.
   About five queries and four requests to the service, and for each note what bringing one in takes.
@@ -1173,12 +1180,14 @@ notifications (id n-… minted by the table, member_id, kind shared|mention|tagg
 push_devices  (token_id PK, member_id, address, env production|sandbox, key, key_id, at)
                a sign-in told while its app is closed (Push); by member_id; no foreign key:
                every route that ends a sign-in deletes its row, and a send joins `tokens`
-connections   ((member_id, service) PK, how key|signin, hook UNIQUE, secret, key, account_name,
-               account_email, space_id, dir, chosen_at, private, zone, made_at, heard_at,
+connections   ((member_id, service) PK, how key|signin, hook UNIQUE, hook_id, secret, key,
+               account_name, account_email, space_id, dir, chosen_at, private, zone, made_at, heard_at,
                unsigned_at, every, check_at, checked_at, checking_until, folders, typed, trouble,
                trouble_at)   a person's account with another service; secret and key sealed;
+               hook_id = the webhook its key made there, '' for none;
                space_id NULL until a folder is chosen, '' Library; for one signed in to, check_at
-               = when it is checked next, checking_until = held by the request that does
+               = when it is checked next, checking_until = held by the request that does;
+               checked_at = when it last was, or from when a key that took over has yet to list
 connection_items ((member_id, service, item) PK, state waiting|in|left, why, title, at, told_at,
                changed_at, space_id, file_id, claimed_until)   what the service said is ready;
                space_id and file_id = its note; changed_at = as the service listed it, for one

@@ -14,18 +14,17 @@
 // sent again after 30 s, 2 min, 10 min, 30 min and 2 h; any other, and one
 // that takes more than 30 s, is the last word.
 
-import { timingEq } from "./crypto";
-import { peopleOf, turnsOf, type Account, type Meeting, type Unread } from "./meeting";
+import { hmacSha256, timingEq } from "./crypto";
+import { peopleOf, turnsOf, type Meeting, type Unread } from "./meeting";
 import { oneLineOf } from "./outsideText";
-import type { Ready, Service } from "./services";
+import { isKey, jsonOf, listOf, objectOf, textOf } from "./said";
+import type { Opened, Ready, Service } from "./services";
 import { FIREFLIES } from "../../src/integrations";
 
 const API = "https://api.fireflies.ai/graphql";
 /** How long an answer is waited for: well inside the 30 s Fireflies waits
  *  for this worker's. */
 const PATIENCE_MS = 20_000;
-/** An API key, as far as its look goes: one word that fits a header. */
-const KEY_RE = /^[\x21-\x7e]{8,512}$/;
 const MEETING_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 /* ---------- Its calls ---------- */
@@ -34,30 +33,19 @@ const MEETING_RE = /^[A-Za-z0-9_-]{1,128}$/;
 async function signed(secret: string, body: Uint8Array, headers: Headers): Promise<boolean> {
   const said = /^sha256=([a-f0-9]{64})$/i.exec(headers.get("x-hub-signature")?.trim() ?? "");
   if (!said) return false;
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const made = new Uint8Array(await crypto.subtle.sign("HMAC", key, body));
+  const made = await hmacSha256(new TextEncoder().encode(secret), body);
   return timingEq([...made].map((b) => b.toString(16).padStart(2, "0")).join(""), said[1].toLowerCase());
 }
 
 /** What a call says: the meeting that is ready. */
 function ready(body: Uint8Array): Ready | null {
-  let said: unknown;
-  try {
-    said = JSON.parse(new TextDecoder().decode(body));
-  } catch {
-    return null;
-  }
-  const { event, meeting_id: item, reprocessed_at: changed } = objectOf(said);
+  const { event, meeting_id: item, reprocessed_at: changed } = jsonOf(new TextDecoder().decode(body));
   if (event !== "meeting.transcribed" && event !== "meeting.summarized") return null;
   if (typeof item !== "string" || !MEETING_RE.test(item)) return null;
   return { item, summarized: event === "meeting.summarized", again: changed !== undefined && changed !== null };
 }
 
 /* ---------- Its API ---------- */
-
-const objectOf = (v: unknown): Record<string, unknown> => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** The API's answer: its data, which may be there in part, and the code of
  *  each thing that went wrong with where it did. */
@@ -87,22 +75,29 @@ async function ask(key: string, query: string, variables: Record<string, unknown
   return { data: objectOf(said.data), errors };
 }
 
+/** For the person whose key does not do. */
+const NOT_TAKEN = { no: "Fireflies doesn't accept that key. Copy it again from Fireflies, under Integrations, Fireflies API." };
+const TOO_NARROW = { no: "That key may not read your meetings. Make one in Fireflies that may." };
+
 /**
  * Whose account a key is of, once Fireflies has let it list a meeting: a
  * key that may be narrower than its account is tried on what it is for. One
  * that may not say whose it is still works, and its meeting's organiser is
- * the answer, when there is a meeting.
+ * the answer, when there is a meeting. No key makes a webhook there.
  */
-async function accountOf(key: string): Promise<Account | Unread> {
-  if (!KEY_RE.test(key)) return "key";
+async function open(key: string): Promise<Opened | { no: string } | "down"> {
+  if (!isKey(key)) return NOT_TAKEN;
   const answer = await ask(key, "query { user { name email } transcripts(mine: true, limit: 1) { organizer_email } }");
-  if (typeof answer === "string") return answer;
-  const meetings = answer.data.transcripts;
-  if (!Array.isArray(meetings)) return "refused";
+  if (answer === "down") return "down";
+  if (answer === "key") return NOT_TAKEN;
+  const meetings = typeof answer === "string" ? null : answer.data.transcripts;
+  if (typeof answer === "string" || !Array.isArray(meetings)) return TOO_NARROW;
   const user = objectOf(answer.data.user);
   return {
-    name: oneLineOf(textOf(user.name)).slice(0, 100),
-    email: oneLineOf(textOf(user.email) || textOf(objectOf(meetings[0]).organizer_email)).slice(0, 254),
+    account: {
+      name: oneLineOf(textOf(user.name)).slice(0, 100),
+      email: oneLineOf(textOf(user.email) || textOf(objectOf(meetings[0]).organizer_email)).slice(0, 254),
+    },
   };
 }
 
@@ -157,6 +152,7 @@ async function read(key: string, id: string): Promise<Meeting | Unread> {
     summary: overview,
     actions,
     typed: "",
+    cut: false,
     summaryComing: overview === "" && actions === "" && status !== "skipped" && status !== "failed",
   };
 }
@@ -175,11 +171,5 @@ function addressOf(said: string, id: string): string {
 export const FIREFLIES_SERVICE: Service = {
   ...FIREFLIES,
   look: { link: "Recording in Fireflies", headings: false },
-  keyed: {
-    accountOf,
-    read,
-    signed,
-    ready,
-    refused: "Fireflies doesn't accept that key. Copy it again from Fireflies, under Integrations, Fireflies API.",
-  },
+  keyed: { open, read, signed, ready },
 };

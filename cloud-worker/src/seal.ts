@@ -13,14 +13,12 @@
 // It is read again for each request that needs it and never kept: a wipe
 // takes it with the rest of the bucket.
 
+import { fromBase64, toBase64 } from "./crypto";
 import type { Env } from "./env";
 import { SEAL_KEY } from "./layout";
 import { sharedEnv } from "./spaces";
 
 const NONCE_BYTES = 12;
-
-const toBase64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
-const fromBase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 export type Sealer = {
   /** `text` sealed, for the place `what` names. */

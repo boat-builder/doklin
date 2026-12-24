@@ -1,12 +1,14 @@
 // A stand-in for Granola: its sign-in (OAuth with PKCE, its refresh tokens
-// good once) and its MCP server, answering in the shapes the real ones do.
+// good once) and its MCP server, answering in the shapes the real ones do; and
+// its API, as its documentation says it is, with the webhooks a key makes.
 // The worker's tests and verify-harness/serve-worker.mjs put it in front of
 // `fetch`.
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 
 const AUTH = "https://mcp-auth.granola.ai";
 const MCP = "https://mcp.granola.ai/mcp";
+const API = "https://public-api.granola.ai";
 const HOUR = 60 * 60 * 1000;
 
 const random = () => randomBytes(12).toString("hex");
@@ -25,6 +27,8 @@ export const granolaMeeting = (id, title, more = {}) => {
     folders: [],
     typed: "",
     shared: false,
+    /** What was said: [speaker, words, seconds in]. */
+    said: [],
     summary: "### Launch\n\n- **Date:** the 4th\n  - Omar writes the notes\n\n### Next Steps\n\n- **Send the draft** (Omar)\n\n  By Friday.",
     ...more,
   };
@@ -48,10 +52,21 @@ export class FakeGranola {
   refresh = new Map();
   sessions = new Set();
   streams = false;
+  /** The API's keys, by whose each is; one that is nobody's is a workspace's. */
+  keys = new Map([["grn_ada_0001", { name: "Ada Lovelace", email: "ada@granola.example" }]]);
+  /** The webhooks there are, by id. */
+  endpoints = new Map();
+  /** What the API answers in place of anything else: [status, code]. */
+  refuses = null;
+  /** How many lines of a transcript come with their meeting. */
+  inline = 1000;
+  /** Its API's requests, in order: `METHOD path`. */
+  called = [];
 
   /** Its answer to a request, or null for one to somebody else. */
   async fetch(url, init) {
     const at = new URL(String(url));
+    if (at.origin === API) return this.down ? new Response("bad gateway", { status: 502 }) : this.api(at, init);
     if (at.href === MCP) return this.down ? new Response("bad gateway", { status: 502 }) : this.mcp(init);
     if (at.origin !== AUTH) return null;
     this.signing.push(at.pathname);
@@ -181,5 +196,105 @@ export class FakeGranola {
       return `<connected_user_email>${this.email}</connected_user_email>\n\nMatch each action to its explicit owner.\n\n${advice}\n\n<meetings_data from="Dec 18, 2026" to="Dec 18, 2026" count="${found.length}">\n${rows.join("\n\n")}\n</meetings_data>`;
     }
     return { error: `Unknown tool: ${name}` };
+  }
+
+  /* ---------- The API ---------- */
+
+  api(at, init = {}) {
+    const method = init.method ?? "GET";
+    const path = at.pathname.replace(/^\/v1/, "");
+    this.called.push(`${method} ${path}`);
+    const failed = (status, code) => Response.json({ code, message: code, requestId: random(), timestamp: iso(Date.now()) }, { status });
+    if (this.refuses) return failed(...this.refuses);
+    const key = new Headers(init.headers).get("authorization")?.replace(/^Bearer /, "");
+    if (!this.keys.has(key)) return failed(401, "INVALID_API_KEY");
+    const who = this.keys.get(key);
+    const [, kind, id, part] = path.split("/");
+    if (kind === "webhook-endpoints") {
+      if (method === "POST") {
+        const { url, scopes, events, folder_ids = [] } = JSON.parse(init.body);
+        if (!/^https:|^http:\/\/localhost[:/]/.test(url) || (who === null) !== scopes.includes("workspace")) return failed(400, "VALIDATION_ERROR");
+        const endpoint = { id: `whe_${random().slice(0, 14)}`, object: "webhook_endpoint", url, url_redacted: false, events, folder_ids, scopes, created_by: who, enabled: true, created_at: iso(Date.now()) };
+        const signing_secret = `whsec_${randomBytes(24).toString("base64")}`;
+        this.endpoints.set(endpoint.id, { ...endpoint, secret: signing_secret });
+        return Response.json({ ...endpoint, signing_secret }, { status: 201 });
+      }
+      const its = this.endpoints.get(id);
+      if (method !== "DELETE" || its?.created_by?.email !== who?.email) return failed(404, "NOT_FOUND");
+      this.endpoints.delete(id);
+      return Response.json({ id, object: "webhook_endpoint", deleted: true });
+    }
+    if (kind === "folders") {
+      const start = Number(at.searchParams.get("cursor") ?? 0);
+      const page = this.folders.slice(start, start + (this.pageSize ?? Number(at.searchParams.get("page_size"))));
+      const end = start + page.length;
+      const hasMore = end < this.folders.length;
+      return Response.json({ folders: page.map((f) => ({ id: f.id, object: "folder", name: f.title, parent_folder_id: null, space_id: null })), hasMore, cursor: hasMore ? String(end) : null });
+    }
+    if (kind === "notes" && id === undefined) {
+      const from = Date.parse(at.searchParams.get("created_after"));
+      const found = this.meetings.filter((m) => m.made > from && m.summary !== "").sort((a, b) => b.made - a.made);
+      const start = Number(at.searchParams.get("cursor") ?? 0);
+      const page = found.slice(start, start + (this.pageSize ?? Number(at.searchParams.get("page_size"))));
+      const end = start + page.length;
+      const hasMore = end < found.length;
+      const notes = page.map((m) => ({ id: m.id, object: "note", title: m.title, owner: this.ownerOf(m), created_at: iso(m.made), updated_at: iso(m.changed), deleted_at: null }));
+      return Response.json({ notes, hasMore, cursor: hasMore ? String(end) : null });
+    }
+    const m = kind === "notes" && this.meetings.find((one) => one.id.toLowerCase() === id?.toLowerCase());
+    if (!m || m.summary === "") return failed(404, "NOTE_NOT_FOUND");
+    const said = m.said.map(([speaker, text, seconds]) => ({
+      speaker: { source: speaker.attribution === "them" ? "speaker" : "microphone", ...speaker },
+      text,
+      start_time: iso(m.at + (seconds ?? 0) * 1000),
+      end_time: iso(m.at + ((seconds ?? 0) + (seconds === undefined ? 0 : 4)) * 1000),
+    }));
+    if (part === "transcript") {
+      const start = Number(at.searchParams.get("cursor") ?? 0);
+      const page = said.slice(start, start + Number(at.searchParams.get("page_size")));
+      const end = start + page.length;
+      return Response.json({ transcript: page, hasMore: end < said.length, cursor: end < said.length ? String(end) : null });
+    }
+    const whole = at.searchParams.get("include") === "transcript";
+    if (whole && said.length > this.inline) return failed(413, "TRANSCRIPT_TOO_LARGE");
+    const [first, ...others] = m.people.map(([name, , email]) => ({ name, email }));
+    return Response.json({
+      id: m.id,
+      object: "note",
+      title: m.title,
+      owner: this.ownerOf(m),
+      created_at: iso(m.made),
+      updated_at: iso(m.changed),
+      deleted_at: null,
+      web_url: `https://notes.granola.ai/d/${m.id}`,
+      calendar_event: { event_title: m.title, invitees: [], organiser: this.email, calendar_event_id: null, scheduled_start_time: iso(m.at), scheduled_end_time: null },
+      attachments: [],
+      attendees: [first, ...others],
+      folder_membership: m.folders.map((f) => ({ id: f, object: "folder", name: f, parent_folder_id: null, space_id: null })),
+      space_membership: [],
+      summary_text: m.summary,
+      summary_markdown: m.summary,
+      private_notes_text: m.typed || null,
+      private_notes_markdown: m.typed || null,
+      transcript: whole ? said : null,
+    });
+  }
+
+  ownerOf(m) {
+    return m.shared ? { name: "Bo", email: "bo@granola.example" } : { name: m.people[0][0], email: this.email };
+  }
+
+  /** The calls it makes about a meeting, one to each webhook that is told of
+   *  that: `{url, init}`, for a test to make. */
+  calls(meeting, event = "note.generated", { at = Date.now() } = {}) {
+    return [...this.endpoints.values()]
+      .filter((one) => one.enabled && one.events.includes(event))
+      .map(({ url, secret }) => {
+        const id = random();
+        const stamp = String(Math.floor(at / 1000));
+        const body = JSON.stringify({ event_id: id, event_type: event, note_id: meeting.id, occurred_at: iso(at) });
+        const signature = createHmac("sha256", Buffer.from(secret.slice("whsec_".length), "base64")).update(`${id}.${stamp}.${body}`).digest("base64");
+        return { url, init: { method: "POST", body, headers: { "content-type": "application/json", "webhook-id": id, "webhook-timestamp": stamp, "webhook-signature": `v1,${signature}` } } };
+      });
   }
 }

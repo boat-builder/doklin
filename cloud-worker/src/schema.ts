@@ -1065,6 +1065,14 @@ const STEPS: readonly Step[] = [
        ) WITHOUT ROWID`,
     ],
   },
+  {
+    // The webhook the worker made at a service with its person's key, by its
+    // id there, to delete it by; '' for one its person made, and for none.
+    to: 29,
+    tables: [],
+    columns: [{ table: "connections", name: "hook_id", type: "TEXT NOT NULL DEFAULT ''" }],
+    sql: [],
+  },
 ];
 
 /** What a fully migrated database reports. */

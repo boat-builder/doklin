@@ -19,13 +19,13 @@
 // what its queries pay for; what is new and still to be brought in has the
 // account checked again on the next run.
 
-import { BRING_IN_QUERIES, DUE, bringIn, rowOf, sealedFor, troubled, untold, waited, type Row, type Run } from "./connections";
+import { BRING_IN_QUERIES, DUE, bringIn, onlyIn, rowOf, sealedFor, troubled, untold, waited, type Row, type Run } from "./connections";
 import type { Env } from "./env";
-import { giveUp, goodFor, renew, tokensIn, type Tokens } from "./granolaSignIn";
+import { goodFor, renew, tokensIn, type Tokens } from "./granolaSignIn";
 import type { Unread } from "./meeting";
 import { UNCOUNTED, type Queries } from "./schema";
 import { sealer } from "./seal";
-import { serviceBy, type Reach, type Service } from "./services";
+import { serviceBy, type Listed, type Reach, type Service } from "./services";
 import { dbOf } from "./workspace";
 
 const MINUTE_MS = 60 * 1000;
@@ -104,12 +104,6 @@ export async function foldersThere(run: Run, service: Service, member: string): 
   }
 }
 
-/** A connection that ends lets go of its account at the service too. */
-export async function signOut(run: Run, service: Service, row: Row): Promise<void> {
-  const held = row.how === "signin" ? tokensIn(await run.seal.open(row.key, sealedFor(row.member_id, service, "key"))) : null;
-  if (held) await giveUp(held);
-}
-
 /* ---------- A check ---------- */
 
 /** What the service listed, as rows: new ones wait, and one that waits for
@@ -118,6 +112,9 @@ const LISTED_SQL = `INSERT INTO connection_items (member_id, service, item, stat
   SELECT ?1, ?2, json_extract(value, '$.item'), 'waiting', ?3, json_extract(value, '$.changed') FROM json_each(?4) WHERE true
   ON CONFLICT (member_id, service, item) DO UPDATE SET state = 'waiting', why = NULL, changed_at = excluded.changed_at
     WHERE why = 'summary' AND changed_at IS NOT excluded.changed_at`;
+
+export const listedRows = (db: D1Database, member: string, service: Service, listed: readonly Listed[], now: number): D1PreparedStatement =>
+  db.prepare(LISTED_SQL).bind(member, service.id, now, JSON.stringify(listed));
 
 /**
  * One check of `member`'s account: what is new there listed, and at most
@@ -152,7 +149,7 @@ export async function check(run: Run, service: Service, member: string, { most, 
       return null;
     }
     const answers = await db.batch<{ item: string }>([
-      ...(listed.length > 0 ? [db.prepare(LISTED_SQL).bind(member, service.id, now, JSON.stringify(listed))] : []),
+      ...(listed.length > 0 ? [listedRows(db, member, service, listed, now)] : []),
       ...(list ? [db.prepare("UPDATE connections SET checked_at = ?3 WHERE member_id = ?1 AND service = ?2").bind(member, service.id, now)] : []),
       ...(row.trouble === "down"
         ? [
@@ -189,17 +186,9 @@ export async function check(run: Run, service: Service, member: string, { most, 
 /** Whether something listed waits for its first try. */
 const UNTRIED = `EXISTS (SELECT 1 FROM connection_items i WHERE i.member_id = ?1 AND i.service = ?2 AND i.state = 'waiting' AND i.why IS NULL)`;
 
-/** From when on what is listed counts. */
-const sinceOf = (row: Row, now: number): number => Math.max(row.made_at, Math.min(row.checked_at ?? now, now - LOOK_BACK_MS));
-
-/** The folders there a connection is limited to; none is all of them. */
-export function onlyIn(row: Row): { id: string; name: string }[] {
-  try {
-    return JSON.parse(row.folders) as { id: string; name: string }[];
-  } catch {
-    return [];
-  }
-}
+/** From when on what is listed counts: since the last check, or, of one with
+ *  a key, since its trouble. */
+export const sinceOf = (row: Row, now: number): number => Math.max(row.made_at, Math.min(row.checked_at ?? row.trouble_at ?? now, now - LOOK_BACK_MS));
 
 /** The timer's (everyFive.ts): the accounts whose time it is. */
 export async function checkDue(env: Env, now: number, queries: Queries): Promise<string | null> {

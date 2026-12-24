@@ -97,7 +97,7 @@ const runAt = (hour, minute) => ({ cron: CRON, scheduledTime: Date.UTC(2026, 0, 
 const SWEEP_RUN = runAt(3, 15);
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 28;
+const D1_SCHEMA = 29;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
@@ -16803,6 +16803,20 @@ async function withFireflies(tag, fn) {
     const say = () => ask(back.pathname, null, { method: "POST", body: new URLSearchParams({ state: back.searchParams.get("state"), code: back.searchParams.get("code") ?? "" }), headers: { origin: back.origin } });
     return { back, asking, say };
   };
+  /** A key of Granola's paid plans pasted, and a folder chosen. */
+  const keyGranola = async (token, folder = { space: "", dir: "Meetings" }, more = {}) => {
+    const keyed = await ask("/api/integrations/granola/key", token, { method: "PUT", body: { key: "grn_ada_0001" } });
+    assert.equal(keyed.status, 200, keyed.text);
+    const placed = await ask("/api/integrations/granola", token, { method: "PATCH", body: { folder, zone: "Asia/Kolkata", ...more } });
+    assert.equal(placed.status, 200, placed.text);
+    return placed.json.connection;
+  };
+  /** Granola's calls about a meeting, made: what each was answered. */
+  const callsOf = async (meeting, ...how) => {
+    const answers = [];
+    for (const { url, init } of granola.calls(meeting, ...how)) answers.push((await ask(new URL(url).pathname, null, init)).status);
+    return answers;
+  };
   /** The whole of it: signed in, and a folder chosen. */
   const connectGranola = async (token, folder = { space: "", dir: "Meetings" }, more = {}) => {
     const { say } = await signIn(token);
@@ -16814,7 +16828,7 @@ async function withFireflies(tag, fn) {
   };
   most = 0;
   try {
-    await fn({ ask, ff, ada, join, agent, newAgent, connect, tell, mine, told, paths, textAt, moveFiles, daily, timer, granola, signIn, connectGranola, bucket, db: base, isolate, bindings });
+    await fn({ ask, ff, ada, join, agent, newAgent, connect, tell, mine, told, paths, textAt, moveFiles, daily, timer, granola, signIn, connectGranola, keyGranola, callsOf, bucket, db: base, isolate, bindings });
     assert.ok(most <= 40, `a request makes ${most} queries at most, under Workers Free's 50`);
   } finally {
     globalThis.fetch = real;
@@ -17373,7 +17387,7 @@ await test("granola: signing in — the page there, then ours, which says whose 
 
     // What each service has, and an agent never.
     assert.equal((await ask("/api/integrations/fireflies/sign-in", ada.token, { method: "POST" })).status, 404);
-    assert.equal((await ask("/api/integrations/granola/key", ada.token, { method: "PUT", body: { key: "ada-key-0001" } })).status, 404);
+    assert.equal((await ask("/api/integrations/fireflies/folders", ada.token, { method: "POST" })).status, 404);
     assert.equal((await ask("/api/integrations/granola/webhook", ada.token)).status, 404);
     const bot = await agent(ada.token, "Reader", ["read", "edit"]);
     assert.equal((await ask("/api/integrations/granola/sign-in", bot, { method: "POST" })).status, 403);
@@ -17573,6 +17587,290 @@ await test("granola: more than a run of the timer has the queries for goes on in
     granola.meetings.push(granolaMeeting("Last", "The last one", { made: Date.now() + 1000, at: Date.now() - 1000 }));
     await later(4 * 60 * MINUTE, timer);
     assert.ok(paths().some((p) => p.includes("The last one")));
+  });
+});
+
+await test("granola: an API key — it makes the webhook itself, with nothing for its person to copy, and is refused in words that say what to do; replaced, the new one takes over at an address of its own and the old one's webhook goes; disconnected or its person removed, none is left", async () => {
+  await withFireflies("granola-key", async ({ ask, ada, join, mine, granola, keyGranola, callsOf, db: base }) => {
+    const put = (key, token = ada.token) => ask("/api/integrations/granola/key", token, { method: "PUT", body: { key } });
+    granola.keys.set("grn_workspace_1", null);
+    for (const [key, refuses, status, said] of [
+      ["", null, 400, /^Granola doesn't accept that key\. /],
+      ["grn_nobodys_01", null, 400, /^Granola doesn't accept that key\. /],
+      ["grn_workspace_1", null, 400, /^That is not a key of your own\. /],
+      ["grn_ada_0001", [403, "SUBSCRIPTION_INACTIVE"], 400, /^An API key needs a Business or Enterprise plan/],
+      ["grn_ada_0001", [403, "FORBIDDEN"], 400, /doesn't let API keys read personal notes\. /],
+      ["grn_ada_0001", [403, "IP_ALLOWLIST_DENIED"], 400, /only from its own network/],
+      ["grn_ada_0001", [404, "NOT_FOUND"], 400, /has no webhooks/],
+      ["grn_ada_0001", [429, "RATE_LIMITED"], 503, /isn't answering/],
+    ]) {
+      granola.refuses = refuses;
+      const refused = await put(key);
+      assert.equal(refused.status, status, refused.text);
+      assert.match(refused.json.error, said);
+    }
+    granola.refuses = null;
+    assert.equal(base.value("SELECT COUNT(*) FROM connections"), 0);
+    assert.equal(granola.endpoints.size, 0);
+
+    const made = await put(" grn_ada_0001 ");
+    assert.equal(made.status, 200, made.text);
+    const { madeAt, ...connection } = made.json.connection;
+    assert.ok(madeAt > 0);
+    assert.deepEqual(connection, {
+      service: "granola",
+      how: "key",
+      account: { name: "Ada Lovelace", email: "ada@granola.example" },
+      folder: null,
+      private: false,
+      heardAt: null,
+      unsigned: false,
+      only: [],
+      typed: false,
+      trouble: null,
+      troubleAt: null,
+      waiting: 0,
+      recent: [],
+    });
+    const [first] = granola.endpoints.values();
+    assert.deepEqual([first.events, first.scopes, first.folder_ids], [["note.generated"], ["personal"], []]);
+    assert.match(first.url, /^https:\/\/ff\.example\.com\/api\/hooks\/[a-f0-9]{32}$/);
+    const row = JSON.stringify(base.rows("SELECT * FROM connections"));
+    assert.ok(!row.includes("grn_ada") && !row.includes(first.secret) && row.includes(first.id), "sealed, but for the webhook's id");
+    assert.equal((await ask("/api/integrations/granola/webhook", ada.token)).status, 404);
+
+    // The next key: another webhook, at another address.
+    granola.keys.set("grn_ada_0002", granola.keys.get("grn_ada_0001"));
+    await put("grn_ada_0002");
+    const [second, ...more] = granola.endpoints.values();
+    assert.equal(more.length, 0);
+    assert.ok(second.id !== first.id && second.url !== first.url);
+    // One revoked there can't delete its own: the next does.
+    granola.keys.delete("grn_ada_0002");
+    await put("grn_ada_0001");
+    assert.equal(granola.endpoints.size, 1);
+    assert.ok(!granola.endpoints.has(second.id));
+
+    // Signed with something else, too old, or to the address of one that is gone.
+    await keyGranola(ada.token);
+    const meeting = granolaMeeting("signed", "Signed", { said: [[{ attribution: "me" }, "Hello.", 0]] });
+    granola.meetings.push(meeting);
+    const [{ url, init }] = granola.calls(meeting);
+    const at = new URL(url).pathname;
+    for (const headers of [{ "webhook-signature": `v1,${Buffer.alloc(32).toString("base64")}` }, { "webhook-id": "another" }, { "webhook-timestamp": "" }]) {
+      assert.equal((await ask(at, null, { ...init, headers: { ...init.headers, ...headers } })).status, 401, JSON.stringify(headers));
+    }
+    assert.deepEqual(await callsOf(meeting, "note.generated", { at: Date.now() - 6 * MINUTE }), [401]);
+    assert.equal((await ask(new URL(first.url).pathname, null, init)).status, 404);
+    // Several signatures, one of them ours: a secret that is being changed.
+    assert.equal((await ask(at, null, { ...init, headers: { ...init.headers, "webhook-signature": `v1,AAAA ${init.headers["webhook-signature"]}` } })).status, 200);
+    assert.equal((await mine(ada.token)).recent.length, 1);
+
+    assert.equal((await ask("/api/integrations/granola", ada.token, { method: "DELETE" })).status, 204);
+    assert.equal(granola.endpoints.size, 0);
+    const bo = await join("Bo");
+    await keyGranola(bo.token);
+    assert.equal(granola.endpoints.size, 1);
+    assert.equal((await ask(`/api/auth/members/${bo.member.id}`, ada.token, { method: "DELETE" })).status, 204);
+    assert.equal(granola.endpoints.size, 0);
+  });
+});
+
+await test("granola: with a key, a meeting is a note as soon as Granola says it is written up, once however often it does — its transcript with who said what and when; one somebody shared, one out of the folders chosen and anything else it says make none", async () => {
+  await withFireflies("granola-key-notes", async ({ ask, ada, mine, paths, textAt, timer, granola, keyGranola, callsOf }) => {
+    await keyGranola(ada.token);
+    const at = Date.UTC(2026, 11, 3, 9, 0);
+    const meeting = granolaMeeting("launch", "Launch plan", {
+      at,
+      typed: "- Ask about price",
+      people: [["Ada Lovelace", "Acme", "ada@granola.example"], ["Omar", "", "omar@example.org"], ["", "", "x@example.org"]],
+      said: [
+        [{ attribution: "me" }, "Shall we <b>start</b>?", 0],
+        [{ attribution: "them", name: "Maya Chen" }, "Yes.", 5],
+        [{ attribution: "them", name: "Maya Chen" }, "The 4th, then.", 9],
+        [{ attribution: "them" }, "Fine by me.", 3725],
+        [{ diarization_label: "Speaker B" }, "And me.", 3730],
+      ],
+    });
+    granola.meetings.push(meeting);
+    for (const event of ["note.edited", "note.access_granted"]) assert.deepEqual(await callsOf(meeting, event), [], "it is told of nothing else");
+    assert.deepEqual(await callsOf(meeting), [200]);
+    assert.deepEqual(await callsOf(meeting), [200]);
+    assert.deepEqual(paths(), ["Meetings/2026-12-03 Launch plan.md"]);
+    assert.equal(
+      textAt(paths()[0]),
+      [
+        `[Notes in Granola](https://notes.granola.ai/d/${meeting.id}) · 1 hour 2 minutes · Ada Lovelace, Omar, Maya Chen`,
+        "## Summary",
+        "### Launch",
+        "- **Date:** the 4th\n  - Omar writes the notes",
+        "### Next Steps",
+        "- **Send the draft** (Omar)\\\n  By Friday.",
+        "## Transcript",
+        "**Ada Lovelace** 00:00\\\nShall we \\<b>start\\</b>?",
+        "**Maya Chen** 00:05\\\nYes. The 4th, then.",
+        "**Others** 1:02:05\\\nFine by me.",
+        "**Speaker B** 1:02:10\\\nAnd me.",
+      ].join("\n\n") + "\n",
+    );
+    const connection = await mine(ada.token);
+    assert.ok(connection.heardAt > 0 && !("checks" in connection));
+    const called = granola.called.length;
+    assert.equal(await timer(), 2);
+    assert.equal(granola.called.length + granola.asked.length, called, "and it is never asked what is new");
+
+    // Not Ada's own, though Granola tells of it; and not of the folders chosen.
+    const folders = await ask("/api/integrations/granola/folders", ada.token, { method: "POST" });
+    assert.deepEqual(folders.json, { folders: [{ id: "fol_sales00000001", name: "Sales" }, { id: "fol_standup000001", name: "Standup" }] });
+    await ask("/api/integrations/granola", ada.token, { method: "PATCH", body: { only: [{ id: "fol_sales00000001", name: "Sales" }], typed: true } });
+    const [shared, other, sale] = [
+      granolaMeeting("shared", "Somebody else's", { shared: true, folders: ["fol_sales00000001"] }),
+      granolaMeeting("other", "Not a sale"),
+      // No times, as of a recording a phone could give none; and a folder's
+      // id is the same one in capitals.
+      granolaMeeting("sale", "A sale", { at, folders: ["fol_SALES00000001"], typed: "- Ask about price", said: [[{ attribution: "me" }, "One."], [{ attribution: "them" }, "Two."]] }),
+    ];
+    granola.meetings.push(shared, other, sale);
+    for (const one of [shared, other, sale]) assert.deepEqual(await callsOf(one), [200]);
+    assert.deepEqual(paths(), ["Meetings/2026-12-03 A sale.md", "Meetings/2026-12-03 Launch plan.md"]);
+    assert.ok(textAt(paths()[0]).endsWith("## Typed notes\n\n- Ask about price\n\n## Transcript\n\n**Ada Lovelace**\\\nOne.\n\n**Others**\\\nTwo.\n"), textAt(paths()[0]));
+    assert.equal((await mine(ada.token)).recent.length, 2, "nothing is kept of the other two");
+  });
+});
+
+await test("granola: with a key — a long transcript is read page by page; one that can't be read yet is asked to be told of again, and is given up after a day; a key no longer taken is told once, and the next brings in what waited", async () => {
+  await withFireflies("granola-key-trouble", async ({ ask, ada, mine, told, paths, textAt, daily, granola, keyGranola, callsOf }) => {
+    const HOUR = 60 * MINUTE;
+    await keyGranola(ada.token);
+    const line = (n) => [{ attribution: n % 2 ? "them" : "me" }, `Line ${n}.`, n * 5];
+    granola.inline = 10;
+    const long = granolaMeeting("long", "Long", { said: Array.from({ length: 250 }, (_, n) => line(n)) });
+    granola.meetings.push(long);
+    assert.deepEqual(await callsOf(long), [200]);
+    assert.equal(granola.called.filter((one) => one.endsWith("/transcript")).length, 3);
+    const text = textAt(paths()[0]);
+    assert.ok(text.includes("Line 0.") && text.endsWith("**Others** 20:45\\\nLine 249.\n"));
+
+    // More than one request has the time for: as much as there is, and that it is so.
+    const huge = granolaMeeting("huge", "Huge", { said: Array.from({ length: 3600 }, (_, n) => line(n)) });
+    granola.meetings.push(huge);
+    assert.deepEqual(await callsOf(huge), [200]);
+    assert.ok(textAt(paths().find((p) => p.includes("Huge"))).endsWith("Line 3499.\n\nThe transcript goes on at the link above.\n"));
+
+    // Told of before it can be read, as when a copy of it is behind.
+    const soon = granolaMeeting("soon", "Soon", { summary: "" });
+    granola.meetings.push(soon);
+    assert.deepEqual(await callsOf(soon), [503]);
+    let [item] = (await mine(ada.token)).recent;
+    assert.deepEqual([item.state, item.why, item.title], ["waiting", "summary", null]);
+    soon.summary = "There now.";
+    assert.deepEqual(await callsOf(soon), [200]);
+    assert.ok(paths().some((p) => p.includes("Soon")));
+    const never = granolaMeeting("never", "Never", { summary: "" });
+    granola.meetings.push(never);
+    assert.deepEqual(await callsOf(never), [503]);
+    await later(21 * HOUR, daily);
+    item = (await mine(ada.token)).recent.find((one) => one.state !== "in");
+    assert.deepEqual([item.state, item.why, item.title], ["left", "summary", null]);
+
+    granola.down = true;
+    const down = granolaMeeting("down", "Down", {});
+    granola.meetings.push(down);
+    const calls = granola.calls(down);
+    assert.equal((await ask(new URL(calls[0].url).pathname, null, calls[0].init)).status, 503);
+    granola.down = false;
+
+    granola.refuses = [403, "SUBSCRIPTION_INACTIVE"];
+    assert.deepEqual(await callsOf(down), [202]);
+    assert.deepEqual([(await mine(ada.token)).trouble, (await told(ada.token)).map((one) => one.trouble)], ["key", ["key"]]);
+    assert.equal((await ask("/api/integrations/granola/folders", ada.token, { method: "POST" })).json.error, "Granola no longer accepts your API key. Update it, and then choose.");
+    granola.refuses = null;
+    const { trouble, waiting } = (await ask("/api/integrations/granola/key", ada.token, { method: "PUT", body: { key: "grn_ada_0001" } })).json.connection;
+    assert.deepEqual([trouble, waiting, (await told(ada.token)).length], [null, 1, 0]);
+    assert.equal((await ask("/api/integrations/granola/catch-up", ada.token, { method: "POST" })).json.connection.waiting, 0);
+    assert.ok(paths().some((p) => p.includes("Down")));
+  });
+});
+
+await test("granola: from signing in to a key and back — the folder, its limits and the notes stay, a meeting is a note once whichever told of it, and each way lets go of the other", async () => {
+  await withFireflies("granola-both", async ({ ask, ada, mine, told, paths, timer, granola, signIn, connectGranola, callsOf, db: base }) => {
+    await connectGranola(ada.token, { space: "", dir: "Calls" }, { typed: true });
+    const soon = { made: Date.now() + 1000, at: Date.now() - 1000 };
+    const [first, second, third] = ["first", "second", "third"].map((name) => granolaMeeting(name, name, soon));
+    granola.meetings.push(first);
+    await timer();
+    assert.equal(paths().length, 1);
+    base.run("UPDATE connections SET trouble = 'down', trouble_at = 1");
+    base.run("INSERT INTO notifications (member_id, kind, actor, space_id, at) VALUES (?, 'integration', 'x-granola', '', 1)", ada.member.id);
+
+    const { connection } = (await ask("/api/integrations/granola/key", ada.token, { method: "PUT", body: { key: "grn_ada_0001" } })).json;
+    assert.deepEqual([connection.how, connection.folder, connection.typed, connection.trouble, connection.recent.length], ["key", { space: "", dir: "Calls" }, true, null, 1]);
+    assert.equal((await told(ada.token)).length, 0);
+    assert.deepEqual([granola.access.size, granola.refresh.size], [0, 0], "signed out");
+    const asked = granola.asked.length;
+    granola.meetings.push(second);
+    await later(4 * 60 * MINUTE, timer);
+    assert.equal(granola.asked.length, asked, "and not asked any more");
+    assert.deepEqual([await callsOf(first), await callsOf(second)], [[200], [200]]);
+    assert.equal(paths().length, 2);
+
+    const { say } = await signIn(ada.token);
+    assert.equal((await say()).status, 200);
+    assert.equal(granola.endpoints.size, 0);
+    const back = await mine(ada.token);
+    assert.deepEqual([back.how, back.folder, back.typed], ["signin", { space: "", dir: "Calls" }, true]);
+    granola.meetings.push(third);
+    await timer();
+    assert.deepEqual(paths().map((p) => p.split(" ").pop()), ["first.md", "second.md", "third.md"]);
+  });
+});
+
+await test("granola: a key that takes over brings in what nobody was called about: ready since the last check, or while signed out or a key was refused, and nothing of others' or from before", async () => {
+  await withFireflies("granola-missed", async ({ ask, ada, mine, paths, textAt, timer, granola, connectGranola, callsOf }) => {
+    const HOUR = 60 * MINUTE;
+    const giveKey = () => ask("/api/integrations/granola/key", ada.token, { method: "PUT", body: { key: "grn_ada_0001" } });
+    const bringIn = async () => {
+      while ((await ask("/api/integrations/granola/catch-up", ada.token, { method: "POST" })).json.connection.waiting > 0);
+      return paths().map((p) => p.split(" ").pop());
+    };
+    const has = (name, more = {}) => granola.meetings.push(granolaMeeting(name, name, { said: [[{ attribution: "me" }, `Said in ${name}.`, 3]], ...more }));
+    const soon = () => ({ made: Date.now() + 1000, at: Date.now() });
+    has("before", { made: Date.now() - HOUR });
+    await connectGranola(ada.token);
+    has("checked", soon());
+    await timer();
+    assert.deepEqual(await bringIn(), ["checked.md"]);
+
+    for (const name of ["gap", "gone"]) has(name, soon());
+    has("theirs", { ...soon(), shared: true });
+    has("unwritten", { ...soon(), summary: "" });
+    granola.pageSize = 1;
+    const moved = await giveKey();
+    assert.deepEqual([moved.status, moved.json.connection.waiting], [200, 2], moved.text);
+    granola.pageSize = undefined;
+    assert.deepEqual(await callsOf(granola.meetings.find((m) => m.title === "gone")), [200], "called about all the same, it is one note");
+    assert.deepEqual(await bringIn(), ["checked.md", "gap.md", "gone.md"]);
+    assert.ok(textAt(paths().find((p) => p.includes("gap"))).includes("Said in gap."), "with its transcript");
+    assert.ok(!textAt(paths().find((p) => p.includes("checked"))).includes("Said in"), "one that is a note already stays as it is");
+
+    // A key refused for longer than a week, with the calls missed too.
+    granola.refuses = [401, "INVALID_API_KEY"];
+    has("lapse", soon());
+    assert.deepEqual(await callsOf(granola.meetings.at(-1)), [202]);
+    assert.equal((await mine(ada.token)).trouble, "key");
+    has("lapsed", soon());
+    granola.refuses = null;
+    await later(9 * 24 * HOUR, async () => {
+      const api = granola.api;
+      granola.api = (at, init) => (at.pathname === "/v1/notes" ? new Response("", { status: 502 }) : api.call(granola, at, init));
+      const cut = await giveKey();
+      granola.api = api;
+      assert.deepEqual([cut.status, cut.json.error], [503, "Granola isn't answering. Try again in a moment."]);
+      const again = await giveKey();
+      assert.deepEqual([again.status, again.json.connection.trouble], [200, null], again.text);
+      assert.equal(granola.endpoints.size, 1, "one webhook, whatever went wrong between");
+      assert.deepEqual(await bringIn(), ["checked.md", "gap.md", "gone.md", "lapse.md", "lapsed.md"]);
+    });
   });
 });
 
