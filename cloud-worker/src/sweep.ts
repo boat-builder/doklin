@@ -45,7 +45,7 @@
 // the bucket would not let go of are tried again.
 //
 // And of what another service said is ready and could not be brought in
-// (integrations.ts), one is tried again a day, before the sections: with
+// (connections.ts), one is tried again a day, before the sections: with
 // calls and queries of the documents' own.
 
 import { sweepDrive } from "./driveSweep";
@@ -53,7 +53,7 @@ import type { Env } from "./env";
 import { BLOBS_PREFIX, DELETED_KEPT_MS, SPACES_PREFIX, SPACE_ID_RE } from "./layout";
 import { D1_QUERIES_PER_INVOCATION, DRIVE_SWEEP_CALLS, DRIVE_SWEEP_QUERIES, ERASE_QUERIES } from "./limits";
 import { Budget, leaving, metered, withDb, type Queries } from "./schema";
-import { sweepConnections } from "./integrations";
+import { sweepConnections } from "./connections";
 import { dropMount } from "./mounts";
 import { ERASE_LEAST_QUERIES, eraseSpace, spaceStore } from "./spaces";
 

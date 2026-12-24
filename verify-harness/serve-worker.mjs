@@ -14,7 +14,11 @@
 // asks when it updates itself (cloud-worker/src/update.ts): here no release
 // is out, and Cloudflare knows of no token. Nor Fireflies: here one key opens
 // one account of it, FIREFLIES_KEY, and every meeting it is asked for is the
-// same one, an hour old.
+// same one, an hour old. Nor Granola: here a stand-in for it
+// (cloud-worker/test/fake-granola.mjs) lets anybody sign in. Its page is not
+// served: a driver that has the address of it asks /__granola/allow?url=<it>
+// where the browser goes back to once somebody said yes (&no=1: no), and
+// POSTs meetings, as fake-granola.mjs has them, to /__granola/meetings.
 //
 //   node verify-harness/serve-worker.mjs [--no-app] [--seed views]   # http://localhost:8787
 //
@@ -32,6 +36,7 @@ import { pathToFileURL } from "node:url";
 import { withAssets } from "../cloud-worker/test/assets.mjs";
 import { FakeCache, FakeR2 } from "../cloud-worker/test/fake-r2.mjs";
 import { FakeD1 } from "../cloud-worker/test/fake-d1.mjs";
+import { FakeGranola, granolaMeeting } from "../cloud-worker/test/fake-granola.mjs";
 import { VIEW_SEED_FILES, VIEW_SEED_PUBLIC, seedThroughApi } from "../cloud-worker/test/seed.mjs";
 import { WEB_DIR, buildWeb, bundleWorker } from "../scripts/bundle-worker.mjs";
 
@@ -83,6 +88,7 @@ function fireflies(key, query) {
     },
   };
 }
+const granola = new FakeGranola();
 /** Every notification the worker handed the relay, oldest first: `{to, env, kind, id, sealed, key}`. */
 const handed = [];
 const realFetch = globalThis.fetch;
@@ -94,6 +100,8 @@ globalThis.fetch = async (input, init) => {
   if (url === FIREFLIES) {
     return Response.json(fireflies(new Headers(init.headers).get("authorization")?.replace(/^Bearer /, ""), JSON.parse(init.body).query));
   }
+  const theirs = await granola.fetch(url, init);
+  if (theirs) return theirs;
   if (url !== RELAY) return realFetch(input, init);
   const { pushes } = JSON.parse(init.body);
   handed.push(...pushes);
@@ -132,6 +140,15 @@ const server = createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks);
+  if (req.url.startsWith("/__granola/")) {
+    const asked = new URL(req.url, `http://localhost:${PORT}`);
+    if (asked.pathname === "/__granola/meetings") {
+      for (const { id, title, ...more } of JSON.parse(body)) granola.meetings.push(granolaMeeting(id, title, more));
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(asked.pathname === "/__granola/allow" ? { back: granola.allow(asked.searchParams.get("url"), { no: asked.searchParams.has("no") }) } : {}));
+    return;
+  }
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
     if (typeof v === "string") headers.set(k, v);

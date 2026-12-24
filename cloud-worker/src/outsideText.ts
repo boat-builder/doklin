@@ -66,37 +66,51 @@ const atStart = (words: string): string =>
 /** `raw` as a line of its own. */
 export const plainLine = (raw: string): string => atStart(plainWords(raw));
 
+/** How deep a list of a service's goes here. */
+const MOST_DEEP = 6;
+
 /**
  * What a service wrote as Markdown of its own — a meeting's summary, its
  * action items — as Markdown of ours: its lines, and of what they could be
- * the two that a summary is made of, a list and bold words. Everything else
- * is words (`plainLine`). With `list`, a line is one of a list whether it
- * says so or not, but for one that is bold and nothing else: whose the ones
- * below it are.
+ * what a summary is made of, a list, however deep, and bold words.
+ * Everything else is words (`plainLine`). With `list`, a line is one of a
+ * list whether it says so or not, but for one that is bold and nothing else:
+ * whose the ones below it are. A heading is bold words, or with `headings`
+ * one of the third level, for a service that writes them itself.
  */
-export function plainLines(raw: string, list = false): string {
+export function plainLines(raw: string, as: { list?: boolean; headings?: boolean } = {}): string {
   const blocks: string[] = [];
   let items: string[] = [];
+  /** How far in each item is that the next one could be under. */
+  let under: number[] = [];
   const end = (): void => {
     if (items.length > 0) blocks.push(items.join("\n"));
     items = [];
+    under = [];
   };
   for (const row of raw.split(/\r\n?|\n/)) {
     const line = row.trim();
     if (line === "") continue;
+    const inset = /^\s*/.exec(row)![0].replace(/\t/g, "    ").length;
     const heading = /^#{1,6}\s+(.+)$/.exec(line);
     const alone = /^\*\*([^*]+)\*\*:?$/.exec(line);
     if (heading || alone) {
       end();
       const words = plainWords((heading ?? alone)![1].replace(/\*\*/g, ""));
-      if (words !== "") blocks.push(`**${words}**`);
+      if (words !== "") blocks.push(heading && as.headings ? `### ${words}` : `**${words}**`);
       continue;
     }
     const item = /^(?:[-*+\u2022]|\d{1,3}[.)])\s+(.+)$/.exec(line);
     const words = withBold(item ? item[1] : line);
     if (words === "") continue;
-    if (item || list) items.push(`- ${words}`);
-    else {
+    if (item || as.list) {
+      while (under.length > 0 && under.at(-1)! >= inset) under.pop();
+      items.push(`${"  ".repeat(Math.min(under.length, MOST_DEEP))}- ${words}`);
+      under.push(inset);
+    } else if (items.length > 0 && inset > under.at(-1)!) {
+      // More of the item above, on a line of its own.
+      items.push(`${items.pop()}\\\n${"  ".repeat(Math.min(under.length, MOST_DEEP + 1))}${words}`);
+    } else {
       end();
       blocks.push(words);
     }

@@ -225,7 +225,7 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["DELETE", /^integrations\/[^/]+(?:\/[^/]+)?$/],
   ["PUT", /^integrations\/[^/]+\/key$/],
   ["GET", /^integrations\/[^/]+\/webhook$/],
-  ["POST", /^integrations\/[^/]+\/catch-up$/],
+  ["POST", /^integrations\/[^/]+\/(?:catch-up|sign-in|folders)$/],
 
   ["GET", /^worker$/],
   ["PUT", /^worker\/cloudflare$/],

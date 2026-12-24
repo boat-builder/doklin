@@ -28,6 +28,7 @@ import { build } from "vite";
 import { withAssets } from "./assets.mjs";
 import { FakeCache, FakeR2 } from "./fake-r2.mjs";
 import { FakeD1, brokenD1, reads } from "./fake-d1.mjs";
+import { FakeGranola, granolaMeeting } from "./fake-granola.mjs";
 import { FakeImages, FakeMedia } from "./fake-media.mjs";
 import { COLOUR_CASES, PIXEL_PNG, SEED_FILES, SEED_PUBLIC, VIEW_SEED_FILES, WIDE_TABLE, changeFor, fidOf, readList, same, seedThroughApi } from "./seed.mjs";
 
@@ -96,12 +97,13 @@ const runAt = (hour, minute) => ({ cron: CRON, scheduledTime: Date.UTC(2026, 0, 
 const SWEEP_RUN = runAt(3, 15);
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 26;
+const D1_SCHEMA = 27;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
   "agents",
   "connection_items",
+  "connection_sign_ins",
   "connections",
   "drive_comments",
   "drive_files",
@@ -9664,7 +9666,7 @@ await test("sweep: a run makes at most 28 calls to the bucket for the documents 
 
 /* ---------- The timer (everyFive.ts) ---------- */
 
-await test("timer: one run a day is the sweep, whatever minute of its five it was scheduled for; every other is not, and with nothing due makes no query", async () => {
+await test("timer: one run a day is the sweep, whatever minute of its five it was scheduled for; every other is not, and with nothing due makes one query a duty at most", async () => {
   const swept = async (run) => {
     const said = [];
     const log = console.log;
@@ -9676,7 +9678,7 @@ await test("timer: one run a day is the sweep, whatever minute of its five it wa
       console.log = log;
     }
     const sweep = said.some((line) => line.startsWith("sweep:"));
-    if (!sweep) assert.equal(db.billed, billed);
+    if (!sweep) assert.ok(db.billed - billed <= 1);
     return sweep;
   };
   const day = [];
@@ -16673,9 +16675,9 @@ const noSummary = { summary: { overview: null, short_summary: null, action_items
 
 /**
  * A domain of its own, in an isolate of its own, whose worker reaches a
- * Fireflies that holds `ff.meetings` and takes `ff.keys`, for the length of
- * `fn`. `connect` sets one up the way the three steps do; `tell` is
- * Fireflies' call, signed.
+ * Fireflies that holds `ff.meetings` and takes `ff.keys`, and a Granola
+ * (`granola`, fake-granola.mjs), for the length of `fn`. `connect` sets
+ * Fireflies up the way the three steps do; `tell` is its call, signed.
  */
 async function withFireflies(tag, fn) {
   const isolate = await anotherIsolate(`fireflies-${tag}`);
@@ -16684,8 +16686,11 @@ async function withFireflies(tag, fn) {
   const waiting = [];
   const ctx = { waitUntil: (work) => waiting.push(work) };
   const ff = { keys: { "ada-key-0001": { name: "Ada", email: "ada@example.com" } }, meetings: {}, down: false, asked: [] };
+  const granola = new FakeGranola();
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    const theirs = await granola.fetch(url, init);
+    if (theirs) return theirs;
     assert.equal(String(url), "https://api.fireflies.ai/graphql", "nothing else is asked");
     const { query, variables } = JSON.parse(init.body);
     const key = new Headers(init.headers).get("authorization").replace(/^Bearer /, "");
@@ -16706,7 +16711,7 @@ async function withFireflies(tag, fn) {
       new Request(`https://ff.example.com${path}`, {
         method,
         headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "x-doklin-device": "d-ff", ...headers },
-        body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+        body: body === undefined ? undefined : typeof body === "string" || body instanceof URLSearchParams ? body : JSON.stringify(body),
       }),
       bindings,
       ctx,
@@ -16748,7 +16753,7 @@ async function withFireflies(tag, fn) {
     const body = JSON.stringify({ event, timestamp: Date.now(), meeting_id: id, ...more });
     return ask(hook.path, null, { method: "POST", body, headers: { "x-hub-signature": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } });
   };
-  const mine = async (token) => (await ask("/api/integrations", token)).json.connections[0];
+  const mine = async (token, service) => (await ask("/api/integrations", token)).json.connections.find((c) => !service || c.service === service);
   const told = async (token) => (await ask("/api/notifications", token)).json.notifications;
   /** The notes a section holds: their paths. */
   const paths = (space = "") => base.rows("SELECT path FROM files WHERE space_id = ? AND gone = 0 ORDER BY path", space).map((r) => r.path);
@@ -16765,9 +16770,41 @@ async function withFireflies(tag, fn) {
     assert.equal(put.status, 200, put.text);
   };
   const daily = () => isolate.scheduled(SWEEP_RUN, bindings, ctx);
+  /** A run of the timer that is not the sweep; the queries it made. */
+  const timer = async () => {
+    const billed = base.billed;
+    const log = console.log;
+    console.log = () => {};
+    try {
+      await isolate.scheduled(runAt(12, 0), bindings, ctx);
+    } finally {
+      console.log = log;
+    }
+    assert.ok(base.billed - billed <= 50, `a run of the timer makes ${base.billed - billed} queries`);
+    return base.billed - billed;
+  };
+  /** Sign in to Granola the way its person does: the page there, the browser
+   *  back, and the button. The address it came back to, and what each said. */
+  const signIn = async (token, how) => {
+    const started = await ask("/api/integrations/granola/sign-in", token, { method: "POST" });
+    assert.equal(started.status, 200, started.text);
+    const back = new URL(granola.allow(started.json.url, how));
+    const asking = await ask(`${back.pathname}${back.search}`, null);
+    const say = () => ask(back.pathname, null, { method: "POST", body: new URLSearchParams({ state: back.searchParams.get("state"), code: back.searchParams.get("code") ?? "" }), headers: { origin: back.origin } });
+    return { back, asking, say };
+  };
+  /** The whole of it: signed in, and a folder chosen. */
+  const connectGranola = async (token, folder = { space: "", dir: "Meetings" }, more = {}) => {
+    const { say } = await signIn(token);
+    const done = await say();
+    assert.equal(done.status, 200, done.text);
+    const placed = await ask("/api/integrations/granola", token, { method: "PATCH", body: { folder, zone: "Asia/Kolkata", ...more } });
+    assert.equal(placed.status, 200, placed.text);
+    return placed.json.connection;
+  };
   most = 0;
   try {
-    await fn({ ask, ff, ada, join, agent, connect, tell, mine, told, paths, textAt, moveFiles, daily, bucket, db: base, isolate, bindings });
+    await fn({ ask, ff, ada, join, agent, connect, tell, mine, told, paths, textAt, moveFiles, daily, timer, granola, signIn, connectGranola, bucket, db: base, isolate, bindings });
     assert.ok(most <= 40, `a request makes ${most} queries at most, under Workers Free's 50`);
   } finally {
     globalThis.fetch = real;
@@ -16798,6 +16835,9 @@ await test("integrations: connecting — the key is tried before it is kept, sea
     assert.ok(Math.abs(Date.now() - madeAt) < 60_000);
     assert.deepEqual(connection, {
       service: "fireflies",
+      how: "key",
+      only: [],
+      typed: false,
       account: { name: "Ada", email: "ada@example.com" },
       folder: null,
       private: false,
@@ -17211,7 +17251,7 @@ await test("integrations: a connection is its person's — an owner sees whose t
     ff.meetings.M1 = meetingOf("Bo's call");
     assert.equal((await tell(hook, "M1")).status, 200);
     const { people, integrations } = (await ask("/api/meta", ada.token)).json;
-    assert.deepEqual(integrations, [{ id: "x-fireflies", name: "Fireflies" }]);
+    assert.deepEqual(integrations, [{ id: "x-fireflies", name: "Fireflies" }, { id: "x-granola", name: "Granola" }]);
     assert.ok(!people.some((p) => p.id.startsWith("x-")), "apart from the people, for apps from before there were any");
     const bot = await agent(ada.token, "Reader", ["read", "edit"]);
     assert.equal((await ask("/api/integrations", bot)).status, 403);
@@ -17244,6 +17284,285 @@ await test("integrations: a connection is its person's — an owner sees whose t
     assert.equal(base.value("SELECT COUNT(*) FROM connection_items"), 0);
     assert.equal((await tell(hook, "M1")).status, 404);
     assert.equal(base.value("SELECT COUNT(*) FROM files WHERE by_id = 'x-fireflies' AND gone = 0"), 1);
+  });
+});
+
+/** Time moved on by `ms` for the length of `fn`. */
+async function later(ms, fn) {
+  const real = Date.now;
+  Date.now = () => real() + ms;
+  try {
+    return await fn();
+  } finally {
+    Date.now = real;
+  }
+}
+const MINUTE = 60_000;
+
+await test("granola: signing in — the page there, then ours, which says whose Doklin it is and connects only on its button; good once, for its own person, for a quarter of an hour; the tokens are sealed and answered to nobody", async () => {
+  await withFireflies("granola-sign-in", async ({ ask, ada, join, agent, mine, signIn, granola, db: base }) => {
+    const { back, asking, say } = await signIn(ada.token);
+    assert.equal(back.origin + back.pathname, "https://ff.example.com/api/integrations/granola/signed-in");
+    assert.equal(asking.status, 200);
+    assert.match(asking.text, /Notes of your Granola meetings will go to Ada’s Doklin at ff\.example\.com \(ada@example\.com\)/);
+    for (const said of ["frame-ancestors 'none'", "form-action 'self'", "default-src 'none'"]) assert.ok(asking.headers.get("content-security-policy").includes(said));
+    assert.deepEqual([asking.headers.get("cache-control"), asking.headers.get("x-frame-options")], ["no-store", "DENY"]);
+    assert.equal(await mine(ada.token), undefined, "coming back connects nothing");
+    assert.ok(!granola.signing.includes("/oauth2/token"));
+
+    // The button of another site's page, which a browser says it is.
+    for (const origin of ["https://evil.example", "null"]) {
+      const body = new URLSearchParams({ state: back.searchParams.get("state"), code: back.searchParams.get("code") });
+      assert.equal((await ask(back.pathname, null, { method: "POST", body, headers: { origin } })).status, 410);
+    }
+    assert.equal(await mine(ada.token), undefined);
+
+    const done = await say();
+    assert.equal(done.status, 200);
+    assert.match(done.text, /Granola is connected/);
+    const { madeAt, ...connection } = await mine(ada.token);
+    assert.ok(Date.now() - madeAt < MINUTE);
+    assert.deepEqual(connection, {
+      service: "granola",
+      how: "signin",
+      account: { name: "", email: "ada@granola.example" },
+      folder: null,
+      private: false,
+      heardAt: null,
+      unsigned: false,
+      checks: { every: 180, last: null, next: null },
+      only: [],
+      typed: false,
+      trouble: null,
+      troubleAt: null,
+      waiting: 0,
+      recent: [],
+    });
+    const [token] = granola.access.keys();
+    const row = base.rows("SELECT * FROM connections")[0];
+    assert.ok(!JSON.stringify(row).includes(token) && row.key.length > 40, "sealed");
+    assert.equal(base.value("SELECT COUNT(*) FROM connection_sign_ins"), 0);
+    assert.equal((await say()).status, 410, "good once");
+
+    // Nobody's, too late, or no: nothing is connected.
+    const bo = await join("Bo");
+    const no = await signIn(bo.token, { no: true });
+    assert.equal(no.asking.status, 200);
+    assert.match(no.asking.text, /Nothing was connected/);
+    assert.equal((await no.say()).status, 410, "and it is over");
+    const slow = await signIn(bo.token);
+    await later(16 * MINUTE, async () => assert.equal((await slow.say()).status, 410));
+    const gone = await signIn(bo.token);
+    await ask(`/api/auth/members/${bo.member.id}`, ada.token, { method: "DELETE" });
+    assert.equal((await gone.say()).status, 410, "a person removed meanwhile");
+    assert.equal(base.value("SELECT COUNT(*) FROM connection_sign_ins WHERE member_id = ?", bo.member.id), 0);
+    for (const query of ["", "?state=x&code=y", `?state=${"0".repeat(64)}&code=y`, `?state=${back.searchParams.get("state")}&code=y&iss=https%3A%2F%2Fevil.example`]) {
+      assert.equal((await ask(`/api/integrations/granola/signed-in${query}`, null)).status, 410, query);
+    }
+    assert.equal(base.value("SELECT COUNT(*) FROM connections"), 1);
+
+    // What each service has, and an agent never.
+    assert.equal((await ask("/api/integrations/fireflies/sign-in", ada.token, { method: "POST" })).status, 404);
+    assert.equal((await ask("/api/integrations/granola/key", ada.token, { method: "PUT", body: { key: "ada-key-0001" } })).status, 404);
+    assert.equal((await ask("/api/integrations/granola/webhook", ada.token)).status, 404);
+    const bot = await agent(ada.token, "Reader", ["read", "edit"]);
+    assert.equal((await ask("/api/integrations/granola/sign-in", bot, { method: "POST" })).status, 403);
+
+    granola.down = true;
+    const down = await ask("/api/integrations/granola/sign-in", ada.token, { method: "POST" });
+    assert.deepEqual([down.status, down.json.error], [503, "Granola isn't answering. Try again in a moment."]);
+    granola.down = false;
+
+    // Disconnected: Granola is told to take the tokens no more.
+    assert.equal((await ask("/api/integrations/granola", ada.token, { method: "DELETE" })).status, 204);
+    assert.equal(granola.signing.at(-1), "/oauth2/revoke");
+    assert.deepEqual([granola.access.size, granola.refresh.size], [0, 0]);
+  });
+});
+
+await test("granola: a check makes a note of each meeting taken down since connecting, and never a second — with its summary as Granola divides it, its people and a link; an earlier one, one somebody shared and one with no summary yet are none", async () => {
+  await withFireflies("granola-notes", async ({ ask, ada, mine, paths, textAt, timer, granola, connectGranola, db: base }) => {
+    const HOUR = 60 * MINUTE;
+    granola.meetings.push(granolaMeeting("Before", "From before", { made: Date.now() - 2 * HOUR }));
+    granola.meetings.push(granolaMeeting("Launch", 'Weekly "sync" & <launch>', { made: Date.now() + MINUTE, at: Date.now() - MINUTE }));
+    granola.meetings.push(granolaMeeting("Shared", "Somebody else's", { made: Date.now() + MINUTE, at: Date.now(), shared: true }));
+    granola.meetings.push(granolaMeeting("Empty", "Just over", { made: Date.now() + MINUTE, at: Date.now(), summary: "" }));
+    await connectGranola(ada.token);
+    assert.equal(granola.asked.filter(([name]) => name !== "get_account_info").length, 0, "nothing is asked until it is time");
+
+    await timer();
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(Date.now() - MINUTE);
+    const name = `Meetings/${day} Weekly "sync" & <launch>.md`;
+    assert.deepEqual(paths(), [name]);
+    assert.equal(
+      textAt(name),
+      [
+        `[Notes in Granola](https://notes.granola.ai/d/${granola.meetings[1].id}) · Ada Lovelace, Omar`,
+        "## Summary",
+        "### Launch",
+        "- **Date:** the 4th\n  - Omar writes the notes",
+        "### Next Steps",
+        "- **Send the draft** (Omar)\\\n  By Friday.",
+      ].join("\n\n") + "\n",
+    );
+    assert.equal(base.rows("SELECT by_id FROM files WHERE path = ?", name)[0].by_id, "x-granola");
+    let connection = await mine(ada.token);
+    assert.ok(connection.checks.last !== null && connection.checks.next - Date.now() > 179 * MINUTE, "the next one in three hours");
+    assert.deepEqual(connection.recent.map((r) => [r.state, r.why ?? null, r.title]).sort(), [["in", null, `${day} Weekly "sync" & <launch>`], ["waiting", "summary", `${day} Just over`]].sort());
+    assert.equal(connection.waiting, 0, "one that waits for its summary can't be hurried");
+
+    // Not its time: one query, and Granola is not asked.
+    const asked = granola.asked.length;
+    assert.equal(await timer(), 1);
+    assert.equal(granola.asked.length, asked);
+
+    // Three hours on: an access token of an hour is renewed, and one that has no
+    // summary still is not read again until Granola says it changed.
+    const reads = () => granola.asked.filter(([tool]) => tool === "get_meetings").length;
+    const before = reads();
+    await later(3 * HOUR + MINUTE, async () => {
+      await timer();
+      assert.equal(reads(), before);
+      assert.equal(granola.refresh.size, 1);
+    });
+    Object.assign(granola.meetings[3], { summary: "Short and good.", changed: Date.now() + 4 * HOUR });
+    granola.streams = true;
+    await later(6 * HOUR + 2 * MINUTE, timer);
+    assert.deepEqual(paths(), [`Meetings/${day} Just over.md`, name]);
+    assert.ok(textAt(`Meetings/${day} Just over.md`).endsWith("\n\n## Summary\n\nShort and good.\n"));
+
+    // One deleted stays so, one renamed there stays as it is here.
+    base.run("UPDATE files SET gone = 1 WHERE path = ?", name);
+    granola.meetings[1].title = "Another name";
+    granola.meetings[1].changed = Date.now() + 8 * HOUR;
+    await later(9 * HOUR + 3 * MINUTE, timer);
+    assert.deepEqual(paths(), [`Meetings/${day} Just over.md`]);
+  });
+});
+
+await test("granola: settings — how often it is checked, its folders, what was typed; and Check now asks at once, one note a request until all are in", async () => {
+  await withFireflies("granola-settings", async ({ ask, ada, mine, paths, textAt, timer, granola, connectGranola }) => {
+    const HOUR = 60 * MINUTE;
+    const patch = (body) => ask("/api/integrations/granola", ada.token, { method: "PATCH", body });
+    await connectGranola(ada.token, { space: "", dir: "" });
+    await timer();
+    for (const every of [15, 30, 60, 180, 360, 1440]) {
+      const { checks } = (await patch({ every })).json.connection;
+      assert.deepEqual([checks.every, Math.round((checks.next - checks.last) / MINUTE)], [every, every]);
+    }
+    for (const body of [{ every: 5 }, { every: "60" }, { typed: 1 }, { only: "x" }, { only: [{ id: "sales", name: "Sales" }] }, { only: Array.from({ length: 11 }, () => ({ id: "fol_sales00000001", name: "Sales" })) }]) {
+      assert.equal((await patch(body)).status, 400, JSON.stringify(body));
+    }
+    // Sooner than what is left of the last wait is now.
+    await later(2 * HOUR, async () => {
+      const { checks } = (await patch({ every: 60 })).json.connection;
+      assert.ok(checks.next <= Date.now());
+    });
+
+    const folders = await ask("/api/integrations/granola/folders", ada.token, { method: "POST" });
+    assert.deepEqual(folders.json, { folders: [{ id: "fol_sales00000001", name: "Sales" }, { id: "fol_standup000001", name: "Standup" }] });
+    const only = [{ id: "fol_sales00000001", name: "Sales" }];
+    assert.deepEqual((await patch({ only, typed: true })).json.connection.only, only);
+
+    const made = Date.now() + 1000;
+    const at = Date.now() - 1000;
+    granola.pageSize = 2;
+    for (const n of [1, 2, 3]) granola.meetings.push(granolaMeeting(`Sale${n}`, `Sale ${n}`, { made, at: at - n, folders: ["fol_sales00000001"], typed: n === 1 ? "- Ask about *price*\n- [x](https://evil.example)" : "" }));
+    granola.meetings.push(granolaMeeting("Other", "Not a sale", { made, at }));
+    const seen = [];
+    for (let i = 0; i < 5; i += 1) {
+      const { connection } = (await ask("/api/integrations/granola/catch-up", ada.token, { method: "POST" })).json;
+      seen.push([connection.waiting, paths().length]);
+      if (connection.waiting === 0) break;
+    }
+    assert.deepEqual(seen, [[2, 1], [1, 2], [0, 3]]);
+    assert.equal(granola.asked.filter(([tool, args]) => tool === "search_meetings" && args.folder_id).length, 2, "the list, two pages of it, was asked for once");
+    const sale = paths().find((p) => p.endsWith("Sale 1.md"));
+    assert.ok(textAt(sale).endsWith("\n\n## Typed notes\n\n- Ask about \\*price\\*\n- \\[x](https://evil.example)\n"), textAt(sale));
+    assert.ok(!paths().some((p) => p.includes("Not a sale")));
+
+    // Put in the folder a day later, it is found: what is listed is a week.
+    granola.meetings.at(-1).folders.push("fol_sales00000001");
+    await later(26 * HOUR, timer);
+    assert.ok(paths().some((p) => p.includes("Not a sale")));
+    assert.equal((await mine(ada.token)).checks.every, 1440 / 24);
+  });
+});
+
+await test("granola: signed out there, its person is told once, and signing in again brings in what came meanwhile; out of reach, it is tried again in half an hour and told after a day; two that ask at a time never sign it out", async () => {
+  await withFireflies("granola-trouble", async ({ ask, ada, mine, told, paths, timer, granola, signIn, connectGranola, db: base }) => {
+    const HOUR = 60 * MINUTE;
+    await connectGranola(ada.token);
+    await timer();
+    const meeting = (n) => granola.meetings.push(granolaMeeting(`M${n}`, `Meeting ${n}`, { made: Date.now() + 1000, at: Date.now() - 1000 }));
+
+    // At once, twice: one asks, the other leaves it to it.
+    meeting(1);
+    await later(3 * HOUR + MINUTE, async () => {
+      const [a, b] = await Promise.all([0, 1].map(() => ask("/api/integrations/granola/catch-up", ada.token, { method: "POST" })));
+      assert.deepEqual([a.status, b.status], [200, 200]);
+    });
+    assert.equal(paths().length, 1);
+    assert.equal((await mine(ada.token)).trouble, null);
+
+    granola.down = true;
+    await later(7 * HOUR, async () => {
+      await timer();
+      const { trouble, checks } = await mine(ada.token);
+      assert.equal(trouble, null);
+      assert.ok(checks.next - Date.now() <= 30 * MINUTE && checks.next > Date.now());
+    });
+    await later(32 * HOUR, async () => {
+      await timer();
+      assert.equal((await mine(ada.token)).trouble, "down");
+      const [one, ...more] = await told(ada.token);
+      assert.deepEqual([one.kind, one.actor, one.trouble, more.length], ["integration", "x-granola", "down", 0]);
+    });
+    granola.down = false;
+    await later(33 * HOUR, async () => {
+      await timer();
+      assert.equal((await mine(ada.token)).trouble, null);
+      assert.equal((await told(ada.token)).length, 0);
+    });
+
+    granola.signOut();
+    meeting(2);
+    await later(37 * HOUR, async () => {
+      await timer();
+      await timer();
+      assert.equal((await mine(ada.token)).trouble, "key");
+      const [one, ...more] = await told(ada.token);
+      assert.deepEqual([one.trouble, more.length], ["key", 0]);
+      assert.equal((await ask("/api/integrations/granola/folders", ada.token, { method: "POST" })).json.error, "Granola signed you out. Sign in again, and then choose.");
+      assert.equal(await timer(), 1, "and it is asked no more");
+      const { say } = await signIn(ada.token);
+      assert.equal((await say()).status, 200);
+      assert.equal((await told(ada.token)).length, 0);
+      await timer();
+      assert.equal(paths().length, 2);
+      assert.equal((await mine(ada.token)).trouble, null);
+    });
+    assert.equal(base.value("SELECT COUNT(*) FROM connections"), 1);
+  });
+});
+
+await test("granola: more than a run of the timer has the queries for goes on in the next, and nobody waits behind an account that can't be checked", async () => {
+  await withFireflies("granola-runs", async ({ ada, join, paths, timer, granola, connectGranola, db: base }) => {
+    const bo = await join("Bo");
+    await connectGranola(ada.token);
+    await connectGranola(bo.token, { space: "", dir: "Bo" });
+    for (let n = 0; n < 5; n += 1) granola.meetings.push(granolaMeeting(`Many${n}`, `Many ${n}`, { made: Date.now() + 1000, at: Date.now() - 1000 }));
+    // One account, seen by two people here: a note is one in a section, whoever's connection.
+    let runs = 0;
+    for (; runs < 12 && base.value("SELECT COUNT(*) FROM connection_items WHERE state = 'waiting'") + (runs === 0 ? 1 : 0) > 0; runs += 1) await later(runs * 5 * MINUTE, timer);
+    assert.ok(runs <= 10, `${runs} runs`);
+    assert.equal(paths().length, 5);
+    assert.equal(base.value("SELECT COUNT(*) FROM connections WHERE check_at < ?", Date.now() + 60 * MINUTE), 0, "and then each waits its three hours");
+    // Ada is signed out there: hers stops, and Bo's goes on.
+    base.run("UPDATE connections SET trouble = 'key', check_at = 1 WHERE member_id = ?", ada.member.id);
+    granola.meetings.push(granolaMeeting("Last", "The last one", { made: Date.now() + 1000, at: Date.now() - 1000 }));
+    await later(4 * 60 * MINUTE, timer);
+    assert.ok(paths().some((p) => p.includes("The last one")));
   });
 });
 
