@@ -273,8 +273,8 @@ impl Notices {
 /// So is a Drive share, which the poll never lists: "Sherin shared
 /// “logo.svg” with you", opening in the Drive. A browser names one the same
 /// way (`named`, src/web/workspace.ts): change both. An integration that
-/// stopped is about no place at all: it opens the integration's own page
-/// (`integration_text`).
+/// stopped, and an agent that is not called any more, are about no place at
+/// all: each opens its own page (`integration_text`, `webhook_text`).
 pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord) -> Option<Notification> {
     let kind = row.kind()?;
     let section = naming.sections.get(&row.space);
@@ -292,24 +292,26 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
     let (name, path, dir) = match kind {
         _ if drive.is_some() => (row.name.clone(), None, false),
         NotificationKind::Unowned => (row.name.clone(), None, false),
-        NotificationKind::Integration => (None, None, false),
+        NotificationKind::Integration | NotificationKind::Webhook => (None, None, false),
         NotificationKind::Shared => {
             let item = section.and_then(|section| section.item.clone());
             let dir = item.as_ref().is_some_and(|(_, dir)| *dir);
             (section.map(|section| section.name.clone()), item.map(|(path, _)| path), dir)
         }
-        NotificationKind::Mention | NotificationKind::Tagged => {
+        NotificationKind::Mention | NotificationKind::Tagged | NotificationKind::Answered => {
             let path = row.file.as_deref().and_then(|file| located.find(Some(&row.space), file));
             let name = path.as_deref().map(|path| split_name(path.rsplit('/').next().unwrap_or(path)).0.to_string());
             (name, path, false)
         }
     };
     let by = naming.people.get(&row.actor).cloned().unwrap_or_else(|| row.actor.clone());
-    let section = section.filter(|_| kind != NotificationKind::Integration).map(|section| section.name.clone());
+    let nowhere = matches!(kind, NotificationKind::Integration | NotificationKind::Webhook);
+    let section = section.filter(|_| !nowhere).map(|section| section.name.clone());
     // A `tagged` one says its tag; the worker always gives one.
     let made = row.tag.as_deref().map_or_else(|| "named you on".to_string(), |tag| format!("made you {tag} of"));
     let text = match (kind, &name, &section) {
         (NotificationKind::Integration, _, _) => integration_text(&by, row.trouble.as_deref()),
+        (NotificationKind::Webhook, _, _) => webhook_text(&by, row.trouble.as_deref()),
         (NotificationKind::Tagged, Some(name), _) if on_file => format!("{by} {made} “{name}”"),
         (NotificationKind::Tagged, None, Some(section)) if on_file => format!("{by} {made} a file in {section}"),
         (NotificationKind::Tagged, None, None) if on_file => format!("{by} {made} a file"),
@@ -327,6 +329,9 @@ pub(crate) fn named(naming: &Naming, located: &Located, row: &NotificationRecord
         (NotificationKind::Tagged, Some(name), _) => format!("{by} {made} “{name}”"),
         (NotificationKind::Tagged, None, Some(section)) => format!("{by} {made} a document in {section}"),
         (NotificationKind::Tagged, None, None) => format!("{by} {made} a document"),
+        (NotificationKind::Answered, Some(name), _) => format!("{by} answered you in “{name}”"),
+        (NotificationKind::Answered, None, Some(section)) => format!("{by} answered you in a document in {section}"),
+        (NotificationKind::Answered, None, None) => format!("{by} answered you in a document"),
     };
     Some(Notification {
         id: row.id.clone(),
@@ -354,6 +359,19 @@ fn integration_text(service: &str, trouble: Option<&str>) -> String {
         Some("folder") => format!("The folder {service} puts your notes in can't be opened. Choose another one"),
         Some("full") => format!("The folder {service} puts your notes in is full. Choose another one"),
         _ => format!("{service} stopped bringing in your notes for a while"),
+    }
+}
+
+/// What an agent that is not called any more says: why, and what its person
+/// does about it. The browser and the worker say the same (`webhookText`,
+/// cloud-worker/src/notificationWords.ts): change both.
+fn webhook_text(agent: &str, trouble: Option<&str>) -> String {
+    match trouble {
+        Some("limit") => format!("Calls to {agent} about files are paused: there were as many today as you allow"),
+        Some("unreachable") => format!("{agent} can't be reached, so calls to it about files are paused"),
+        Some("key") => format!("The key for {agent} was refused, so calls to it are paused. Paste a new one"),
+        Some("folder") => format!("You can't open a folder {agent} is called about any more. Choose another one"),
+        _ => format!("Calls to {agent} are paused"),
     }
 }
 

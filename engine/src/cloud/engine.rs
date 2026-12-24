@@ -35,6 +35,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
+use super::agent_tags::{self, Look, Tags};
 use super::hand::Hand;
 use super::manifest::{
     lease_key, valid_rel_path, Beat, LeaseEntry, Manifest, PollResponse, SpaceEntry,
@@ -331,8 +332,11 @@ pub enum EngineCmd {
     /// somebody it could not name and asked the domain who is here: the
     /// directory, and when it was heard.
     Met(Box<Meta>, Instant),
-    /// A request made beside the task (`notices::List`) heard this of the
-    /// device: the status, as if the task had heard it.
+    /// This person tagged an agent in a comment (`agent_tags::Desk`): the
+    /// domain is told once it has the comment, which may be now.
+    AgentTagged,
+    /// A request made beside the task (`notices::List`, `agent_tags::Desk`)
+    /// heard this of the device: the status, as if the task had heard it.
     Heard(RemoteError),
     Shutdown,
 }
@@ -608,6 +612,9 @@ pub struct Engine<R: Remote> {
     owners: BTreeMap<String, String>,
     /// The workspace agents of that directory: nobody's, and never a person.
     workspace_agents: BTreeSet<String>,
+    /// This person's own agents that have a webhook: whom they can tag in a
+    /// comment.
+    called: BTreeSet<String>,
     /// The integrations, by the ids their notes are signed with: nobody.
     integrations: BTreeSet<String>,
     /// The people of that directory who were removed: named still, and
@@ -640,6 +647,9 @@ pub struct Engine<R: Remote> {
     /// domain last said, the newest shown, and what a row is named with —
     /// shared with the list, which reads them beside the task.
     notices: Arc<Mutex<Notices>>,
+    /// The agents this person tagged in comments, shared with what calls them
+    /// beside the task.
+    agent_tags: Arc<Mutex<Tags>>,
     /// The request count, the allowances, the bulk lane (pace.rs).
     pacer: Arc<Mutex<Pacer>>,
     /// Workspace-relative paths the app wrote since they last went up: a
@@ -704,6 +714,7 @@ impl<R: Remote> Engine<R> {
         }
         let pacer = Arc::new(Mutex::new(Pacer::new(remote.usage().clone())));
         let notices = Arc::new(Mutex::new(Notices::new(&cfg.state_dir)));
+        let agent_tags = Arc::new(Mutex::new(Tags::new(&cfg.state_dir)));
         let push_held = push::Held::read(&cfg.state_dir);
         let hand = Hand::read(&cfg.state_dir);
         let located = Arc::new(Mutex::new(Located::new(cfg.root.clone())));
@@ -736,6 +747,7 @@ impl<R: Remote> Engine<R> {
             people: BTreeMap::new(),
             owners: BTreeMap::new(),
             workspace_agents: BTreeSet::new(),
+            called: BTreeSet::new(),
             integrations: BTreeSet::new(),
             gone: BTreeSet::new(),
             people_at: None,
@@ -749,6 +761,7 @@ impl<R: Remote> Engine<R> {
             leases: None,
             take_over: None,
             notices,
+            agent_tags,
             pacer,
             touched: HashSet::new(),
             app_moves: Vec::new(),
@@ -1064,6 +1077,7 @@ impl<R: Remote> Engine<R> {
                 name: name.clone(),
                 person: self.owners.get(id).cloned(),
                 workspace_agent: self.workspace_agents.contains(id),
+                webhook: self.called.contains(id),
                 integration: self.integrations.contains(id),
                 gone: self.gone.contains(id),
             })
@@ -1232,6 +1246,20 @@ impl<R: Remote> Engine<R> {
             stopped: self.stopped.clone(),
             root: self.root_key(),
             domain: self.cfg.domain.clone(),
+            task,
+        }
+    }
+
+    /// Where this workspace's tags of agents are said and read, beside the
+    /// task (`cloud_agent_tag`).
+    pub(crate) fn tag_desk(&self, task: Option<mpsc::UnboundedSender<EngineCmd>>) -> agent_tags::Desk<R> {
+        agent_tags::Desk {
+            remote: self.remote.clone(),
+            tags: self.agent_tags.clone(),
+            located: self.located.clone(),
+            events: self.events.clone(),
+            stopped: self.stopped.clone(),
+            root: self.root_key(),
             task,
         }
     }
@@ -1523,7 +1551,7 @@ impl<R: Remote> Engine<R> {
     /// sections whose state, or place, changed since the last time. Between
     /// turns of the task, never inside a pass, where a unit is out of the map
     /// while its cycle runs.
-    fn publish_located(&self) {
+    pub(crate) fn publish_located(&self) {
         let mut located = lock(&self.located);
         let mut changed = located.retain(|id| self.units.contains_key(id));
         for unit in self.units.values() {
@@ -1625,6 +1653,7 @@ impl<R: Remote> Engine<R> {
         self.push_on = meta.push;
         self.owners = meta.people.iter().filter_map(|p| Some((p.id.clone(), p.person.clone()?))).collect();
         self.workspace_agents = meta.people.iter().filter(|p| p.workspace_agent).map(|p| p.id.clone()).collect();
+        self.called = meta.people.iter().filter(|p| p.webhook).map(|p| p.id.clone()).collect();
         self.gone = meta.people.iter().filter(|p| p.gone).map(|p| p.id.clone()).collect();
         self.integrations = meta.integrations.iter().map(|p| p.id.clone()).collect();
         lock(&self.notices).met(self.people.clone(), heard);
@@ -1892,6 +1921,7 @@ impl<R: Remote> Engine<R> {
                 }
                 self.end_shares().await;
                 self.tell_mentioned().await;
+                self.release_tags();
                 self.set_status(self.settled_phase(), None);
                 if !changed.is_empty() {
                     // Something arrived from another device, so the versioner
@@ -1906,6 +1936,44 @@ impl<R: Remote> Engine<R> {
             None | Some(RemoteError::Conflict) | Some(RemoteError::TooOld(_)) => Ok(()),
             Some(e) => Err(e),
         }
+    }
+
+    /// The tags whose comment the domain now has, as this device last synced
+    /// the note, are said (`agent_tags::Desk::deliver`): after a pass that
+    /// went through, with a poll that runs none, and at once for one just
+    /// made.
+    pub(crate) fn release_tags(&self) {
+        lock(&self.agent_tags).release(|sought| {
+            // By its file's id, wherever that is by now; before it has one,
+            // by where the app said the note is.
+            let by_id = sought.file.and_then(|file| {
+                let mut held = self.units.values().filter(|unit| !unit.gone);
+                held.find_map(|unit| unit.state.files.get(file).map(|f| (unit, f.path.clone())))
+            });
+            let found = by_id.or_else(|| {
+                let (id, rel) = self.place(sought.path)?;
+                self.units.get(&id).map(|unit| (unit, rel))
+            });
+            let Some((unit, rel)) = found else { return Look::Nowhere };
+            let says = |raw: Vec<u8>| {
+                let said = crate::sidecar::comment_in(&String::from_utf8_lossy(&raw), sought.thread, sought.comment)?;
+                let agent = self.people.get(sought.agent)?;
+                agent_tags::names_agent(&said, agent).then_some(said)
+            };
+            let sidecar = crate::sidecar::sidecar_of(&rel);
+            let (file, path) = (unit.synced_id(&rel), unit.ws_rel(&rel));
+            let synced = unit.synced_id(&sidecar).and_then(|fid| std::fs::read(unit.base_path(&fid)).ok()).and_then(says);
+            match (synced, file) {
+                (Some(said), Some(file)) => {
+                    let space = if unit.is_library() { String::new() } else { unit.id.clone() };
+                    Look::Synced { space, file, path, said }
+                }
+                (_, file) => match std::fs::read(unit.abs(&sidecar)).ok().and_then(says) {
+                    Some(_) => Look::Here { file, path },
+                    None => Look::Nowhere,
+                },
+            }
+        });
     }
 
     /// Say whom this device's pushes newly mentioned (`Unit::queue_mentions`):
@@ -3709,6 +3777,7 @@ impl<R: Remote> Engine<R> {
     /// The app moved `from` to `to` (workspace-relative): a tip for the next
     /// pass that goes through.
     pub(crate) fn app_moved(&mut self, from: String, to: String) {
+        lock(&self.agent_tags).moved(&from, &to);
         self.app_moves.push((from, to));
     }
 
@@ -3996,6 +4065,7 @@ impl<R: Remote> Engine<R> {
             }
             // With no pass to say them after: mentions still owed.
             self.tell_mentioned().await;
+            self.release_tags();
         }
         // After the pass, which is what brings a document somebody was
         // mentioned in: it is then here to name.
@@ -4342,6 +4412,7 @@ impl<R: Remote> Engine<R> {
                         self.refresh_status();
                     }
                     Some(EngineCmd::Heard(e)) => self.heard_failure(&e),
+                    Some(EngineCmd::AgentTagged) => self.release_tags(),
                     Some(EngineCmd::Follow { space, file, reply }) => {
                         if self.follow(space.as_deref(), &file).is_none() && self.can_cycle() {
                             let _ = self.poll_and_maybe_cycle(false).await;

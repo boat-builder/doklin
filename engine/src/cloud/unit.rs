@@ -2140,6 +2140,11 @@ impl<R: Remote> Unit<R> {
         let _ = std::fs::remove_file(abs);
     }
 
+    /// The id of the file at `rel`, when this device has synced it.
+    pub(crate) fn synced_id(&self, rel: &str) -> Option<String> {
+        self.state.files.iter().find(|(_, st)| st.path == rel).map(|(fid, _)| fid.clone())
+    }
+
     pub(crate) fn file_id_at(&self, rel: &str) -> Option<String> {
         self.state
             .files

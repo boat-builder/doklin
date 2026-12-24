@@ -97,6 +97,15 @@ impl Located {
         };
         self.sections.get(space.unwrap_or(LIBRARY)).and_then(found).or_else(|| self.sections.values().find_map(found))
     }
+
+    /// The file at `path` (workspace-relative): the section it is in, and
+    /// its id. None for one no list carries yet.
+    pub(crate) fn file_at(&self, path: &str) -> Option<(String, String)> {
+        self.sections.iter().find_map(|(section, row)| {
+            let (file, _) = row.files.iter().find(|(_, at)| *at == path)?;
+            Some((section.clone(), file.clone()))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -143,5 +152,7 @@ mod tests {
         assert_eq!(located.find(None, "f-budget").as_deref(), Some("Library/budget.md"));
         assert_eq!(located.find(Some("s-ffffffff"), "f-budget").as_deref(), Some("Library/budget.md"), "not on disk there");
         assert_eq!(located.find(None, "f-other"), None);
+        assert_eq!(located.file_at("My files/Finance/budget.md"), Some(("s-0a1b2c3d".to_string(), "f-budget".to_string())));
+        assert_eq!(located.file_at("Library/other.md"), None);
     }
 }

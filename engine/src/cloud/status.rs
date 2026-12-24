@@ -63,6 +63,10 @@ pub const EV_DRIVE_UPLOADED: &str = "cloud-drive-uploaded";
 /// cache: bytes of version number `version` so far, of how many.
 pub const EV_DRIVE_LOADING: &str = "cloud-drive-loading";
 
+/// `{root, path, tags: [AgentTag]}` — what became of a tag of an agent on
+/// the note at `path`, workspace-relative: every tag of it (agent_tags.rs).
+pub const EV_AGENT_TAGS: &str = "cloud-agent-tags";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Phase {
@@ -434,6 +438,9 @@ pub struct DirectoryPerson {
     pub person: Option<String>,
     /// A workspace agent: nobody's — never a person, and never mentioned.
     pub workspace_agent: bool,
+    /// An agent of this device's person that they can tag in a comment: it
+    /// has a webhook to be called at (agent_tags.rs).
+    pub webhook: bool,
     /// An integration, by the id its notes are signed with: nobody, so never
     /// a person and never mentioned.
     pub integration: bool,

@@ -150,7 +150,13 @@ struct FakeWorker {
     /// an agent: `/api/meta` lists them after the people, so an `a-` id in a
     /// manifest gets a name the same way an `m-` id does.
     agents: BTreeMap<String, String>,
-    /// What each person was told: the `notifications` table, a row per
+    /// The agents that have a webhook: whom their person can tag.
+    hooked: BTreeSet<String>,
+    /// Every tag a device said (`webhook_calls`), and what its line says.
+    agent_tags: Vec<(String, NewAgentTag, AgentTag)>,
+    /// What this many tags are answered with, first to last.
+    tag_failures: Vec<RemoteError>,
+    /// What each person person was told: the `notifications` table, a row per
     /// person told, holding ids alone (cloud-worker/src/notifications.ts).
     told: Vec<Told>,
     /// The people who were removed, id -> name: still in the directory, as
@@ -920,6 +926,7 @@ impl Remote for FakeRemote {
                     id: id.clone(),
                     name: name.clone(),
                     person: b.superadmin.clone(),
+                    webhook: b.superadmin.as_ref() == you.as_ref().map(|you| &you.member_id) && b.hooked.contains(id),
                     ..Default::default()
                 }))
                 .collect();
@@ -1123,6 +1130,47 @@ impl Remote for FakeRemote {
                 t.read = true;
             }
             Ok(b.unread_of(&me).unread)
+        }
+    }
+
+    /// `postTag` (cloud-worker/src/webhooks.ts): an agent is called once for
+    /// a tag, however often it is said.
+    fn tag_agent(&self, agent: &str, tag: &NewAgentTag) -> impl std::future::Future<Output = RemoteResult<AgentTag>> + Send {
+        let (this, agent, tag) = (self.clone(), agent.to_string(), tag.clone());
+        async move {
+            this.ready()?;
+            let mut b = this.be.lock().unwrap();
+            if !b.tag_failures.is_empty() {
+                return Err(b.tag_failures.remove(0));
+            }
+            if !b.hooked.contains(&agent) {
+                return Err(RemoteError::Other("That agent has no webhook, so nothing can call it.".into()));
+            }
+            let same = |(who, said, _): &&(String, NewAgentTag, AgentTag)| {
+                (who, &said.file, &said.thread, said.comment) == (&agent, &tag.file, &tag.thread, tag.comment)
+            };
+            if let Some((_, _, told)) = b.agent_tags.iter().find(same) {
+                return Ok(told.clone());
+            }
+            let told = AgentTag {
+                agent: agent.clone(),
+                thread: tag.thread.clone(),
+                comment: tag.comment,
+                state: "sent".into(),
+                why: None,
+                at: now_ms(),
+            };
+            b.agent_tags.push((agent, tag, told.clone()));
+            Ok(told)
+        }
+    }
+
+    fn agent_tags(&self, space: &str, file: &str) -> impl std::future::Future<Output = RemoteResult<Vec<AgentTag>>> + Send {
+        let (this, space, file) = (self.clone(), space.to_string(), file.to_string());
+        async move {
+            this.ready()?;
+            let b = this.be.lock().unwrap();
+            Ok(b.agent_tags.iter().filter(|(_, tag, _)| (&tag.space, &tag.file) == (&space, &file)).map(|(_, _, told)| told.clone()).collect())
         }
     }
 
@@ -12359,4 +12407,198 @@ async fn a_launch_reads_only_the_lists_that_moved_while_the_app_was_closed() {
     be.lock().unwrap().offline = true;
     assert!(alice.engine.first_contact_for_test().await.is_err());
     assert_eq!(alice.phase(), Phase::Offline);
+}
+
+/* ---------- Tagging an agent in a comment ---------- */
+
+const BOT: &str = "a-bot";
+/// When the comment of these tests was written: a sidecar keeps the
+/// milliseconds, a tag does not.
+const SAID_AT: u64 = 1_766_500_000_123;
+
+/// Ada's device, her agent *Research bot* with a webhook, and a note.
+async fn with_bot(be: &SharedWorker) -> Device {
+    {
+        let mut b = be.lock().unwrap();
+        b.agents.insert(BOT.into(), "Research bot".into());
+        b.hooked.insert(BOT.into());
+    }
+    let mut ada = device("Ada", be);
+    ada.write("Plan.md", "The plan.\n");
+    ada.sync().await;
+    ada
+}
+
+/// The app saves a comment on the note at `stem`: its marker, and what it says.
+fn comments(d: &Device, stem: &str, thread: &str, body: &str) {
+    d.write(&format!("{stem}.md"), &format!("The {{==plan==}}{{>>#{thread}<<}}.\n"));
+    let said = serde_json::json!({ "t": "mthread", "id": thread, "comments": [{ "author": "Ada", "at": SAID_AT, "body": body }] });
+    d.write(&format!("{stem}.meta.jsonl"), &format!("{{\"doklin\":\"meta\",\"v\":1}}\n{said}\n"));
+}
+
+/// What the domain was told an agent was tagged with: (the comment, its words).
+fn tags_said(be: &SharedWorker) -> Vec<(u64, String)> {
+    be.lock().unwrap().agent_tags.iter().map(|(_, tag, _)| (tag.comment, tag.said.clone())).collect()
+}
+
+fn states(tags: &[AgentTag]) -> Vec<&str> {
+    tags.iter().map(|tag| tag.state.as_str()).collect()
+}
+
+#[tokio::test]
+async fn an_agent_tagged_in_a_comment_is_called_once_the_domain_has_the_comment() {
+    let be = fake_worker();
+    let mut ada = with_bot(&be).await;
+    let desk = ada.engine.tag_desk(None);
+    let directory = ada.engine.directory(false).await;
+    assert!(directory.iter().find(|p| p.id == BOT).unwrap().webhook, "one she can tag");
+
+    // Said before the note is even saved, as the app says it.
+    assert_eq!(states(&desk.tag("Library/Plan.md", BOT, "c7k2x9", SAID_AT)), ["waiting"]);
+    ada.engine.release_tags();
+    desk.deliver().await;
+    assert!(tags_said(&be).is_empty());
+    comments(&ada, "Plan", "c7k2x9", "@Research bot is this right?");
+    ada.engine.release_tags();
+    desk.deliver().await;
+    assert!(tags_said(&be).is_empty(), "on this device alone");
+
+    ada.cycle().await;
+    desk.deliver().await;
+    assert_eq!(tags_said(&be), [(SAID_AT / 1000 * 1000, "@Research bot is this right?".to_string())]);
+    let told = ada.events.of(EV_AGENT_TAGS);
+    assert_eq!((told.len(), &told[0]["path"], &told[0]["tags"][0]["state"]), (1, &serde_json::json!("Library/Plan.md"), &serde_json::json!("sent")));
+    ada.engine.publish_located();
+    assert_eq!(states(&desk.on("Library/Plan.md").await), ["sent"]);
+    assert!(desk.on("Library/Other.md").await.is_empty());
+
+    // Once the comment is there, a tag goes at once. Said again, it is the same one.
+    assert_eq!(states(&desk.tag("Library/Plan.md", BOT, "c7k2x9", SAID_AT)), ["waiting"]);
+    ada.engine.release_tags();
+    desk.deliver().await;
+    assert_eq!((tags_said(&be).len(), states(&desk.on("Library/Plan.md").await)), (1, vec!["sent"]));
+}
+
+#[tokio::test]
+async fn a_tag_made_offline_waits_through_a_quit_a_rename_and_an_edit_of_the_comment() {
+    let be = fake_worker();
+    let mut ada = with_bot(&be).await;
+    be.lock().unwrap().offline = true;
+    ada.write("New.md", "Written on a train.\n");
+    for (stem, thread) in [("Plan", "c7k2x9"), ("New", "c8k2x9")] {
+        ada.engine.tag_desk(None).tag(&format!("Library/{stem}.md"), BOT, thread, SAID_AT);
+        comments(&ada, stem, thread, "@Research bot is this right?");
+    }
+    let _ = ada.engine.cycle().await;
+    ada.engine.release_tags();
+    // The one no list carries yet is followed by the app's word, the other by its id.
+    for stem in ["Plan", "New"] {
+        ada.move_in_app(&format!("{stem}.meta.jsonl"), &format!("Next/{stem} two.meta.jsonl"));
+        ada.move_in_app(&format!("{stem}.md"), &format!("Next/{stem} two.md"));
+    }
+    comments(&ada, "Next/New two", "c8k2x9", "@research  bot is *this* right?");
+
+    let mut ada = restart(ada, &be);
+    let desk = ada.engine.tag_desk(None);
+    be.lock().unwrap().offline = false;
+    ada.cycle().await;
+    desk.deliver().await;
+    let mut said: Vec<String> = tags_said(&be).into_iter().map(|(_, said)| said).collect();
+    said.sort();
+    assert_eq!(said, ["@Research bot is this right?", "@research  bot is *this* right?"], "as each comment reads now");
+    ada.engine.publish_located();
+    assert_eq!(states(&desk.on("Library/Next/New two.md").await), ["sent"]);
+}
+
+#[tokio::test]
+async fn a_comment_that_is_gone_or_names_the_agent_no_more_calls_nobody() {
+    let be = fake_worker();
+    let mut ada = with_bot(&be).await;
+    let desk = ada.engine.tag_desk(None);
+    be.lock().unwrap().offline = true;
+    desk.tag("Library/Plan.md", BOT, "c7k2x9", SAID_AT);
+    comments(&ada, "Plan", "c7k2x9", "@Research bot is this right?");
+    let _ = ada.engine.cycle().await;
+    // Thought better of, before it synced.
+    comments(&ada, "Plan", "c7k2x9", "Is this right? The Research bot may know.");
+    be.lock().unwrap().offline = false;
+    ada.cycle().await;
+    desk.deliver().await;
+    assert!(tags_said(&be).is_empty());
+    assert_eq!(states(&desk.on("Library/Plan.md").await), ["waiting"], "the app may not have saved it yet");
+    desk.age_for_test(11 * 60 * 1000);
+    ada.engine.release_tags();
+    assert!(desk.on("Library/Plan.md").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_tag_the_domain_does_not_take_is_said_again_and_then_not_delivered() {
+    let be = fake_worker();
+    let mut ada = with_bot(&be).await;
+    let desk = ada.engine.tag_desk(None);
+    let wont = || RemoteError::Other("the domain's database isn't answering — try again in a moment".into());
+    // Cut short twice, which is no answer, then refused twice.
+    be.lock().unwrap().tag_failures = vec![RemoteError::Offline("dropped".into()), RemoteError::CutOff, wont(), wont()];
+    desk.tag("Library/Plan.md", BOT, "c7k2x9", SAID_AT);
+    comments(&ada, "Plan", "c7k2x9", "@Research bot is this right?");
+    ada.cycle().await;
+    desk.deliver().await;
+    for _ in 0..4 {
+        assert!(tags_said(&be).is_empty());
+        assert_eq!(states(&desk.on("Library/Plan.md").await), ["waiting"]);
+        ada.engine.poll_for_test().await;
+        desk.deliver().await;
+    }
+    assert_eq!(tags_said(&be).len(), 1, "said with the next poll, until it is taken");
+
+    // An agent whose webhook was removed on another device.
+    be.lock().unwrap().hooked.clear();
+    comments(&ada, "Next", "c9k2x9", "@Research bot and this?");
+    desk.tag("Library/Next.md", BOT, "c9k2x9", SAID_AT);
+    ada.cycle().await;
+    for _ in 0..3 {
+        desk.deliver().await;
+        ada.engine.poll_for_test().await;
+    }
+    assert_eq!(states(&desk.on("Library/Next.md").await), ["failed"]);
+    let mut ada = restart(ada, &be);
+    let desk = ada.engine.tag_desk(None);
+    ada.sync().await;
+    assert_eq!(states(&desk.on("Library/Next.md").await), ["failed"], "kept, for her to try again");
+    be.lock().unwrap().hooked.insert(BOT.into());
+    assert_eq!(states(&desk.tag("Library/Next.md", BOT, "c9k2x9", SAID_AT)), ["waiting"]);
+    ada.engine.release_tags();
+    desk.deliver().await;
+    assert_eq!(states(&desk.on("Library/Next.md").await), ["sent"]);
+}
+
+/// An agent of hers answered, and one that is not called any more, each
+/// worded as cloud-worker/src/notificationWords.ts words it.
+#[tokio::test]
+async fn an_answer_opens_its_note_and_a_paused_webhook_says_why() {
+    let be = fake_worker();
+    let ada = with_bot(&be).await;
+    let plan = be.lock().unwrap().manifest.files.iter().find(|(_, f)| f.path == "Plan.md").map(|(fid, _)| fid.clone()).unwrap();
+    {
+        let mut b = be.lock().unwrap();
+        b.tell(ADA, NotificationKind::Answered, BOT, "", Some(&plan));
+        for trouble in ["limit", "unreachable", "key", "folder"] {
+            b.tell(ADA, NotificationKind::Webhook, BOT, "", None);
+            b.told.last_mut().unwrap().trouble = Some(trouble.into());
+        }
+    }
+    let page = ada.notifications(None).await.unwrap();
+    let said: Vec<_> = page.items.iter().rev().map(|n| n.text.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "Research bot answered you in “Plan”",
+            "Calls to Research bot about files are paused: there were as many today as you allow",
+            "Research bot can't be reached, so calls to it about files are paused",
+            "The key for Research bot was refused, so calls to it are paused. Paste a new one",
+            "You can't open a folder Research bot is called about any more. Choose another one",
+        ]
+    );
+    let answered = page.items.last().unwrap();
+    assert_eq!((answered.path.as_deref(), &page.items[0].path, &page.items[0].section), (Some("Library/Plan.md"), &None, &None));
 }

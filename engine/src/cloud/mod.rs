@@ -9,6 +9,7 @@
 //!
 //! ```text
 //! mod.rs        the manager, the commands, init at boot
+//! agent_tags.rs tagging an agent of one's own in a comment: owed until the domain has it
 //! engine.rs     Engine<R>: the task, the poll, presence, status, the sections
 //! unit.rs       Unit<R>: one section and its list — the cycle, fold_public
 //! space.rs      where a workspace's sections are on disk, and their markers
@@ -37,8 +38,10 @@
 //! terminal.rs   logging the bundled `doklin` in, as this person's agent
 //! tests.rs      the in-memory worker and the two-device matrix
 //! versions.rs   the version store's mirror: upload, the cloud ladder, reads
+//! webhooks.rs   where the domain calls an agent, as its person sets it up
 //! ```
 
+mod agent_tags;
 pub mod bus;
 pub mod config;
 pub mod drive;
@@ -73,6 +76,7 @@ mod terminal;
 mod tests;
 mod unit;
 pub mod versions;
+mod webhooks;
 mod worker;
 
 use std::collections::{BTreeMap, HashMap};
@@ -104,6 +108,9 @@ pub use config::device_display_name;
 pub use integrations::{
     cloud_integration_catch_up, cloud_integration_change, cloud_integration_key, cloud_integration_remove,
     cloud_integration_webhook, cloud_integrations,
+};
+pub use webhooks::{
+    cloud_agent_login, cloud_agent_tag, cloud_agent_tags, cloud_webhook, cloud_webhook_added, AgentFolder, WebhookAsk,
 };
 pub use terminal::log_cli_in;
 
@@ -199,6 +206,8 @@ struct EngineHandle {
     /// The workspace's Notifications list, read and marked without asking
     /// the engine's task.
     notices: Arc<notices::List<HttpRemote>>,
+    /// The workspace's tags of agents, said and read the same way.
+    tags: Arc<agent_tags::Desk<HttpRemote>>,
     // Held so the recursive watcher lives exactly as long as the engine.
     // None when the watcher couldn't start, or the app asked for none
     // (`Setup::watch`): the bus and the poll still carry the engine.
@@ -400,6 +409,8 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
     core.runtime.spawn(drive.clone().run_uploads());
     let notices = Arc::new(engine.notices_list(Some(cmd_tx.clone())));
+    let tags = Arc::new(engine.tag_desk(Some(cmd_tx.clone())));
+    core.runtime.spawn(tags.clone().run());
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
     // workspace off this Mac is the manager's, because the manager is what
@@ -412,7 +423,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
 
     core.edit_bus.register(root.clone(), cmd_tx.clone(), engine_hand);
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, _watcher: watcher });
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, tags, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -572,6 +583,7 @@ fn stop_engine(core: &Core, inner: &mut ManagerInner, root: &str) -> bool {
         handle.stopped.store(true, Ordering::SeqCst);
         table.remove(root);
     }
+    handle.tags.stop();
     true
 }
 
