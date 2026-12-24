@@ -407,19 +407,18 @@ private struct WebhookSheet: View {
     }
 }
 
-/// What the bot is told once: the lines, and what to do with them.
+/// What the bot is told once: the lines, to copy and to read, and what to do
+/// with them. They are longer than a phone's screen, so they are a screen of
+/// their own.
 private struct WebhookReady: View {
     let setup: WebhookSetup
 
     var body: some View {
         Section {
-            Text(setup.lines)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(Theme.text2)
-                .textSelection(.enabled)
-                .accessibilityIdentifier("webhook-lines")
             CopyButton("Copy the lines", setup.lines)
                 .accessibilityIdentifier("webhook-copy-lines")
+            NavigationLink("Read the lines") { WebhookLines(lines: setup.lines) }
+                .accessibilityIdentifier("webhook-read-lines")
             if let page = setup.page {
                 SiteButton(title: "Open \(setup.label)", url: page)
                     .accessibilityIdentifier("webhook-open-page")
@@ -428,6 +427,25 @@ private struct WebhookReady: View {
             Text(setup.ready)
         } footer: {
             Text(setup.paste)
+        }
+    }
+}
+
+private struct WebhookLines: View {
+    let lines: String
+
+    var body: some View {
+        Form {
+            Text(lines)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(Theme.text2)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("webhook-lines")
+        }
+        .navigationTitle("The lines")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { CopyButton("Copy", lines) }
         }
     }
 }

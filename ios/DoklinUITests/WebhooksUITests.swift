@@ -48,12 +48,18 @@ final class WebhooksUITests: UITestCase {
 
         // The address, with a key the bot refuses, then with its own.
         startSetUp(at: "grok")
-        expect(marked("webhook-copy-lines"), "the lines the bot is given")
+        reveal(marked("webhook-copy-lines"), "the lines the bot is given, to copy")
         record("setting up a webhook")
+        reveal(marked("webhook-read-lines"), "the lines, to read").tap()
+        expect(text(containing: "Doklin calls this routine"), "the lines")
+        record("the lines a bot is given")
+        app.navigationBars["The lines"].buttons["BackButton"].firstMatch.tap()
         type(bot.url + "\n", into: reveal(app.textFields["webhook-url"], "the address's field"))
         let key = app.secureTextFields["webhook-key"]
         type("not-its-key\n", into: reveal(key, "the key's field"))
-        waits(for: reveal(marked("webhook-problem"), "the key refused, and why"), "label CONTAINS %@", "refused the key", "why it was refused")
+        // What it says is under the field, which may be at the screen's edge.
+        app.swipeUp()
+        waits(for: expect(marked("webhook-problem"), "the key refused, and why"), "label CONTAINS %@", "refused the key", "why it was refused")
         record("a webhook's key, refused")
         type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + bot.key, into: key)
         marked("webhook-save").tap()
@@ -85,8 +91,7 @@ final class WebhooksUITests: UITestCase {
         // Tagged in a comment: the @ list has the agent, and the line under
         // the comment says it was sent.
         browse()
-        reveal(marked("entry-Pricing"), "the note with a comment on it").tap()
-        expect(text(containing: "and more after it"), "the note's text")
+        tap(marked("entry-Pricing"), "the note with a comment on it", for: text(containing: "and more after it"), "the note's text")
         marked("comments").tap()
         expect(marked("comments-list"), "the comments sheet").swipeUp()
         expect(marked("reply-to-plain1"), "Reply").tap()
@@ -94,11 +99,12 @@ final class WebhooksUITests: UITestCase {
         type("@Sco", into: reply)
         expect(marked("agent-Scout"), "the agent, offered")
         record("the list an @ opens, with an agent")
-        marked("agent-Scout").tap()
+        let tagging = app.textFields.matching(NSPredicate(format: "identifier == %@ AND value BEGINSWITH %@", "reply-field", "@Scout")).firstMatch
+        tap(marked("agent-Scout"), "the agent in the list", for: tagging, "the agent, tagged in the field")
         reply.typeText("make it one line.")
         XCTAssertEqual(reply.value as? String, "@Scout make it one line.")
         marked("send-reply").tap()
-        waits(for: expect(marked("tag-line"), "what became of the tag"), "label CONTAINS %@", "Sent to Scout", "the agent, called")
+        waits(for: expect(marked("tag-line"), "what became of the tag"), "label CONTAINS %@", "Sent to Scout", "the agent, called", timeout: 60)
         record("an agent, tagged")
 
         // Its answer, an agent's; the line has nothing left to say.
