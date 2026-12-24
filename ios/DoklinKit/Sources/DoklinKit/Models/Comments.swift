@@ -4,7 +4,7 @@
 // device and merges the meta file line by line with what they wrote, which
 // is why each change starts from the files as they are now.
 //
-// A comment on a note can tag an agent of the reader's own (Agents.swift).
+// A comment on a note can tag an agent of the reader's own (DocAgents.swift).
 // Writing one here is what calls it: the engine is told of the tag, sends it
 // once the comment is on the domain, and says what became of it.
 

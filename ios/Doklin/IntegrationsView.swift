@@ -523,8 +523,6 @@ private struct KeyStep: View {
         return mine.account
     }
 
-    private var empty: Bool { key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
     var body: some View {
         Form {
             if let account {
@@ -541,7 +539,7 @@ private struct KeyStep: View {
             }
             Section {
                 MainButton(title: busy ? "Asking \(service.name)…" : "Continue", busy: busy, act: save)
-                    .disabled(empty && account == nil)
+                    .disabled(key.isBlank && account == nil)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .accessibilityIdentifier("integration-key-save")
@@ -552,7 +550,7 @@ private struct KeyStep: View {
 
     private func save() {
         guard !busy else { return }
-        if empty {
+        if key.isBlank {
             if account != nil { next() }
             return
         }
@@ -818,7 +816,7 @@ struct IntegrationKeyView: View {
             Section {
                 KeyFields(service: service, key: $key, submit: save)
                 Button(busy ? "Asking \(service.name)…" : "Save", action: save)
-                    .disabled(busy || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(busy || key.isBlank)
                     .accessibilityIdentifier("integration-key-save")
             } header: {
                 Text("Update key")
@@ -831,7 +829,7 @@ struct IntegrationKeyView: View {
     }
 
     private func save() {
-        guard !busy, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !busy, !key.isBlank else { return }
         busy = true
         Task {
             problem = await refused { try await workspace.integrations.key(service, key) }

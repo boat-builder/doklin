@@ -2,7 +2,7 @@
 // which two things are read: a mention, `@Maya Chen` (Mentions.swift), and
 // a link to a document, `[launch-plan](../GTM/launch-plan.md)`
 // (`DocLinks.links(inWords:)`). Each mention shows as a pill with its
-// person's name now, and so does an agent the reader tagged (Agents.swift);
+// person's name now, and so does an agent the reader tagged (DocAgents.swift);
 // each link as its words, a named one's its document's name now, opening the
 // file its record means wherever that is now. Nothing else in a comment is
 // markdown, and a link that is not to a document (the web, a file of another

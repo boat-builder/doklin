@@ -167,12 +167,13 @@ struct WorkspaceView: View {
     /// is about: the list shows meanwhile, the domain has just been asked
     /// (`Workspaces.chose`), and it opens once it is here, unless the
     /// person has gone somewhere else by then. A private library left with
-    /// nobody never comes, a Drive file is never on this iPhone and an
-    /// integration is no file, so nothing is waited for. What is further back
-    /// than the list's newest pages stays a row in the list.
+    /// nobody never comes, a Drive file is never on this iPhone, and an
+    /// integration or an agent's webhook is no file, so nothing is waited
+    /// for. What is further back than the list's newest pages stays a row in
+    /// the list.
     private func open(notification id: String) async {
         var item = await workspace.notification(id)
-        if let found = item, found.path == nil, found.kind != .unowned, found.kind != .integration, found.drive == nil {
+        if let found = item, found.path == nil, found.kind != .unowned, found.kind != .integration, found.kind != .webhook, found.drive == nil {
             _ = await device.synced(workspace.root, within: Workspaces.arrivalWait)
             item = await workspace.notification(id) ?? found
         }
@@ -270,6 +271,15 @@ struct RouteView: View {
                 case .key: IntegrationKeyView(service: service, workspace: workspace)
                 case .webhook: IntegrationWebhookView(service: service, workspace: workspace)
                 }
+            }
+        case .webhook(let agent, let part):
+            switch part {
+            case nil: WebhookView(agent: agent, workspace: workspace, path: $path)
+            case .folder(let folder): WebhookFolderView(agent: agent, workspace: workspace, at: folder)
+            case .addFolder: WebhookAddFolderView(agent: agent, workspace: workspace)
+            case .recent: WebhookCallsView(agent: agent, workspace: workspace, path: $path)
+            case .key: WebhookKeyView(agent: agent, workspace: workspace)
+            case .login: WebhookLoginView(agent: agent, workspace: workspace)
             }
         case .hereNow:
             HereNowView(workspace: workspace)

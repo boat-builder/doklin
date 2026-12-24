@@ -42,13 +42,15 @@ public struct InlineRun: Equatable, Sendable {
     /// A mention's pill (`Inline.person`); `gone`: of somebody removed.
     public var person = false
     public var gone = false
+    /// An agent's pill, in a comment that tags it.
+    public var agent = false
 
     public init(_ text: String) { self.text = text }
 
     fileprivate func sameStyle(as other: InlineRun) -> Bool {
         bold == other.bold && italic == other.italic && code == other.code && strike == other.strike
             && link == other.link && closed == other.closed && highlighted == other.highlighted && thread == other.thread
-            && !person && !other.person
+            && !person && !other.person && !agent && !other.agent
     }
 }
 

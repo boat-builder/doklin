@@ -102,10 +102,14 @@ struct DocumentView: View {
             }
             .sheet(item: $commentStart) { start in
                 // A link in a comment opens its document on this note's
-                // stack, the comments put away.
+                // stack, the comments put away; so does the webhook of an
+                // agent whose key was refused.
                 CommentsView(model: comments, start: start, mayComment: mayComment, openDocument: { path in
                     commentStart = nil
                     route.append(.document(path))
+                }, openWebhook: { agent in
+                    commentStart = nil
+                    route.append(.webhook(agent, .key))
                 })
             }
             .sheet(isPresented: $publishing) {

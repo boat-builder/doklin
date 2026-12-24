@@ -6,6 +6,11 @@ import UIKit
 // (IntegrationsView.swift) and the ones of an agent's webhook
 // (WebhookView.swift). The Mac's are src/cloudParts.tsx.
 
+extension String {
+    /// Nothing but spaces: nothing was typed or pasted.
+    var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
 /// How a service stands, under its name.
 struct Standing: View {
     let text: String

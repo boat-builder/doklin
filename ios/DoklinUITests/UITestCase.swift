@@ -28,7 +28,8 @@ class UITestCase: XCTestCase {
     /// `editing?path=<path in Library, without its name>` — another device
     /// editing it now; `shared?name=<name>` — somebody else sharing a folder
     /// with this person; `deleted?name=<name>` — a folder this person shares
-    /// deleted on another device of theirs.
+    /// deleted on another device of theirs. What else it is asked is listed
+    /// at `serveAsks`, verify-harness/drive-ios.mjs.
     /// What the drive could not do fails the journey there, in its words,
     /// rather than later as something else.
     @discardableResult
@@ -77,6 +78,15 @@ class UITestCase: XCTestCase {
             XCTFail("\(what) never appeared", file: file, line: line)
         }
         return element
+    }
+
+    /// Wait for an element on screen to say `words`, as `format` reads it.
+    func waits(for element: XCUIElement, _ format: String, _ words: String, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let met = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, words), object: element)
+        if XCTWaiter().wait(for: [met], timeout: 20) != .completed {
+            record("never — \(what)")
+            XCTFail("\(what) never happened: \(element.label)", file: file, line: line)
+        }
     }
 
     func back() {

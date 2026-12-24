@@ -394,7 +394,8 @@ struct DriveComments: View {
             guard next.write("\(offer.words) ", at: at) else { return }
         case .person(let person, _):
             guard next.write(person, at: at) else { return }
-        case .document:
+        case .agent, .document:
+            // Not offered here.
             return
         }
         state.draft = next
