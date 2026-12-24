@@ -67,6 +67,32 @@ final class EngineLiveTests: XCTestCase {
         return data
     }
 
+    /// The bot an agent's webhook calls here, and every call it was sent
+    /// (`/__bot`, verify-harness/serve-worker.mjs).
+    private struct StandInBot: Decodable {
+        struct Call: Decodable {
+            struct File: Decodable {
+                let change: String
+                let path: String
+            }
+
+            let event: String
+            let text: String
+            let path: String?
+            let comment: String?
+            let thread: String?
+            let files: [File]?
+        }
+
+        let url: String
+        let key: String
+        let calls: [Call]
+    }
+
+    private func standInBot() async throws -> StandInBot {
+        try JSONDecoder().decode(StandInBot.self, from: try await ask("bot"))
+    }
+
     /// What the relay was handed for a phone, as the drive opened it
     /// (`pushedTo`, verify-harness/drive-ios.mjs).
     private struct Handed: Decodable {
@@ -924,38 +950,8 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertNil(integrations.mine(fireflies))
         XCTAssertTrue(workspace.files.exists(arrived))
 
-        // Granola, signed in to on its own page in some browser, which this
-        // waits for; then a folder, and it is connected. A meeting it has
-        // written up since comes in when it is asked, from the folders there
-        // that were chosen.
-        let granola = IntegrationService.granola
-        XCTAssertFalse(integrations.signedIn(granola))
-        let page = try await integrations.signIn(granola)
-        async let signingIn: Void = integrations.watchForSignIn(granola)
-        let allowed = CharacterSet.alphanumerics
-        try await ask("signedIn?page=\(try XCTUnwrap(page.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed)))")
-        await signingIn
-        XCTAssertTrue(integrations.signedIn(granola))
-        XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .folder)
-        try await integrations.change(granola, .folder(into), .extra(.typed, false))
-        XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .connected)
-        XCTAssertEqual(integrations.mine(granola)?.checks?.every, 180)
-        let folders = try await integrations.folders(granola)
-        XCTAssertEqual(folders.map(\.name), ["Sales", "Standup"])
-        try await integrations.change(granola, .every(60), .only([folders[0]]))
-        XCTAssertEqual(integrations.mine(granola)?.checks?.every, 60)
-        XCTAssertEqual(integrations.mine(granola)?.only, [folders[0]])
-        try await integrations.change(granola, .only([]))
-        try await ask("granolaHas?title=Pricing")
-        let asked = try await integrations.check(granola)
-        let pricing = try XCTUnwrap(asked?.recent.first, "\(String(describing: asked))")
-        XCTAssertEqual(pricing.state, "in", "\(pricing)")
-        let written = "\(meetings)/\(try XCTUnwrap(pricing.title)).md"
-        try await eventually(device, root, "Granola's meeting, a note on this device") { workspace.files.exists(written) }
-        XCTAssertTrue(try workspace.files.text(written).contains("Omar writes the notes"))
-        try await integrations.disconnect(granola)
-        XCTAssertNil(integrations.mine(granola))
-        XCTAssertTrue(workspace.files.exists(written))
+        try await granola(device, root, workspace, into: into, at: meetings)
+        try await webhook(device, root, workspace, agents)
 
         // Library has a history of its own; the workspace's root, which
         // holds the sections, has none.
@@ -1159,5 +1155,161 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: root))
         XCTAssertTrue(device.statuses.isEmpty)
         XCTAssertTrue(keychain.keys.isEmpty, "\(keychain.keys)")
+    }
+
+    /// Granola, connected by signing in to it, and a meeting of its brought
+    /// in to `into`, which is `meetings` on this device.
+    private func granola(_ device: Workspaces, _ root: String, _ workspace: Workspace, into: IntegrationFolder, at meetings: String) async throws {
+        let integrations = workspace.integrations
+
+        // Granola, signed in to on its own page in some browser, which this
+        // waits for; then a folder, and it is connected. A meeting it has
+        // written up since comes in when it is asked, from the folders there
+        // that were chosen.
+        let granola = IntegrationService.granola
+        XCTAssertFalse(integrations.signedIn(granola))
+        let page = try await integrations.signIn(granola)
+        async let signingIn: Void = integrations.watchForSignIn(granola)
+        let allowed = CharacterSet.alphanumerics
+        try await ask("signedIn?page=\(try XCTUnwrap(page.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed)))")
+        await signingIn
+        XCTAssertTrue(integrations.signedIn(granola))
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .folder)
+        try await integrations.change(granola, .folder(into), .extra(.typed, false))
+        XCTAssertEqual(IntegrationStage.of(integrations.mine(granola)), .connected)
+        XCTAssertEqual(integrations.mine(granola)?.checks?.every, 180)
+        let folders = try await integrations.folders(granola)
+        XCTAssertEqual(folders.map(\.name), ["Sales", "Standup"])
+        try await integrations.change(granola, .every(60), .only([folders[0]]))
+        XCTAssertEqual(integrations.mine(granola)?.checks?.every, 60)
+        XCTAssertEqual(integrations.mine(granola)?.only, [folders[0]])
+        try await integrations.change(granola, .only([]))
+        try await ask("granolaHas?title=Pricing")
+        let asked = try await integrations.check(granola)
+        let pricing = try XCTUnwrap(asked?.recent.first, "\(String(describing: asked))")
+        XCTAssertEqual(pricing.state, "in", "\(pricing)")
+        let written = "\(meetings)/\(try XCTUnwrap(pricing.title)).md"
+        try await eventually(device, root, "Granola's meeting, a note on this device") { workspace.files.exists(written) }
+        XCTAssertTrue(try workspace.files.text(written).contains("Omar writes the notes"))
+        try await integrations.disconnect(granola)
+        XCTAssertNil(integrations.mine(granola))
+        XCTAssertTrue(workspace.files.exists(written))
+    }
+
+    /// An agent called at an address of its own: tagged in a comment, and
+    /// told of a note.
+    private func webhook(_ device: Workspaces, _ root: String, _ workspace: Workspace, _ agents: AgentsModel) async throws {
+        // An agent of hers, and its webhook: a key its bot refuses is said
+        // and nothing is kept; its own is taken by a test call. From then
+        // on it is hers to tag in a comment.
+        let hired = await agents.add(name: "Scout", scopes: AgentScope.usual, workspace: false)
+        XCTAssertTrue(hired, agents.problem ?? "")
+        let scout = try XCTUnwrap(agents.mine.first { $0.name == "Scout" })
+        XCTAssertNil(scout.webhook)
+        let webhooks = workspace.webhooks
+        await webhooks.load(scout.id)
+        let unset = try XCTUnwrap(webhooks.answer(scout.id), "\(webhooks.phase(scout.id))")
+        XCTAssertNil(unset.webhook)
+        XCTAssertEqual(unset.services.map(\.label), ["Grok Bot", "Claude", "Another address"])
+        let standIn = try await standInBot()
+        do {
+            try await webhooks.ask(scout.id, .set(service: "grok", url: standIn.url, key: "not-its-key"))
+            XCTFail("a key the bot refuses was taken")
+        } catch {
+            XCTAssertEqual((error as? DoklinError)?.message, "Grok Bot refused the key. Copy it from the routine again.")
+        }
+        XCTAssertNil(webhooks.answer(scout.id)?.webhook)
+        try await webhooks.ask(scout.id, .set(service: "grok", url: " \(standIn.url)\n", key: standIn.key))
+        XCTAssertEqual(webhooks.answer(scout.id)?.webhook.map { WebhookWords.badge($0).text }, "Webhook on")
+        await agents.load()
+        XCTAssertEqual(WebhookWords.row(agents.mine.first { $0.id == scout.id }?.webhook)?.text, "Called at Grok Bot when you tag it")
+
+        // Tagged: called with the comment, where it is and its thread, and
+        // with nothing anybody else said. Only she is told it was sent.
+        await workspace.loadDirectory(fresh: true)
+        let onComments = CommentsModel(workspace: workspace, path: "Library/Comments.md")
+        onComments.load()
+        let offers = try XCTUnwrap(onComments.asking(in: "@Sco", from: 0, on: .md))
+        XCTAssertTrue(offers.rows.contains(.agent(MentionPerson(id: scout.id, name: "Scout"))), "\(offers)")
+        func says(_ line: String, at index: Int) -> Bool {
+            guard let thread = onComments.threads.first(where: { $0.id == "plain1" }) else { return false }
+            return onComments.tagLines(in: thread, at: index).map(\.text) == [line]
+        }
+        try await onComments.reply(to: "plain1", saying: "@Scout make it one line.")
+        onComments.load()
+        let tagging = try XCTUnwrap(onComments.threads.first { $0.id == "plain1" })
+        let tagAt = tagging.comments.count - 1
+        XCTAssertEqual(
+            onComments.parts(of: tagging.comments[tagAt], on: .md), [.agent(id: scout.id, name: "Scout"), .text(" make it one line.")]
+        )
+        try await eventually(device, root, "the agent, called") { says("Sent to Scout. Only you see this.", at: tagAt) }
+        let called = try await standInBot().calls
+        let call = try XCTUnwrap(called.last)
+        XCTAssertEqual([call.event, call.comment, call.path, call.thread], ["tagged", "@Scout make it one line.", "Library/Comments", "plain1"])
+        XCTAssertFalse(call.text.contains("Say it plainer."), call.text)
+
+        // Its answer, with a login made here for it to keep: in the thread,
+        // an agent's, and she is told. There is nothing left to say of the
+        // tag.
+        var reply = URLComponents()
+        reply.path = "replies"
+        reply.queryItems = [
+            URLQueryItem(name: "login", value: try await webhooks.login(scout.id)), URLQueryItem(name: "path", value: call.path),
+            URLQueryItem(name: "thread", value: call.thread), URLQueryItem(name: "body", value: "It is one line now."),
+        ]
+        try await ask(try XCTUnwrap(reply.string))
+        try await eventually(device, root, "the agent's answer") {
+            onComments.load()
+            return onComments.threads.first { $0.id == "plain1" }?.comments.last?.body.string == "It is one line now."
+        }
+        let answered = try XCTUnwrap(onComments.threads.first { $0.id == "plain1" })
+        XCTAssertTrue(onComments.byAgent(answered.comments[tagAt + 1]))
+        XCTAssertFalse(onComments.byAgent(answered.comments[tagAt]))
+        XCTAssertEqual(onComments.tagLines(in: answered, at: tagAt), [])
+        let toldOfAnswer = NotificationsModel(workspace: workspace)
+        await toldOfAnswer.load()
+        XCTAssertTrue(toldOfAnswer.items?.contains { $0.kind == .answered && $0.path == "Library/Comments.md" } ?? false, "\(String(describing: toldOfAnswer.items))")
+
+        // Nothing answers there: the line says so, and trying again is one
+        // tap once something does. A comment is told from the others of its
+        // thread by the second it was written in, so this one waits for the
+        // next.
+        try await ask("botAnswers?yes=false")
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        try await onComments.reply(to: "plain1", saying: "@Scout and the title?")
+        onComments.load()
+        let unheard = try XCTUnwrap(onComments.threads.first { $0.id == "plain1" })
+        let unheardAt = unheard.comments.count - 1
+        try await eventually(device, root, "the agent, not reached") { says("Couldn’t reach Scout. Trying again.", at: unheardAt) }
+        try await ask("botAnswers?yes=true")
+        await onComments.tag(scout.id, thread: "plain1", at: unheard.comments[unheardAt].at)
+        try await eventually(device, root, "the agent, called again") { says("Sent to Scout. Only you see this.", at: unheardAt) }
+
+        // A folder it is called about: a note she makes there is told of
+        // once five minutes have gone by, by its path alone.
+        let inProjects = IntegrationFolder(space: "", dir: "Projects")
+        _ = try await webhooks.added(scout.id, in: inProjects)
+        try await webhooks.ask(scout.id, .follow(WebhookFolder(space: "", dir: "Projects", added: true, changed: false, removed: false)))
+        XCTAssertEqual(webhooks.answer(scout.id)?.webhook?.folders.map(\.words), ["Added"])
+        let callsBefore = try await standInBot().calls.count
+        let brief = try await FolderModel(workspace: workspace, dir: "Library/Projects").createNote()
+        XCTAssertEqual(brief, "Library/Projects/Untitled.md")
+        try await ask("held?path=Projects/Untitled.md")
+        try await ask("later?minutes=2")
+        let callsEarly = try await standInBot().calls.count
+        XCTAssertEqual(callsEarly, callsBefore, "it is told of a note that was written a moment ago")
+        try await ask("later?minutes=6")
+        let callsLater = try await standInBot().calls.dropFirst(callsBefore)
+        XCTAssertEqual(callsLater.flatMap { $0.files ?? [] }.map { "\($0.change) \($0.path)" }, ["added Library/Projects/Untitled"])
+        await webhooks.load(scout.id)
+        XCTAssertEqual(webhooks.answer(scout.id)?.recent.map(\.kind), [.files, .tag, .tag])
+
+        // Removed: nothing calls it, and it is not hers to tag any more.
+        try await webhooks.ask(scout.id, .remove)
+        XCTAssertNil(webhooks.answer(scout.id)?.webhook)
+        await workspace.loadDirectory(fresh: true)
+        XCTAssertFalse(onComments.asking(in: "@Sco", from: 0, on: .md)?.rows.contains { $0.group == "Your agents" } ?? false)
+        await agents.remove(scout)
+        XCTAssertNil(agents.problem)
     }
 }

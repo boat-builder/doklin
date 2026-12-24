@@ -28,6 +28,7 @@ import {
   type CloudDomain,
   type CloudSetup,
   type CloudUsage,
+  type CloudWebhooks,
   type CloudWorker,
   type CloudSync,
   type DocumentChange,
@@ -582,6 +583,15 @@ const integrations: CloudIntegrations = {
   disconnect: (root, service, memberId) => invoke("cloud_integration_remove", { root, service, memberId }),
 };
 
+const webhooks: CloudWebhooks = {
+  webhook: (root, agent, ask) => invoke("cloud_webhook", { root, agent, ask }),
+  added: (root, agent, folder) => invoke("cloud_webhook_added", { root, agent, folder }),
+  login: (root, agent) => invoke("cloud_agent_login", { root, agent }),
+  tag: (path, agent, thread, comment) => invoke("cloud_agent_tag", { path, agent, thread, comment }),
+  tags: (path) => invoke("cloud_agent_tags", { path }),
+  onTags: (cb) => on("cloud-agent-tags", cb),
+};
+
 const shares: CloudShares = {
   share: (root, path, members) => invoke("cloud_share", { root, path, members }),
   shareMember: (root, id, memberId, add) => invoke("cloud_share_member", { root, id, memberId, add }),
@@ -1104,6 +1114,7 @@ export const macBackend: Backend = {
   usage,
   access,
   integrations,
+  webhooks,
   shares,
   versions,
   shows,

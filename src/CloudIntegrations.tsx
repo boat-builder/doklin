@@ -26,13 +26,16 @@
 // The iPhone has the same pages (ios/Doklin/IntegrationsView.swift): change
 // both.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Connection, IntegrationWebhook, IntegrationsAnswer, OthersConnection } from "../cloud-worker/src/wire";
 import firefliesLogo from "./assets/integrations/fireflies.svg";
 import granolaLogo from "./assets/integrations/granola.svg";
 import Avatar from "./Avatar";
-import { backend, type CloudIntegrations as Integrations, type IntegrationChange, type TreeNode } from "./backend";
-import type { CloudStatus } from "./cloud";
+import { backend, type CloudIntegrations as Integrations, type IntegrationChange } from "./backend";
+import { whenAt, whenRow, type CloudStatus } from "./cloud";
+import { folderAt, folderIcon, folderWords, offeredFolder, pathOfFolder, whoOpens } from "./cloudFolders";
+import { FolderPicker, Icon, Row, Step } from "./cloudParts";
+import { SecretInput } from "./SecretInput";
 import { INTEGRATIONS, type IntegrationId } from "./integrations";
 import {
   CHECK_LABEL,
@@ -43,19 +46,13 @@ import {
   accountLine,
   badgeOf,
   checkedWords,
-  folderAt,
-  folderChoices,
-  folderIcon,
-  folderWords,
   itemWords,
   leaveWords,
-  offeredFolder,
   onlyChoices,
   onlyFull,
   onlyHint,
   onlyLabel,
   onlyWords,
-  pathOfFolder,
   serviceStory,
   signInHint,
   stageOf,
@@ -64,9 +61,6 @@ import {
   troubleWords,
   unanswered,
   unansweredWords,
-  whenAt,
-  whenRow,
-  whoOpens,
   whose,
   type ServicePage,
 } from "./integrationsPage";
@@ -131,27 +125,6 @@ const mineOf = (held: IntegrationsHeld, service: IntegrationId): Connection | nu
 
 /* ---------- Small parts ---------- */
 
-const ICONS = {
-  back: "M15 5l-7 7 7 7",
-  out: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
-  folder: "M3 6h6l2 2h10v11H3z",
-  lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3",
-  list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
-  note: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5",
-  wait: "M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
-  down: "M6 9l6 6 6-6",
-  check: "M5 12.5l4.5 4.5L19 7.5",
-};
-
-function Icon({ name, size = 15 }: { name: keyof typeof ICONS; size?: number }) {
-  return (
-    <svg className="integ-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d={ICONS[name]} />
-    </svg>
-  );
-}
-
 function Logo({ service, large = false }: { service: IntegrationId; large?: boolean }) {
   return (
     <span className={`integ-logo${large ? " is-large" : ""}`}>
@@ -166,19 +139,6 @@ function Badge({ connection }: { connection: Connection | null }) {
     <span className={`integ-badge is-${badge.tone}`} data-testid="integration-badge">
       {badge.text}
     </span>
-  );
-}
-
-/** A setting's row: its name, what it is, and what changes it. */
-function Row({ title, children, action, testid }: { title: ReactNode; children?: ReactNode; action?: ReactNode; testid?: string }) {
-  return (
-    <div className="integ-row" data-testid={testid}>
-      <div className="integ-row-words">
-        <span className="integ-row-title">{title}</span>
-        {children && <span className="integ-note">{children}</span>}
-      </div>
-      {action}
-    </div>
   );
 }
 
@@ -696,6 +656,7 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
     <ol className="integ-steps" data-testid="integration-steps">
       <Step
         n={1}
+        testid="integration-step-1"
         open={open === "account"}
         done={done("account")}
         title={done("account") && connection ? accountLine(service, connection) : service.key ? "Paste your API key" : `Sign in to ${service.name}`}
@@ -709,6 +670,7 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
       </Step>
       <Step
         n={2}
+        testid="integration-step-2"
         open={open === "folder"}
         done={done("folder")}
         title={done("folder") ? (folder === null ? "A folder" : folderWords(folder)) : "Choose a folder"}
@@ -717,26 +679,11 @@ function Steps({ connection, ...parts }: Parts & { connection: Connection | null
         {connection && <FolderStep {...parts} connection={connection} onSaved={() => setAgain(null)} />}
       </Step>
       {service.webhook && (
-        <Step n={3} open={open === "webhook"} done={false} title={`Add the webhook in ${service.name}`}>
+        <Step n={3} testid="integration-step-3" open={open === "webhook"} done={false} title={`Add the webhook in ${service.name}`}>
           <WebhookStep {...parts} webhook={service.webhook} unsigned={connection?.unsigned === true} />
         </Step>
       )}
     </ol>
-  );
-}
-
-function Step({ n, open, done, title, change, children }: { n: number; open: boolean; done: boolean; title: string; change?: ReactNode; children: ReactNode }) {
-  return (
-    <li className={`integ-step${open ? " is-open" : ""}${done ? " is-done" : ""}`} aria-current={open ? "step" : undefined} data-testid={`integration-step-${n}`}>
-      <span className="integ-step-mark">{done ? <Icon name="check" size={13} /> : n}</span>
-      <div className="integ-step-body">
-        <h3 className="integ-step-title">
-          {title}
-          {done && change}
-        </h3>
-        {open && children}
-      </div>
-    </li>
   );
 }
 
@@ -803,18 +750,7 @@ function KeyForm({
         API key
       </label>
       <div className="integ-field">
-        <input
-          id={id}
-          className="modal-field-input"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          autoFocus
-          placeholder="Paste it here"
-          data-testid="integration-key"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-        />
+        <SecretInput id={id} autoFocus placeholder="Paste it here" data-testid="integration-key" value={key} onValue={setKey} />
         <button type="button" className="modal-btn integ-out" data-testid="integration-get-key" onClick={() => onOpenExternal(where.url)}>
           Get your key
           <Icon name="out" size={12} />
@@ -1244,55 +1180,3 @@ function OnlyPicker({ integrations, cloud, service, only, disabled, onChange }: 
   );
 }
 
-/* ---------- The folder ---------- */
-
-/** Every folder under a tree's top, workspace-relative, in its order. */
-function foldersOf(tree: TreeNode, root: string): string[] {
-  if (tree.kind !== "dir") return [];
-  return tree.children.flatMap((node) => (node.kind === "dir" ? [node.path.slice(root.length + 1), ...foldersOf(node, root)] : []));
-}
-
-/** The most folders a list draws: past it, typing finds the rest. */
-const FOLDERS_SHOWN = 200;
-
-/** Find a folder of the workspace, or name a new one, each with who can open
- *  it. */
-function FolderPicker({ cloud, name, chosen, onChoose }: { cloud: CloudStatus; name: string; chosen: string | null; onChoose: (path: string) => void }) {
-  const { root } = cloud;
-  const [folders, setFolders] = useState<string[]>([]);
-  const [typed, setTyped] = useState("");
-  useEffect(() => {
-    let live = true;
-    backend.documents
-      .tree(root, true)
-      .then((tree) => live && setFolders(foldersOf(tree, root)))
-      .catch((e) => console.error("listing the folders failed", e));
-    return () => {
-      live = false;
-    };
-  }, [root]);
-  const choices = useMemo(() => folderChoices(cloud, folders, name, typed), [cloud, folders, name, typed]);
-  return (
-    <div className="integ-folders">
-      <label className="integ-find">
-        <Icon name="search" size={14} />
-        <input placeholder="Find a folder, or name a new one" aria-label="Find a folder, or name a new one" data-testid="integration-folder-find" value={typed} onChange={(e) => setTyped(e.target.value)} />
-      </label>
-      <ul role="listbox" aria-label="Folders" data-testid="integration-folders">
-        {choices.slice(0, FOLDERS_SHOWN).map(({ path, fresh }) => (
-          <li key={path} role="option" aria-selected={path === chosen}>
-            <button onClick={() => onChoose(path)}>
-              <Icon name={folderIcon(cloud, path)} />
-              <span className="integ-folder-name">
-                {folderWords(path)}
-                {fresh && <span className="integ-note"> · new</span>}
-              </span>
-              <span className="integ-note">{whoOpens(cloud, path)}</span>
-            </button>
-          </li>
-        ))}
-        {choices.length === 0 && <li className="integ-none integ-note">No folder has that in its name.</li>}
-      </ul>
-    </div>
-  );
-}

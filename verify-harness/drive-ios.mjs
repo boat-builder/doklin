@@ -39,7 +39,9 @@
 // workspace's moments, recently deleted; IntegrationsUITests: Fireflies
 // connected in its three steps, a meeting that arrives as a note, its folder
 // changed, and disconnected, and Granola signed in to, checked and
-// disconnected; CommentsUITests: a thread read,
+// disconnected; WebhooksUITests: an agent's webhook set up, a folder added to
+// it, the agent tagged in a comment and its answer read, and the webhook
+// removed; CommentsUITests: a thread read,
 // started, answered and removed, a note published and stopped, published
 // pages; TagsUITests: a tag made, set and renamed, a note found by it;
 // BoardUITests: a folder shown as a board, cards moved and made, shown as a
@@ -51,7 +53,8 @@
 // each then checked against what it left on the domain. A journey asks this script, at an address it
 // serves, for what only the domain's side can do: its line, another device
 // editing a document, another person sharing a folder with this one,
-// something shared deleted elsewhere, and Fireflies calling. What was on screen at each step is printed (the
+// something shared deleted elsewhere, Fireflies calling, and an agent
+// replying. What was on screen at each step is printed (the
 // lines that begin `UI>`), and the whole xcodebuild log and the screenshots
 // are left in $DOKLIN_DRIVE_OUT (a temporary folder when unset; the path is
 // printed). DOKLIN_ONLY=<class> runs one class; DOKLIN_SIMULATOR=<udid>
@@ -182,6 +185,36 @@ async function meetingReady() {
   const res = await fetch(`${WORKER}${new URL(url).pathname}`, { method: "POST", headers: { "content-type": "application/json", "x-hub-signature": signature }, body });
   if (!res.ok) throw new Error(`Fireflies' call was refused: ${res.status} ${await res.text()}`);
   return "a meeting is ready";
+}
+
+/** serve-worker.mjs's own answer at `path`, given `what` to do first. */
+async function harness(path, what) {
+  const res = await fetch(`${WORKER}${path}`, what && { method: "POST", body: JSON.stringify(what) });
+  if (!res.ok) throw new Error(`the harness worker refused ${path}: ${res.status} ${await res.text()}`);
+  return res.text();
+}
+
+/** An agent of Sherin's called `name`, added on another device of hers. */
+async function hired(name) {
+  const res = await fetch(`${WORKER}/api/auth/agents`, {
+    method: "POST",
+    headers: asOwner,
+    body: JSON.stringify({ name, scopes: ["read", "comment", "edit"], codeHash: freshCode().hash, expiresAt: Date.now() + 3_600_000 }),
+  });
+  if (res.status !== 201) throw new Error(`could not add the agent ${name}: ${res.status} ${await res.text()}`);
+  return `added ${name}`;
+}
+
+/** An agent's reply in a thread of the note at `path`, as `doklin reply`
+ *  makes it with the login it was given. */
+async function agentReplies(login, path, thread, body) {
+  const res = await fetch(`${WORKER}/api/agent/comments`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${login.split("@")[0]}`, "content-type": "application/json" },
+    body: JSON.stringify({ path, thread, body }),
+  });
+  if (!res.ok) throw new Error(`the agent could not reply on ${path}: ${res.status} ${await res.text()}`);
+  return `replied on ${path}`;
 }
 
 /** The page a phone was given to sign in to Granola on, gone through as a
@@ -506,6 +539,13 @@ async function viewedNote(name) {
   return `wrote ${name} and its view`;
 }
 
+/** The note called `name` in Library, with a comment of somebody's on it:
+ *  the seed's Comments, under another name. */
+async function commentedNote(name) {
+  await sherinPuts({ [`${name}.md`]: SEED_FILES["Comments.md"], [`${name}.meta.jsonl`]: SEED_FILES["Comments.meta.jsonl"] });
+  return `wrote ${name} and its comment`;
+}
+
 /** Library's list holds a file at `path`, once what the iPhone did has
  *  synced: a minute, then a sentence. */
 async function heldOnTheDomain(path) {
@@ -661,6 +701,32 @@ const ON_THE_DOMAIN = {
     console.log("the meetings are notes of Fireflies' and Granola's on the domain, and both are disconnected");
     return true;
   },
+  // What the bot was sent as the app was used: a test, then the comment that
+  // tags it, with the path and the thread, and nothing anybody else said.
+  // The comment and the agent's answer are the note's; and nothing calls the
+  // agent now that its webhook is removed.
+  WebhooksUITests: async () => {
+    const calls = JSON.parse(await harness("/__bot")).calls;
+    const tagged = calls.find((call) => call.event === "tagged" && call.path === "Library/Pricing");
+    const { agents } = await (await fetch(`${WORKER}/api/auth/agents`, { headers: asOwner })).json();
+    const scout = agents.find((agent) => agent.name === "Scout");
+    const meta = (await textOnTheDomain("Pricing.meta.jsonl")) ?? "";
+    const right =
+      calls[0]?.event === "test" &&
+      tagged?.comment === "@Scout make it one line." &&
+      tagged.thread === "plain1" &&
+      !JSON.stringify(tagged).includes("Say it plainer.") &&
+      meta.includes('"body":"@Scout make it one line."') &&
+      meta.includes('"body":"It is one line now."') &&
+      scout !== undefined &&
+      scout.webhook == null;
+    if (!right) {
+      console.error(`the agent was not called as the app said, or can still be: ${JSON.stringify({ calls, scout, meta })}`);
+      return false;
+    }
+    console.log("the agent the app tagged was called, answered on the domain, and is not called any more");
+    return true;
+  },
   // The table the app made, in the bytes a Mac writes (compact, as a table
   // made in the editor is): the column the panel moved left of the other and
   // made yellow (the colour is in its header cell), and what was typed once
@@ -715,6 +781,14 @@ async function eventually(check) {
  *                          Sherin reading a notification on another device of hers: the word of
  *                          what is left that the relay was handed for her phone, as it opens it.
  *    /meeting              Fireflies calling: a meeting of Sherin's is ready.
+ *    /hired?name=<name>    an agent of Sherin's, added on another device of hers.
+ *    /bot                  the bot an agent's webhook can call here: its address, its key, and
+ *                          every call it was sent.
+ *    /botAnswers?yes=<bool>  whether anything answers at that address from now on.
+ *    /replies?login=<login>&path=<path>&thread=<id>&body=<words>
+ *                          an agent, with the login it was given, replying in a thread.
+ *    /later?minutes=<n>    the domain's clock moved on, and its timer run.
+ *    /commented?name=<name>  a note in Library with a comment on it.
  *    /signedIn?page=<url>  the page a phone was given to sign in to Granola on, gone through elsewhere.
  *    /granolaHas?title=<title>  a meeting of Sherin's that Granola has written up.
  *    /viewed?name=<name>   a note in Library with a custom view, as an agent leaves one on her Mac.
@@ -736,6 +810,12 @@ async function serveAsks() {
       "/mentions": () => cyMentionsSherin(url.searchParams.get("name") ?? ""),
       "/read": () => readElsewhere(url.searchParams.get("id") ?? "", url.searchParams.get("to") ?? "", url.searchParams.get("secret") ?? ""),
       "/meeting": () => meetingReady(),
+      "/hired": () => hired(url.searchParams.get("name") ?? ""),
+      "/bot": () => harness("/__bot"),
+      "/botAnswers": () => harness("/__bot", { answers: url.searchParams.get("yes") === "true" }),
+      "/replies": () => agentReplies(...["login", "path", "thread", "body"].map((name) => url.searchParams.get(name) ?? "")),
+      "/later": () => harness("/__later", { minutes: Number(url.searchParams.get("minutes")) }),
+      "/commented": () => commentedNote(url.searchParams.get("name") ?? ""),
       "/signedIn": () => signedInToGranola(url.searchParams.get("page") ?? ""),
       "/granolaHas": () => granolaHas(url.searchParams.get("title") ?? ""),
       "/viewed": () => viewedNote(url.searchParams.get("name") ?? ""),

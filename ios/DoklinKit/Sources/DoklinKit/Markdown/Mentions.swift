@@ -17,8 +17,8 @@
 import Foundation
 
 /// A person of the workspace, as its directory lists them. `gone`: removed,
-/// still the name on what they wrote, offered nowhere. An agent is no
-/// person: nothing here is handed one.
+/// still the name on what they wrote, offered nowhere. An agent is one of
+/// these only where it is asked for as an agent (Comments/DocAgents.swift).
 public struct MentionPerson: Equatable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
@@ -39,11 +39,13 @@ public struct FoundMention: Equatable, Sendable {
     public let name: String
 }
 
-/// A run of text as its mentions show: the text between them, and each
-/// mention with its person's name now.
+/// A run of text as its mentions show: the text between them, each mention
+/// with its person's name now, and in a comment each tag of an agent of the
+/// reader's own.
 public enum MentionPart: Equatable, Sendable {
     case text(String)
     case person(member: String, name: String, gone: Bool)
+    case agent(id: String, name: String)
 }
 
 public enum Mentions {
@@ -280,21 +282,28 @@ public enum Mentions {
     }
 
     /// A run of text as its mentions show: what a comment's body, and a
-    /// run of a note's text, is drawn from.
-    public static func parts(of text: String, records: [PersonRecord], people: [MentionPerson]) -> [MentionPart] {
-        parts(of: text, meant: namesMeant(records, people), people: people)
+    /// run of a note's text, is drawn from. `agents`: the reader's own that
+    /// a tag in it calls; a name a person has too is the person's.
+    public static func parts(
+        of text: String, records: [PersonRecord], people: [MentionPerson], agents: [MentionPerson] = []
+    ) -> [MentionPart] {
+        parts(of: text, meant: namesMeant(records, people), people: people, agents: agents)
     }
 
-    private static func parts(of text: String, meant: Names, people: [MentionPerson]) -> [MentionPart] {
+    private static func parts(of text: String, meant: Names, people: [MentionPerson], agents: [MentionPerson] = []) -> [MentionPart] {
         let units = Array(text.utf16)
         func slice(_ from: Int, _ to: Int) -> String { String(decoding: units[from..<to], as: UTF16.self) }
+        let called = Dictionary(agents.map { (JSString(fold($0.name)), $0) }) { _, last in last }
         var parts: [MentionPart] = []
         var from = 0
-        for found in find(in: text, names: meant.keys) {
+        for found in find(in: text, names: meant.keys + Array(called.keys)) {
             if found.at > from { parts.append(.text(slice(from, found.at))) }
-            let member = meant[found.name] ?? ""
-            let now = shown(member, written: slice(found.at + 1, found.end), people: people)
-            parts.append(.person(member: member, name: now.name, gone: now.gone))
+            if let member = meant[found.name] {
+                let now = shown(member, written: slice(found.at + 1, found.end), people: people)
+                parts.append(.person(member: member, name: now.name, gone: now.gone))
+            } else if let agent = called[found.name] {
+                parts.append(.agent(id: agent.id, name: agent.name))
+            }
             from = found.end
         }
         if from < units.count { parts.append(.text(slice(from, units.count))) }
@@ -317,6 +326,8 @@ public enum Mentions {
                         switch part {
                         case .text(let words): return .text(words)
                         case .person(_, let name, let gone): return .person(name: name, gone: gone)
+                        // A note's text tags no agent, so it is handed none.
+                        case .agent(_, let name): return .text("@" + name)
                         }
                     }
                 case .emphasis(let c): return [.emphasis(inline(c))]

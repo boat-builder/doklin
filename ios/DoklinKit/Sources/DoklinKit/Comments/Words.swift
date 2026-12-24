@@ -2,10 +2,11 @@
 // which two things are read: a mention, `@Maya Chen` (Mentions.swift), and
 // a link to a document, `[launch-plan](../GTM/launch-plan.md)`
 // (`DocLinks.links(inWords:)`). Each mention shows as a pill with its
-// person's name now; each link as its words, a named one's its document's
-// name now, opening the file its record means wherever that is now. Nothing
-// else in a comment is markdown, and a link that is not to a document (the
-// web, a file of another kind) stays the words it is.
+// person's name now, and so does an agent the reader tagged (DocAgents.swift);
+// each link as its words, a named one's its document's name now, opening the
+// file its record means wherever that is now. Nothing else in a comment is
+// markdown, and a link that is not to a document (the web, a file of another
+// kind) stays the words it is.
 //
 // A port of src/commentWords.ts (`wordsParts`, `linkToFollow`): change
 // both; verify-harness/words-fixture.json holds them to it.
@@ -23,23 +24,28 @@ public struct WordsLink: Equatable, Sendable {
     public let closed: Bool
 }
 
-/// A comment's words in the order they are said: text, people, links.
+/// A comment's words in the order they are said: text, people, the reader's
+/// agents, links.
 public enum WordsPart: Equatable, Sendable {
     case text(String)
     case person(member: String, name: String, gone: Bool)
+    case agent(id: String, name: String)
     case link(WordsLink)
 }
 
 public enum Words {
     /// The people a comment's mentions are drawn by: its document's person
-    /// records, and the workspace's people.
+    /// records, and the workspace's people; and, for a comment of the
+    /// reader's own, the agents a tag in it calls.
     public struct People: Sendable {
         public var records: [PersonRecord]
         public var list: [MentionPerson]
+        public var agents: [MentionPerson]
 
-        public init(records: [PersonRecord], list: [MentionPerson]) {
+        public init(records: [PersonRecord], list: [MentionPerson], agents: [MentionPerson] = []) {
             self.records = records
             self.list = list
+            self.agents = agents
         }
     }
 
@@ -71,10 +77,11 @@ public enum Words {
                 parts.append(.text(words))
                 return
             }
-            for part in Mentions.parts(of: words, records: people.records, people: people.list) {
+            for part in Mentions.parts(of: words, records: people.records, people: people.list, agents: people.agents) {
                 switch part {
                 case .text(let text): parts.append(.text(text))
                 case .person(let member, let name, let gone): parts.append(.person(member: member, name: name, gone: gone))
+                case .agent(let id, let name): parts.append(.agent(id: id, name: name))
                 }
             }
         }

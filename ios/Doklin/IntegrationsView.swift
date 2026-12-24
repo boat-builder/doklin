@@ -90,48 +90,9 @@ struct IntegrationBadge: View {
 
     var body: some View {
         if let badge = IntegrationWords.badge(connection) {
-            Text(badge.text)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(badge.warns ? Theme.warnInk : Theme.liveInk)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background((badge.warns ? Theme.warnInk : Theme.live).opacity(0.14), in: Capsule())
+            Standing(text: badge.text, warns: badge.warns)
                 .accessibilityIdentifier("integration-badge")
         }
-    }
-}
-
-/// The one thing to do on a screen, the width of it.
-private struct MainButton: View {
-    let title: String
-    var busy = false
-    let act: () -> Void
-
-    var body: some View {
-        Button(action: act) {
-            HStack(spacing: 8) {
-                if busy { ProgressView() }
-                Text(title)
-            }
-            .fontWeight(.semibold)
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .disabled(busy)
-    }
-}
-
-/// What a request said when it was refused, in the engine's words; nil when
-/// it went through.
-@MainActor
-private func refused(_ request: @MainActor () async throws -> Void) async -> String? {
-    do {
-        try await request()
-        return nil
-    } catch {
-        return (error as? DoklinError)?.message ?? error.localizedDescription
     }
 }
 
@@ -389,17 +350,8 @@ struct IntegrationView: View {
     @ViewBuilder private func trouble(_ mine: IntegrationConnection) -> some View {
         if let words = IntegrationWords.trouble(service, mine) {
             Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(words.title, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.warnInk)
-                    Text(words.text)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.text2)
-                }
-                .padding(.vertical, 2)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("integration-trouble")
+                Trouble(title: words.title, text: words.text)
+                    .accessibilityIdentifier("integration-trouble")
                 Button(words.button) {
                     switch IntegrationTrouble.of(mine) {
                     case .key: open(.key)
@@ -542,7 +494,7 @@ struct IntegrationView: View {
                 let words = IntegrationWords.item(item)
                 let sub = [IntegrationWords.row(item.at, dates: dates), words.note].compactMap { $0 }.joined(separator: " · ")
                 if let note = item.note {
-                    Button { open(note) } label: {
+                    Button { note.open(in: workspace, on: device, over: $path) } label: {
                         HStack {
                             meeting(words.title, sub, ink: Theme.text1)
                             Spacer(minLength: 8)
@@ -573,21 +525,6 @@ struct IntegrationView: View {
 
     private func open(_ part: IntegrationPart) {
         path.append(.integration(service.id, part))
-    }
-
-    /// Open the note a meeting became, as a link to it does: over this
-    /// screen, or as from outside when it is not on this device yet.
-    private func open(_ note: IntegrationNote) {
-        guard let status = workspace.status,
-              let url = URL(string: DocLinks.pageLink(domain: status.domain, workspace: status.wsId, space: note.space, file: note.file))
-        else { return }
-        Task {
-            if let page = await workspace.page(url) {
-                path.append(.document(page))
-            } else {
-                await device.follow(url)
-            }
-        }
     }
 
     private func leave(_ mine: IntegrationConnection) -> some View {
@@ -786,33 +723,10 @@ private struct KeyFields: View {
     @Binding var key: String
     let submit: () -> Void
 
-    @Environment(\.openURL) private var openURL
-
     var body: some View {
-        Button {
-            if let url = URL(string: `where`.url) { openURL(url) }
-        } label: {
-            HStack {
-                Text("Get your key from \(service.name)")
-                Spacer()
-                Image(systemName: "arrow.up.right.square")
-            }
-        }
-        .accessibilityIdentifier("integration-get-key")
-        HStack {
-            SecureField("Paste it here", text: $key)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .onSubmit(submit)
-                .accessibilityIdentifier("integration-key")
-            PasteButton(payloadType: String.self) { strings in
-                let pasted = strings.joined()
-                DispatchQueue.main.async { key = pasted }
-            }
-            .labelStyle(.titleOnly)
-            .buttonBorderShape(.capsule)
-        }
+        SiteButton(title: "Get your key from \(service.name)", url: `where`.url)
+            .accessibilityIdentifier("integration-get-key")
+        PasteField("Paste it here", text: $key, secret: true, id: "integration-key", submit: submit)
     }
 }
 
@@ -851,8 +765,6 @@ private struct KeyStep: View {
         return mine.account
     }
 
-    private var empty: Bool { key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
     var body: some View {
         Form {
             if let account {
@@ -869,7 +781,7 @@ private struct KeyStep: View {
             }
             Section {
                 MainButton(title: busy ? "Asking \(service.name)…" : "Continue", busy: busy, act: save)
-                    .disabled(empty && account == nil)
+                    .disabled(key.isBlank && account == nil)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .accessibilityIdentifier("integration-key-save")
@@ -880,7 +792,7 @@ private struct KeyStep: View {
 
     private func save() {
         guard !busy else { return }
-        if empty {
+        if key.isBlank {
             if account != nil { next() }
             return
         }
@@ -937,7 +849,7 @@ private struct FolderStep: View {
             if let status = workspace.status {
                 Section {
                     ForEach(choices(status)) { choice in
-                        FolderRow(choice: choice, status: status, chosen: choice.path == folder) { folder = choice.path }
+                        FolderRow(choice: choice, status: status, chosen: choice.path == folder, id: "integration") { folder = choice.path }
                     }
                     Button("Another folder…") { picking = true }
                         .accessibilityIdentifier("integration-folder-other")
@@ -971,7 +883,7 @@ private struct FolderStep: View {
         .interactiveDismissDisabled(busy)
         .sheet(isPresented: $picking) {
             NavigationStack {
-                FolderFinder(service: service, workspace: workspace, chosen: folder) { path in
+                FolderFinder(name: service.folder, workspace: workspace, chosen: folder, id: "integration") { path in
                     folder = path
                     picking = false
                 }
@@ -1002,7 +914,6 @@ private struct WebhookStep: View {
     let webhook: IntegrationService.Webhook
     let workspace: Workspace
 
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
 
     private var unsigned: Bool { workspace.integrations.mine(service)?.unsigned == true }
@@ -1010,16 +921,8 @@ private struct WebhookStep: View {
     var body: some View {
         Form {
             Section {
-                Button {
-                    if let url = URL(string: webhook.url) { openURL(url) }
-                } label: {
-                    HStack {
-                        Text("Open \(IntegrationWords.whose(service.name)) webhook page")
-                        Spacer()
-                        Image(systemName: "arrow.up.right.square")
-                    }
-                }
-                .accessibilityIdentifier("integration-open-webhook")
+                SiteButton(title: "Open \(IntegrationWords.whose(service.name)) webhook page", url: webhook.url)
+                    .accessibilityIdentifier("integration-open-webhook")
                 WebhookFields(service: service, workspace: workspace)
             } header: {
                 Text(stepWords(3, service, "Webhook"))
@@ -1119,7 +1022,7 @@ struct IntegrationFolderView: View {
     }
 
     var body: some View {
-        FolderFinder(service: service, workspace: workspace, chosen: chosen, choose: choose)
+        FolderFinder(name: service.folder, workspace: workspace, chosen: chosen, id: "integration", choose: choose)
             .disabled(busy)
             .refusal($problem)
     }
@@ -1238,7 +1141,7 @@ struct IntegrationKeyView: View {
             Section {
                 KeyFields(service: service, where: `where`, key: $key, submit: save)
                 Button(busy ? "Asking \(service.name)…" : "Save", action: save)
-                    .disabled(busy || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(busy || key.isBlank)
                     .accessibilityIdentifier("integration-key-save")
             } header: {
                 Text("Update key")
@@ -1251,7 +1154,7 @@ struct IntegrationKeyView: View {
     }
 
     private func save() {
-        guard !busy, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !busy, !key.isBlank else { return }
         busy = true
         Task {
             problem = await refused { try await workspace.integrations.key(service, key) }
@@ -1282,68 +1185,5 @@ struct IntegrationWebhookView: View {
         }
         .navigationTitle("Webhook")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/* ---------- A folder ---------- */
-
-private struct FolderRow: View {
-    let choice: IntegrationFolderChoice
-    let status: CloudStatus
-    let chosen: Bool
-    let choose: () -> Void
-
-    var body: some View {
-        Button(action: choose) {
-            HStack {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(IntegrationFolders.words(choice.path))
-                            .foregroundStyle(Theme.text1)
-                            .multilineTextAlignment(.leading)
-                        Hint(IntegrationFolders.whoOpens(choice.path, in: status) + (choice.fresh ? " · new" : ""))
-                    }
-                } icon: {
-                    Image(systemName: IntegrationFolders.locked(choice.path, in: status) ? "lock" : "folder")
-                }
-                Spacer(minLength: 8)
-                if chosen {
-                    Image(systemName: "checkmark")
-                        .fontWeight(.semibold)
-                }
-            }
-        }
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-        .accessibilityIdentifier("integration-folder-\(choice.path)")
-    }
-}
-
-/// Every folder of the workspace, each with who can open it: find one, or
-/// name a new one.
-private struct FolderFinder: View {
-    let service: IntegrationService
-    let workspace: Workspace
-    let chosen: String?
-    let choose: (String) -> Void
-
-    @State private var folders: [String] = []
-    @State private var typed = ""
-
-    var body: some View {
-        List {
-            if let status = workspace.status {
-                let choices = IntegrationFolders.choices(folders, name: service.folder, typed: typed, in: status)
-                ForEach(choices) { choice in
-                    FolderRow(choice: choice, status: status, chosen: choice.path == chosen) { choose(choice.path) }
-                }
-                if choices.isEmpty { Hint("No folder has that in its name.") }
-            }
-        }
-        .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a folder, or name a new one")
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .navigationTitle("Folder")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { folders = workspace.files.everyFolder() }
     }
 }

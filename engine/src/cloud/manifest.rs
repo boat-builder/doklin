@@ -310,18 +310,21 @@ pub struct RowBase {
 }
 
 /// One row a change writes, over the row it was made over — null for a file
-/// the device never had.
+/// the device never had. `hand`: a person did it, in Doklin (hand.rs).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ChangeRow {
     #[serde(flatten)]
     pub row: WireRow,
     pub base: Option<RowBase>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hand: bool,
 }
 
 /// `POST /api/files`: the rows a device writes, each over the row it read,
 /// and each whole part that it changes, over the number it read the list
 /// at (`seen`). Stored whole or not at all; the answer is the change's own
-/// number.
+/// number. `folders`: those the person moved or renamed as folders, by where
+/// each was.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Change {
     pub seen: u64,
@@ -332,6 +335,16 @@ pub struct Change {
     pub mounts: Option<BTreeMap<String, Mount>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<TagDef>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+}
+
+/// What a change says of who made it: the files of it a person changed, by
+/// id, and the folders they moved.
+#[derive(Clone, Debug, Default)]
+pub struct ByHand {
+    pub files: std::collections::HashSet<String>,
+    pub folders: Vec<String>,
 }
 
 impl Change {
@@ -378,7 +391,7 @@ impl Manifest {
     /// `next` writes, over the row as `self` has it, and each whole part
     /// that differs. A removal `next` no longer names is not one: whoever
     /// writes the list lets those go by their own clock.
-    pub fn change_to(&self, seen: u64, next: &Manifest) -> Change {
+    pub fn change_to(&self, seen: u64, next: &Manifest, by: &ByHand) -> Change {
         let base = |id: &str| match self.entry(id) {
             Some(Entry::File(f)) => Some(RowBase { rev: f.rev, gone: false }),
             Some(Entry::Gone(t)) => Some(RowBase { rev: t.rev, gone: true }),
@@ -387,12 +400,12 @@ impl Manifest {
         let mut files: Vec<ChangeRow> = Vec::new();
         for (id, f) in &next.files {
             if !self.files.get(id).is_some_and(|was| was.written_as(f)) {
-                files.push(ChangeRow { row: WireRow::of(id, &Entry::File(f.clone())), base: base(id) });
+                files.push(ChangeRow { row: WireRow::of(id, &Entry::File(f.clone())), base: base(id), hand: by.files.contains(id) });
             }
         }
         for (id, t) in &next.tombstones {
             if self.tombstones.get(id) != Some(t) {
-                files.push(ChangeRow { row: WireRow::of(id, &Entry::Gone(t.clone())), base: base(id) });
+                files.push(ChangeRow { row: WireRow::of(id, &Entry::Gone(t.clone())), base: base(id), hand: by.files.contains(id) });
             }
         }
         Change {
@@ -401,6 +414,7 @@ impl Manifest {
             pages: (next.public != self.public).then(|| next.public.clone()),
             mounts: (next.mounts != self.mounts).then(|| next.mounts.clone()),
             tags: (next.tags != self.tags).then(|| next.tags.clone()),
+            folders: by.folders.clone(),
         }
     }
 }

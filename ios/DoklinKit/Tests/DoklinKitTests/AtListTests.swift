@@ -72,6 +72,8 @@ final class AtListTests: XCTestCase {
             case .date(let offer): return Fixture.Row(date: offer.words)
             case .person(let person, let opens): return Fixture.Row(person: person.id, opens: opens)
             case .document(let document): return Fixture.Row(doc: document.path)
+            // None is handed to it here: WebhooksTests has them.
+            case .agent(let agent): return Fixture.Row(person: agent.id)
             }
         }
     }

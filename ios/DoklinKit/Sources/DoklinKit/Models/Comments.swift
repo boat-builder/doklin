@@ -3,6 +3,10 @@
 // `<stem>.meta.jsonl` beside it always. Sync carries both to every other
 // device and merges the meta file line by line with what they wrote, which
 // is why each change starts from the files as they are now.
+//
+// A comment on a note can tag an agent of the reader's own (DocAgents.swift).
+// Writing one here is what calls it: the engine is told of the tag, sends it
+// once the comment is on the domain, and says what became of it.
 
 import Foundation
 import Observation
@@ -69,11 +73,12 @@ public final class CommentsModel {
 
     /// What a comment says, as it shows: each mention with its person's
     /// name now, each link to a document with where its file is now. The
-    /// comment keeps the words it was written with.
-    public func parts(of entry: CommentEntry) -> [WordsPart] {
+    /// comment keeps the words it was written with. In a comment of the
+    /// reader's own, each agent it tags shows too.
+    public func parts(of entry: CommentEntry, on version: CommentVersion) -> [WordsPart] {
         Words.parts(
             of: entry.body.string,
-            people: Words.People(records: records, list: workspace.mentionable),
+            people: Words.People(records: records, list: workspace.mentionable, agents: isMine(entry) ? taggable(on: version) : []),
             links: Words.Links(from: path, records: links, documents: workspace.knownDocuments)
         )
     }
@@ -109,15 +114,18 @@ public final class CommentsModel {
     /// it: nil for Library.
     public var section: String? { workspace.section(of: path) }
 
+    /// Nobody is there to mention: the document is in no section.
+    private var alone: Bool { workspace.status == nil || workspace.place(of: path) == .nowhere }
+
     /// What the list offers a field from: the workspace's people, unless
     /// the document is in no section, where nobody is there to mention; who
-    /// can open the document; and the workspace's documents, once they are
-    /// known.
-    public var source: AtSource {
-        let nobody = workspace.status == nil || workspace.place(of: path) == .nowhere
-        return AtSource(
-            people: nobody ? nil : workspace.mentionable,
+    /// can open the document; the agents a comment on this `version` of it
+    /// can tag; and the workspace's documents, once they are known.
+    public func source(on version: CommentVersion) -> AtSource {
+        AtSource(
+            people: alone ? nil : workspace.mentionable,
             readers: workspace.readers(of: path),
+            agents: taggable(on: version),
             documents: AtSource.Documents(
                 index: workspace.knownDocuments, from: path, recent: workspace.recent?.files.map(\.path) ?? []
             )
@@ -126,8 +134,8 @@ public final class CommentsModel {
 
     /// What a field's text is asking the list for; nil when the list is
     /// not up. `settled`: where what was picked already ends.
-    public func asking(in text: String, from settled: Int) -> AtList.Asking? {
-        AtList.asking(in: text, from: settled, source: source, today: Dates.today())
+    public func asking(in text: String, from settled: Int, on version: CommentVersion) -> AtList.Asking? {
+        AtList.asking(in: text, from: settled, source: source(on: version), today: Dates.today())
     }
 
     /// What picking `person` in a field tells the author, when it tells
@@ -168,6 +176,91 @@ public final class CommentsModel {
         DocLinks.pickNotice(document, from: section, share: document.section.flatMap { Sections.named(in: workspace.status)[$0] })
     }
 
+    /* ---------- Agents ---------- */
+
+    /// The reader's own agents a comment on this note calls when it tags
+    /// one: none on its page.
+    private func taggable(on version: CommentVersion) -> [MentionPerson] {
+        version == .md && !alone ? Agents.taggable(Agents.callable(in: workspace.directory), records: records) : []
+    }
+
+    /// Whether the reader wrote `entry`: it is signed as this device signs.
+    private func isMine(_ entry: CommentEntry) -> Bool { signs.map { CriticMarkup.sanitizeAuthor($0) == entry.author } ?? false }
+
+    /// Whether an agent wrote `entry`.
+    public func byAgent(_ entry: CommentEntry) -> Bool {
+        Agents.wrote(entry.author.string, agents: workspace.agents, people: workspace.mentionable)
+    }
+
+    /// The lines under an entry of a thread that only its author sees: what
+    /// became of the agents it tags.
+    public func tagLines(in thread: CommentThread, at index: Int) -> [TagLine] {
+        guard isMine(thread.comments[index]) else { return [] }
+        return Agents.lines(
+            thread: thread.id, comments: thread.comments, index: index, tags: workspace.tags(on: path),
+            agents: taggable(on: thread.version),
+            reach: .of(workspace.status?.phase ?? .offline)
+        )
+    }
+
+    /// The reader's comments that tag an agent and have no line yet: what
+    /// became of each is asked for once, when one shows. `trying`: a call
+    /// nothing answered is being tried again.
+    public struct TagsAsked: Equatable, Sendable {
+        public let unsaid: [String]
+        public let trying: Bool
+    }
+
+    public var tagsAsked: TagsAsked {
+        let own = taggable(on: .md)
+        guard !own.isEmpty else { return TagsAsked(unsaid: [], trying: false) }
+        let tags = workspace.tags(on: path)
+        let unsaid = threads(on: .md).flatMap { thread in
+            thread.comments.filter(isMine).compactMap { entry -> String? in
+                let at = Agents.time(entry.at)
+                let tagged = Agents.tagged(in: entry.body.string, records: records, people: workspace.mentionable, agents: own)
+                let said = tagged.allSatisfy { id in tags.contains { $0.agent == id && $0.thread == thread.id && $0.comment == at } }
+                return said ? nil : "\(thread.id) \(at)"
+            }
+        }
+        return TagsAsked(unsaid: unsaid, trying: tags.contains { $0.state == .trying })
+    }
+
+    /// Ask what became of the tags on this note: now, for a comment that
+    /// says nothing of its own, and each minute while one is being tried,
+    /// until this is cancelled. A tag that could not be asked about says
+    /// what was last known.
+    public func followTags(_ asked: TagsAsked) async {
+        guard !asked.unsaid.isEmpty || asked.trying else { return }
+        if !asked.unsaid.isEmpty { await tags("cloud_agent_tags") }
+        while asked.trying {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            if Task.isCancelled { return }
+            await tags("cloud_agent_tags")
+        }
+    }
+
+    /// Say that the comment written at `at` in `thread` tags `agent`, or try
+    /// that tag again now.
+    public func tag(_ agent: String, thread: String, at: Double) async {
+        await tags("cloud_agent_tag", ["agent": .string(agent), "thread": .string(thread), "comment": .int(Agents.time(at))])
+    }
+
+    private func tags(_ command: String, _ more: [String: JSONValue] = [:]) async {
+        let asked = more.merging(["path": .string(files.absolute(path))]) { _, new in new }
+        guard let tags: [AgentTag] = try? await Engine.shared.call(command, asked) else { return }
+        workspace.heard(tags, on: path)
+    }
+
+    /// Call the agents a comment just written here tags.
+    private func call(saying body: String, thread: String, at: Double) async {
+        let version = threads.first { $0.id == thread }?.version ?? .md
+        let said = CriticMarkup.sanitizeBody(body)
+        for agent in Agents.tagged(in: said, records: records, people: workspace.mentionable, agents: taggable(on: version)) {
+            await tag(agent, thread: thread, at: at)
+        }
+    }
+
     /* ---------- Changing ---------- */
 
     /// Start a thread on `words` of the note. `picked`: the people chosen
@@ -175,15 +268,21 @@ public final class CommentsModel {
     /// `links`: the documents chosen there, each under the destination it
     /// wrote.
     public func start(on words: String, saying body: String, picked: [PersonRecord] = [], links: [LinkRecord] = []) async throws {
+        var made = (thread: "", at: 0.0)
         try await change(picked: picked, links: links) { document, author, now, random in
-            try document.start(on: words, body: body, author: author, at: now, id: document.freshId(using: &random))
+            made = (document.freshId(using: &random), now)
+            try document.start(on: words, body: body, author: author, at: now, id: made.thread)
         }
+        await call(saying: body, thread: made.thread, at: made.at)
     }
 
     public func reply(to id: String, saying body: String, picked: [PersonRecord] = [], links: [LinkRecord] = []) async throws {
+        var at = 0.0
         try await change(picked: picked, links: links) { document, author, now, _ in
+            at = now
             try document.reply(to: id, body: body, author: author, at: now)
         }
+        await call(saying: body, thread: id, at: at)
     }
 
     /// Remove a thread: the conversation goes, the words it was on stay.
@@ -200,8 +299,13 @@ public final class CommentsModel {
     /// domain names them, as a Mac, a browser and an agent sign (`signsAs`,
     /// src/cloud.ts — change both). This device's until the domain has named
     /// them (`me` is their member id while the engine has no name for it).
+    private var signs: String? {
+        guard let status = workspace.status, !status.me.isEmpty, status.me != status.meId else { return nil }
+        return status.me
+    }
+
     private func author() async -> String {
-        if let status = workspace.status, !status.me.isEmpty, status.me != status.meId { return status.me }
+        if let signs { return signs }
         return (try? await Engine.shared.call("device_name", as: String.self)) ?? "This iPhone"
     }
 

@@ -89,6 +89,10 @@ export class AtListView {
       } else if (found.kind === "person") {
         name.textContent = found.person.name;
         if (!found.opens) where.textContent = "can't open this";
+      } else if (found.kind === "agent") {
+        const mark = document.createElement("span");
+        mark.className = "bot-mark";
+        name.append(mark, found.agent.name);
       } else {
         const doc = found.doc;
         name.textContent = documentName(doc.path);

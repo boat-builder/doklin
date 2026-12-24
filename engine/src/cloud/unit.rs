@@ -19,13 +19,16 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use super::engine::{PublishRequest, TellMoved, Trash};
+use super::hand::{said, Hand};
 use super::located::{next_written, Stamp};
 use super::manifest::{
+    ByHand,
     clean_text, dedupe_paths, random_slug, unique_slug, valid_rel_path, valid_slug, Manifest, ManifestFile, Mount,
     PublicEntry, SpaceKind, Tombstone, MAX_DESC_LEN, MAX_TITLE_LEN,
 };
 use super::mentions::{counts_of, newly_mentioned};
 use super::merge::{conflict_copy_path, merge_texts, MergeOutcome};
+use crate::links::rule::is_markdown;
 use crate::sidecar::{is_sidecar, sidecar_of};
 use super::pace::{Pacer, BATCH_BYTES, BATCH_FILES, EXPRESS};
 use super::remote::{Remote, RemoteError, RemoteResult};
@@ -256,6 +259,11 @@ pub(crate) struct Ctx<'a> {
     /// engine renamed here (`Unit::renamed`). Tips, used only where the
     /// folder agrees (`stage_local`).
     pub app_moves: &'a [(String, String)],
+    /// What a person did in this workspace and the domain was not told yet.
+    pub hand: &'a Hand,
+    /// The folders of this unit they moved, by where each was
+    /// (`Unit::folders_moved`).
+    pub folders: &'a [String],
     /// The many-new-documents valve is holding: files no list has
     /// carried stay on this device until the person says.
     pub hold_new: bool,
@@ -784,7 +792,8 @@ impl<R: Remote> Unit<R> {
             }
             self.persist_state();
 
-            match super::list::write(self.remote.as_ref(), &remote_manifest, remote_seq, &mut next).await {
+            let by = self.by_hand(&staged, ctx);
+            match super::list::write(self.remote.as_ref(), &remote_manifest, remote_seq, &mut next, &by).await {
                 Ok(held_at) => {
                     // The ops the list now carries are done; unresolved
                     // ones (a page for a file that hasn't landed yet) stay
@@ -1322,6 +1331,7 @@ impl<R: Remote> Unit<R> {
                         if let Some(tell) = &ctx.moved {
                             tell(&from, Some(&target));
                         }
+                        ctx.hand.follows(&self.ws_rel(&p.path), stat_pair(&target).1, &self.ws_rel(&rf.path));
                         touched.push(self.ws_rel(&rf.path));
                         if p.hash == rf.hash {
                             // A rename moves no bytes, so the snapshot from
@@ -1427,6 +1437,8 @@ impl<R: Remote> Unit<R> {
             MergeOutcome::Clean(bytes) => {
                 write_atomic(&target, &bytes)
                     .map_err(|e| RemoteError::Other(format!("write {}: {}", rf.path, e)))?;
+                let path = self.ws_rel(&rf.path);
+                ctx.hand.follows(&path, seen.1, &path);
                 // Adopt their revision as the synced point; the merged
                 // content (≠ theirs) now reads as a local edit and gets
                 // pushed as rev+1 by stage_local in this same cycle.
@@ -1680,6 +1692,30 @@ impl<R: Remote> Unit<R> {
         }
 
         Ok(staged)
+    }
+
+    /// Of `moves` the app made in this unit, the folders: something it synced
+    /// was in them.
+    pub(crate) fn folders_moved(&self, moves: &[(String, String)]) -> Vec<String> {
+        let held = |dir: &str| self.state.files.values().any(|st| st.path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/')));
+        moves.iter().map(|(from, _)| from).filter(|from| held(from)).cloned().collect()
+    }
+
+    /// What of `staged` a person did (hand.rs), of the notes in it: nobody is
+    /// told of any other file. A note whose comments alone changed says what
+    /// it said, so nobody changed it.
+    fn by_hand(&self, staged: &Staged, ctx: &Ctx<'_>) -> ByHand {
+        let wrote = |path: &str, seen: (u64, u64)| is_markdown(path) && ctx.hand.wrote(&self.ws_rel(path), seen.1);
+        let changed = |p: &StagedPush| {
+            let known = self.state.files.get(&p.file_id).filter(|st| !p.new && st.path == p.path);
+            let was = known.and_then(|_| std::fs::read(self.base_path(&p.file_id)).ok());
+            was.is_none_or(|was| said(&String::from_utf8_lossy(&was)) != said(&String::from_utf8_lossy(&p.bytes)))
+        };
+        let removed = |fid: &&String| self.state.files.get(*fid).is_some_and(|st| is_markdown(&st.path) && ctx.hand.removed(&self.ws_rel(&st.path)));
+        let pushed = staged.pushes.iter().filter(|p| wrote(&p.path, p.seen) && changed(p)).map(|p| &p.file_id);
+        let moved = staged.moves.iter().filter(|m| wrote(&m.to, m.seen)).map(|m| &m.file_id);
+        let files = pushed.chain(moved).chain(staged.deletes.iter().filter(removed)).cloned().collect();
+        ByHand { files, folders: ctx.folders.to_vec() }
     }
 
     /// Fold the staged changes into `next` (a clone of the freshest remote
@@ -2102,6 +2138,11 @@ impl<R: Remote> Unit<R> {
 
     fn delete_local_silent(&self, abs: &Path) {
         let _ = std::fs::remove_file(abs);
+    }
+
+    /// The id of the file at `rel`, when this device has synced it.
+    pub(crate) fn synced_id(&self, rel: &str) -> Option<String> {
+        self.state.files.iter().find(|(_, st)| st.path == rel).map(|(fid, _)| fid.clone())
     }
 
     pub(crate) fn file_id_at(&self, rel: &str) -> Option<String> {

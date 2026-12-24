@@ -428,12 +428,14 @@ public enum IntegrationFolders {
     /// tree's order (`folderChoices`). With nothing typed: the one offered,
     /// whether it is there or not, then the others called `name`, then the
     /// rest. Else those whose path holds what was typed, and last what was
-    /// typed as a new folder, unless there is one.
-    public static func choices(_ folders: [String], name: String, typed: String, in status: CloudStatus) -> [IntegrationFolderChoice] {
+    /// typed as a new folder, unless there is one. With no `name`, only the
+    /// folders there are.
+    public static func choices(_ folders: [String], name: String?, typed: String, in status: CloudStatus) -> [IntegrationFolderChoice] {
         let there = folders.filter { folder(at: $0, in: status) != nil }
         let existing = { (path: String) in there.first { $0.lowercased() == path.lowercased() } }
         let wanted = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !wanted.isEmpty else {
+            guard let name else { return there.map { IntegrationFolderChoice(path: $0, fresh: false) } }
             let offered = offered(name, in: status)
             let first = existing(offered) ?? offered
             let rest = there.filter { $0 != first }
@@ -443,7 +445,7 @@ public enum IntegrationFolders {
         }
         let plain = wanted.lowercased().replacingOccurrences(of: #"\s*/\s*"#, with: "/", options: .regularExpression)
         let found = there.filter { $0.lowercased().contains(plain) }.map { IntegrationFolderChoice(path: $0, fresh: false) }
-        guard let made = self.typed(wanted, in: status), existing(made) == nil, folder(at: made, in: status) != nil else { return found }
+        guard name != nil, let made = self.typed(wanted, in: status), existing(made) == nil, folder(at: made, in: status) != nil else { return found }
         return found + [IntegrationFolderChoice(path: made, fresh: true)]
     }
 

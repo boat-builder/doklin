@@ -222,7 +222,7 @@ for (const c of fx.sidecar) same(dp.peopleForSidecar(c.note, c.bodies, c.records
   same(at.atEnded("zz ", []), true, "a space with nothing to pick ends the list");
   same(at.atEnded("5 ", []), false, "but not while a date is being typed");
   same(at.atEnded("maya ", at.atRows("maya ", all, fx.today)), false, "nor while something is offered: a name has a space in it");
-  same(at.AT_GROUP, { date: "Date", person: "People", doc: "Documents" }, "what the groups are called");
+  same(at.AT_GROUP, { date: "Date", person: "People", agent: "Your agents", doc: "Documents" }, "what the groups are called");
 }
 
 console.log(`people.test.mjs: ${checked} checks passed`);

@@ -28,7 +28,8 @@ class UITestCase: XCTestCase {
     /// `editing?path=<path in Library, without its name>` — another device
     /// editing it now; `shared?name=<name>` — somebody else sharing a folder
     /// with this person; `deleted?name=<name>` — a folder this person shares
-    /// deleted on another device of theirs.
+    /// deleted on another device of theirs. What else it is asked is listed
+    /// at `serveAsks`, verify-harness/drive-ios.mjs.
     /// What the drive could not do fails the journey there, in its words,
     /// rather than later as something else.
     @discardableResult
@@ -77,6 +78,15 @@ class UITestCase: XCTestCase {
             XCTFail("\(what) never appeared", file: file, line: line)
         }
         return element
+    }
+
+    /// Wait for an element on screen to say `words`, as `format` reads it.
+    func waits(for element: XCUIElement, _ format: String, _ words: String, _ what: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
+        let met = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, words), object: element)
+        if XCTWaiter().wait(for: [met], timeout: timeout) != .completed {
+            record("never — \(what)")
+            XCTFail("\(what) never happened: \(element.label)", file: file, line: line)
+        }
     }
 
     func back() {
@@ -317,6 +327,20 @@ class UITestCase: XCTestCase {
             record("still up — the \(title) alert")
             XCTFail("the \(title) alert stayed up after \(button)", file: file, line: line)
         }
+    }
+
+    /// What was pasted into the screen that just went is a service's key, and
+    /// iOS doesn't offer to keep it as a password. It offers a few seconds
+    /// after a screen it takes for a sign-in has gone, over everything: said
+    /// here, and sent away, so the rest of the journey still tells its own.
+    func expectNoPasswordKept(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let offer = app.staticTexts["Save Password?"]
+        guard offer.waitForExistence(timeout: 8) else { return }
+        record("offered — \(what) as a password")
+        continueAfterFailure = true
+        XCTFail("iOS offered to keep \(what) as a password", file: file, line: line)
+        continueAfterFailure = false
+        app.buttons["Not Now"].firstMatch.tap()
     }
 
     /// Wait for something to go.

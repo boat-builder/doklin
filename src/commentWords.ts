@@ -2,7 +2,8 @@
 // which two things are read: a mention, `@Maya Chen` (src/docPeople.ts), and
 // a link to a document, `[launch-plan](../GTM/launch-plan.md)`
 // (`linksInWords`, src/docLinks.ts). Each mention shows as a pill with its
-// person's name now; each link as its words, a named one's its document's
+// person's name now, and so does an agent the reader tagged
+// (src/docAgents.ts); each link as its words, a named one's its document's
 // name now, opening the file its record means wherever that is now. Nothing
 // else in a comment is markdown, and a link that is not to a document (the
 // web, a file of another kind: `linkKey` null) stays the words it is.
@@ -17,8 +18,9 @@ import { mentionParts, type Person, type TextPart } from "./docPeople";
 import type { LinkRecord, PersonRecord } from "./metaFile";
 
 /** The people a comment's mentions are drawn by: its document's person
- *  records, and the workspace's people. */
-export type WordsPeople = { records: PersonRecord[]; list: Person[] };
+ *  records, and the workspace's people; and, for a comment of the reader's
+ *  own, the agents a tag in it calls. */
+export type WordsPeople = { records: PersonRecord[]; list: Person[]; agents?: Person[] };
 
 /** The documents a comment's links are drawn by: the document the comment
  *  is on (workspace-relative, what a link's destination starts from), its
@@ -37,7 +39,7 @@ export function wordsParts(text: string, people: WordsPeople | null, links: Word
   const parts: WordsPart[] = [];
   const said = (words: string) => {
     if (words === "") return;
-    if (people) parts.push(...mentionParts(words, people.records, people.list));
+    if (people) parts.push(...mentionParts(words, people.records, people.list, people.agents));
     else parts.push({ text: words });
   };
   let from = 0;

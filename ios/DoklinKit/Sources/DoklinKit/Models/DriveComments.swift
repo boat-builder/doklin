@@ -74,6 +74,9 @@ public enum DriveCommentWords {
             case .person(let member, let written, _):
                 let now = Mentions.shown(member, written: written, people: directory)
                 return .person(member: member, name: now.name, gone: now.gone)
+            // A comment in the Drive tags no agent, so it is handed none.
+            case .agent(_, let name):
+                return .text("@" + name)
             }
         }
     }

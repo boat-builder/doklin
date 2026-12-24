@@ -478,9 +478,13 @@ public struct DirectoryPerson: Decodable, Equatable, Sendable {
     /// A person who was removed: still the name on what they wrote, and
     /// offered nowhere.
     public let gone: Bool
+    /// An agent of this person's own that they can tag in a comment: it has
+    /// a webhook.
+    public let webhook: Bool
 
     public init(
-        id: String, name: String, person: String?, workspaceAgent: Bool = false, integration: Bool = false, gone: Bool = false
+        id: String, name: String, person: String?, workspaceAgent: Bool = false, integration: Bool = false, gone: Bool = false,
+        webhook: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -488,6 +492,7 @@ public struct DirectoryPerson: Decodable, Equatable, Sendable {
         self.workspaceAgent = workspaceAgent
         self.integration = integration
         self.gone = gone
+        self.webhook = webhook
     }
 
     /// One of the workspace's people, not an agent of either kind and not
@@ -509,6 +514,11 @@ public enum NotificationKind: String, Decodable, Sendable {
     /// This person's own connection with a service stopped bringing notes
     /// in: `actor` is the integration, and its page puts it right.
     case integration
+    /// An agent of this person's own answered a comment they tagged it in.
+    case answered
+    /// This person's own agent is not called any more, or not about files:
+    /// `actor` is the agent, and its webhook's page puts it right.
+    case webhook
 }
 
 /// One notification. The domain's row holds ids alone; what it is about is
@@ -595,7 +605,7 @@ public struct DeviceCode: Decodable, Equatable, Sendable {
 
 /// Where an integration's notes go: a section ("" Library) and a folder of
 /// it ("" its top), which nobody may have made yet.
-public struct IntegrationFolder: Decodable, Equatable, Sendable {
+public struct IntegrationFolder: Decodable, Hashable, Sendable {
     public let space: String
     public let dir: String
 
@@ -729,6 +739,9 @@ public struct AgentRecord: Decodable, Equatable, Sendable, Identifiable {
     /// A login code nobody has used yet: only ever on an agent of this
     /// person's own, or on a workspace agent, listed to an owner.
     public let code: AgentCode?
+    /// Where it is called: nil for one that is not. A workspace agent never
+    /// is.
+    public let webhook: AgentWebhook?
 }
 
 /// `cloud_agents`: the personal agents this person sees (their own; an
@@ -766,6 +779,198 @@ public struct AgentLogin: Decodable, Equatable, Sendable {
 public struct AgentAdded: Decodable, Sendable {
     public let agent: AgentRecord
     public let login: AgentLogin
+}
+
+/* ---------- An agent's webhook ---------- */
+
+/// Where an agent is called, on its row: this person's own whole, and of
+/// somebody else's, which an owner is shown, the service alone.
+public enum AgentWebhook: Decodable, Equatable, Sendable {
+    case own(Webhook)
+    case others(OthersWebhook)
+
+    private enum Whole: String, CodingKey { case folders }
+
+    public init(from decoder: Decoder) throws {
+        let whole = try decoder.container(keyedBy: Whole.self).contains(.folders)
+        self = whole ? .own(try Webhook(from: decoder)) : .others(try OthersWebhook(from: decoder))
+    }
+}
+
+/// The webhook of an agent of this person's own: never its address or its
+/// key. Mirrors `Webhook` (cloud-worker/src/wire.ts, whose words say what
+/// each is, and which the engine hands on as it came): change both, as for
+/// the types below.
+public struct Webhook: Decodable, Equatable, Sendable {
+    public enum Pause: String, Decodable, Sendable {
+        /// There were as many calls about files in a day as its person lets
+        /// there be.
+        case limit
+        /// Nothing answered for an hour.
+        case unreachable
+        /// Its service refuses the key.
+        case key
+    }
+
+    /// `WebhookSetup.id` of its service.
+    public let service: String
+    /// The service's name, or for an address of one's own its host.
+    public let name: String
+    public let host: String
+    /// How many calls about files a day, at which they pause; and today's.
+    public let most: Int
+    public let today: Int
+    public let paused: Pause?
+    /// Since when nothing answers there, while it is still tried.
+    public let failingAt: Int?
+    public let folders: [WebhookFolder]
+}
+
+/// Somebody else's agent's: "" for an address of its person's own.
+public struct OthersWebhook: Decodable, Equatable, Sendable {
+    public let name: String
+}
+
+/// A folder an agent is called about: a section ("" Library) and a folder of
+/// it ("" the whole of it), and what of three it is called for.
+public struct WebhookFolder: Decodable, Equatable, Hashable, Sendable {
+    public let space: String
+    public let dir: String
+    public var added: Bool
+    public var changed: Bool
+    public var removed: Bool
+    /// Its person can't open it any more, and nothing in it is told.
+    public let lost: Bool?
+
+    public init(space: String, dir: String, added: Bool, changed: Bool, removed: Bool, lost: Bool? = nil) {
+        self.space = space
+        self.dir = dir
+        self.added = added
+        self.changed = changed
+        self.removed = removed
+        self.lost = lost
+    }
+}
+
+/// One call: of a `tag`, with its note, or about `files`, with how many of
+/// each, and the folder they were all in, when it was one.
+public struct WebhookCall: Decodable, Equatable, Sendable, Identifiable {
+    public enum Kind: String, Decodable, Sendable { case tag, files }
+
+    public let id: String
+    public let kind: Kind
+    public let state: AgentTag.State
+    public let why: AgentTag.Why?
+    public let at: Int
+    public let note: IntegrationNote?
+    public let added: Int?
+    public let changed: Int?
+    public let removed: Int?
+    public let folder: IntegrationFolder?
+}
+
+/// A service as this app walks a person through it, in the domain's words:
+/// no app holds a list of the services of its own.
+public struct WebhookSetup: Decodable, Equatable, Sendable, Identifiable {
+    public let id: String
+    /// "" for an address of one's own.
+    public let name: String
+    public let note: String
+    /// What a call runs there: `routine`, `task` or `bot`.
+    public let runs: String
+    /// What it calls its key, `key` or `token`, and whether it may have none.
+    public let key: String
+    public let keyless: Bool
+    /// Its page, where it has one to open in a browser.
+    public let page: String?
+    /// What the bot is to be told, and what to do with it.
+    public let lines: String
+    public let paste: String
+    /// Where the address and the key are.
+    public let find: String
+    /// Where a login goes, for a bot that starts on a new computer each time.
+    public let login: String?
+}
+
+/// `cloud_webhook`: the webhook as it is now (nil: none), how many files wait
+/// to be told of while its calls are paused, its last calls, newest first,
+/// and what setting one up takes, service by service.
+public struct WebhookAnswer: Decodable, Equatable, Sendable {
+    public let webhook: Webhook?
+    public let waiting: Int
+    public let recent: [WebhookCall]
+    public let services: [WebhookSetup]
+}
+
+/// What a person does with the webhook of one of their agents. Mirrors
+/// `WebhookAsk` (engine/src/cloud/webhooks.rs ⇄ src/cloud.ts): change all
+/// three.
+public enum WebhookAsk: Equatable, Sendable {
+    case show, test, resume, remove
+    /// Set it up, or change it: kept once a test call was taken. Without a
+    /// `url`, a new key for the address it has.
+    case set(service: String, url: String?, key: String)
+    case most(Int)
+    case follow(WebhookFolder)
+    case unfollow(IntegrationFolder)
+
+    var json: JSONValue {
+        switch self {
+        case .show: return .object(["do": "show"])
+        case .test: return .object(["do": "test"])
+        case .resume: return .object(["do": "resume"])
+        case .remove: return .object(["do": "remove"])
+        case .set(let service, let url, let key):
+            return .object(["do": "set", "service": .string(service), "url": .optional(url), "key": .string(key)])
+        case .most(let most):
+            return .object(["do": "most", "most": .int(most)])
+        case .follow(let folder):
+            return .object([
+                "do": "follow", "space": .string(folder.space), "dir": .string(folder.dir), "added": .bool(folder.added),
+                "changed": .bool(folder.changed), "removed": .bool(folder.removed),
+            ])
+        case .unfollow(let folder):
+            return .object(["do": "unfollow", "space": .string(folder.space), "dir": .string(folder.dir)])
+        }
+    }
+}
+
+/// `cloud_agent_tags`: what became of this person's tag of an agent of their
+/// own in a comment. Mirrors `AgentTag` (cloud-worker/src/wire.ts ⇄
+/// engine/src/cloud/remote.rs) and `CloudAgentTag` (src/cloud.ts): change all
+/// four.
+public struct AgentTag: Decodable, Equatable, Sendable {
+    public enum State: String, Decodable, Sendable {
+        /// Its comment is not on the domain yet: this device's word alone.
+        case waiting
+        case sent, trying, failed
+    }
+
+    /// Nothing answered, or the key was refused.
+    public enum Why: String, Decodable, Sendable { case down, key }
+
+    public let agent: String
+    public let thread: String
+    /// When the comment was written, in whole seconds as milliseconds.
+    public let comment: Int
+    public let state: State
+    public let why: Why?
+
+    public init(agent: String, thread: String, comment: Int, state: State, why: Why? = nil) {
+        self.agent = agent
+        self.thread = thread
+        self.comment = comment
+        self.state = state
+        self.why = why
+    }
+}
+
+/// `cloud-agent-tags`: something became of a tag on the note at `path`
+/// (workspace-relative). Every tag of it.
+public struct CloudAgentTags: Decodable, Equatable, Sendable {
+    public let root: String
+    public let path: String
+    public let tags: [AgentTag]
 }
 
 /* ---------- Pages ---------- */

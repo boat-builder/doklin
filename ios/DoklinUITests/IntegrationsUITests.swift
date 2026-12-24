@@ -25,15 +25,6 @@ final class IntegrationsUITests: UITestCase {
         marked("integration-key-save").tap()
     }
 
-    /// Wait for an element on screen to say `words`, as `format` reads it.
-    private func waits(for element: XCUIElement, _ format: String, _ words: String, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
-        let met = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, words), object: element)
-        if XCTWaiter().wait(for: [met], timeout: 20) != .completed {
-            record("never — \(what)")
-            XCTFail("\(what) never happened: \(element.label)", file: file, line: line)
-        }
-    }
-
     func testBothConnectedTheirMeetingsArriveAndDisconnected() throws {
         launchAndJoin()
         try fireflies()

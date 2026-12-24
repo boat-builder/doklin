@@ -26,6 +26,8 @@ import type {
   CloudAgentAdded,
   CloudAgentLists,
   CloudAgentLogin,
+  CloudAgentTag,
+  CloudAgentTagsEvent,
   CloudAppliedEvent,
   CloudConflictEvent,
   CloudDeviceCode,
@@ -54,9 +56,10 @@ import type {
   CloudStatus,
   CloudUnowned,
   EveryPage,
+  WebhookAsk,
   WorkerProgress,
 } from "./cloud";
-import type { Connection, IntegrationFolders, IntegrationWebhook, IntegrationsAnswer, UsageAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
+import type { Connection, IntegrationFolders, IntegrationWebhook, IntegrationsAnswer, UsageAnswer, WebhookAnswer, WorkerAnswer } from "../cloud-worker/src/wire";
 import type { IntegrationId } from "./integrations";
 import type { WorkspaceDocument } from "./docLinks";
 import type {
@@ -653,6 +656,31 @@ export interface CloudIntegrations {
   disconnect(root: string, service: IntegrationId, memberId: string | null): Promise<void>;
 }
 
+/** Calling your own agents: where Doklin calls one and what about, which its
+ *  page under Agents sets up, and tagging one in a comment. The domain keeps
+ *  the address and the key and makes the calls
+ *  (cloud-worker/src/webhooks.ts). */
+export interface CloudWebhooks {
+  /** An agent's webhook, shown or changed: resolves to it as it is then. What
+   *  a change is refused with is a sentence. */
+  webhook(root: string, agent: string, ask: WebhookAsk): Promise<WebhookAnswer>;
+  /** How many files were added to a folder (a section, "" Library, and a
+   *  folder of it, "" the whole of it) in the last thirty days. */
+  added(root: string, agent: string, folder: { space: string; dir: string }): Promise<number>;
+  /** A login for an agent that starts on a new computer each time, to be kept
+   *  as a secret where it runs: told once. */
+  login(root: string, agent: string): Promise<string>;
+  /** You tagged an agent of yours in a comment of the note at `path`, in a
+   *  thread, written at `comment`; or want a tag that was not delivered tried
+   *  again. The agent is called once the domain has the comment. Resolves to
+   *  the note's tags. */
+  tag(path: string, agent: string, thread: string, comment: number): Promise<CloudAgentTag[]>;
+  /** Your tags on the note at `path`, asked of the domain; what this device
+   *  knows of them when it can't be asked. */
+  tags(path: string): Promise<CloudAgentTag[]>;
+  onTags(cb: (e: CloudAgentTagsEvent) => void): Unsubscribe;
+}
+
 /** Sharing: a folder or a document of your own with the people you pick,
  *  who has it, deleting it for everyone and bringing it back; and private
  *  libraries, whose people are added, taken off, and whose deleting and
@@ -1126,6 +1154,7 @@ export interface Backend {
   readonly usage?: CloudUsage;
   readonly access?: CloudAccess;
   readonly integrations?: CloudIntegrations;
+  readonly webhooks?: CloudWebhooks;
   readonly shares?: CloudShares;
   readonly session?: Session;
   readonly versions?: Versions;

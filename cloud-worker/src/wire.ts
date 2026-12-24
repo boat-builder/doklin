@@ -490,14 +490,16 @@ export type WebhookCall = {
 export type WebhookAnswer = { webhook: Webhook | null; waiting: number; recent: WebhookCall[]; services: WebhookSetup[] };
 
 /** A service as an app walks a person through it: its name, "" for an
- *  address of one's own; what it calls its key, and whether it may have none
- *  (`keyless`); its page, where it has one to open in a browser; and, a
+ *  address of one's own, and a line on it; what a call runs there (`runs`);
+ *  what it calls its key, and whether it may have none (`keyless`); its page, where it has one to open in a browser; and, a
  *  sentence or two each, what to do with `lines` (what the bot is to be
  *  told), where the address and the key are, and where a login goes, for one
  *  that starts on a new computer each time. */
 export type WebhookSetup = {
   id: WebhookServiceId;
   name: string;
+  note: string;
+  runs: "routine" | "task" | "bot";
   key: "key" | "token";
   keyless: boolean;
   page: string | null;

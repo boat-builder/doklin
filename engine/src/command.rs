@@ -100,6 +100,11 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_integration_remove" => {
             json(cloud::cloud_integration_remove(core, a.get("root")?, a.get("service")?, a.get("memberId")?).await?)
         }
+        "cloud_webhook" => json(cloud::cloud_webhook(core, a.get("root")?, a.get("agent")?, a.get("ask")?).await?),
+        "cloud_webhook_added" => json(cloud::cloud_webhook_added(core, a.get("root")?, a.get("agent")?, a.get("folder")?).await?),
+        "cloud_agent_login" => json(cloud::cloud_agent_login(core, a.get("root")?, a.get("agent")?).await?),
+        "cloud_agent_tag" => json(cloud::cloud_agent_tag(core, a.get("path")?, a.get("agent")?, a.get("thread")?, a.get("comment")?)?),
+        "cloud_agent_tags" => json(cloud::cloud_agent_tags(core, a.get("path")?).await?),
         "cloud_worker_status" => json(cloud::cloud_worker_status(core, a.get("root")?).await?),
         "cloud_worker_connect" => json(cloud::cloud_worker_connect(core, a.get("root")?, a.get("paste")?).await?),
         "cloud_usage" => json(cloud::cloud_usage(core, a.get("root")?).await?),
@@ -312,6 +317,7 @@ mod tests {
         let mut cloud = declared(include_str!("cloud/mod.rs"), "cloud_");
         cloud.extend(declared(include_str!("cloud/drive.rs"), "cloud_drive_"));
         cloud.extend(declared(include_str!("cloud/integrations.rs"), "cloud_integration"));
+        cloud.extend(declared(include_str!("cloud/webhooks.rs"), "cloud_"));
         let versions = declared(include_str!("versions/mod.rs"), "versions_");
         assert!(cloud.len() > 30 && versions.len() > 10, "the command lists were not read");
         for name in cloud.iter().chain(versions.iter()) {

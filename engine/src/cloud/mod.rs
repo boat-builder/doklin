@@ -9,6 +9,7 @@
 //!
 //! ```text
 //! mod.rs        the manager, the commands, init at boot
+//! agent_tags.rs tagging an agent of one's own in a comment: owed until the domain has it
 //! engine.rs     Engine<R>: the task, the poll, presence, status, the sections
 //! unit.rs       Unit<R>: one section and its list — the cycle, fold_public
 //! space.rs      where a workspace's sections are on disk, and their markers
@@ -37,8 +38,10 @@
 //! terminal.rs   logging the bundled `doklin` in, as this person's agent
 //! tests.rs      the in-memory worker and the two-device matrix
 //! versions.rs   the version store's mirror: upload, the cloud ladder, reads
+//! webhooks.rs   where the domain calls an agent, as its person sets it up
 //! ```
 
+mod agent_tags;
 pub mod bus;
 pub mod config;
 pub mod drive;
@@ -46,6 +49,7 @@ pub mod drive_cache;
 pub mod drive_uploads;
 mod engine;
 mod flows;
+pub mod hand;
 pub use flows::Wiped;
 mod integrations;
 pub mod invite;
@@ -72,6 +76,7 @@ mod terminal;
 mod tests;
 mod unit;
 pub mod versions;
+mod webhooks;
 mod worker;
 
 use std::collections::{BTreeMap, HashMap};
@@ -103,6 +108,9 @@ pub use config::device_display_name;
 pub use integrations::{
     cloud_integration_catch_up, cloud_integration_change, cloud_integration_folders, cloud_integration_key,
     cloud_integration_remove, cloud_integration_sign_in, cloud_integration_webhook, cloud_integrations,
+};
+pub use webhooks::{
+    cloud_agent_login, cloud_agent_tag, cloud_agent_tags, cloud_webhook, cloud_webhook_added, AgentFolder, WebhookAsk,
 };
 pub use terminal::log_cli_in;
 
@@ -198,6 +206,8 @@ struct EngineHandle {
     /// The workspace's Notifications list, read and marked without asking
     /// the engine's task.
     notices: Arc<notices::List<HttpRemote>>,
+    /// The workspace's tags of agents, said and read the same way.
+    tags: Arc<agent_tags::Desk<HttpRemote>>,
     // Held so the recursive watcher lives exactly as long as the engine.
     // None when the watcher couldn't start, or the app asked for none
     // (`Setup::watch`): the bus and the poll still carry the engine.
@@ -386,6 +396,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     // app starts already names every workspace this device holds.
     engine.list();
     let stopped = engine.stopped();
+    let engine_hand = engine.hand();
     let located = engine.located();
     // The Drive's client, beside the engine: it shares the request count and
     // the bulk lane, and has the engine ask the domain when an answer was
@@ -398,6 +409,8 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
     core.runtime.spawn(drive.clone().run_uploads());
     let notices = Arc::new(engine.notices_list(Some(cmd_tx.clone())));
+    let tags = Arc::new(engine.tag_desk(Some(cmd_tx.clone())));
+    core.runtime.spawn(tags.clone().run());
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
     // workspace off this Mac is the manager's, because the manager is what
@@ -409,8 +422,8 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
         }
     });
 
-    core.edit_bus.register(root.clone(), cmd_tx.clone());
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, _watcher: watcher });
+    core.edit_bus.register(root.clone(), cmd_tx.clone(), engine_hand);
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, tags, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -570,6 +583,7 @@ fn stop_engine(core: &Core, inner: &mut ManagerInner, root: &str) -> bool {
         handle.stopped.store(true, Ordering::SeqCst);
         table.remove(root);
     }
+    handle.tags.stop();
     true
 }
 
@@ -691,6 +705,17 @@ fn workspace_call(core: &Core, root: &str) -> Result<WorkspaceCall, String> {
     })?;
     let remote = HttpRemote::new(&endpoint, &token, &device.id, &core.client);
     Ok(WorkspaceCall { remote, endpoint, domain, device })
+}
+
+/// Have the workspace's engine ask the domain again who is here and what this
+/// person may do: something that says so was changed.
+fn probe_soon(core: &Core, root: &str) {
+    let _ = with_inner(core, |inner| {
+        if let Some(engine) = inner.engines.get(root) {
+            let _ = engine.tx.send(EngineCmd::Probe);
+        }
+        Ok(())
+    });
 }
 
 /* ---------- The commands ---------- */
@@ -909,12 +934,7 @@ pub async fn cloud_people(core: &Arc<Core>, root: String) -> Result<People, Stri
     // The engine learned what this Mac may do when it last probed, and a role
     // can have changed since. Whoever opens this view is looking at the
     // answer; have the engine ask again, so the rest of the panel agrees.
-    let _ = with_inner(core, |inner| {
-        if let Some(handle) = inner.engines.get(&root) {
-            let _ = handle.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    });
+    probe_soon(core, &root);
     Ok(people)
 }
 
@@ -1175,12 +1195,7 @@ pub async fn cloud_worker_update(core: &Arc<Core>, root: String) -> Result<remot
     let call = workspace_call(core, &root)?;
     let events = core.events();
     let updated = worker::update(&call.remote, &root, events.as_ref(), worker::PATIENCE).await.map_err(|e| worker::describe(&call.domain, e));
-    with_inner(core, |inner| {
-        if let Some(h) = inner.engines.get(&root) {
-            let _ = h.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    })?;
+    probe_soon(core, &root);
     updated
 }
 
@@ -1500,12 +1515,8 @@ pub async fn cloud_set_plan(core: &Arc<Core>, root: String, plan: String) -> Res
         other => flows::describe(&call.domain, other.into()),
     })?;
     // The engine reads the new limits off the domain, as it reads them always.
-    with_inner(core, |inner| {
-        if let Some(h) = inner.engines.get(&root) {
-            let _ = h.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    })
+    probe_soon(core, &root);
+    Ok(())
 }
 
 /// Whether the domain tells phones whose app is closed: on until the
@@ -1519,12 +1530,8 @@ pub async fn cloud_set_workspace_push(core: &Arc<Core>, root: String, on: bool) 
         other => flows::describe(&call.domain, other.into()),
     })?;
     // The status says what the domain says: read it again.
-    with_inner(core, |inner| {
-        if let Some(h) = inner.engines.get(&root) {
-            let _ = h.tx.send(EngineCmd::Probe);
-        }
-        Ok(())
-    })
+    probe_soon(core, &root);
+    Ok(())
 }
 
 /// A window gained focus or lost it; `folder` is the folder it shows, if
@@ -1907,7 +1914,7 @@ pub async fn cloud_links_moved(core: &Arc<Core>, root: String, moves: Vec<Moved>
     };
     let core = core.clone();
     tokio::task::spawn_blocking(move || {
-        crate::links::moved::rewrite(&core.links, &root, &asked, &|path| core.touched(&path.to_string_lossy()))
+        crate::links::moved::rewrite(&core.links, &root, &asked, &|path| core.rewrote(&path.to_string_lossy()))
     })
     .await
     .map_err(|_| "writing the links of this folder's notes was stopped".to_string())

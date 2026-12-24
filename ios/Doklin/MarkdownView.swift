@@ -499,7 +499,7 @@ struct InlineText: View {
                     piece.foregroundColor = Theme.text1
                 }
             }
-            if run.person {
+            if run.person || run.agent {
                 // A mention: its person's name now, as the editor's pill
                 // (`.person-pill`, src/styles/docLinks.css: change both).
                 // Somebody removed is grey.

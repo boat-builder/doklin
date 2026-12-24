@@ -80,6 +80,8 @@ function pick(view: EditorView, open: Open, row: AtRow, ctx: LinkContext) {
     else if (!row.opens) ctx.notify(cannotOpenNotice(row.person), row.person);
     return;
   }
+  // A tag in a note's text calls nobody: no agent is offered here.
+  if (row.kind === "agent") return;
   insertDocumentLink(view, open.at, to, row.doc, ctx);
   view.dispatch(view.state.tr.setMeta(mentionKey, { close: true }));
   const notice = ctx.note ? pickNotice(row.doc, ctx.note.section, ctx.shares?.get(row.doc.section ?? "") ?? null) : null;

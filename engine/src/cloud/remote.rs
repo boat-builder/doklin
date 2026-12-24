@@ -117,6 +117,10 @@ pub struct Person {
     /// put on it. Said only of one that is.
     #[serde(default, rename = "workspaceAgent", skip_serializing_if = "std::ops::Not::not")]
     pub workspace_agent: bool,
+    /// One of the asker's own agents that they can tag in a comment: it has
+    /// a webhook to be called at. Said only of one that does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook: bool,
     /// A person who was removed: still the name on what they wrote, and
     /// offered nowhere. Said only of one who is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -143,6 +147,12 @@ pub enum NotificationKind {
     /// What an integration of theirs brings in stopped arriving
     /// (`trouble`): the actor is the integration.
     Integration,
+    /// An agent of theirs answered in a thread they tagged it in: the actor
+    /// is the agent.
+    Answered,
+    /// An agent of theirs is not called any more (`trouble`): the actor is
+    /// the agent.
+    Webhook,
 }
 
 /// One notification as the worker tells it: ids, and no name of anything
@@ -175,8 +185,8 @@ pub struct NotificationRecord {
     /// `file`. Its name is `name`, and a file's id `file`.
     #[serde(default)]
     pub drive: Option<String>,
-    /// An `integration` one's reason (`IntegrationTrouble`,
-    /// cloud-worker/src/wire.ts). None once it is settled.
+    /// An `integration` or a `webhook` one's reason (`IntegrationTrouble`,
+    /// `WebhookTrouble`, cloud-worker/src/wire.ts). None once it is settled.
     #[serde(default)]
     pub trouble: Option<String>,
     pub at: u64,
@@ -312,6 +322,37 @@ pub struct DeviceRecord {
     pub device_name: Option<String>,
     #[serde(default)]
     pub created_at: u64,
+}
+
+/* ---------- Tagging an agent ---------- */
+
+/// A tag of an agent in a comment, as the domain is told it
+/// (`POST /api/auth/agents/<id>/tags`): the note, the thread, when the
+/// comment was written and what it says.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NewAgentTag {
+    /// The section the note is in, `""` Library.
+    pub space: String,
+    pub file: String,
+    pub thread: String,
+    pub comment: u64,
+    pub said: String,
+}
+
+/// What became of one, for the line only its person sees (`AgentTag`,
+/// cloud-worker/src/wire.ts): `sent`, `trying` or `failed`, and from this
+/// device alone `waiting`, while its comment is not on the domain
+/// (agent_tags.rs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentTag {
+    pub agent: String,
+    pub thread: String,
+    pub comment: u64,
+    pub state: String,
+    /// `down` or `key`: why it is tried again, or was not delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    pub at: u64,
 }
 
 /* ---------- Integrations ---------- */
@@ -513,6 +554,10 @@ pub struct AgentRecord {
     /// log in: their own, or for an owner a workspace agent.
     #[serde(default)]
     pub code: Option<AgentCode>,
+    /// Where it is called, as the domain said it (`Webhook` of the asker's
+    /// own, `OthersWebhook` of somebody else's, cloud-worker/src/wire.ts).
+    #[serde(default)]
+    pub webhook: Option<serde_json::Value>,
 }
 
 /// `GET /api/auth/agents`: the asker's personal agents — for an owner
@@ -792,6 +837,14 @@ pub trait Remote: Send + Sync + 'static {
     /// them at most. The domain tells each of those people who can open the
     /// document, and never this device's own person.
     fn tell_mentioned(&self, items: &[Mentioned]) -> impl std::future::Future<Output = RemoteResult<()>> + Send;
+
+    /// `POST /api/auth/agents/<agent>/tags`: this person tagged an agent of
+    /// theirs, and the domain calls it. Answers once its service has, or did
+    /// not in time. Said twice, it is called once.
+    fn tag_agent(&self, agent: &str, tag: &NewAgentTag) -> impl std::future::Future<Output = RemoteResult<AgentTag>> + Send;
+
+    /// `GET /api/auth/agents/tags`: this person's tags on one note.
+    fn agent_tags(&self, space: &str, file: &str) -> impl std::future::Future<Output = RemoteResult<Vec<AgentTag>>> + Send;
 
     /// `PUT /api/push`: this device signs up to be told while its app is
     /// closed — where Apple reaches it, and the key what it is sent is
@@ -1330,6 +1383,26 @@ impl HttpRemote {
     }
 }
 
+impl HttpRemote {
+    /// A call about one agent of this person's (`/api/auth/agents/<id>/…`),
+    /// answered as it came: the webhook routes' (webhooks.rs).
+    pub(crate) async fn agent_call(
+        &self,
+        method: reqwest::Method,
+        agent: &str,
+        tail: &str,
+        query: &[(&str, &str)],
+        body: Option<serde_json::Value>,
+    ) -> RemoteResult<serde_json::Value> {
+        let mut request = self.request(method, &format!("auth/agents/{}/{}", agent, tail)).query(query);
+        if let Some(body) = body {
+            request = request.header("content-type", "application/json").body(serde_json::to_vec(&body).unwrap_or_default());
+        }
+        let res = status_of(request.send().await.map_err(transport_err)?).await?;
+        res.json().await.map_err(transport_err)
+    }
+}
+
 /// The worker updating itself (cloud-worker/src/update.ts): the
 /// superadmin's. Inherent for the reason the agent routes are — the engine
 /// never updates a worker; the Worker page's command does (worker.rs).
@@ -1619,7 +1692,9 @@ pub(crate) fn failure_of(status: u16, retry_after: Option<u64>, body: &str) -> R
     // update the worker") rather than a code with a sentence stapled to it.
     let said = |fallback: &str| body_error(&v).unwrap_or_else(|| fallback.to_string());
     match status {
-        400 => RemoteError::Other(said("the domain refused that")),
+        // 422 is something pasted that another service would not take: a
+        // bot's key (cloud-worker/src/webhooks.ts).
+        400 | 422 => RemoteError::Other(said("the domain refused that")),
         // Two refusals share the status, and only the body tells them apart:
         // `removed: true` is said of a credential an owner took away, and of
         // nothing else. Anything that is not exactly that — no body, a
@@ -1784,6 +1859,23 @@ impl Remote for HttpRemote {
     fn tell_mentioned(&self, items: &[Mentioned]) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
         let body = json!({ "items": items });
         async move { self.post_json("notifications/mentions", &body).await.map(|_| ()) }
+    }
+
+    fn tag_agent(&self, agent: &str, tag: &NewAgentTag) -> impl std::future::Future<Output = RemoteResult<AgentTag>> + Send {
+        let (path, body) = (format!("auth/agents/{}/tags", agent), json!(tag));
+        async move { serde_json::from_value(self.post_json(&path, &body).await?).map_err(|e| RemoteError::Other(e.to_string())) }
+    }
+
+    fn agent_tags(&self, space: &str, file: &str) -> impl std::future::Future<Output = RemoteResult<Vec<AgentTag>>> + Send {
+        #[derive(Deserialize)]
+        struct Answer {
+            tags: Vec<AgentTag>,
+        }
+        let request = self.request(reqwest::Method::GET, "auth/agents/tags").query(&[("space", space), ("file", file)]);
+        async move {
+            let res = status_of(request.send().await.map_err(transport_err)?).await?;
+            res.json::<Answer>().await.map(|answer| answer.tags).map_err(transport_err)
+        }
     }
 
     fn push_sign_up(&self, sign_up: &SignUp) -> impl std::future::Future<Output = RemoteResult<()>> + Send {

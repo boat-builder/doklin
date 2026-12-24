@@ -15,7 +15,7 @@ use serde_json::json;
 use super::space::Reach;
 use super::unit::{FileState, WorkspaceState};
 use super::list;
-use super::manifest::{Manifest, ManifestFile};
+use super::manifest::{ByHand, Manifest, ManifestFile};
 use super::remote::{Bound, Remote, RemoteError, WorkspaceRecord};
 use super::scan::{
     content_type_for, hash16, now_ms, random_id, read_file_checked, scan_local, write_atomic,
@@ -152,7 +152,7 @@ pub async fn seed_upload<R: Remote>(
         );
     }
 
-    let seq = list::write(remote.as_ref(), &empty, seq0, &mut manifest)
+    let seq = list::write(remote.as_ref(), &empty, seq0, &mut manifest, &ByHand::default())
         .await
         .map_err(|e| FlowError::Other(format!("write the file list: {}", e)))?;
 

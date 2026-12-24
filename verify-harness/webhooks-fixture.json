@@ -1,0 +1,111 @@
+{
+  "about": "A person's own agents that Doklin calls: what src/docAgents.ts (callable, taggable, agentsIn, byAgent, tagLines, reachOf), src/atList.ts and src/commentWords.ts with agents to tag, and src/webhookPage.ts answer, and the iPhone's Agents.swift, AtList.swift, Words.swift and Webhooks.swift with them. Times in words are not in it: `state` of a call is what stands before its time, and `since` marks where a trouble's text says one. Read by verify-harness/webhooks.test.mjs and ios/DoklinKit/Tests/DoklinKitTests/WebhooksTests.swift.",
+  "callable": [
+    {"about": "their own that can be called, and nobody else's", "directory": [{"id": "m-1", "name": "Maya Chen", "gone": false, "person": null, "workspaceAgent": false, "integration": false, "webhook": false}, {"id": "a-1", "name": "Research bot", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": true}, {"id": "a-2", "name": "Notes helper", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": false}, {"id": "a-3", "name": "Release bot", "gone": false, "person": "m-2", "workspaceAgent": false, "integration": false, "webhook": false}, {"id": "a-4", "name": "House bot", "gone": false, "person": null, "workspaceAgent": true, "integration": false, "webhook": false}], "callable": ["a-1"], "agents": ["a-1", "a-2", "a-3", "a-4"]},
+    {"about": "a name a person has is that person's", "directory": [{"id": "m-1", "name": "Maya Chen", "gone": false, "person": null, "workspaceAgent": false, "integration": false, "webhook": false}, {"id": "m-2", "name": "research  Bot", "gone": false, "person": null, "workspaceAgent": false, "integration": false, "webhook": false}, {"id": "a-1", "name": "Research bot", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": true}], "callable": [], "agents": ["a-1"]},
+    {"about": "somebody removed no longer has the name", "directory": [{"id": "m-2", "name": "Research bot", "gone": true, "person": null, "workspaceAgent": false, "integration": false, "webhook": false}, {"id": "a-1", "name": "Research bot", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": true}], "callable": ["a-1"], "agents": ["a-1"]},
+    {"about": "two of theirs with one name are neither, and one that can't be called takes none", "directory": [{"id": "a-1", "name": "Bot", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": true}, {"id": "a-2", "name": "bot", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": true}, {"id": "a-3", "name": "Helper", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": true}, {"id": "a-4", "name": "Helper", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": false}], "callable": ["a-3"], "agents": ["a-1", "a-2", "a-3", "a-4"]},
+    {"about": "an integration is no agent", "directory": [{"id": "i-1", "name": "Fireflies", "gone": false, "person": null, "workspaceAgent": false, "integration": true, "webhook": false}, {"id": "a-1", "name": "Research bot", "gone": false, "person": "m-1", "workspaceAgent": false, "integration": false, "webhook": true}], "callable": ["a-1"], "agents": ["a-1"]}
+  ],
+  "people": [
+    {"id": "m-1", "name": "Maya Chen", "gone": false},
+    {"id": "m-2", "name": "Bo Li", "gone": false},
+    {"id": "m-3", "name": "Dana Old", "gone": true},
+    {"id": "m-4", "name": "Renata Silva", "gone": false}
+  ],
+  "agents": [
+    {"id": "a-1", "name": "Research bot", "gone": false},
+    {"id": "a-2", "name": "Notes helper", "gone": false}
+  ],
+  "taggable": [
+    {"about": "no records", "records": [], "out": ["a-1", "a-2"]},
+    {"about": "a name the document files for a person is theirs there", "records": [{"id": "research bot", "member": "m-3"}], "out": ["a-2"]}
+  ],
+  "comments": [
+    {"about": "a tag, and what it says", "body": "@Research bot check five tools", "records": [], "tags": ["a-1"], "parts": [{"agent": "a-1", "name": "Research bot"}, {"text": " check five tools"}]},
+    {"about": "any case, shown as the agent is called now", "body": "ask @research BOT.", "records": [], "tags": ["a-1"], "parts": [{"text": "ask "}, {"agent": "a-1", "name": "Research bot"}, {"text": "."}]},
+    {"about": "a person and two agents, one of them twice", "body": "@Bo Li, @Notes helper and @Research bot, then @Notes helper", "records": [], "tags": ["a-2", "a-1"], "parts": [{"person": "m-2", "name": "Bo Li", "gone": false}, {"text": ", "}, {"agent": "a-2", "name": "Notes helper"}, {"text": " and "}, {"agent": "a-1", "name": "Research bot"}, {"text": ", then "}, {"agent": "a-2", "name": "Notes helper"}]},
+    {"about": "no tag inside a word, nor of half a name", "body": "me@Research bot and @Research", "records": [], "tags": [], "parts": [{"text": "me@Research bot and @Research"}]},
+    {"about": "a name the document files for a person means the person", "body": "@Research bot", "records": [{"id": "research bot", "member": "m-2"}], "tags": [], "parts": [{"person": "m-2", "name": "Bo Li", "gone": false}]},
+    {"about": "nothing said", "body": "", "records": [], "tags": [], "parts": []}
+  ],
+  "rows": [
+    {"query": "re", "rows": [{"person": "m-4"}, {"agent": "a-1"}]},
+    {"query": "notes", "rows": [{"agent": "a-2"}]},
+    {"query": "bo", "rows": [{"person": "m-2"}, {"agent": "a-1"}]},
+    {"query": "dana", "rows": []}
+  ],
+  "byAgent": [
+    {"author": "Research bot", "is": true},
+    {"author": " research  bot", "is": true},
+    {"author": "Bo Li", "is": false},
+    {"author": "Release bot", "is": false},
+    {"author": "", "is": false}
+  ],
+  "reach": [
+    {"phase": "idle", "reach": "now"},
+    {"phase": "syncing", "reach": "now"},
+    {"phase": "pending-adds", "reach": "now"},
+    {"phase": "offline", "reach": "offline"},
+    {"phase": "paused", "reach": "held"},
+    {"phase": "pending-deletes", "reach": "held"},
+    {"phase": "limited", "reach": "held"},
+    {"phase": "worker-outdated", "reach": "held"},
+    {"phase": "app-outdated", "reach": "held"},
+    {"phase": "revoked", "reach": "held"},
+    {"phase": "error", "reach": "held"}
+  ],
+  "lines": [
+    {"about": "on its way", "reach": "now", "index": 0, "comments": [{"author": "Maya Chen", "at": 5321, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "waiting", "at": 6000}], "lines": [{"agent": "a-1", "icon": "wait", "text": "Sending to Research bot…", "act": null}]},
+    {"about": "offline", "reach": "offline", "index": 0, "comments": [{"author": "Maya Chen", "at": 5321, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "waiting", "at": 6000}], "lines": [{"agent": "a-1", "icon": "wait", "text": "Goes to Research bot when you’re back online.", "act": null}]},
+    {"about": "sync held", "reach": "held", "index": 0, "comments": [{"author": "Maya Chen", "at": 5321, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "waiting", "at": 6000}], "lines": [{"agent": "a-1", "icon": "wait", "text": "Goes to Research bot once this note syncs.", "act": null}]},
+    {"about": "sent, to two", "reach": "now", "index": 0, "comments": [{"author": "Maya Chen", "at": 5321, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "sent", "at": 6000}, {"agent": "a-2", "thread": "t-1", "comment": 5000, "state": "sent", "at": 6000}], "lines": [{"agent": "a-1", "icon": "sent", "text": "Sent to Research bot. Only you see this.", "act": null}, {"agent": "a-2", "icon": "sent", "text": "Sent to Notes helper. Only you see this.", "act": null}]},
+    {"about": "sent, and answered since by one", "reach": "now", "index": 0, "comments": [{"author": "Maya Chen", "at": 5321, "body": "…"}, {"author": "Research bot", "at": 9000, "body": "…"}, {"author": "Bo Li", "at": 9500, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "sent", "at": 6000}, {"agent": "a-2", "thread": "t-1", "comment": 5000, "state": "sent", "at": 6000}], "lines": [{"agent": "a-2", "icon": "sent", "text": "Sent to Notes helper. Only you see this.", "act": null}]},
+    {"about": "what it wrote before the tag is no answer", "reach": "now", "index": 1, "comments": [{"author": "Research bot", "at": 1000, "body": "…"}, {"author": "Maya Chen", "at": 5000, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "sent", "at": 6000}], "lines": [{"agent": "a-1", "icon": "sent", "text": "Sent to Research bot. Only you see this.", "act": null}]},
+    {"about": "no answer yet", "reach": "now", "index": 0, "comments": [{"author": "Maya Chen", "at": 5000, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "trying", "at": 6000, "why": "down"}], "lines": [{"agent": "a-1", "icon": "warn", "text": "Couldn’t reach Research bot. Trying again.", "act": {"label": "Try now", "does": "again"}}]},
+    {"about": "given up", "reach": "now", "index": 0, "comments": [{"author": "Maya Chen", "at": 5000, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "failed", "at": 6000, "why": "down"}], "lines": [{"agent": "a-1", "icon": "warn", "text": "Not delivered to Research bot.", "act": {"label": "Try again", "does": "again"}}]},
+    {"about": "the key refused", "reach": "now", "index": 0, "comments": [{"author": "Maya Chen", "at": 5000, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-1", "comment": 5000, "state": "failed", "at": 6000, "why": "key"}], "lines": [{"agent": "a-1", "icon": "warn", "text": "The key for Research bot was refused.", "act": {"label": "Update key", "does": "key"}}]},
+    {"about": "another thread's, another comment's, and an agent's that is not called any more", "reach": "now", "index": 0, "comments": [{"author": "Maya Chen", "at": 5000, "body": "…"}], "tags": [{"agent": "a-1", "thread": "t-2", "comment": 5000, "state": "sent", "at": 6000}, {"agent": "a-1", "thread": "t-1", "comment": 6000, "state": "sent", "at": 6000}, {"agent": "a-9", "thread": "t-1", "comment": 5000, "state": "sent", "at": 6000}], "lines": []}
+  ],
+  "webhooks": [
+    {"about": "none", "webhook": null, "waiting": 0, "row": null, "badge": null, "trouble": null},
+    {"about": "tags alone", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 4, "paused": null, "pausedAt": null, "failingAt": null, "folders": []}, "waiting": 0, "row": {"tone": "ok", "text": "Called at Grok Bot when you tag it"}, "badge": {"tone": "ok", "text": "Webhook on"}, "trouble": null},
+    {"about": "one folder", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 4, "paused": null, "pausedAt": null, "failingAt": null, "folders": [{"space": "", "dir": "Meetings", "added": true, "changed": false, "removed": false}]}, "waiting": 0, "row": {"tone": "ok", "text": "Called at Grok Bot when you tag it, and about 1 folder"}, "badge": {"tone": "ok", "text": "Webhook on"}, "trouble": null},
+    {"about": "two folders", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 4, "paused": null, "pausedAt": null, "failingAt": null, "folders": [{"space": "", "dir": "Meetings", "added": true, "changed": false, "removed": false}, {"space": "p-1", "dir": "", "added": true, "changed": true, "removed": false}]}, "waiting": 0, "row": {"tone": "ok", "text": "Called at Grok Bot when you tag it, and about 2 folders"}, "badge": {"tone": "ok", "text": "Webhook on"}, "trouble": null},
+    {"about": "as many as allowed, today", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 30, "paused": "limit", "pausedAt": 1, "failingAt": null, "folders": [{"space": "", "dir": "Meetings", "added": true, "changed": false, "removed": false}]}, "waiting": 6, "row": {"tone": "warn", "text": "Called at Grok Bot when you tag it. Calls about files are paused"}, "badge": {"tone": "warn", "text": "Files paused"}, "trouble": {"title": "Calls about files are paused", "text": "Research bot was called about files 30 times today. 6 files are waiting, and go in one call when you resume. Tags still work.", "act": "resume"}},
+    {"about": "the same the day after, one waiting", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 0, "paused": "limit", "pausedAt": 1, "failingAt": null, "folders": [{"space": "", "dir": "Meetings", "added": true, "changed": false, "removed": false}]}, "waiting": 1, "row": {"tone": "warn", "text": "Called at Grok Bot when you tag it. Calls about files are paused"}, "badge": {"tone": "warn", "text": "Files paused"}, "trouble": {"title": "Calls about files are paused", "text": "Research bot was called about files as many times in a day as you allow. 1 file is waiting, and goes in one call when you resume. Tags still work.", "act": "resume"}},
+    {"about": "no answer for an hour", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 4, "paused": "unreachable", "pausedAt": 1, "failingAt": 1, "folders": []}, "waiting": 0, "row": {"tone": "warn", "text": "Called at Grok Bot when you tag it. Calls about files are paused"}, "badge": {"tone": "warn", "text": "Files paused"}, "trouble": {"title": "Calls about files are paused", "text": "Nothing answered at hooks.example.com for an hour.", "act": "resume"}},
+    {"about": "the key refused", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 4, "paused": "key", "pausedAt": 1, "failingAt": null, "folders": []}, "waiting": 2, "row": {"tone": "warn", "text": "Grok Bot refused the key, so nothing is sent"}, "badge": {"tone": "warn", "text": "Key refused"}, "trouble": {"title": "Grok Bot refused the key", "text": "Research bot isn’t called until there is a new one. 2 files are waiting, and go in one call then.", "act": "key"}},
+    {"about": "not answering, still tried", "webhook": {"service": "grok", "name": "Grok Bot", "host": "hooks.example.com", "madeAt": 1, "most": 30, "today": 4, "paused": null, "pausedAt": null, "failingAt": 1, "folders": []}, "waiting": 0, "row": {"tone": "ok", "text": "Called at Grok Bot when you tag it"}, "badge": {"tone": "warn", "text": "Not answering"}, "trouble": {"title": "Grok Bot doesn’t answer", "text": "Nothing has answered at hooks.example.com since {since}. Doklin tries again every five minutes.", "act": "test"}}
+  ],
+  "others": [
+    {"webhook": {"service": "claude", "name": "Claude"}, "row": {"tone": "ok", "text": "Called at Claude"}},
+    {"webhook": {"service": "other", "name": ""}, "row": {"tone": "ok", "text": "Called at an address of its person’s own"}}
+  ],
+  "folders": [
+    {"folder": {"space": "", "dir": "A", "added": true, "changed": false, "removed": false}, "last": "added"},
+    {"folder": {"space": "", "dir": "A", "added": true, "changed": true, "removed": false}, "last": null},
+    {"folder": {"space": "", "dir": "A", "added": false, "changed": false, "removed": true}, "last": "removed"}
+  ],
+  "added": [
+    {"n": 0, "line": "No files were added here in the last 30 days."},
+    {"n": 1, "line": "1 file was added here in the last 30 days."},
+    {"n": 12, "line": "12 files were added here in the last 30 days."}
+  ],
+  "most": [
+    {"most": 30, "choices": [10, 30, 50, 100, 200, 500]},
+    {"most": 45, "choices": [10, 30, 45, 50, 100, 200, 500]}
+  ],
+  "setups": [
+    {"setup": {"id": "grok", "name": "Grok Bot", "runs": "routine", "key": "key", "note": "", "keyless": false, "page": null, "lines": "", "paste": "", "find": "", "login": null}, "label": "Grok Bot", "ready": "Get the routine ready", "paste": "Paste the routine’s address and key"},
+    {"setup": {"id": "claude", "name": "Claude", "runs": "task", "key": "token", "note": "", "keyless": false, "page": null, "lines": "", "paste": "", "find": "", "login": null}, "label": "Claude", "ready": "Get the task ready", "paste": "Paste the task’s address and token"},
+    {"setup": {"id": "other", "name": "", "runs": "bot", "key": "key", "note": "", "keyless": false, "page": null, "lines": "", "paste": "", "find": "", "login": null}, "label": "Another address", "ready": "Get the bot ready", "paste": "Paste the bot’s address and key"}
+  ],
+  "calls": [
+    {"call": {"id": "1", "kind": "tag", "state": "sent", "at": 1}, "note": "Pricing review", "folder": null, "title": "Tagged in Pricing review", "state": "Delivered", "tone": "ok"},
+    {"call": {"id": "2", "kind": "tag", "state": "trying", "why": "down", "at": 1}, "note": null, "folder": null, "title": "Tagged in a note", "state": "Trying again", "tone": "warn"},
+    {"call": {"id": "3", "kind": "files", "state": "sent", "at": 1, "added": 1, "changed": 0, "removed": 0}, "note": null, "folder": "Library / Meetings", "title": "1 file added in Library / Meetings", "state": "Delivered", "tone": "ok"},
+    {"call": {"id": "4", "kind": "files", "state": "failed", "why": "down", "at": 1, "added": 2, "changed": 1, "removed": 3}, "note": null, "folder": null, "title": "2 files added, 1 changed, 3 removed", "state": "Not delivered", "tone": "warn"},
+    {"call": {"id": "5", "kind": "tag", "state": "failed", "why": "key", "at": 1}, "note": "Plan", "folder": null, "title": "Tagged in Plan", "state": "Key refused", "tone": "warn"}
+  ]
+}

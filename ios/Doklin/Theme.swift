@@ -157,6 +157,9 @@ enum Route: Hashable {
     case integrations
     /// One service's screen, by its id, or one a row of it leads to.
     case integration(String, IntegrationPart? = nil)
+    /// The webhook of one of this person's agents, or what a row of it
+    /// leads to.
+    case webhook(WebhookAgent, WebhookPart? = nil)
     case hereNow
     case publishedPages
     case tags

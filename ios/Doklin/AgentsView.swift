@@ -5,7 +5,8 @@ import SwiftUI
 /// workspace through the `doklin` command line — and, for an owner, everyone
 /// else's, to log out or remove, and the workspace agents, which are
 /// nobody's, kept as one's own are. Adding one ends in the prompt that logs
-/// it in, shown once.
+/// it in, shown once. One's own can have a webhook, which Doklin calls it by
+/// (`WebhookView`).
 struct AgentsView: View {
     @State private var model: AgentsModel
     @State private var editing: AgentDraft?
@@ -91,7 +92,7 @@ struct AgentsView: View {
             }
             ForEach(Array(model.mine.enumerated()), id: \.element.id) { index, agent in
                 Section {
-                    kept(agent)
+                    kept(agent, own: true)
                 } header: {
                     if index == 0 { Text("Your agents · \(model.mine.count)") }
                 }
@@ -106,7 +107,7 @@ struct AgentsView: View {
                     if index == 0 { Text("Other people’s agents · \(model.others.count)") }
                 } footer: {
                     if index == model.others.count - 1 {
-                        Text("Each sees what its person sees. As an owner you can log one out or remove it; changing it, or logging it in, is its person’s.")
+                        Text("Each sees what its person sees. As an owner you can log one out or remove it; changing it, logging it in and its webhook are its person’s. The address and the key of a webhook stay hidden from you.")
                     }
                 }
             }
@@ -124,7 +125,7 @@ struct AgentsView: View {
                 }
                 ForEach(Array(bots.enumerated()), id: \.element.id) { index, agent in
                     Section {
-                        kept(agent)
+                        kept(agent, own: false)
                     } header: {
                         if index == 0 { Text("Workspace agents · \(bots.count)") }
                     } footer: {
@@ -141,10 +142,15 @@ struct AgentsView: View {
     private static let workspaceHint = "Bots that are nobody’s, for one many people use. Each sees Library and the private libraries their people add it to under People…, and no one’s My files. Owners add, change and remove them."
 
     /// The rows of an agent this person keeps: their own, or, to an owner, a
-    /// workspace agent.
-    @ViewBuilder private func kept(_ agent: AgentRecord) -> some View {
+    /// workspace agent, which has no webhook: it is nobody's to be called
+    /// for.
+    @ViewBuilder private func kept(_ agent: AgentRecord, own: Bool) -> some View {
         row(agent, whose: nil)
         machines(of: agent)
+        if own {
+            NavigationLink(agent.webhook == nil ? "Set up webhook" : "Webhook", value: Route.webhook(WebhookAgent(id: agent.id, name: agent.name)))
+                .accessibilityIdentifier("agent-webhook-\(agent.name)")
+        }
         Button("New login code") {
             editing = nil
             Task { await model.newLogin(for: agent) }
@@ -158,12 +164,20 @@ struct AgentsView: View {
     }
 
     private func row(_ agent: AgentRecord, whose: String?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            NameLine(name: agent.name, tags: (whose.map { [$0] } ?? []) + (agent.canPublish ? ["can publish"] : []))
-            Text(agent.scopeWords)
-                .font(.footnote)
-                .foregroundStyle(Theme.text2)
-            Hint(agent.summary(now: now))
+        HStack(alignment: .top, spacing: 10) {
+            AgentMark(name: agent.name, size: 26)
+            VStack(alignment: .leading, spacing: 3) {
+                NameLine(name: agent.name, tags: (whose.map { [$0] } ?? []) + (agent.canPublish ? ["can publish"] : []))
+                Text(agent.scopeWords)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text2)
+                Hint(agent.summary(now: now))
+                if let webhook = WebhookWords.row(agent.webhook) {
+                    Text(webhook.text)
+                        .font(.footnote)
+                        .foregroundStyle(webhook.warns ? Theme.warnInk : Theme.text3)
+                }
+            }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)

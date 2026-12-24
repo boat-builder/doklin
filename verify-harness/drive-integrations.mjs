@@ -60,10 +60,10 @@ const gone = (name) => poll(async () => (await tid(name).count()) === 0);
 const badge = async () => ((await tid("integration-head").locator('[data-testid="integration-badge"]').count()) ? text("integration-badge") : null);
 const shot = (name) => page.locator(".cloud-window").screenshot({ path: `${SHOTS}integrations-${name}.png` });
 const folderRows = () =>
-  tid("integration-folders")
+  tid("folders")
     .locator("li")
     .evaluateAll((rows) => rows.map((r) => r.textContent + (r.getAttribute("aria-selected") === "true" ? " *" : "")));
-const chooseFolder = (name) => tid("integration-folders").locator("li button", { hasText: name }).first().click();
+const chooseFolder = (name) => tid("folders").locator("li button", { hasText: name }).first().click();
 const patchMine = (patch) =>
   page.evaluate((p) => {
     const at = window.__cloud.integrations;
@@ -122,7 +122,8 @@ await shot("02-about");
 await tid("integration-connect").click();
 await shows("integration-step-key");
 await shot("03-key");
-const typed = await tid("integration-key").getAttribute("type");
+// Dots, in a field no browser takes for a password's.
+const hidden = await tid("integration-key").evaluate((field) => field.type === "text" && getComputedStyle(field).webkitTextSecurity === "disc");
 const asleep = await tid("integration-key-save").isDisabled();
 await tid("integration-get-key").click();
 const keyPage = await page.evaluate(() => window.__opened?.at(-1));
@@ -135,7 +136,7 @@ await tid("integration-key").press("Enter");
 await shows("integration-step-folder");
 step(
   "step 1: the key's field hides it, a refused one says why and stays, the next one is taken with Enter and named by its account",
-  typed === "password" &&
+  hidden &&
     asleep &&
     refusedKey === "Fireflies doesn’t accept that API key. Copy it again, whole." &&
     (await text("integration-step-1")).startsWith("Ada Park’s Fireflies account") &&
@@ -149,9 +150,9 @@ const offered = await poll(async () => {
   return rows.length > 3 ? rows : null;
 });
 await shot("04-folder");
-await tid("integration-folder-find").fill("library/calls");
+await tid("folder-find").fill("library/calls");
 const made = await folderRows();
-await tid("integration-folder-find").fill("found");
+await tid("folder-find").fill("found");
 const found = await folderRows();
 const into = await text("integration-folder-into");
 await chooseFolder("Founders / Deals");
@@ -208,7 +209,7 @@ step(
 /* 6 — the connected page: its folder and private meetings change at once. */
 const before = await text("integration-folder");
 await tid("integration-folder-change").click();
-await tid("integration-folder-find").fill("library/meet");
+await tid("folder-find").fill("library/meet");
 await chooseFolder("Library / meet");
 await poll(async () => (await text("integration-folder")).includes("Library / meet"));
 const after = await text("integration-folder");

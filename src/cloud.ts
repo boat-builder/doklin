@@ -6,6 +6,7 @@
 // change all three.
 
 import { COMPATIBILITY_DATE, LIBRARIES_FROM, WORKER_VERSION } from "virtual:cloud-worker-version";
+import type { AgentTag, OthersWebhook, Webhook, WebhookServiceId } from "../cloud-worker/src/wire";
 import { HTML_EXT_RE, isDocumentPart, partSuffixOf } from "./metaFile";
 import type { TagDef } from "./tags";
 
@@ -447,6 +448,8 @@ export type DirectoryPerson = {
   workspaceAgent: boolean;
   integration: boolean;
   gone: boolean;
+  /** An agent of your own that you can tag in a comment: it has a webhook. */
+  webhook: boolean;
 };
 
 export type CloudRecentFile = {
@@ -581,7 +584,32 @@ export type CloudAgent = {
   /** A login code nobody has used yet — only ever on an agent of your own,
    *  or on a workspace agent, listed to an owner. */
   code: { id: string; createdAt: number; expiresAt: number } | null;
+  /** Where it is called: your own's whole, and of somebody else's the
+   *  service alone. Null for one that is not called; a workspace agent, which
+   *  never is, says nothing. */
+  webhook?: Webhook | OthersWebhook | null;
 };
+
+/** What you do with the webhook of one of your agents. Mirrors `WebhookAsk`
+ *  (engine/src/cloud/webhooks.rs ⇄ Payloads.swift): change all three. */
+export type WebhookAsk =
+  | { do: "show" | "test" | "resume" | "remove" }
+  /** Set it up, or change it. `url` null: a new key for the address it has. */
+  | { do: "set"; service: WebhookServiceId; url: string | null; key: string }
+  | { do: "most"; most: number }
+  | { do: "follow"; space: string; dir: string; added: boolean; changed: boolean; removed: boolean }
+  | { do: "unfollow"; space: string; dir: string };
+
+/** What became of your tag of an agent in a comment (`AgentTag`,
+ *  cloud-worker/src/wire.ts), or `waiting`: its comment is not on the domain
+ *  yet, so nothing was called (engine/src/cloud/agent_tags.rs,
+ *  src/web/agentTags.ts). `comment` is when the comment was written, in whole
+ *  seconds as milliseconds. */
+export type CloudAgentTag = Omit<AgentTag, "state"> & { state: AgentTag["state"] | "waiting" };
+
+/** Something became of a tag on the note at `path`, workspace-relative:
+ *  every tag of it. */
+export type CloudAgentTagsEvent = { root: string; path: string; tags: CloudAgentTag[] };
 
 /** A freshly minted login code and the line that carries it — the one moment
  *  the code exists in the clear. Show it once; nothing can produce it again. */
@@ -1040,6 +1068,36 @@ export function timeUntil(ms: number, now = Date.now()): string {
 /** A time within the next day as this Mac's clock shows it: "05:30", "5:30 AM". */
 export function clockTime(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { timeStyle: "short" });
+}
+
+/** The local day `at` falls on, as days before `now`'s: 0 today, 1
+ *  yesterday. */
+function daysAgo(at: number, now: number): number {
+  const day = (ms: number) => {
+    const d = new Date(ms);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  };
+  return Math.round((day(now) - day(at)) / 86_400_000);
+}
+
+const dated = (at: number, now: number): string =>
+  new Date(at).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }),
+  });
+
+/** When something was, inside a sentence: "today at 14:32", "yesterday at
+ *  09:31", "on Dec 3". */
+export function whenAt(at: number, now = Date.now()): string {
+  const days = daysAgo(at, now);
+  return days === 0 ? `today at ${clockTime(at)}` : days === 1 ? `yesterday at ${clockTime(at)}` : `on ${dated(at, now)}`;
+}
+
+/** The same at the end of a row: "Today 14:32", "Yesterday 09:31", "Dec 3". */
+export function whenRow(at: number, now = Date.now()): string {
+  const days = daysAgo(at, now);
+  return days === 0 ? `Today ${clockTime(at)}` : days === 1 ? `Yesterday ${clockTime(at)}` : dated(at, now);
 }
 
 /** "1 change", "1,240 changes". */

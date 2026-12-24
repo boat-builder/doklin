@@ -323,8 +323,17 @@ pub(crate) fn said_of(raw: &str) -> Vec<String> {
     parse(raw).said()
 }
 
+/// What the comment written in the second `at` (milliseconds) says, in the
+/// markdown thread `thread`: None when the sidecar holds no such comment.
+/// `commentIn` (src/metaFile.ts) finds one the same way: change both.
+pub(crate) fn comment_in(raw: &str, thread: &str, at: u64) -> Option<String> {
+    let found = parse(raw).mthreads.into_iter().find(|t| t.id == thread)?;
+    let second = |entry: &Entry| entry.at.parse::<f64>().ok().map(|ms| (ms / 1000.0).floor());
+    found.comments.into_iter().find(|entry| second(entry) == Some((at / 1000) as f64)).map(|entry| entry.body)
+}
+
 /// `text` with each `\\uXXXX` escape of a surrogate made U+FFFD's.
-fn without_surrogates(text: &str) -> String {
+pub(crate) fn without_surrogates(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("\\u") {

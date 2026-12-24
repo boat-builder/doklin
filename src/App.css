@@ -4880,6 +4880,38 @@ body.tree-dragging.tree-drag-invalid * {
   background: var(--text-3);
 }
 
+.avatar.is-agent {
+  border-radius: 5px;
+  font-size: 13px;
+}
+
+.avatar.is-agent.is-22 {
+  font-size: 16px;
+}
+
+/* On the Agents page, and over an agent's own page. */
+.avatar.is-30 {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.avatar.is-48 {
+  width: 48px;
+  height: 48px;
+  font-size: 18px;
+}
+
+.avatar.is-agent.is-30 {
+  border-radius: 8px;
+  font-size: 21px;
+}
+
+.avatar.is-agent.is-48 {
+  border-radius: 12px;
+  font-size: 32px;
+}
+
 /* "+2" after the faces a pile has room for. */
 .avatar.is-more {
   background: var(--hover);
@@ -4931,6 +4963,17 @@ body.tree-dragging.tree-drag-invalid * {
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-1);
+}
+
+/* What wrote it is no person. */
+.comment-entry-agent {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 16px;
 }
 
 .comment-entry-when {
@@ -4987,6 +5030,26 @@ body.tree-dragging.tree-drag-invalid * {
 .comment-entry-empty {
   color: var(--text-3);
   font-style: italic;
+}
+
+/* What became of an agent its author tagged (src/docAgents.ts): only they
+   see it. */
+.comment-tag-line {
+  display: flex;
+  gap: 6px;
+  margin: 7px 0 0 24px;
+  font-size: var(--fs-sm);
+  line-height: 17px;
+  color: var(--text-2);
+}
+
+.comment-tag-line svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.comment-tag-line.is-warn {
+  color: var(--error-ink);
 }
 
 /* "N replies" teaser on a collapsed card; the full thread shows on select. */
@@ -6398,6 +6461,11 @@ body.tree-dragging.tree-drag-invalid * {
   color: var(--text-3);
 }
 
+/* A key's field (SecretInput.tsx): dots, without being a password's. */
+.modal-field-input.is-secret {
+  -webkit-text-security: disc;
+}
+
 .modal-field-token {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
@@ -6513,6 +6581,10 @@ body.tree-dragging.tree-drag-invalid * {
    what it is for. The window keeps one size whatever the page, so moving
    between pages never moves the rail. Narrow, the rail lies across the top
    and scrolls sideways. */
+
+.modal.cloud-modal:focus {
+  outline: none;
+}
 
 .modal.cloud-window {
   max-width: 900px;
@@ -7439,6 +7511,145 @@ body.tree-dragging.tree-drag-invalid * {
   .integ-waiting-dot {
     animation: none;
   }
+}
+
+/* An agent's webhook (CloudWebhook.tsx), and what its row says of it. */
+.cloud-called {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+}
+
+.cloud-called-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.cloud-called.is-warn .cloud-called-dot {
+  background: var(--warn);
+}
+
+.webhook-services {
+  display: flex;
+  flex-direction: column;
+}
+
+.webhook-service {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  border: none;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.webhook-service .integ-icon {
+  color: var(--text-3);
+}
+
+.webhook-service:hover {
+  background: var(--hover);
+}
+
+.webhook-service:first-child {
+  border-radius: 9px 9px 0 0;
+}
+
+.webhook-service:last-child {
+  border-radius: 0 0 9px 9px;
+}
+
+.webhook-sends {
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+
+.webhook-sends b {
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.webhook-row > .integ-icon {
+  color: var(--text-2);
+}
+
+.webhook-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.webhook-kinds label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-md);
+  color: var(--text-1);
+}
+
+.webhook-kinds input,
+.webhook-kinds-title {
+  margin: 0;
+}
+
+.webhook-kinds-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.webhook-drop {
+  display: inline-flex;
+  flex: none;
+  padding: 5px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.webhook-drop:hover {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+.webhook-add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  font-size: var(--fs-md);
+}
+
+.webhook-adding {
+  padding: 14px;
+}
+
+.webhook-most {
+  width: auto;
+}
+
+/* What a banner holds under its words. */
+.webhook-wide {
+  flex: 1 0 100%;
+  margin-top: 0;
+}
+
+.integ-item-when.is-warn {
+  color: var(--warn-ink);
 }
 
 /* The folder. */

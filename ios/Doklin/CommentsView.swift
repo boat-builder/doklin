@@ -77,6 +77,10 @@ private struct PickNotice: Identifiable {
 /// or a link to a document. A comment shows its links as a note does, and
 /// a tap opens the document; a link to a Drive file is a chip, and a tap
 /// opens the file in the viewer over the comments, Back returning to them.
+///
+/// The list offers the reader's own agents too, those that have a webhook:
+/// tagging one calls it, and a line under the comment, which only its author
+/// sees, says what became of that.
 struct CommentsView: View {
     let model: CommentsModel
     let start: CommentStart
@@ -86,6 +90,8 @@ struct CommentsView: View {
     /// Open the document at a path of the workspace: where a link in a
     /// comment leads.
     let openDocument: (String) -> Void
+    /// Open where the key of an agent's webhook is put right.
+    let openWebhook: (WebhookAgent) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(Workspaces.self) private var device
@@ -103,11 +109,15 @@ struct CommentsView: View {
     @State private var sharing: ShareTarget?
     @FocusState private var focus: Field?
 
-    init(model: CommentsModel, start: CommentStart, mayComment: Bool, openDocument: @escaping (String) -> Void) {
+    init(
+        model: CommentsModel, start: CommentStart, mayComment: Bool,
+        openDocument: @escaping (String) -> Void, openWebhook: @escaping (WebhookAgent) -> Void
+    ) {
         self.model = model
         self.start = start
         self.mayComment = mayComment
         self.openDocument = openDocument
+        self.openWebhook = openWebhook
         _composing = State(initialValue: start.composing && mayComment && start.version == .md)
         _words = State(initialValue: start.words)
     }
@@ -155,6 +165,8 @@ struct CommentsView: View {
         .modifier(DriveLinkOpening(workspace: model.workspace, ask: $driveLink, back: "Comments"))
         // A chip is named by its file, which is asked for once.
         .task(id: driveRefs) { await model.workspace.drive.know(driveRefs) }
+        // What became of the agents the reader's comments tag.
+        .task(id: model.tagsAsked) { await model.followTags(model.tagsAsked) }
     }
 
     /// The Drive files of this workspace the comments link to.
@@ -268,7 +280,7 @@ struct CommentsView: View {
     @ViewBuilder private var offered: some View {
         if let field = focus {
             let binding = field == .comment ? $comment : $reply
-            if let asking = model.asking(in: binding.wrappedValue.text, from: binding.wrappedValue.settled) {
+            if let asking = model.asking(in: binding.wrappedValue.text, from: binding.wrappedValue.settled, on: writing(in: field)) {
                 AtRows(
                     asking: asking, section: model.section, workspace: model.workspace.name,
                     shares: Sections.named(in: model.workspace.status)
@@ -279,11 +291,15 @@ struct CommentsView: View {
         }
     }
 
+    /// The form of the document a field's comment is on: a new thread is on
+    /// the note, a reply where its thread is.
+    private func writing(in field: Field) -> CommentVersion { field == .comment ? .md : start.version }
+
     /// Write what was picked where the field's `@` is, at UTF-16 offset
     /// `at`: a date as words and with no `@` (it is text, and tells
-    /// nobody), a person as `@Name`, a document as a link to it. Whom the
-    /// name means, and the file the link means, are kept for the comment's
-    /// write.
+    /// nobody), a person or an agent as `@Name`, a document as a link to it.
+    /// Whom a person's name means, and the file the link means, are kept for
+    /// the comment's write.
     private func pick(_ row: AtRow, at: Int, in draft: Binding<CommentDraft>) {
         var next = draft.wrappedValue
         var told: PickNotice?
@@ -294,6 +310,10 @@ struct CommentsView: View {
             let said = model.notice(onPicking: person, picked: next.picked)
             guard next.write(person, at: at) else { return }
             if let said { told = PickNotice(text: said.text, share: said.share ? person : nil) }
+        case .agent(let agent):
+            // Whom it means is told by its name alone (`Agents`), so no
+            // record is filed.
+            guard next.write("@\(agent.name) ", at: at) else { return }
         case .document(let document):
             let made = model.link(to: document)
             guard next.write("\(made.words) ", at: at) else { return }
@@ -323,32 +343,42 @@ struct CommentsView: View {
         return thread.on.isEmpty ? "On the page" : "On “\(thread.on)”"
     }
 
+    /// One comment, and under it what became of the agents it tags.
+    private func row(_ entry: CommentEntry, at index: Int, of thread: CommentThread) -> some View {
+        let said = model.parts(of: entry, on: thread.version)
+        return VStack(alignment: .leading, spacing: 6) {
+            CommentRow(entry: entry, said: said, agent: model.byAgent(entry), from: model.path, files: model.workspace.drive.linked)
+                // One thing to read, unless it links a document: then its
+                // words are apart, and the link in them is reached.
+                .accessibilityElement(children: CommentRuns.links(said) ? .contain : .combine)
+                .accessibilityIdentifier(index == 0 ? "thread-\(thread.id)" : "reply-\(thread.id)-\(index)")
+            ForEach(model.tagLines(in: thread, at: index), id: \.agent) { line in
+                TagLineRow(line: line) { act(on: line, of: entry, in: thread) }
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if mayComment {
+                if index == 0 {
+                    Button(role: .destructive) {
+                        removing = thread
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                } else {
+                    Button(role: .destructive) {
+                        deleteReply(entry, at: index, of: thread)
+                    } label: {
+                        Label("Delete reply", systemImage: "trash")
+                    }
+                }
+            }
+        }
+    }
+
     private func section(_ thread: CommentThread) -> some View {
         Section {
             ForEach(Array(thread.comments.enumerated()), id: \.offset) { index, entry in
-                let said = model.parts(of: entry)
-                CommentRow(entry: entry, said: said, from: model.path, files: model.workspace.drive.linked)
-                    // One thing to read, unless it links a document: then
-                    // its words are apart, and the link in them is reached.
-                    .accessibilityElement(children: CommentRuns.links(said) ? .contain : .combine)
-                    .accessibilityIdentifier(index == 0 ? "thread-\(thread.id)" : "reply-\(thread.id)-\(index)")
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if mayComment {
-                            if index == 0 {
-                                Button(role: .destructive) {
-                                    removing = thread
-                                } label: {
-                                    Label("Remove", systemImage: "trash")
-                                }
-                            } else {
-                                Button(role: .destructive) {
-                                    deleteReply(entry, at: index, of: thread)
-                                } label: {
-                                    Label("Delete reply", systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
+                row(entry, at: index, of: thread)
             }
             if mayComment {
                 if replyingTo == thread.id {
@@ -420,6 +450,16 @@ struct CommentsView: View {
         run { try await model.deleteReply(of: thread.id, entry: entry, at: index) }
     }
 
+    /// The button of a line about an agent: call it again now, or show where
+    /// its key is put right.
+    private func act(on line: TagLine, of entry: CommentEntry, in thread: CommentThread) {
+        switch line.act?.does {
+        case .again: Task { await model.tag(line.agent, thread: thread.id, at: entry.at) }
+        case .key: openWebhook(WebhookAgent(id: line.agent, name: model.workspace.directory.first { $0.id == line.agent }?.name ?? ""))
+        case nil: break
+        }
+    }
+
     private func remove() {
         guard let thread = removing else { return }
         removing = nil
@@ -447,12 +487,31 @@ enum CommentRuns {
                 run.person = true
                 run.gone = gone
                 return [run]
+            case .agent(_, let name):
+                var run = InlineRun("@" + name)
+                run.agent = true
+                return [run]
             case .link(let link):
                 var run = InlineRun(link.words)
                 if link.closed { run.closed = true } else { run.link = Words.follow(link, from: from) }
                 return [run]
             }
         }
+    }
+
+    /// The runs as one text, with a bot before each agent's name.
+    @MainActor static func text(_ runs: [InlineRun]) -> Text {
+        guard runs.contains(where: \.agent) else { return Text(InlineText.attributed(runs)) }
+        var text = Text(verbatim: "")
+        var rest: [InlineRun] = []
+        for run in runs {
+            if run.agent {
+                text = text + Text(InlineText.attributed(rest)) + AgentMark.inline().foregroundColor(Theme.link) + Text(verbatim: "\u{00A0}")
+                rest = []
+            }
+            rest.append(run)
+        }
+        return text + Text(InlineText.attributed(rest))
     }
 
     /// Whether what a comment says links something a tap opens: a
@@ -462,7 +521,7 @@ enum CommentRuns {
             switch part {
             case .link: return true
             case .text(let text): return driveLinks(in: text, files: [:]).contains { $0.link != nil }
-            case .person: return false
+            case .person, .agent: return false
             }
         }
     }
@@ -538,6 +597,8 @@ enum CommentRuns {
 private struct CommentRow: View {
     let entry: CommentEntry
     let said: [WordsPart]
+    /// An agent wrote it.
+    let agent: Bool
     /// The document the comment is on: where its links lead from.
     let from: String
     /// The Drive files known here, by id: what a bare link is called by.
@@ -549,16 +610,53 @@ private struct CommentRow: View {
                 Text(entry.authorWords)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.text1)
+                if agent { Tag("Agent") }
                 if let when = CommentTime.words(entry.at, now: Date().timeIntervalSince1970 * 1000) {
                     Text(when)
                         .font(.footnote)
                         .foregroundStyle(Theme.text3)
                 }
             }
-            Text(InlineText.attributed(CommentRuns.runs(said, from: from, files: files)))
+            CommentRuns.text(CommentRuns.runs(said, from: from, files: files))
                 .foregroundStyle(Theme.text1)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Under a comment that tags an agent of its author's: what became of the
+/// call, and what there is to do about it. Nobody else sees it.
+private struct TagLineRow: View {
+    let line: TagLine
+    let act: () -> Void
+
+    private var symbol: String {
+        switch line.icon {
+        case .sent: return "checkmark"
+        case .wait: return "clock"
+        case .warn: return "exclamationmark.circle"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Label {
+                Text(line.text)
+            } icon: {
+                Image(systemName: symbol)
+                    .accessibilityHidden(true)
+            }
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(line.icon == .warn ? Theme.warnInk : Theme.text3)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("tag-line")
+            if let does = line.act {
+                Button(does.label, action: act)
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("tag-line-act")
+            }
+        }
+        .font(.footnote)
     }
 }
 
@@ -617,6 +715,7 @@ struct AtRows: View {
         switch row {
         case .date(let offer): return "date-\(offer.label)"
         case .person(let person, _): return "mention-\(person.name)"
+        case .agent(let agent): return "agent-\(agent.name)"
         case .document(let document): return "document-\(DocLinks.documentName(document.path))"
         }
     }
@@ -647,6 +746,8 @@ struct AtRows: View {
             line("calendar", offer.label, beside: offer.hint == offer.label ? "" : offer.hint)
         case .person(let person, let opens):
             line("at", person.name, beside: opens ? "" : "Can’t open this")
+        case .agent(let agent):
+            line(nil, agent.name, beside: "")
         case .document(let document):
             line("doc.text", AtList.words(of: document, among: section, workspace: workspace, shares: shares))
         }
@@ -656,14 +757,18 @@ struct AtRows: View {
         line(icon, said.name, beside: [said.folder, said.section ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), below: said.who)
     }
 
-    private func line(_ icon: String, _ name: String, beside: String, below: String? = nil) -> some View {
+    /// `icon`: the symbol before the name, nil for the bot, which is none of
+    /// the system's.
+    private func line(_ icon: String?, _ name: String, beside: String, below: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text3)
-                    .frame(width: 20)
-                    .accessibilityHidden(true)
+                Group {
+                    if let icon { Image(systemName: icon) } else { AgentMark.inline(.footnote) }
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.text3)
+                .frame(width: 20)
+                .accessibilityHidden(true)
                 Text(name)
                     .foregroundStyle(Theme.text1)
                     .lineLimit(1)

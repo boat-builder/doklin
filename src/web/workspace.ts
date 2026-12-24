@@ -1423,8 +1423,9 @@ export class Workspace {
       workspaceAgent: p.workspaceAgent === true,
       integration: false,
       gone: p.gone === true,
+      webhook: p.webhook === true,
     }));
-    const integrations = this.meta.integrations.map((p) => ({ ...p, person: null, workspaceAgent: false, integration: true, gone: false }));
+    const integrations = this.meta.integrations.map((p) => ({ ...p, person: null, workspaceAgent: false, integration: true, gone: false, webhook: false }));
     return [...people, ...integrations];
   }
 

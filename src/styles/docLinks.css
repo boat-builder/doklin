@@ -44,6 +44,28 @@
   white-space: nowrap;
 }
 
+/* An agent is marked with a bot, wherever one is named: in the `@` list, in
+   a comment's pill, on its face (src/Avatar.tsx). As large as the text, in
+   its colour. */
+.bot-mark {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4.6V2.4'/%3E%3Crect x='2.6' y='4.6' width='10.8' height='8.6' rx='2.6'/%3E%3Cpath d='M6 8.3v1.2M10 8.3v1.2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4.6V2.4'/%3E%3Crect x='2.6' y='4.6' width='10.8' height='8.6' rx='2.6'/%3E%3Cpath d='M6 8.3v1.2M10 8.3v1.2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.person-pill .bot-mark {
+  margin-right: 0.22em;
+  vertical-align: -0.12em;
+}
+
+.doc-mention-menu .bot-mark {
+  margin-right: 8px;
+  vertical-align: -0.12em;
+}
+
 /* Somebody removed from the workspace: their name stays, greyed. */
 .person-pill.is-gone {
   background: var(--hover);
@@ -127,7 +149,7 @@
   color: var(--text-2);
 }
 
-/* What its rows are: Date, People, Documents. */
+/* What its rows are: Date, People, Your agents, Documents. */
 .doc-mention-menu .group {
   padding: 6px 10px 2px;
   color: var(--text-3);

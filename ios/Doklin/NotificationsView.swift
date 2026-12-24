@@ -174,8 +174,8 @@ extension Shell {
     /// way, its Details showing, where its tags are; a Drive share opens its
     /// file in the viewer, or shows its folder; one whose
     /// file is gone says so there (`DriveLinkOpening`); an integration that
-    /// stopped opens its own screen, which says why and has what puts it
-    /// right. As a Mac opens one
+    /// stopped, or an agent's webhook, opens its own screen, which says why
+    /// and has what puts it right. As a Mac opens one
     /// (`openNotification`, src/App.tsx: change both).
     func open(_ item: CloudNotification, in workspace: Workspace, on device: String, toaster: Toaster) {
         if let drive = item.drive {
@@ -189,6 +189,10 @@ extension Shell {
         }
         if item.kind == .integration {
             open(IntegrationService.by(item.actor).map { Route.integration($0.id) } ?? .integrations)
+            return
+        }
+        if item.kind == .webhook {
+            open(.webhook(WebhookAgent(id: item.actor, name: item.by)))
             return
         }
         if item.kind == .unowned, workspace.recoversLibraries {

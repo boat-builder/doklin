@@ -147,6 +147,11 @@ jobs:
       - name: Integrations' words and folders against the shared cases
         run: node verify-harness/integrations.test.mjs
 
+      # What the comments show of a person's own agents, and what the page of
+      # an agent's webhook says, against the cases the iPhone's port reads too.
+      - name: Webhooks' and tagged agents' words against the shared cases
+        run: node verify-harness/webhooks.test.mjs
+
       # A browser's walk of the worker updating itself: the steps in order,
       # a file sent again, the new version checked before anyone is moved
       # to it. The engine's walk has its own tests.

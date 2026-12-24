@@ -46,6 +46,7 @@ import {
 } from "./cloud";
 import { integrationPage, type IntegrationAt } from "./CloudIntegrations";
 import CloudPanel from "./CloudPanel";
+import type { WebhookAt } from "./CloudWebhook";
 import InfoDialog from "./InfoDialog";
 import ShareChip from "./ShareChip";
 import ShareDialog, { type ShareTarget } from "./ShareDialog";
@@ -186,8 +187,10 @@ import {
   type ShareNamed,
   type WorkspaceDocument,
 } from "./docLinks";
+import { agentsIn, agentsOf, callable, reachOf, taggable } from "./docAgents";
 import { botsOf, cannotOpenNotice, canOpen, foldName, peopleForSidecar, peopleOf, sameNameNotice, samePeople, type Person } from "./docPeople";
-import type { RailLinks, RailPeople } from "./CommentsRail";
+import type { RailAgents, RailLinks, RailPeople } from "./CommentsRail";
+import { useAgentTags } from "./useAgentTags";
 import type { LinkContext } from "./linkMark";
 import { useDismiss } from "./dismiss";
 import { splitFrontmatter } from "./frontmatter";
@@ -1047,6 +1050,9 @@ export default function App() {
   // picked in a comment's box since: whom each mention in the document
   // means. A save writes the ones its text and its comments use.
   const metaPeopleRef = useRef<PersonRecord[]>([]);
+  // What a comment posted on the active document says (`onSaid`, below), for
+  // the threads the editor does not hold.
+  const onSaidRef = useRef<(said: { thread: string; at: number; body: string; was: string }) => void>(() => {});
   const [personRecords, setPersonRecords] = useState<PersonRecord[]>([]);
   // The workspace's people, for the writers that compose a sidecar outside
   // a render (set where they are read, below).
@@ -1410,7 +1416,14 @@ export default function App() {
   // read with the documents, as its backend holds them, and asked for anew
   // when an `@` list opens (`fresh`), so somebody invited a minute ago is
   // in it. None in a folder that doesn't sync.
-  const [directory, setDirectory] = useState<{ root: string; people: Person[]; bots: Person[] } | null>(null);
+  const [directory, setDirectory] = useState<{
+    root: string;
+    people: Person[];
+    bots: Person[];
+    /** The agents among them, and the reader's own that can be called. */
+    agents: Person[];
+    callable: Person[];
+  } | null>(null);
   const readDirectory = useCallback(
     (fresh: boolean) => {
       if (!workspaceRoot || !syncsHere) return;
@@ -1418,12 +1431,13 @@ export default function App() {
       void backend.cloud
         .directory(root, fresh)
         .then((rows) => {
-          const people = peopleOf(rows);
-          const bots = botsOf(rows);
+          const next = { root, people: peopleOf(rows), bots: botsOf(rows), agents: agentsOf(rows), callable: callable(rows) };
           setDirectory((prev) =>
-            prev && prev.root === root && samePersons(prev.people, people) && samePersons(prev.bots, bots)
+            prev &&
+            prev.root === root &&
+            (["people", "bots", "agents", "callable"] as const).every((who) => samePersons(prev[who], next[who]))
               ? prev
-              : { root, people, bots },
+              : next,
           );
         })
         .catch((e) => console.error("reading the people failed", e));
@@ -1434,6 +1448,8 @@ export default function App() {
   const askForPeople = useCallback(() => readDirectory(true), [readDirectory]);
   const workspacePeople = directory && syncsHere && directory.root === workspaceRoot ? directory.people : null;
   const workspaceBots = directory && syncsHere && directory.root === workspaceRoot ? directory.bots : NO_PEOPLE;
+  const workspaceAgents = directory && syncsHere && directory.root === workspaceRoot ? directory.agents : NO_PEOPLE;
+  const callableAgents = directory && syncsHere && directory.root === workspaceRoot ? directory.callable : NO_PEOPLE;
   useEffect(() => {
     peopleRef.current = workspacePeople ?? [];
   }, [workspacePeople]);
@@ -1452,6 +1468,7 @@ export default function App() {
   // the event that announced it; the Sync page lists them.
   const [cloudPage, setCloudPage] = useState<CloudPage | null>(null);
   const [cloudIntegration, setCloudIntegration] = useState<IntegrationAt>(null);
+  const [cloudAgent, setCloudAgent] = useState<WebhookAt>(null);
   const [cloudSetup, setCloudSetup] = useState<CloudSetupMode | null>(null);
   // The workspace's own surfaces, reached from its menu and its sections:
   // the Share dialog, with the folder or the document it is open on.
@@ -1551,7 +1568,13 @@ export default function App() {
   // when the gear's badge is for it, else on Sync.
   const openCloud = useCallback((page?: CloudPage) => {
     setCloudIntegration(null);
+    setCloudAgent(null);
     setCloudPage(page ?? cloudOpening(cloudForRootRef.current, backend.worker != null));
+  }, []);
+  // The webhook of one of the reader's agents, in it.
+  const openWebhook = useCallback((agent: NonNullable<WebhookAt>) => {
+    setCloudAgent(agent);
+    setCloudPage("agents");
   }, []);
   // Stopping from the sidebar is immediate and undoable: the toast's Undo
   // publishes the same path again under the same slug.
@@ -2151,6 +2174,7 @@ export default function App() {
       onReply: (id: string, author: string, body: string) => {
         const clean = sanitizeBody(body);
         if (!clean) return;
+        const at = Date.now();
         mutateMdOrphans((prev) =>
           prev.map((t) =>
             t.id === id
@@ -2158,12 +2182,13 @@ export default function App() {
                   ...t,
                   comments: [
                     ...t.comments,
-                    { author: sanitizeAuthor(author), at: Date.now(), body: clean },
+                    { author: sanitizeAuthor(author), at, body: clean },
                   ],
                 }
               : t,
           ),
         );
+        onSaidRef.current({ thread: id, at, body: clean, was: "" });
       },
       onDeleteThread: (id: string) =>
         mutateMdOrphans((prev) => prev.filter((t) => t.id !== id)),
@@ -2175,16 +2200,13 @@ export default function App() {
               : t,
           ),
         ),
-      onUpdateBody: (id: string, index: number, body: string) =>
-        mutateMdOrphans((prev) =>
-          prev.map((t) => {
-            const entry = t.comments[index];
-            if (t.id !== id || !entry) return t;
-            const next = t.comments.slice();
-            next[index] = { ...entry, body: sanitizeBody(body) };
-            return { ...t, comments: next };
-          }),
-        ),
+      onUpdateBody: (id: string, index: number, body: string) => {
+        const was = mdOrphansRef.current.find((t) => t.id === id)?.comments[index];
+        if (!was) return;
+        const entry = { ...was, body: sanitizeBody(body) };
+        mutateMdOrphans((prev) => prev.map((t) => (t.id === id ? { ...t, comments: t.comments.map((c, i) => (i === index ? entry : c)) } : t)));
+        onSaidRef.current({ thread: id, at: entry.at, body: entry.body, was: was.body });
+      },
     }),
     [mdOrphans, mutateMdOrphans],
   );
@@ -2909,9 +2931,9 @@ export default function App() {
         setCloudPage("integrations");
         return;
       }
-      // An agent of theirs that is no longer called: the Agents page.
+      // An agent of theirs that is no longer called: its webhook's page.
       if (item.kind === "webhook") {
-        setCloudPage("agents");
+        openWebhook({ id: item.actor, name: item.by });
         return;
       }
       // A mention in a comment on a Drive file, or a person tag of one: the
@@ -2942,7 +2964,7 @@ export default function App() {
         void openTabRef.current(at);
       }
     },
-    [pushToast, selectSidebarEntries, setMainMode],
+    [pushToast, selectSidebarEntries, setMainMode, openWebhook],
   );
   // A followed link's page that isn't on this device yet (a `link` show,
   // src-tauri/src/links.rs): a notice says it is on its way while sync
@@ -7391,6 +7413,47 @@ export default function App() {
         : undefined,
     [activeLinks, personRecords, pickedInComment, askForPeople],
   );
+  // The agents in the active document's comments (src/docAgents.ts). A
+  // comment posted here that tags one of the reader's own calls it, through
+  // the backend; one said anew calls those it did not tag before.
+  const agentTags = useAgentTags(activeFilePath);
+  const { ask: askForTags, tag: tagAgent } = agentTags;
+  const ownAgents = useMemo(() => taggable(callableAgents, personRecords), [callableAgents, personRecords]);
+  const reach = reachOf(cloudForRoot?.phase ?? "offline");
+  const activeRailAgents = useMemo(
+    (): RailAgents | undefined =>
+      activeLinks.people && backend.webhooks
+        ? {
+            all: workspaceAgents,
+            own: ownAgents,
+            tags: agentTags.tags,
+            reach,
+            asked: askForTags,
+            onAgain: (thread, comment, agent) => tagAgent(agent, thread, comment),
+            onKey: (agent) => openWebhook({ id: agent, name: ownAgents.find((a) => a.id === agent)?.name ?? "" }),
+          }
+        : undefined,
+    [activeLinks, workspaceAgents, ownAgents, agentTags, reach, askForTags, tagAgent, openWebhook],
+  );
+  const onSaid = useCallback(
+    ({ thread, at, body, was }: { thread: string; at: number; body: string; was: string }) => {
+      const called = (said: string) => agentsIn(said, metaPeopleRef.current, activeLinks.people ?? NO_PEOPLE, ownAgents);
+      const before = called(was);
+      for (const agent of called(body)) if (!before.includes(agent)) tagAgent(agent, thread, at);
+    },
+    [activeLinks, ownAgents, tagAgent],
+  );
+  useEffect(() => {
+    onSaidRef.current = onSaid;
+  }, [onSaid]);
+  // The other pane's comments are read: who is an agent, and nothing to tag.
+  const companionRailAgents = useMemo(
+    (): RailAgents | undefined =>
+      companionLinks.people
+        ? { all: workspaceAgents, own: NO_PEOPLE, tags: [], reach: "now", asked: () => {}, onAgain: () => {}, onKey: () => {} }
+        : undefined,
+    [companionLinks, workspaceAgents],
+  );
   // The documents the active document's comments can link, and the records
   // their links go by. A pick in a comment's box files its record at once,
   // as a person's is: the link is to that file whatever is at its path
@@ -8212,6 +8275,8 @@ export default function App() {
               personRecords={focused || isMirror ? personRecords : doc!.metaPeople}
               railPeople={focused || isMirror ? activeRailPeople : companionRailPeople}
               railLinks={focused || isMirror ? activeRailLinks : companionRailLinks}
+              railAgents={focused || isMirror ? activeRailAgents : companionRailAgents}
+              onSaid={focused || isMirror ? onSaid : undefined}
               onRelinked={
                 focused
                   ? (md) => onActiveRelinked(editorKey, md)
@@ -8881,6 +8946,9 @@ export default function App() {
           onPage={setCloudPage}
           integration={cloudIntegration}
           onIntegration={setCloudIntegration}
+          webhook={cloudAgent}
+          onWebhook={setCloudAgent}
+          onTaggable={() => readDirectory(false)}
           pendingDeletePaths={
             pendingDeletes && pendingDeletes.root === workspaceRoot ? pendingDeletes.paths : []
           }

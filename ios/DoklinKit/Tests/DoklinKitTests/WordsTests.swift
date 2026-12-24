@@ -72,6 +72,9 @@ final class WordsTests: XCTestCase {
                     return Fixture.Part(text: text)
                 case .person(let member, let name, let gone):
                     return Fixture.Part(person: member, name: name, gone: gone)
+                // None is handed to it here: WebhooksTests has them.
+                case .agent(let id, let name):
+                    return Fixture.Part(person: id, name: name)
                 case .link(let link):
                     return Fixture.Part(
                         link: link.link, words: link.words, opens: link.document?.path, closed: link.closed,
