@@ -519,6 +519,10 @@ pub struct AgentRecord {
     /// log in: their own, or for an owner a workspace agent.
     #[serde(default)]
     pub code: Option<AgentCode>,
+    /// Where it is called, as the domain said it (`Webhook` of the asker's
+    /// own, `OthersWebhook` of somebody else's, cloud-worker/src/wire.ts).
+    #[serde(default)]
+    pub webhook: Option<serde_json::Value>,
 }
 
 /// `GET /api/auth/agents`: the asker's personal agents — for an owner

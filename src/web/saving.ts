@@ -39,6 +39,7 @@
 import type { ManifestFile } from "../../cloud-worker/src/manifest";
 import type { LinksAnswer, SearchIndexing, Space } from "../../cloud-worker/src/wire";
 import { documentStem, type CloudSpace } from "../cloud";
+import { stripComments } from "../criticMarkup";
 import { countsOf, newlyMentioned } from "../docPeople";
 import { newlyTagged, taggedPeople } from "../tags";
 import {
@@ -400,7 +401,8 @@ export class Saving {
     h.mark = this.marks += 1;
   }
 
-  private waiting(path: string): boolean {
+  /** Whether something waits to be sent for a document. */
+  waiting(path: string): boolean {
     return this.held.get(path)?.out != null || this.held.get(metaFileOf(path))?.out != null;
   }
 
@@ -510,12 +512,14 @@ export class Saving {
       // A page that is going waits for no request: whom the save mentions
       // is said when the texts to count are in hand, which they are for a
       // document that was opened here.
-      const told = leaving ? await inHand(this.newMentions(path, sent), { people: [], tagged: [] }) : await this.newMentions(path, sent);
+      const unread = { people: [], tagged: [], hand: sent.text !== null };
+      const told = leaving ? await inHand(this.whatIsNew(path, sent), unread) : await this.whatIsNew(path, sent);
       const body = {
         ...(text && sent.text !== null ? { md: { text: sent.text, ifRev: text.at?.rev ?? null } } : {}),
         ...(meta && sent.meta !== null ? { meta: { text: sent.meta, ifRev: meta.at?.rev ?? null } } : {}),
         ...(told.people.length > 0 ? { mentions: told.people } : {}),
         ...(told.tagged.length > 0 ? { tagged: told.tagged } : {}),
+        ...(told.hand ? { hand: true } : {}),
       };
       const url = `/api/web/doc?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`;
       const size = bytesOf(body);
@@ -570,18 +574,22 @@ export class Saving {
   }
 
   /**
-   * Whom a send newly mentions, by member id: the people the document
+   * What a send says that the stored copy does not. Whether what the note
+   * says changed (`hand`), which the marker of a comment does not: only then
+   * are agents called about it (cloud-worker/src/webhookFiles.ts), as a Mac's
+   * engine says it (`by_hand`, engine/src/cloud/unit.rs). And whom it newly
+   * mentions, by member id: the people the document
    * mentions more often with what is sent than its stored copy does
    * (`newlyMentioned`, src/docPeople.ts); and whom it newly puts in a person
    * tag (`newlyTagged`, src/tags.ts). What the engine works out for a Mac
    * (`Unit::new_mentions`, engine/src/cloud/unit.rs). The save tells the
    * worker, and the worker tells them. Nobody when the stored copy cannot
-   * be read: nothing then says what is new.
+   * be read: nothing then says what is new, and it was typed here.
    */
-  private async newMentions(
+  private async whatIsNew(
     path: string,
     sent: { text: string | null; meta: string | null },
-  ): Promise<{ people: string[]; tagged: { tag: string; person: string }[] }> {
+  ): Promise<{ people: string[]; tagged: { tag: string; person: string }[]; hand: boolean }> {
     try {
       // An html page's own text holds no mentions, and no tags: its comments do.
       const note = MD_EXT_RE.test(path);
@@ -593,9 +601,10 @@ export class Saving {
       return {
         people: newlyMentioned(count(was.md, was.meta), count(now.md, now.meta)),
         tagged: newlyTagged(tagged(was.md, was.meta), tagged(now.md, now.meta)),
+        hand: note && sent.text !== null && (was.md === null || stripComments(was.md) !== stripComments(sent.text)),
       };
     } catch {
-      return { people: [], tagged: [] };
+      return { people: [], tagged: [], hand: sent.text !== null };
     }
   }
 
@@ -928,7 +937,7 @@ export class Saving {
     const answer = await askJson<SavedAnswer>(
       "PUT",
       `/api/web/doc?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`,
-      { body: { md: { text: "", ifRev: null } }, again: true },
+      { body: { md: { text: "", ifRev: null }, hand: true }, again: true },
     );
     if (!answer.md) return;
     this.ws.keep(place.space, [answer.md], answer.seq);

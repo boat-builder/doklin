@@ -6,6 +6,7 @@
 // change all three.
 
 import { COMPATIBILITY_DATE, LIBRARIES_FROM, WORKER_VERSION } from "virtual:cloud-worker-version";
+import type { AgentTag, OthersWebhook, Webhook, WebhookServiceId } from "../cloud-worker/src/wire";
 import { HTML_EXT_RE, isDocumentPart, partSuffixOf } from "./metaFile";
 import type { TagDef } from "./tags";
 
@@ -447,6 +448,8 @@ export type DirectoryPerson = {
   workspaceAgent: boolean;
   integration: boolean;
   gone: boolean;
+  /** An agent of your own that you can tag in a comment: it has a webhook. */
+  webhook: boolean;
 };
 
 export type CloudRecentFile = {
@@ -581,7 +584,31 @@ export type CloudAgent = {
   /** A login code nobody has used yet — only ever on an agent of your own,
    *  or on a workspace agent, listed to an owner. */
   code: { id: string; createdAt: number; expiresAt: number } | null;
+  /** Where it is called: your own's whole, and of somebody else's the
+   *  service alone. Null for one that is not called; a workspace agent, which
+   *  never is, says nothing. */
+  webhook?: Webhook | OthersWebhook | null;
 };
+
+/** What you do with the webhook of one of your agents. Mirrors `WebhookAsk`
+ *  (engine/src/cloud/webhooks.rs ⇄ Payloads.swift): change all three. */
+export type WebhookAsk =
+  | { do: "show" | "test" | "resume" | "remove" }
+  | { do: "set"; service: WebhookServiceId; url: string; key: string }
+  | { do: "most"; most: number }
+  | { do: "follow"; space: string; dir: string; added: boolean; changed: boolean; removed: boolean }
+  | { do: "unfollow"; space: string; dir: string };
+
+/** What became of your tag of an agent in a comment (`AgentTag`,
+ *  cloud-worker/src/wire.ts), or `waiting`: its comment is not on the domain
+ *  yet, so nothing was called (engine/src/cloud/agent_tags.rs,
+ *  src/web/agentTags.ts). `comment` is when the comment was written, in whole
+ *  seconds as milliseconds. */
+export type CloudAgentTag = Omit<AgentTag, "state"> & { state: AgentTag["state"] | "waiting" };
+
+/** Something became of a tag on the note at `path`, workspace-relative:
+ *  every tag of it. */
+export type CloudAgentTagsEvent = { root: string; path: string; tags: CloudAgentTag[] };
 
 /** A freshly minted login code and the line that carries it — the one moment
  *  the code exists in the clear. Show it once; nothing can produce it again. */

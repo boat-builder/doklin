@@ -13,6 +13,7 @@
 
 import { SEARCH_LIMIT_MAX } from "../../cloud-worker/src/layout";
 import type {
+  AgentLogin,
   Connection,
   IntegrationWebhook,
   IntegrationsAnswer,
@@ -20,6 +21,7 @@ import type {
   SearchAnswer,
   SearchIndexing,
   UsageAnswer,
+  WebhookAnswer,
   WorkerAnswer,
 } from "../../cloud-worker/src/wire";
 import type {
@@ -28,6 +30,7 @@ import type {
   CloudAccess,
   CloudIntegrations,
   CloudShares,
+  CloudWebhooks,
   Documents,
   FileClipboard,
   FileClipboardPayload,
@@ -47,6 +50,7 @@ import type {
   EveryPage,
 } from "../cloud";
 import { unreadLabel } from "../cloud";
+import { AgentTags } from "./agentTags";
 import { bannerAsk, showBanners } from "./banners";
 import { followLink, linkTo, ownLink, takeLink } from "./address";
 import { boardsOf } from "./boards";
@@ -496,6 +500,51 @@ function integrationsOf(): CloudIntegrations {
   };
 }
 
+/** Calling this person's own agents: the routes a Mac's engine calls
+ *  (`webhook`, engine/src/cloud/webhooks.rs), and tags over this page's saves
+ *  (agentTags.ts). */
+function webhooksOf(ws: Workspace, saving: Saving): CloudWebhooks {
+  const tags = new AgentTags(ws, (path) => saving.waiting(path));
+  saving.onLinksSaved(() => void tags.say());
+  const at = (agent: string, tail = "") => `/api/auth/agents/${encodeURIComponent(agent)}/webhook${tail}`;
+  const query = (folder: { space: string; dir: string }) => `?space=${encodeURIComponent(folder.space)}&dir=${encodeURIComponent(folder.dir)}`;
+  const answer = (method: string, path: string, body?: unknown) => ofIts(askJson<WebhookAnswer>(method, path, body === undefined ? {} : { body }));
+  const ofIts = async <T>(asked: Promise<T>): Promise<T> => {
+    try {
+      return await asked;
+    } catch (e) {
+      if (e instanceof Refused && e.status === 404) throw new Error("That agent isn't here any more. It may have been removed on another device.");
+      throw e;
+    }
+  };
+  return {
+    webhook(_root, agent, ask) {
+      switch (ask.do) {
+        case "show":
+          return answer("GET", at(agent));
+        case "set":
+          return answer("PUT", at(agent), { service: ask.service, url: ask.url.trim(), key: ask.key.trim() });
+        case "most":
+          return answer("POST", at(agent), { most: ask.most });
+        case "test":
+        case "resume":
+          return answer("POST", at(agent, `/${ask.do}`), {});
+        case "follow":
+          return answer("PUT", at(agent, "/folders"), { space: ask.space, dir: ask.dir, added: ask.added, changed: ask.changed, removed: ask.removed });
+        case "unfollow":
+          return answer("DELETE", at(agent, `/folders${query(ask)}`));
+        case "remove":
+          return answer("DELETE", at(agent));
+      }
+    },
+    added: async (_root, agent, folder) => (await ofIts(askJson<{ added: number }>("GET", at(agent, `/folder${query(folder)}`)))).added,
+    login: async (_root, agent) => (await ofIts(askJson<AgentLogin>("POST", `/api/auth/agents/${encodeURIComponent(agent)}/logins`, { body: {} }))).login,
+    tag: async (path, agent, thread, comment) => tags.tag(path, agent, thread, comment),
+    tags: (path) => tags.read(path),
+    onTags: (cb) => tags.onChange(cb),
+  };
+}
+
 /** Sharing: each is the route a Mac's engine calls (`create_space` and the
  *  rest, engine/src/cloud/remote.rs), and the worker answers the people who
  *  can open the share and nobody else. What a Mac does by syncing, this page
@@ -603,6 +652,7 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
     islandPage: "/app/island",
     access: accessOf(ws),
     integrations: integrationsOf(),
+    webhooks: webhooksOf(ws, saving),
     worker: {
       status: () => askJson<WorkerAnswer>("GET", "/api/worker"),
       connect: (_root, paste) => askJson<WorkerAnswer>("PUT", "/api/worker/cloudflare", { body: { paste } }),

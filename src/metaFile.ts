@@ -207,6 +207,16 @@ export function parseEntityMeta(raw: string): EntityMeta {
   return meta;
 }
 
+/** What the comment written in the second `at` (milliseconds) says, in the
+ *  markdown thread `thread`: null when the sidecar holds no such comment. The
+ *  engine finds one the same way (`comment_in`, engine/src/sidecar.rs):
+ *  change both. */
+export function commentIn(raw: string, thread: string, at: number): string | null {
+  const second = Math.floor(at / 1000);
+  const found = parseEntityMeta(raw).mthreads.find((t) => t.id === thread);
+  return found?.comments.find((entry) => Math.floor(entry.at / 1000) === second)?.body ?? null;
+}
+
 // Fixed key order (insertion order survives JSON.stringify) so equal state
 // serializes to equal bytes on every device.
 const canonicalEntry = (e: CommentEntry): CommentEntry => {

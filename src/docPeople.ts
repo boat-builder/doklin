@@ -56,6 +56,10 @@ export function foldName(name: string): string {
   return out;
 }
 
+/** Whether a comment that says `body` names an agent called that. Mirrors
+ *  `names_agent` (engine/src/cloud/agent_tags.rs): change both. */
+export const namesAgent = (body: string, agent: string): boolean => mentionsIn(body, [foldName(agent)]).length > 0;
+
 /** The people a name typed by hand can mean: each folded name exactly one
  *  person here has, nobody removed counted. */
 export function uniqueNames(people: Person[]): Map<string, Person> {

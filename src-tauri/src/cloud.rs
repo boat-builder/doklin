@@ -17,13 +17,14 @@ use doklin_engine::cloud::drive_uploads::UploadJob;
 use doklin_engine::cloud::invite::Pasted;
 use doklin_engine::cloud::pace::DriveLimits;
 use doklin_engine::cloud::remote::{
-    AgentLists, Connection, EveryPages, IntegrationChange, IntegrationWebhook, Integrations, MemberRecord, UnownedLibrary,
+    AgentLists, AgentTag, Connection, EveryPages, IntegrationChange, IntegrationWebhook, Integrations, MemberRecord, UnownedLibrary,
 };
 use doklin_engine::cloud::status::{
     AgentAdded, AgentLogin, CloudStatus, DeviceCode, DirectoryPerson, HeldWorkspace, Invited, Notifications,
     PageLinkCopy, People, Probe, RecentFiles, Redeemed, Removed, SpaceStatus, StatusList, WorkspaceDocument,
 };
 use doklin_engine::cloud::tags::{DocFacts, TagDef};
+use doklin_engine::cloud::{AgentFolder, WebhookAsk};
 use doklin_engine::links::Rewritten;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -173,6 +174,31 @@ pub(crate) async fn cloud_agent_revoke_machine(
     token_id: String,
 ) -> Result<(), String> {
     cloud::cloud_agent_revoke_machine(&core(&app)?, root, agent_id, token_id).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_webhook(app: AppHandle, root: String, agent: String, ask: WebhookAsk) -> Result<Value, String> {
+    cloud::cloud_webhook(&core(&app)?, root, agent, ask).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_webhook_added(app: AppHandle, root: String, agent: String, folder: AgentFolder) -> Result<u32, String> {
+    cloud::cloud_webhook_added(&core(&app)?, root, agent, folder).await
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_agent_login(app: AppHandle, root: String, agent: String) -> Result<String, String> {
+    cloud::cloud_agent_login(&core(&app)?, root, agent).await
+}
+
+#[tauri::command]
+pub(crate) fn cloud_agent_tag(app: AppHandle, path: String, agent: String, thread: String, comment: u64) -> Result<Vec<AgentTag>, String> {
+    cloud::cloud_agent_tag(&core(&app)?, path, agent, thread, comment)
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_agent_tags(app: AppHandle, path: String) -> Result<Vec<AgentTag>, String> {
+    cloud::cloud_agent_tags(&core(&app)?, path).await
 }
 
 #[tauri::command]
