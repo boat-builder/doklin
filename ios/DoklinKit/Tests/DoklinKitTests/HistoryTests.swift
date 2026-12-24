@@ -102,6 +102,7 @@ final class HistoryTests: XCTestCase {
     func testAnEngineRefusalReadsAsASentence() {
         XCTAssertEqual(DoklinError.sentence("there's no version to restore"), "There's no version to restore.")
         XCTAssertEqual(DoklinError.sentence("That folder isn't connected."), "That folder isn't connected.")
+        XCTAssertEqual(DoklinError.sentence("notes.example.com rejected this token"), "notes.example.com rejected this token.")
         XCTAssertEqual(
             HistoryWords.failed("Couldn't restore that version", DoklinError("That version couldn't be read.")),
             "Couldn't restore that version. That version couldn't be read."

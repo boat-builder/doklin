@@ -9,7 +9,7 @@
 // What it allows on the free plan: `get_meetings` 10 times an hour, other
 // tools twice a second; the last 30 days; no transcripts.
 
-import { addressOf, folderOf, isMeeting } from "./granolaIds";
+import { addressOf, foldersOf, isMeeting } from "./granolaIds";
 import { peopleOf, type Account, type Meeting, type Unread } from "./meeting";
 import { oneLineOf } from "./outsideText";
 import { jsonOf, listOf, objectOf, textOf } from "./said";
@@ -241,5 +241,5 @@ const accountIn = (text: string): string => oneLineOf(textOf(jsonIn(text).email)
 function foldersIn(text: string): { id: string; name: string }[] | null {
   const { folders } = jsonIn(text);
   if (!Array.isArray(folders)) return null;
-  return folders.map(objectOf).flatMap((one) => folderOf(one.id, one.title));
+  return foldersOf(folders.map(objectOf).map((one) => ({ id: one.id, name: one.title, parent: one.parent_folder_id, whose: one.audience })));
 }

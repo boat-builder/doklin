@@ -16,6 +16,7 @@
       "arrives": "When a meeting you organised is over, Fireflies sends it here.",
       "note": {
         "link": "Recording in Fireflies",
+        "length": "42 minutes",
         "headings": [
           "Summary",
           "Action items"
@@ -75,6 +76,7 @@
       "arrives": "When Granola has written up a meeting you recorded, Doklin fetches it at its next check, or at once with an API key.",
       "note": {
         "link": "Notes in Granola",
+        "length": null,
         "headings": [
           "Summary",
           "Next steps"
@@ -102,7 +104,7 @@
       },
       "key": {
         "url": "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fapi-keys",
-        "where": "Make one in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
+        "where": "Make a key in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
         "better": "On a Business or Enterprise plan, an API key brings each meeting in as soon as Granola has written it up, with its transcript.",
         "none": "None yet. The next meeting you record is a note here as soon as Granola has written its summary."
       },

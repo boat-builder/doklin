@@ -14,7 +14,7 @@
 // for four days; any other is the last word.
 
 import { fromBase64, hmacSha256, timingEq, toBase64 } from "./crypto";
-import { addressOf, folderOf, isMeeting } from "./granolaIds";
+import { addressOf, foldersOf, isMeeting } from "./granolaIds";
 import { peopleOf, turnsOf, type Meeting, type Unread } from "./meeting";
 import { oneLineOf } from "./outsideText";
 import { isKey, jsonOf, listOf, objectOf, textOf } from "./said";
@@ -222,8 +222,14 @@ async function listed(key: string, path: string, name: string): Promise<Record<s
 }
 
 async function folders(key: string): Promise<{ id: string; name: string }[] | Unread> {
-  const found = await listed(key, "/folders?", "folders");
-  return typeof found === "string" ? found : found.flatMap((one) => folderOf(one.id, one.name));
+  const [found, spaces] = await Promise.all([listed(key, "/folders?", "folders"), listed(key, "/spaces?", "spaces")]);
+  if (typeof found === "string") return found;
+  // Whose a folder is, is the space it is in. Not every workspace has spaces.
+  const space = (id: unknown): string => {
+    const its = typeof spaces === "string" ? undefined : spaces.find((one) => one.id === id);
+    return its ? `in ${textOf(its.name)}` : "";
+  };
+  return foldersOf(found.map((one) => ({ id: one.id, name: one.name, parent: one.parent_folder_id, whose: space(one.space_id) })));
 }
 
 /** Only meetings with a summary are listed, others' that were shared too. */

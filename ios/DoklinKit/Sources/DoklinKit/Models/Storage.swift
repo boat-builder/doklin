@@ -16,13 +16,16 @@ public struct DoklinError: Error, LocalizedError, Equatable, Sendable {
     }
 
     /// The engine's words as a sentence: it answers a refusal as a phrase —
-    /// `that code doesn't work` — which the Mac's screens set in a sentence
-    /// of their own. Here it is made one where it comes in.
+    /// `that code doesn't work` — which may start with an address, left as
+    /// it is. It is made one here, where it comes in; the Mac's screens make
+    /// it one where they show it (`asSentence`, src/cloud.ts: change both).
     public static func sentence(_ words: String) -> String {
         let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = trimmed.first else { return "" }
-        let capital = first.uppercased() + trimmed.dropFirst()
-        return ".?!".contains(capital.last ?? ".") ? capital : capital + "."
+        // An address has a dot inside it.
+        let address = trimmed.prefix { !$0.isWhitespace }.dropFirst().dropLast().contains(".")
+        let begun = address ? trimmed : first.uppercased() + trimmed.dropFirst()
+        return ".?!".contains(begun.last ?? ".") ? begun : begun + "."
     }
 
     public var errorDescription: String? { message }

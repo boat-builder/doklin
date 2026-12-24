@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useDismiss } from "./dismiss";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { backend } from "./backend";
@@ -98,17 +98,20 @@ export default function TabBar({
   fileItems,
   live,
 }: Props) {
-  const activeRef = useRef<HTMLButtonElement>(null);
+  const activeRef = useRef<HTMLDivElement>(null);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [sheetMenu, setSheetMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   // The sheet in front: one of the active note's.
   const activeSheet = sheets.find((sheet) => sheet.id === activeSheetId && sheet.tabId === activeId) ?? null;
 
-  // Keep the active tab in view when switching (e.g. via ⌘N or the sidebar).
-  useEffect(() => {
+  // Keep the active tab in view when switching (e.g. via ⌘N or the sidebar),
+  // and when the strip gets narrower.
+  const width = useRef(0);
+  const showActive = useCallback(() => {
     activeRef.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [activeId, activeSheet?.id]);
+  }, []);
+  useEffect(() => showActive(), [activeId, activeSheet?.id, showActive]);
 
   // Drag-to-reorder. The pressed tab is tracked in a ref (pointermove is
   // high-frequency); reorders are applied live via onReorder, and the new
@@ -221,12 +224,16 @@ export default function TabBar({
   useEffect(() => {
     const el = stripRef.current;
     if (!el) return;
-    const check = () => setOverflowing(el.scrollWidth > el.clientWidth + 1);
+    const check = () => {
+      setOverflowing(el.scrollWidth > el.clientWidth + 1);
+      if (el.clientWidth < width.current) showActive();
+      width.current = el.clientWidth;
+    };
     check();
     const ro = new ResizeObserver(check);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [tabs]);
+  }, [tabs, showActive]);
 
   useEffect(() => {
     if (overflowing) return;
@@ -300,6 +307,7 @@ export default function TabBar({
           return (
             <Fragment key={t.id}>
             <div
+              ref={active ? activeRef : undefined}
               data-tab-id={t.id}
               className={`tab ${active ? "is-active" : ""} ${
                 t.id === draggingId ? "is-dragging" : ""
@@ -310,7 +318,6 @@ export default function TabBar({
               }}
             >
               <button
-                ref={active ? activeRef : undefined}
                 role="tab"
                 aria-selected={active}
                 className="tab-main"
@@ -366,6 +373,7 @@ export default function TabBar({
                 return (
                   <div
                     key={sheet.id}
+                    ref={lit ? activeRef : undefined}
                     data-sheet-id={sheet.id}
                     className={`tab is-sheet ${lit ? "is-active" : ""} ${sheet.id === draggingId ? "is-dragging" : ""}`}
                     onContextMenu={(e) => {
@@ -374,7 +382,6 @@ export default function TabBar({
                     }}
                   >
                     <button
-                      ref={lit ? activeRef : undefined}
                       role="tab"
                       aria-selected={lit}
                       className="tab-main"

@@ -1028,6 +1028,18 @@ export function revealSoon(el: { current: HTMLElement | null }): void {
   requestAnimationFrame(() => el.current?.scrollIntoView({ block: "nearest" }));
 }
 
+/** The engine's words as a sentence: it answers a refusal as a phrase —
+ *  `that code doesn't work` — which may start with an address, left as it
+ *  is. The iPhone makes it one where it comes in (`DoklinError.sentence`,
+ *  ios/DoklinKit/Sources/DoklinKit/Models/Storage.swift): change both. */
+export function asSentence(words: string): string {
+  const said = words.trim();
+  if (said === "") return "";
+  const first = said.split(/\s/, 1)[0];
+  const begun = /.\../.test(first) ? said : said[0].toUpperCase() + said.slice(1);
+  return /[.?!]$/.test(begun) ? begun : `${begun}.`;
+}
+
 /** "just now", "2 min ago", "3 h ago", "12 d ago". The iPhone writes times
  *  the same (`Clock`, ios/DoklinKit) — change both, with `timeUntil`. */
 export function timeAgo(ms: number, now = Date.now()): string {

@@ -136,7 +136,7 @@ await tid("integration-key").fill("  ff-key-1  ");
 await tid("integration-key").press("Enter");
 await shows("integration-step-folder");
 step(
-  "step 1: the key's field hides it, a refused one says why and stays, the next one is taken with Enter and named by its account",
+  "step 1: the key's field hides it, a refused one says why and stays, until another is typed, which is taken with Enter and named by its account",
   hidden &&
     asleep &&
     refusedKey === "Fireflies doesn’t accept that API key. Copy it again, whole." &&
@@ -515,6 +515,26 @@ step(
   `${checksBefore} ~ ${checksAfter} ~ ${askedTimes} asked`,
 );
 
+/* 13a — the page left open: what a check of the domain's own brings in is
+   there by itself, and at once when its person comes back to the window. */
+const arrives = (title) =>
+  page.evaluate((t) => {
+    const at = window.__cloud.integrations;
+    at.connections = at.connections.map((c) => (c.service === "granola" ? { ...c, recent: [{ state: "in", title: t, at: Date.now(), note: { space: "", file: "f-000000000020" } }, ...c.recent] } : c));
+  }, title);
+const recentNow = async () => (await text("integration-recent")).replace(/\s+/g, " ");
+await arrives("Arrived meanwhile");
+const early = (await recentNow()).includes("Arrived meanwhile");
+await poll(async () => (await recentNow()).includes("Arrived meanwhile"), 25_000);
+await arrives("Arrived while away");
+await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+await poll(async () => (await recentNow()).includes("Arrived while away"), 2000);
+await tid("integration-back").click();
+await shows("integrations-list");
+await tid("integration-open-granola").click();
+await shows("integration-recent");
+step("connected, its page left open: a meeting that arrives is listed by itself, and at once on the way back to the window", !early && (await recentNow()).startsWith("Recent meetings"));
+
 /* 14 — not answering, signed out, and signed in again. */
 const patchGranola = (patch) =>
   page.evaluate((p) => {
@@ -571,6 +591,13 @@ const better = await text("integration-better");
 await tid("integration-use-key").click();
 await shows("integration-key-form");
 const noWayBack = await tid("integration-way-signin").count();
+const under = await tid("integration-better").evaluate((row) => row.nextElementSibling.querySelector('[data-testid="integration-key-form"]') !== null);
+const saidOnce = (await page.locator(".cloud-page-scroll").innerText()).split("On a Business or Enterprise plan").length - 1;
+await tid("integration-key").fill("bad");
+await tid("integration-key-save").click();
+await shows("integration-key-error");
+await tid("integration-key").fill("g");
+const forgiven = (await tid("integration-key-error").count()) === 0;
 await shot("20-granola-use-key");
 await tid("integration-key").fill("grn_ada_0001");
 await tid("integration-key-save").click();
@@ -598,6 +625,11 @@ await tid("integration-fix").click();
 await shows("integration-key-form");
 await shot("22-granola-key-refused");
 await tid("integration-way-signin").click();
+await tid("integration-sign-in-cancel").click();
+await gone("integration-step-sign-in");
+await tid("integration-fix").click();
+await shows("integration-key-form");
+await tid("integration-way-signin").click();
 await tid("integration-sign-in").click();
 await shows("integration-signing-in");
 await page.evaluate(() => window.__cloud.integrations.signedIn("granola"));
@@ -607,10 +639,13 @@ step(
   "with an API key: said to bring transcripts, it takes over on the same page, with nothing to copy and nothing to check, its folder and its notes as they were; refused, signing in again takes over from it",
   better.includes("with its transcript") &&
     noWayBack === 0 &&
+    under &&
+    saidOnce === 1 &&
+    forgiven &&
     byKey.account.includes("Ada Park") &&
     byKey.webhook === "WebhookDoklin made it in Granola with your key." &&
     byKey.only.includes("by the time Granola writes its summary") &&
-    byKey.recent === 3 &&
+    byKey.recent === 5 &&
     byKey.left === 0 &&
     keyRefused[0] === "Needs a new key" &&
     keyRefused[1].startsWith("Granola no longer accepts your API key") &&

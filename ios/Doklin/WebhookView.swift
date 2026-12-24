@@ -389,6 +389,8 @@ private struct WebhookSheet: View {
                 Text("\(setup.find) Save sends a test. \(agent.name) can be tagged once it answers.")
             }
         }
+        // What was said of the line before is not said of this one.
+        .onChange(of: [url, key]) { problem = nil }
         .disabled(busy)
     }
 
@@ -590,6 +592,8 @@ struct WebhookKeyView: View {
                 }
             }
         }
+        // What was said of the key before is not said of this one.
+        .onChange(of: key) { problem = nil }
     }
 
     private func save(_ setup: WebhookSetup) {

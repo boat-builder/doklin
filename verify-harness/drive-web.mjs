@@ -3527,7 +3527,7 @@ async function driveIntegrations(name) {
     await tab.locator("h1").waitFor();
     return tab;
   };
-  const listed = (title) => until(async () => ((await text("integration-recent")).includes(title) ? true : null));
+  const listed = (title, ms) => until(async () => ((await text("integration-recent")).includes(title) ? true : null), ms);
   await at("integration-back").click();
   await at("integration-go-granola").click();
   const no = await signIn("integration-sign-in", "Don’t allow");
@@ -3584,11 +3584,9 @@ async function driveIntegrations(name) {
   const webhook = await text("integration-webhook");
   const asked = await at("integration-checks").count();
   const gap = await listed(`Roadmap ${name}`);
+  // The page stays open: what arrives is there by itself.
   const answers = await calls(`Budget ${name}`);
-  await page.reload();
-  await page.locator(`[data-tree-path="${LIBRARY}/Home.md"]`).waitFor({ timeout: 60_000 });
-  await openService("granola");
-  const called = await listed(`Budget ${name}`);
+  const called = await listed(`Budget ${name}`, 40_000);
   say(
     "an API key takes over from the sign-in, with nothing to copy and nothing to check; what was ready before it comes in, and Granola calls about the next meeting, once",
     uncalled.length === 0 && gap && unknown.includes("Granola") && keyed && webhook.includes("Doklin made it") && asked === 0 && answers.join() === "200" && called && (await text("integration-badge")) === "Connected",

@@ -206,6 +206,7 @@ struct IntegrationView: View {
 
     @Environment(Workspaces.self) private var device
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
     @State private var connecting = false
     @State private var question: Question?
     @State private var problem: String?
@@ -230,9 +231,12 @@ struct IntegrationView: View {
         .navigationBarTitleDisplayMode(.inline)
         // The name is on the screen, under the logo.
         .toolbar(removing: .title)
-        .task {
+        // Asked at once on the way back to the app too.
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
             await model.load()
             await model.catchUp(service)
+            await model.follow(service)
         }
         .task { await workspace.loadDirectory() }
         .sheet(isPresented: $connecting) {
@@ -831,6 +835,8 @@ private struct KeyStep: View {
                 }
             }
         }
+        // What was said of the key before is not said of this one.
+        .onChange(of: key) { problem = nil }
         .interactiveDismissDisabled(busy)
     }
 
@@ -1213,6 +1219,8 @@ struct IntegrationKeyView: View {
                 }
             }
         }
+        // What was said of the key before is not said of this one.
+        .onChange(of: key) { problem = nil }
         .navigationTitle(keyed ? "Account" : "API key")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(SigningIn(service: service, model: workspace.integrations, sheet: signIn) {

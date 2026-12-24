@@ -27,9 +27,10 @@ export type ServicePage = {
   needs: string;
   /** How a thing gets here, the start of its story (`serviceStory`). */
   arrives: string;
-  /** A note of its, as its page draws one: what its link is called, and its
+  /** A note of its, as its page draws one: what its link is called, how long
+   *  it says the meeting was, where its first way in tells that, and its
    *  headings. */
-  note: { link: string; headings: [string, string] };
+  note: { link: string; length: string | null; headings: [string, string] };
   features: { icon: "list" | "folder" | "lock" | "wait"; title: string; text: string }[];
   /** The ways to its account, one at least: signing in to it in the browser,
    *  after which it is asked for what is new every so often, or an API key
@@ -60,7 +61,7 @@ export const SERVICES: Record<IntegrationId, ServicePage> = {
     may: "Read your Fireflies meetings. It changes nothing there.",
     needs: "A Fireflies account",
     arrives: "When a meeting you organised is over, Fireflies sends it here.",
-    note: { link: "Recording in Fireflies", headings: ["Summary", "Action items"] },
+    note: { link: "Recording in Fireflies", length: "42 minutes", headings: ["Summary", "Action items"] },
     features: [
       { icon: "list", title: "Summary, action items and transcript", text: "With who said what, when, and a link to the recording." },
       { icon: "folder", title: "In the folder you choose", text: "Everyone who can open that folder can read the notes." },
@@ -88,7 +89,7 @@ export const SERVICES: Record<IntegrationId, ServicePage> = {
     may: "Read your Granola meetings. It changes nothing there.",
     needs: "A Granola account. A free one will do. An API key needs a Business or Enterprise plan.",
     arrives: "When Granola has written up a meeting you recorded, Doklin fetches it at its next check, or at once with an API key.",
-    note: { link: "Notes in Granola", headings: ["Summary", "Next steps"] },
+    note: { link: "Notes in Granola", length: null, headings: ["Summary", "Next steps"] },
     features: [
       { icon: "list", title: "The summary Granola wrote", text: "With who was there, and a link to the meeting in Granola. With an API key, the transcript too." },
       { icon: "folder", title: "In the folder you choose", text: "Everyone who can open that folder can read the notes." },
@@ -97,7 +98,7 @@ export const SERVICES: Record<IntegrationId, ServicePage> = {
     signIn: { none: "None yet. The next meeting you record is a note here at the first check after Granola has written its summary." },
     key: {
       url: "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fapi-keys",
-      where: "Make one in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
+      where: "Make a key in the Granola app, under Connect, Personal API keys, with access to your personal notes.",
       better: "On a Business or Enterprise plan, an API key brings each meeting in as soon as Granola has written it up, with its transcript.",
       none: "None yet. The next meeting you record is a note here as soon as Granola has written its summary.",
     },

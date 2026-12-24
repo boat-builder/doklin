@@ -51,6 +51,7 @@ import { useDismiss } from "./dismiss";
 import {
   BUNDLED_WORKER_VERSION,
   WORKER_COMPATIBILITY_DATE,
+  asSentence,
   timeAgo,
   type CloudHeld,
   type CloudMarker,
@@ -251,7 +252,7 @@ export default function CloudSetup({
         setProbed({ endpoint: at, result, marker });
         setHeld(copy ? { at, copy } : null);
       } catch (e) {
-        setError(errText(e));
+        setError(asSentence(errText(e)));
       } finally {
         setProbing(false);
       }
@@ -286,7 +287,7 @@ export default function CloudSetup({
       try {
         onConnected(await setup.join(at, bearer), "join");
       } catch (e) {
-        setError(errText(e));
+        setError(asSentence(errText(e)));
       } finally {
         setWork(null);
       }
@@ -301,7 +302,7 @@ export default function CloudSetup({
     try {
       got = await signIn(probed.endpoint);
     } catch (e) {
-      setError(errText(e));
+      setError(asSentence(errText(e)));
       return;
     }
     await download(got.endpoint, got.token);
@@ -332,7 +333,7 @@ export default function CloudSetup({
       setEndpointInput(r.endpoint);
       setEndpointTouched(true);
     } catch (e) {
-      setError(errText(e));
+      setError(asSentence(errText(e)));
       return;
     } finally {
       setRedeeming(false);
@@ -368,7 +369,7 @@ export default function CloudSetup({
       await sync.disconnect(heldCopy.root);
       setHeld(null);
     } catch (e) {
-      setError(errText(e));
+      setError(asSentence(errText(e)));
       return;
     } finally {
       setLettingGo(false);
@@ -410,7 +411,7 @@ export default function CloudSetup({
         const at = await go();
         setDone({ root: at, how });
       } catch (e) {
-        setError(errText(e));
+        setError(asSentence(errText(e)));
       } finally {
         setWork(null);
       }
