@@ -1,5 +1,5 @@
-//! The words this program prints for a person: sizes, times, lists. JSON
-//! output never passes through here — it is the worker's answer as it came.
+//! The words this program answers in: sizes, times, lists. What `--json`
+//! prints never passes through here — it is the worker's answer as it came.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

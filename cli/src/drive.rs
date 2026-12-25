@@ -290,8 +290,8 @@ fn ends_everything(failure: &Failure) -> bool {
     matches!(failure.exit, 4 | 6 | 7 | 8 | 9)
 }
 
-/// One refused thing of several, on stderr: the worker's JSON with where it
-/// was, for a program; the sentence, for a person.
+/// One refused thing of several, on stderr: the sentence, or with `--json`
+/// the worker's JSON with where it was.
 fn say_refused(ctx: &Ctx, failure: &Failure, path: &str) {
     if ctx.json {
         let mut line = json!({ "error": failure.message, "exit": failure.exit, "path": path });
@@ -1516,7 +1516,7 @@ fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     // A rename: the words of the links that showed the old name, to the end.
     let mut v = v;
     if !ctx.dry_run && v.get("id").is_some() {
-        relink_drive(&s, ctx, &mut v);
+        relink_drive(&s, &mut v);
     }
     ctx.answer(&v, || {
         let mut said = String::new();
@@ -1748,8 +1748,12 @@ fn link(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         let v = s.client.send("GET", "drive/info", &query, &[], None)?.json()?;
         // A worker without the links of documents to Drive files has none to give.
         let link = v.get("link").and_then(Value::as_str).ok_or_else(|| too_old(s.ws.domain()))?;
-        println!("{}", link);
-        eprintln!("Opens {} in Doklin, for whoever may see it. Not for anyone outside the workspace: that is --download.", text(&v["file"], "path"));
+        let of = text(&v["file"], "path");
+        let mut answer = json!({ "path": of, "link": link });
+        if let Some(n) = version {
+            answer["version"] = json!(n);
+        }
+        hand_over(ctx, &answer, link, || format!("Opens {} in Doklin, for whoever may see it. Not for anyone outside the workspace: that is --download.", of));
         return Ok(());
     }
     let mut body = json!({ "path": path });
@@ -1774,16 +1778,28 @@ fn link(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     if url.is_empty() {
         return Err(not_a_worker());
     }
-    println!("{}", url);
-    eprintln!(
-        "Anyone with this address can download version {} of {} until {}. It is shown this once. Switch it off with doklin drive link rm {} {}.",
-        num(l, "version"),
-        path,
-        when(num(l, "until")),
-        quoted(path),
-        text(l, "id")
-    );
+    hand_over(ctx, &v, url, || {
+        format!(
+            "Anyone with this address can download version {} of {} until {}. It is shown this once. Switch it off with doklin drive link rm {} {}.",
+            num(l, "version"),
+            path,
+            when(num(l, "until")),
+            quoted(path),
+            text(l, "id")
+        )
+    });
     Ok(())
+}
+
+/// An address is what was asked for: alone on stdout, to be handed on as it
+/// is, with what it does on stderr — or the whole answer, with `--json`.
+fn hand_over(ctx: &Ctx, answer: &Value, address: &str, words: impl FnOnce() -> String) {
+    if ctx.json {
+        println!("{}", answer);
+    } else {
+        println!("{}", address);
+        eprintln!("{}", words());
+    }
 }
 
 fn link_rm(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
@@ -1812,7 +1828,7 @@ fn comments(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A file's threads for a person: each thread's id and the version it was
+/// A file's threads in words: each thread's id and the version it was
 /// written on, marked when resolved, and its comments beneath it.
 fn threads_words(v: &Value, asked: &str) -> String {
     let path = match text(v, "path") {

@@ -20,8 +20,6 @@ mod open;
 mod text;
 mod usage;
 
-use std::io::IsTerminal;
-
 use args::{Accepts, Args};
 use commands::Ctx;
 use serde_json::Value;
@@ -199,7 +197,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "mv",
         usage: "doklin mv <from> <to>",
-        about: "Move or rename a document (with its comments and its custom view) or a folder. A destination that is a folder or a section means into it. The links to it, and the links in it, are rewritten in the notes that hold them: the answer says in how many (links.rewritten), and --dry-run in how many it would be (links.left). Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
+        about: "Move or rename a document (with its comments and its custom view) or a folder. A destination that is a folder or a section means into it. The links to it, and the links in it, are rewritten in the notes that hold them: the answer says in how many, and --dry-run in how many it would be. Moving between Library/ and My files/, or into or out of a shared folder, changes who can see it. A folder or a document that is itself shared is renamed, or moved within the section it sits in, and nothing else: where it goes beyond that is its person's to say, in Doklin.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::mv,
     },
@@ -250,8 +248,9 @@ pub const COMMANDS: &[Command] = &[
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     // Decided before anything runs, so a refusal is reported the same way
-    // the answer would have been.
-    let json = raw.iter().any(|a| a == "--json") || !std::io::stdout().is_terminal();
+    // the answer would have been. Only when it is asked for: who reads the
+    // answer, a person or an agent, reads the same words.
+    let json = raw.iter().any(|a| a == "--json");
     let code = match run(&raw, json) {
         Ok(()) => 0,
         Err(failure) => {
@@ -267,7 +266,8 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
         return help::print(None);
     };
     match first.as_str() {
-        "help" | "--help" | "-h" => return help::print(raw.get(1).map(String::as_str)),
+        // The topic is the first word: help is words, whatever options come with it.
+        "help" | "--help" | "-h" => return help::print(raw[1..].iter().map(String::as_str).find(|a| !a.starts_with('-'))),
         "drive" => return drive::run(&raw[1..], json),
         "version" | "--version" | "-V" => {
             println!("doklin {}", env!("CARGO_PKG_VERSION"));
@@ -294,10 +294,10 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
     (command.run)(&args, &ctx)
 }
 
-/// A refusal, on stderr: a sentence for a person, or the domain's own JSON
-/// for a program — either way with what is needed to act on it. The Doklin
-/// app reads the JSON's `error` (engine/src/cloud/terminal.rs) — change
-/// both.
+/// A refusal, on stderr: a sentence, or with `--json` the domain's own
+/// JSON — either way with what is needed to act on it. The Doklin app asks
+/// for the JSON and reads its `error` (engine/src/cloud/terminal.rs) —
+/// change both.
 fn report(failure: &Failure, json: bool) {
     if failure.message.is_empty() {
         return;

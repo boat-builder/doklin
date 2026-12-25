@@ -82,7 +82,8 @@ fn a_drive_command_takes_a_file_s_link_and_the_version_it_pins() {
     // `drive link` asks for a version: the one the link pins.
     let pinned = doklin(&home, &["drive", "link", &link(&worker, "d-0123456789ab", Some(2))]);
     assert_eq!(pinned.status.code(), Some(0), "{}", String::from_utf8_lossy(&pinned.stderr));
-    assert_eq!(String::from_utf8_lossy(&pinned.stdout).trim(), info["link"].as_str().unwrap());
+    let pinned: Value = serde_json::from_slice(&pinned.stdout).unwrap();
+    assert_eq!((&pinned["link"], &pinned["version"]), (&info["link"], &json!(2)));
 
     let gone = doklin(&home, &["drive", "info", &link(&worker, "d-0123456789ab", None)]);
     assert_eq!(gone.status.code(), Some(3), "{}", String::from_utf8_lossy(&gone.stderr));

@@ -20,7 +20,7 @@ use crate::{usage, Failure};
 
 /// What every command is told about the line it was run from.
 pub struct Ctx {
-    /// Answer in JSON: asked for, or stdout is not a terminal.
+    /// Answer in JSON: `--json` asked for it.
     pub json: bool,
     pub dry_run: bool,
     /// `-w <domain>`.
@@ -28,8 +28,9 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// The worker's answer — as it came, or its pages as one (`Pages`) — or
-    /// the sentence a person reads.
+    /// What the command says: words, the same for a person and an agent, or
+    /// with `--json` the worker's answer — as it came, or its pages as one
+    /// (`Pages`).
     pub(crate) fn answer(&self, v: &Value, words: impl FnOnce() -> String) {
         if self.json {
             println!("{}", v);
@@ -510,14 +511,14 @@ const INDEX_ROUNDS: usize = 200;
 /// A GET that the domain answers `202` while its `index` catches up, asked
 /// again until it answers — said once a command, on a terminal: `said` is
 /// whether it has been.
-fn indexed(s: &Session, ctx: &Ctx, route: &str, query: &[(&str, &str)], index: &str, said: &Cell<bool>) -> Result<Value, Failure> {
+fn indexed(s: &Session, route: &str, query: &[(&str, &str)], index: &str, said: &Cell<bool>) -> Result<Value, Failure> {
     for _ in 0..INDEX_ROUNDS {
         let reply = s.client.send("GET", route, query, &[], None)?;
         let v = reply.json()?;
         if reply.status != 202 {
             return Ok(v);
         }
-        if !said.replace(true) && !ctx.json {
+        if !said.replace(true) && std::io::stderr().is_terminal() {
             eprintln!("Reading the workspace into its {} — this happens after documents change…", index);
         }
     }
@@ -670,7 +671,7 @@ pub fn ls(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         if wheres.is_empty() {
             s.client.send("GET", "tree", q, &[], None)?.json()
         } else {
-            indexed(&s, ctx, "tree", q, "search index", &said)
+            indexed(&s, "tree", q, "search index", &said)
         }
     })?;
     // A worker from before tags lists everything, and says nothing of them.
@@ -1131,12 +1132,12 @@ pub fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     // for ever.
     let mut waiting = body.clone();
     waiting["wait"] = json!(true);
-    let mut v = match linked(&s, ctx, "move", &waiting, &said)? {
+    let mut v = match linked(&s, "move", &waiting, &said)? {
         Some(v) => v,
         None => s.client.send("POST", "move", &[], &[], Some(Body::Json(&body)))?.json()?,
     };
     if !ctx.dry_run {
-        relink(&s, ctx, &mut v, &said);
+        relink(&s, &mut v, &said);
     }
     ctx.answer(&v, || moved_words(&v, ctx.dry_run));
     Ok(())
@@ -1147,7 +1148,7 @@ pub fn mv(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 /// `pending` going down. `None` once two rounds running it did not — what
 /// its caller then does without the index is the caller's to say. A browser
 /// goes by the same (`onceIndexed`, src/web/saving.ts).
-fn linked(s: &Session, ctx: &Ctx, route: &str, body: &Value, said: &Cell<bool>) -> Result<Option<Value>, Failure> {
+fn linked(s: &Session, route: &str, body: &Value, said: &Cell<bool>) -> Result<Option<Value>, Failure> {
     let mut last = u64::MAX;
     let mut stalled = 0;
     loop {
@@ -1156,7 +1157,7 @@ fn linked(s: &Session, ctx: &Ctx, route: &str, body: &Value, said: &Cell<bool>) 
         if reply.status != 202 {
             return Ok(Some(v));
         }
-        if !said.replace(true) && !ctx.json {
+        if !said.replace(true) && std::io::stderr().is_terminal() {
             eprintln!("Reading the workspace into its index of links — this happens after documents change…");
         }
         let pending = v["pending"].as_u64().unwrap_or(0);
@@ -1216,27 +1217,27 @@ impl Links {
 /// none are left. The move's answer then holds what all of it came to. A
 /// round that fails ends it with `left` unknown, never the command: the
 /// move was made.
-fn relink(s: &Session, ctx: &Ctx, moved: &mut Value, said: &Cell<bool>) {
+fn relink(s: &Session, moved: &mut Value, said: &Cell<bool>) {
     let body = json!({ "from": moved["from"], "to": moved["to"], "kind": moved["kind"] });
-    relink_with(s, ctx, moved, body, said);
+    relink_with(s, moved, body, said);
 }
 
 /// The same for a Drive file's rename (`doklin drive mv`): the words of the
 /// links that showed its old name, the file named by its id, as `move`
 /// answered it (cloud-worker/src/driveUsedIn.ts).
-pub(crate) fn relink_drive(s: &Session, ctx: &Ctx, moved: &mut Value) {
+pub(crate) fn relink_drive(s: &Session, moved: &mut Value) {
     let body = json!({ "file": moved["id"], "from": moved["from"], "to": moved["to"] });
-    relink_with(s, ctx, moved, body, &Cell::new(false));
+    relink_with(s, moved, body, &Cell::new(false));
 }
 
-fn relink_with(s: &Session, ctx: &Ctx, moved: &mut Value, base: Value, said: &Cell<bool>) {
+fn relink_with(s: &Session, moved: &mut Value, base: Value, said: &Cell<bool>) {
     let Some(mut links) = Links::read(&moved["links"]) else { return };
     while links.left != Some(0) {
         let mut body = base.clone();
         if let Some(after) = &links.next {
             body["after"] = json!(after);
         }
-        let round = match linked(s, ctx, "links", &body, said) {
+        let round = match linked(s, "links", &body, said) {
             Ok(Some(v)) => Links::read(&v),
             _ => None,
         };
@@ -1681,7 +1682,7 @@ pub fn links(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         query.push(("to", "1"));
     }
     let said = Cell::new(false);
-    let v = LINKED.all(&query, |q| indexed(&s, ctx, "links", q, "index of links", &said))?;
+    let v = LINKED.all(&query, |q| indexed(&s, "links", q, "index of links", &said))?;
 
     ctx.answer(&v, || {
         let doc = text(&v, "path");
@@ -1758,7 +1759,7 @@ pub fn search(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
         day_query(&mut query, &today, &zone);
     }
     let said = Cell::new(false);
-    let v = FOUND.all(&query, |q| indexed(&s, ctx, "search", q, "search index", &said))?;
+    let v = FOUND.all(&query, |q| indexed(&s, "search", q, "search index", &said))?;
     // A worker from before tags searches the text alone, and says nothing of them;
     // one from before the Drive's search says nothing of the Drive.
     if (!wheres.is_empty() && v.get("where").is_none()) || (drive && v.get("drive").is_none()) {

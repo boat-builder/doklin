@@ -10,10 +10,11 @@ use std::process::{Command, Output};
 use common::{doklin, home, refusal, Fake};
 use serde_json::{json, Value};
 
-/// `doklin <args>` as `common::doklin` runs it, with `DOKLIN_CONFIG_DIR` set to `dir`.
+/// `doklin <args> --json` as `common::doklin` runs it, with `DOKLIN_CONFIG_DIR` set to `dir`.
 fn doklin_in(home: &Path, dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_doklin"))
         .args(args)
+        .arg("--json")
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("DOKLIN_CONFIG_DIR", dir)

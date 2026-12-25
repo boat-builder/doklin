@@ -1,8 +1,9 @@
 // Drives the `doklin` CLI end to end — the built binary (cli/) against the
 // real worker, served by serve-worker.mjs over the seed workspace
-// (cloud-worker/test/seed.mjs). Every command, in the output a program gets
-// (JSON, whenever stdout is not a terminal) and the output a person gets (on
-// a pseudo-terminal, through script(1)), and every exit code:
+// (cloud-worker/test/seed.mjs). Every command, in the output a script asks
+// for (JSON, with --json) and the words an agent and a person both get (an
+// agent through a pipe, a person on a pseudo-terminal, through script(1)),
+// and every exit code:
 //
 //   0 done · 1 anything else · 2 bad usage · 3 not found · 4 not permitted ·
 //   5 conflict · 6 not logged in, or the login was revoked · 7 the worker is
@@ -390,13 +391,21 @@ const SCRIPT_ARGS = { darwin: (argv) => ["-q", "/dev/null", ...argv], linux: (ar
 let trail = [];
 const seen = new Set();
 
+/** A command as a script asks it: `--json` after the command's own words, where no flag left without its value takes it. */
+function asJson(args) {
+  if (args.length === 0 || args.includes("--json")) return args;
+  const words = args[0] === "drive" ? 2 : 1;
+  return [...args.slice(0, words), "--json", ...args.slice(words)];
+}
+
 /**
- * Run the binary on a machine. Piped by default — stdout is not a terminal,
- * so the answer is JSON — with `input` as what was piped in. With `tty` it
- * runs on a pseudo-terminal through script(1): what a person at a shell sees,
- * stdout and stderr together.
+ * Run the binary on a machine, as a script does: with `--json`, and `input` as
+ * what was piped in. With `words` it is run as an agent runs it: piped, and no
+ * `--json`. With `tty` it runs on a pseudo-terminal through script(1), and no
+ * `--json`: what a person at a shell sees, stdout and stderr together.
  */
-function doklin(box, args, { input = "", tty = false } = {}) {
+function doklin(box, given, { input = "", words = false, tty = false } = {}) {
+  const args = words || tty ? given : asJson(given);
   if (args[0] === "open" && !args.includes("--dry-run") && !args.includes("--help")) {
     throw new Error("refusing to run `doklin open` for real: it opens the Doklin app on the machine running this");
   }
@@ -421,15 +430,15 @@ function doklin(box, args, { input = "", tty = false } = {}) {
         bytes,
         out: tty ? bytes.toString("utf8").replaceAll("\r\n", "\n") : bytes.toString("utf8"),
         err: Buffer.concat(err).toString("utf8"),
-        /** stdout, as the JSON it is when piped. */
+        /** stdout, as the JSON it is with `--json`. */
         get json() {
           return JSON.parse(this.out);
         },
-        /** stderr, as the JSON a refusal is when piped: the worker's own answer plus `exit`. */
+        /** stderr, as the JSON a refusal is with `--json`: the worker's own answer plus `exit`. */
         get problem() {
           return JSON.parse(this.err);
         },
-        /** stderr, as what `read` says about the content it put on stdout. */
+        /** stderr, as what `read --json` says about the content it put on stdout. */
         get meta() {
           return JSON.parse(this.err);
         },
@@ -446,7 +455,7 @@ function doklin(box, args, { input = "", tty = false } = {}) {
   });
 }
 
-/** A refusal when piped: this exit code, the same code in the JSON on stderr, a sentence, and nothing on stdout. */
+/** A refusal with `--json`: this exit code, the same code in the JSON on stderr, a sentence, and nothing on stdout. */
 const refused = (r, exit, words = /./) => {
   if (r.code !== exit || r.out !== "") return false;
   const said = r.problem;
@@ -769,13 +778,12 @@ await check("the reviewer and the writer log in on machines of their own", async
 /* 3 — reading: whoami, ls, info, read                                    */
 /* ====================================================================== */
 
-await check("whoami: the workspace, the agent, what it may do, the sections it sees and the worker's version — piped and with --json alike", async () => {
-  const piped = await doklin(editorBox, ["whoami"]);
-  const flagged = await doklin(editorBox, ["whoami", "--json"]);
-  const me = piped.json;
+await check("whoami: the workspace, the agent, what it may do, the sections it sees and the worker's version", async () => {
+  const asked = await doklin(editorBox, ["whoami"]);
+  const me = asked.json;
   const readerMe = (await doklin(readerBox, ["whoami"])).json;
   return {
-    "exit 0": piped.code === 0 && flagged.code === 0,
+    "exit 0": asked.code === 0,
     who: same(me.agent, { id: editor.id, name: "Editor bot", kind: "personal" }) && me.workspace.name === "Notes",
     "what it may do": same(me.scopes, ALL_SCOPES) && same(readerMe.scopes, ["read"]) && readerMe.agent.name === "Reader bot",
     // Sherin's My files is a section of hers, so her agents see it too. Nothing is shared with her yet.
@@ -783,8 +791,28 @@ await check("whoami: the workspace, the agent, what it may do, the sections it s
     "the worker": Number.isInteger(me.version),
     "the domain's limits come with it": Number.isInteger(me.limits?.cliDaily) && me.limits.plan === "free",
     "the fleet's sum is a number": Number.isInteger(me.limits?.fleetToday),
-    "--json is the same answer": same(flagged.json, me),
-    "one line of JSON, nothing on stderr": piped.out.trim().split("\n").length === 1 && piped.err === "",
+    "one line of JSON, nothing on stderr": asked.out.trim().split("\n").length === 1 && asked.err === "",
+  };
+});
+
+await check("an agent reads words, as a person does: a pipe is no reason for JSON, and --json is the one that asks for it", async () => {
+  const words = (args) => doklin(editorBox, args, { words: true });
+  const me = await words(["whoami"]);
+  const ls = await words(["ls", "Library/Projects"]);
+  const read = await words(["read", "Library/Scratch", "--clean"]);
+  const search = await words(["search", "not public"]);
+  const files = await words(["drive", "ls"]);
+  const missing = await words(["read", "Library/Nope"]);
+  const usage = await words(["ls", "--nonsense"]);
+  return {
+    whoami: me.code === 0 && me.out.startsWith(`Editor bot, Sherin's agent on Notes (${DOMAIN})\n`) && me.err === "",
+    "ls is a line a document, with nothing on stderr": ls.code === 0 && ls.err === "" && ls.out.startsWith("Library/Projects/Roadmap/\n") && /^Library\/Projects\/status  \[md\]  · edited [^\n]+$/m.test(ls.out),
+    "ls is a fraction of its JSON": ls.out.length * 2 < (await doklin(editorBox, ["ls", "Library/Projects"])).out.length,
+    "read: the text alone on stdout, what it is on stderr": read.code === 0 && read.out === "# Scratch\n\nNot public.\n" && /^Library\/Scratch · markdown · revision \d+/.test(read.err),
+    "search is the documents and the lines": search.code === 0 && /^Library\/Scratch  · edited [^\n]+\n  \d+: Not public\./m.test(search.out),
+    "drive ls": files.code === 0 && files.out.startsWith("Library/"),
+    "a refusal is a sentence on stderr, with its exit code": missing.code === 3 && missing.out === "" && missing.err.startsWith('doklin: there is no document at "Library/Nope"'),
+    "so is bad usage": usage.code === 2 && usage.out === "" && usage.err.startsWith("doklin: "),
   };
 });
 
@@ -1883,7 +1911,7 @@ if (!canTty) {
   const ttyBox = machine("terminal");
   const t = (args) => doklin(ttyBox, args, { tty: true });
 
-  await check("on a terminal: sentences, not JSON — login, whoami, ls, info, read, each change and its dry run, comments, published, search; --json is still JSON", async () => {
+  await check("on a terminal: sentences — login, whoami, ls, info, read, each change and its dry run, comments, published, search; --json is still JSON", async () => {
     const login = await t(["login", BASE, terminal.code]);
     const whoami = await t(["whoami"]);
     const ls = await t(["ls", "Library/Projects"]);
@@ -2255,7 +2283,7 @@ const driveAsked = (from) => asked(from).map((a) => a.replace(/^(\S+) drive\//, 
 
 await check("drive help: `doklin help drive` is the contract's page word for word, as is `doklin drive` alone; the overview lists the commands; a verb that is not one names the one that is", async () => {
   const topic = await doklin(nobody, ["help", "drive"]);
-  const alone = await doklin(nobody, ["drive"]);
+  const alone = await doklin(nobody, ["drive"], { words: true });
   const overview = (await doklin(nobody, ["help"])).out;
   const agent = (await doklin(nobody, ["help", "agent"])).out;
   const upload = await doklin(nobody, ["drive", "upload", "x", "Library/"]);
@@ -2478,7 +2506,7 @@ await check("drive link --download: the address alone on stdout, the sentence on
   const before = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json.links.length;
   const dry = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--download", "--hours", "2", "--dry-run"]);
   const afterDry = (await doklin(editorBox, ["drive", "info", "Library/Brand/logo.svg"])).json.links.length;
-  const made = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--download", "--hours", "2"]);
+  const made = await doklin(editorBox, ["drive", "link", "Library/Brand/logo.svg", "--download", "--hours", "2"], { words: true });
   const url = made.out.trim();
   const id = /k-[0-9a-f]{8}/.exec(made.err)?.[0];
   const fetched = await fetch(url);
