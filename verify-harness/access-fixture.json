@@ -1,0 +1,193 @@
+{
+  "about": "What the People, Devices and Agents pages say and offer: src/accessPage.ts (access.test.mjs) and the iPhone’s AccessWords (AccessTests.swift) answer the same cases. A day is written as the reader’s language has it, so here it is its moment, {ms}.",
+  "now": 1797768000000,
+  "name": "Notes",
+  "domain": "notes.example.com",
+  "words": {
+    "peopleLede": "Everyone in Notes. Owners invite people and remove them.",
+    "devicesLede": "The Macs, iPhones and browsers signed in to Notes.",
+    "agentsLede": "Bots that work in Notes through the doklin command line.",
+    "whose": {"mine":"Yours","workspace":"Workspace","others":"Other people’s"},
+    "roles": {"superadmin":"Superadmin","owner":"Owner","member":"Member"},
+    "roleText": {"owner":"They will be able to invite and remove people, and make other owners.","member":"They keep working here, and stop being able to invite or remove people. Codes nobody has used yet are withdrawn."},
+    "removePerson": {"owner":"Every device of theirs is signed out, and deletes what it keeps of Notes, the next time it is used. Nothing in the cloud is deleted, and their name stays on what they wrote. Codes nobody has used yet are withdrawn with them.","member":"Every device of theirs is signed out, and deletes what it keeps of Notes, the next time it is used. Nothing in the cloud is deleted, and their name stays on what they wrote."},
+    "withdraw": "The code stops working. They stay on this list, for a new one.",
+    "signOut": "It is signed out, and deletes what it keeps of Notes, the next time it is used.",
+    "scopes": [{"scope":"read","label":"Read","what":"List, read and search documents, and read their comments"},{"scope":"comment","label":"Comment","what":"Start, answer and remove comment threads"},{"scope":"edit","label":"Edit","what":"Write, move and remove documents and files"},{"scope":"publish","label":"Publish","what":"Make anything it can open public, and stop publishing"}],
+    "usualScopes": ["read","comment","edit"],
+    "scopesText": "A change reaches it on its next command. Whatever is ticked, it can’t see or change who is here, the history or the settings.",
+    "whoseAgent": {"mine":{"label":"Yours","what":"It sees what you see: Library, your My files, and what is shared with you."},"workspace":{"label":"The workspace’s","what":"Nobody’s own, for a bot many people use. It sees Library and the private libraries it is added to, and no one’s My files."}},
+    "workspaceText": "Bots many people use. Each sees Library and the private libraries their people add it to, and no one’s My files. Owners look after them.",
+    "othersText": "Each sees what its person sees. You can log one out or remove it. The rest is its person’s to change.",
+    "noAgents": "Add one for any bot that can run a command. It signs what it does with a name of its own, and you can take its access back.",
+    "logOut": "Its next command from there is refused."
+  },
+  "people": [
+    {
+      "about": "the superadmin",
+      "people": {
+        "role": "superadmin",
+        "me": "m-ada",
+        "can": ["work","people.see","devices.own","agents.own","people.invite","people.remove","people.roles","agents.manage","people.recover"],
+        "deviceId": "d-here",
+        "tokenId": "t-1",
+        "members": [
+          {"id":"m-ada","email":"ada@example.com","name":"Ada","role":"superadmin","createdAt":1792584000000,"lastSeenAt":1797767700000,"devices":2},
+          {"id":"m-bo","email":"bo@example.com","name":"Bo","role":"owner","createdAt":1792584000000,"lastSeenAt":1797760800000,"devices":2},
+          {"id":"m-cy","email":"cy@example.com","name":"","role":"member","createdAt":1792584000000,"lastSeenAt":1796040000000,"devices":1},
+          {"id":"m-dee","email":"dee@example.com","name":"Dee","role":"member","createdAt":1792584000000,"lastSeenAt":null,"devices":0},
+          {"id":"m-eve","email":"eve@example.com","name":"Eve","role":"member","createdAt":1792584000000,"lastSeenAt":null,"devices":0}
+        ],
+        "invites": [
+          {"id":"i-1","memberId":"m-dee","email":"dee@example.com","name":"Dee","createdAt":1797595200000,"expiresAt":1798200000000}
+        ],
+        "devices": [
+          {"id":"t-1","memberId":"m-ada","email":"ada@example.com","deviceId":"d-t-1","deviceName":"Ada’s MacBook Pro","createdAt":1794312000000},
+          {"id":"t-2","memberId":"m-ada","email":"ada@example.com","deviceId":"d-t-2","deviceName":"iPhone","createdAt":1797508800000},
+          {"id":"t-3","memberId":"m-bo","email":"bo@example.com","deviceId":"d-t-3","deviceName":"Chrome on a Mac","createdAt":1797760800000},
+          {"id":"t-4","memberId":"m-bo","email":"bo@example.com","deviceId":"d-t-4","deviceName":"Bo’s iPad","createdAt":1796990400000},
+          {"id":"t-5","memberId":"m-cy","email":"cy@example.com","deviceId":"d-t-5","deviceName":null,"createdAt":1796040000000}
+        ]
+      },
+      "roster": {"here":["m-ada","m-bo","m-cy"],"invited":["m-dee","m-eve"]},
+      "rows": [
+        {"id":"m-ada","line":"ada@example.com","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":true},
+        {"id":"m-bo","line":"bo@example.com · seen 2 h ago","can":{"role":true,"code":true,"withdraw":false,"remove":true},"signsOut":true},
+        {"id":"m-cy","line":"seen {1796040000000}","can":{"role":true,"code":true,"withdraw":false,"remove":true},"signsOut":true},
+        {"id":"m-dee","line":"dee@example.com · the code runs out in 5 days","can":{"role":true,"code":true,"withdraw":true,"remove":true},"signsOut":true},
+        {"id":"m-eve","line":"eve@example.com · no code is waiting","can":{"role":true,"code":true,"withdraw":false,"remove":true},"signsOut":true}
+      ],
+      "others": [{"person":"m-bo","things":["t-3","t-4"]},{"person":"m-cy","things":["t-5"]}],
+      "lost": "On a new Mac: the gear → Cloud… → Recover with your Cloudflare account. An agent puts a fresh key on notes.example.com’s worker, and that Mac signs in as you."
+    },
+    {
+      "about": "another owner",
+      "people": {
+        "role": "owner",
+        "me": "m-bo",
+        "can": ["work","people.see","devices.own","agents.own","people.invite","people.remove","people.roles","agents.manage"],
+        "deviceId": "d-here",
+        "tokenId": "t-3",
+        "members": [
+          {"id":"m-ada","email":"ada@example.com","name":"Ada","role":"superadmin","createdAt":1792584000000,"lastSeenAt":1797767700000,"devices":2},
+          {"id":"m-bo","email":"bo@example.com","name":"Bo","role":"owner","createdAt":1792584000000,"lastSeenAt":1797760800000,"devices":2},
+          {"id":"m-cy","email":"cy@example.com","name":"","role":"member","createdAt":1792584000000,"lastSeenAt":1796040000000,"devices":1},
+          {"id":"m-dee","email":"dee@example.com","name":"Dee","role":"member","createdAt":1792584000000,"lastSeenAt":null,"devices":0},
+          {"id":"m-eve","email":"eve@example.com","name":"Eve","role":"member","createdAt":1792584000000,"lastSeenAt":null,"devices":0}
+        ],
+        "invites": [
+          {"id":"i-1","memberId":"m-dee","email":"dee@example.com","name":"Dee","createdAt":1797595200000,"expiresAt":1798200000000}
+        ],
+        "devices": [
+          {"id":"t-3","memberId":"m-bo","email":"bo@example.com","deviceId":"d-t-3","deviceName":"Chrome on a Mac","createdAt":1797760800000},
+          {"id":"t-4","memberId":"m-bo","email":"bo@example.com","deviceId":"d-t-4","deviceName":"Bo’s iPad","createdAt":1796990400000},
+          {"id":"t-5","memberId":"m-cy","email":"cy@example.com","deviceId":"d-t-5","deviceName":null,"createdAt":1796040000000},
+          {"id":"t-1","memberId":"m-ada","email":"ada@example.com","deviceId":"d-t-1","deviceName":"Ada’s MacBook Pro","createdAt":1794312000000},
+          {"id":"t-2","memberId":"m-ada","email":"ada@example.com","deviceId":"d-t-2","deviceName":"iPhone","createdAt":1797508800000}
+        ]
+      },
+      "roster": {"here":["m-bo","m-ada","m-cy"],"invited":["m-dee","m-eve"]},
+      "rows": [
+        {"id":"m-ada","line":"ada@example.com · seen 5 min ago","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":false},
+        {"id":"m-bo","line":"bo@example.com","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":true},
+        {"id":"m-cy","line":"seen {1796040000000}","can":{"role":true,"code":false,"withdraw":false,"remove":true},"signsOut":true},
+        {"id":"m-dee","line":"dee@example.com · the code runs out in 5 days","can":{"role":true,"code":true,"withdraw":true,"remove":true},"signsOut":true},
+        {"id":"m-eve","line":"eve@example.com · no code is waiting","can":{"role":true,"code":true,"withdraw":false,"remove":true},"signsOut":true}
+      ],
+      "others": [{"person":"m-ada","things":["t-1","t-2"]},{"person":"m-cy","things":["t-5"]}],
+      "lost": "Ada, the superadmin, can make you a new code to join with."
+    },
+    {
+      "about": "a member",
+      "people": {
+        "role": "member",
+        "me": "m-cy",
+        "can": ["work","people.see","devices.own","agents.own"],
+        "deviceId": "d-here",
+        "tokenId": "t-5",
+        "members": [
+          {"id":"m-ada","email":"ada@example.com","name":"Ada","role":"superadmin","createdAt":1792584000000,"lastSeenAt":1797767700000,"devices":2},
+          {"id":"m-bo","email":"bo@example.com","name":"Bo","role":"owner","createdAt":1792584000000,"lastSeenAt":1797760800000,"devices":2},
+          {"id":"m-cy","email":"cy@example.com","name":"","role":"member","createdAt":1792584000000,"lastSeenAt":1796040000000,"devices":1},
+          {"id":"m-dee","email":"dee@example.com","name":"Dee","role":"member","createdAt":1792584000000,"lastSeenAt":null,"devices":0},
+          {"id":"m-eve","email":"eve@example.com","name":"Eve","role":"member","createdAt":1792584000000,"lastSeenAt":null,"devices":0}
+        ],
+        "invites": [],
+        "devices": [
+          {"id":"t-5","memberId":"m-cy","email":"cy@example.com","deviceId":"d-t-5","deviceName":null,"createdAt":1796040000000}
+        ]
+      },
+      "roster": {"here":["m-cy","m-ada","m-bo"],"invited":["m-dee","m-eve"]},
+      "rows": [
+        {"id":"m-ada","line":"ada@example.com · seen 5 min ago","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":false},
+        {"id":"m-bo","line":"bo@example.com · seen 2 h ago","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":false},
+        {"id":"m-cy","line":"","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":true},
+        {"id":"m-dee","line":"dee@example.com · has not joined yet","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":false},
+        {"id":"m-eve","line":"eve@example.com · has not joined yet","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":false}
+      ],
+      "others": [],
+      "lost": "Ada, the superadmin, can make you a new code to join with."
+    },
+    {
+      "about": "a list with no superadmin on it",
+      "people": {
+        "role": "member",
+        "me": "m-cy",
+        "can": ["work","people.see","devices.own","agents.own"],
+        "deviceId": "d-here",
+        "tokenId": "t-0",
+        "members": [
+          {"id":"m-bo","email":"bo@example.com","name":"Bo","role":"owner","createdAt":1792584000000,"lastSeenAt":1797760800000,"devices":2},
+          {"id":"m-cy","email":"cy@example.com","name":"","role":"member","createdAt":1792584000000,"lastSeenAt":1796040000000,"devices":1}
+        ],
+        "invites": [],
+        "devices": []
+      },
+      "roster": {"here":["m-cy","m-bo"],"invited":[]},
+      "rows": [
+        {"id":"m-bo","line":"bo@example.com · seen 2 h ago","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":false},
+        {"id":"m-cy","line":"","can":{"role":false,"code":false,"withdraw":false,"remove":false},"signsOut":true}
+      ],
+      "others": [],
+      "lost": "The workspace’s superadmin can make you a new code to join with."
+    }
+  ],
+  "inviteNotes": [
+    {"viewer":"the superadmin","email":"new@example.com","may":true,"text":"They join with one line you send them. Only the code in it runs out: once they are in, they stay until an owner removes them."},
+    {"viewer":"the superadmin","email":" ADA@example.com ","may":true,"text":"That is you. For another device of yours, Add a device under Devices is quicker."},
+    {"viewer":"the superadmin","email":"cy@example.com","may":true,"text":"cy@example.com is in Notes already. This makes them a fresh code to sign in with, and stops the one they had."},
+    {"viewer":"another owner","email":"cy@example.com","may":false,"text":"cy@example.com has signed in to Notes before, so a new code is theirs to make, under Devices, or the superadmin’s."},
+    {"viewer":"another owner","email":"dee@example.com","may":true,"text":"Dee has not joined yet. This makes them a fresh code, and stops the one they had."}
+  ],
+  "devices": [
+    {"deviceName":"Ada’s MacBook Pro","name":"Ada’s MacBook Pro","kind":"mac"},
+    {"deviceName":"iPhone","name":"iPhone","kind":"phone"},
+    {"deviceName":"Bo’s iPad","name":"Bo’s iPad","kind":"tablet"},
+    {"deviceName":"Chrome on a Mac","name":"Chrome on a Mac","kind":"browser"},
+    {"deviceName":"Safari on iPad","name":"Safari on iPad","kind":"browser"},
+    {"deviceName":"A browser","name":"A browser","kind":"browser"},
+    {"deviceName":"Edge","name":"Edge","kind":"browser"},
+    {"deviceName":"Firefox on Windows","name":"Firefox on Windows","kind":"browser"},
+    {"deviceName":"Safari’s Mac","name":"Safari’s Mac","kind":"mac"},
+    {"deviceName":"","name":"A device","kind":"mac"},
+    {"deviceName":null,"name":"A device","kind":"mac"}
+  ],
+  "added": [
+    {"createdAt":1797768000000,"line":"Added just now"},
+    {"createdAt":1797766200000,"line":"Added 30 min ago"},
+    {"createdAt":1797249600000,"line":"Added 6 d ago"},
+    {"createdAt":1794312000000,"line":"Added {1794312000000}"},
+    {"createdAt":1763208000000,"line":"Added {1763208000000}"}
+  ],
+  "agents": [
+    {"about":"your own, at work","agent":{"id":"a-1","name":"Research bot","scopes":["read","comment","edit"],"createdAt":1795176000000,"lastUsedAt":1797766800000,"memberId":"m-ada","mine":true,"machines":[{"id":"mm-1","host":"build-box","createdAt":1797508800000}],"code":null,"webhook":null},"scopes":"Read, comment, edit","standing":"Used 20 min ago","lede":"Your agent · used 20 min ago","nowhere":"Nowhere yet. A login code logs it in on one machine.","waiting":null,"remove":"It is refused from its next command on the machine it is logged in on. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is Ada’s to change."},
+    {"about":"your own, on two machines, a code waiting","agent":{"id":"a-2","name":"Scout","scopes":["read","comment","edit","publish"],"createdAt":1795176000000,"lastUsedAt":1796731200000,"memberId":"m-ada","mine":true,"machines":[{"id":"mm-2","host":"one","createdAt":1797681600000},{"id":"mm-3","host":"two","createdAt":1797681600000}],"code":{"id":"c-1","createdAt":1797767400000,"expiresAt":1797770400000},"webhook":null},"scopes":"Read, comment, edit, publish","standing":"Used {1796731200000}","lede":"Your agent · used {1796731200000}","nowhere":"Nowhere yet. A login code is waiting, for 40 min more.","waiting":"A login code is waiting, for 40 min more.","remove":"It is refused from its next command on both machines it is logged in on. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is Ada’s to change."},
+    {"about":"logged in and not used yet","agent":{"id":"a-3","name":"Fresh","scopes":["read"],"createdAt":1795176000000,"lastUsedAt":null,"memberId":"m-ada","mine":true,"machines":[{"id":"mm-4","host":"box","createdAt":1797767940000}],"code":null,"webhook":null},"scopes":"Read","standing":"Not used yet","lede":"Your agent · not used yet","nowhere":"Nowhere yet. A login code logs it in on one machine.","waiting":null,"remove":"It is refused from its next command on the machine it is logged in on. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is Ada’s to change."},
+    {"about":"logged in nowhere, a code waiting","agent":{"id":"a-4","name":"Newcomer","scopes":["read","comment"],"createdAt":1795176000000,"lastUsedAt":null,"memberId":"m-ada","mine":true,"machines":[],"code":{"id":"c-1","createdAt":1797767400000,"expiresAt":1797771300000},"webhook":null},"scopes":"Read, comment","standing":"Login code waiting","lede":"Your agent · login code waiting","nowhere":"Nowhere yet. A login code is waiting, for 55 min more.","waiting":null,"remove":"Its login codes stop working. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is Ada’s to change."},
+    {"about":"logged in nowhere, its code run out","agent":{"id":"a-5","name":"Late","scopes":["read","edit"],"createdAt":1795176000000,"lastUsedAt":null,"memberId":"m-ada","mine":true,"machines":[],"code":{"id":"c-1","createdAt":1797767400000,"expiresAt":1797767940000},"webhook":null},"scopes":"Read, edit","standing":"Not logged in","lede":"Your agent · not logged in","nowhere":"Nowhere yet. A login code logs it in on one machine.","waiting":null,"remove":"Its login codes stop working. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is Ada’s to change."},
+    {"about":"somebody else’s","agent":{"id":"a-6","name":"Bo’s bot","scopes":["read","comment","edit","publish"],"createdAt":1795176000000,"lastUsedAt":1797757200000,"memberId":"m-bo","mine":false,"machines":[{"id":"mm-5","host":"vm","createdAt":1797595200000}],"code":null,"webhook":null},"scopes":"Read, comment, edit, publish","standing":"Used 3 h ago","lede":"Bo’s agent · used 3 h ago","nowhere":"Nowhere yet. A login code logs it in on one machine.","waiting":null,"remove":"It is refused from its next command on the machine it is logged in on. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is Bo’s to change."},
+    {"about":"somebody’s who is not listed","agent":{"id":"a-7","name":"Stray","scopes":["read"],"createdAt":1795176000000,"lastUsedAt":null,"memberId":"m-gone","mine":false,"machines":[],"code":null,"webhook":null},"scopes":"Read","standing":"Not logged in","lede":"Somebody’s agent · not logged in","nowhere":"Nowhere yet. A login code logs it in on one machine.","waiting":null,"remove":"Its login codes stop working. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is its person’s to change."},
+    {"about":"a workspace agent","agent":{"id":"a-8","name":"Ops desk","scopes":["read","comment","edit"],"createdAt":1795176000000,"lastUsedAt":1797764400000,"memberId":null,"mine":false,"machines":[{"id":"mm-6","host":"ops-1","createdAt":1797595200000},{"id":"mm-7","host":"ops-2","createdAt":1797595200000},{"id":"mm-8","host":"ops-3","createdAt":1797595200000}],"code":null,"webhook":null},"scopes":"Read, comment, edit","standing":"Used 1 h ago","lede":"Workspace agent · used 1 h ago","nowhere":"Nowhere yet. A login code logs it in on one machine.","waiting":null,"remove":"It is refused from its next command on all 3 machines it is logged in on, and comes off every library it is on. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is its person’s to change."},
+    {"about":"a workspace agent, logged in nowhere","agent":{"id":"a-9","name":"Desk","scopes":["read"],"createdAt":1795176000000,"lastUsedAt":null,"memberId":null,"mine":false,"machines":[],"code":null,"webhook":null},"scopes":"Read","standing":"Not logged in","lede":"Workspace agent · not logged in","nowhere":"Nowhere yet. A login code logs it in on one machine.","waiting":null,"remove":"Its login codes stop working, and it comes off every library it is on. What it wrote stays.","others":"As an owner you can log it out or remove it. The rest is its person’s to change."}
+  ]
+}

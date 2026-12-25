@@ -1687,7 +1687,7 @@ function signedIn(browser, trouble) {
         if ((await page.locator(".cloud-modal").count()) > 0) await page.locator(".cloud-modal .modal-close").click();
         await page.locator(".sidebar-header-button").first().click();
         await at(`sidebar-menu-${tab}`).click();
-        await at(`pane-${tab}`).waitFor({ timeout: 15_000 });
+        await page.locator(`[data-page="${tab}"]`).waitFor({ timeout: 15_000 });
       },
       /** Back at the sign-in screen once the page is loaded again. */
       async signedOut() {
@@ -1725,7 +1725,7 @@ async function driveAccess(name) {
   await boss.at("invite-name").fill(`Bo ${name}`);
   await boss.at("invite-send").click();
   await boss.at("minted-invite").waitFor({ timeout: 15_000 });
-  const inviteCode = await boss.text("invite-code");
+  const inviteCode = (await boss.text("invite-line")).split(" ").at(-1);
   await boss.at("copy-invite-line").click();
   const toSend = await boss.copied();
   const inviteCall = lastTo("/api/auth/invites");
@@ -1754,14 +1754,17 @@ async function driveAccess(name) {
   const them = (await (await owner("/api/auth/members")).json()).members.find((m) => m.email === EMAIL);
   const boDevice = await bo.device();
   await bo.show("people");
-  const memberIntro = await bo.text("people-intro");
+  await bo.at(`person-${them.id}`).waitFor({ timeout: 15_000 });
+  const row = await bo.text(`person-${them.id}`);
   say(
     "a member sees who is here, and nothing that is an owner's to do",
-    memberIntro.includes("An owner invites people and removes them") &&
+    // The tag is drawn in capitals.
+    /you/i.test(row) &&
+      row.endsWith("Member") &&
+      (await bo.page.locator('[data-testid="people-list"] > li').count()) > 1 &&
       (await bo.at("invite-open").count()) === 0 &&
-      (await bo.at(`person-${them.id}`).count()) === 1 &&
-      (await bo.page.locator('[data-testid^="remove-person-"], [data-testid^="set-role-"]').count()) === 0,
-    memberIntro,
+      (await bo.page.locator('[data-testid^="person-more-"]').count()) === 0,
+    row,
   );
 
   /* 3 — they add a device of their own: a second browser, then a Mac */
@@ -1785,7 +1788,7 @@ async function driveAccess(name) {
     "Add a device makes a line in the browser, good for an hour, and says where a browser pastes it",
     new RegExp(`^doklin-invite ${ORIGIN.replaceAll(".", "\\.")} dkln(-[0-9A-HJKMNP-TV-Z]{5}){4}$`).test(deviceLine) &&
       deviceTerms.includes(`In a browser, open ${ORIGIN}/app.`) &&
-      deviceTerms.includes("It works once, for 1 h.") &&
+      deviceTerms.includes("It works once, for 1 h, and signs that device in as you.") &&
       deviceCall?.status === 201 &&
       sentDevice.codeHash === sha(canonical(deviceCodeShown)) &&
       !deviceCall.body.includes(canonical(deviceCodeShown)) &&
@@ -1813,8 +1816,8 @@ async function driveAccess(name) {
   const other = theirs.find((d) => d.deviceId === secondDevice);
   say("all three are listed as theirs", theirs.length === 3 && (await bo.page.locator('[data-testid="device-list"] > li').count()) === 3, `${theirs.length} devices`);
   await bo.at(`device-sign-out-${other.id}`).click();
-  const sure = (await bo.page.locator(`[data-testid="device-${other.id}"] .cloud-inline-confirm`).innerText()).replace(/\s+/g, " ");
-  await bo.at(`device-sign-out-yes-${other.id}`).click();
+  const sure = await bo.text(`device-asked-${other.id}`);
+  await bo.at(`device-asked-${other.id}-yes`).click();
   const rowGone = await until(async () => (await bo.at(`device-${other.id}`).count()) === 0, 15_000);
   say(
     "signing the second browser out says what it does, takes it off the list, and ends its sign-in",
@@ -1850,26 +1853,37 @@ async function driveAccess(name) {
   const agentIs = await whoami.json().catch(() => ({}));
   say("the agent logs in with it, as an agent of that person's", login.status === 201 && whoami.status === 200 && JSON.stringify(agentIs).includes(`Scout ${name}`), JSON.stringify(agentIs).slice(0, 200));
   await bo.show("agents");
+  await bo.page.locator('[data-testid="agent-list"] > li').first().click();
   const machine = bo.page.locator('[data-testid^="agent-machine-"]');
   const listedMachine = (await machine.first().innerText({ timeout: 15_000 }).catch(() => "")).replace(/\s+/g, " ");
   const machineId = (await machine.first().getAttribute("data-testid").catch(() => null))?.slice("agent-machine-".length);
   await bo.at(`agent-logout-${machineId}`).click();
-  await bo.at(`agent-logout-yes-${machineId}`).click();
+  await bo.at(`agent-logout-asked-${machineId}-yes`).click();
   const loggedOut = await until(async () => (await worker("/api/agent/me", { token: agentToken })).status === 401, 15_000);
   say("its machine is listed, and logged out from the browser", listedMachine.includes("a-linux-box") && loggedOut, listedMachine);
 
   /* 6 — an owner changes their role and removes them, from a browser */
   await boss.show("people");
+  await boss.at(`person-${them.id}`).waitFor({ timeout: 15_000 });
   const person = await boss.text(`person-${them.id}`);
-  say("the owner's browser lists them with their devices", person.includes(`Bo ${name}`) && person.includes("2 devices"), person);
-  await boss.at(`set-role-${them.id}`).click();
-  await boss.at(`set-role-yes-${them.id}`).click();
-  const promoted = await until(async () => (await boss.page.locator(`[data-testid="person-${them.id}"] .cloud-person-tag`, { hasText: "owner" }).count()) === 1, 15_000);
+  /** A line of their row's ⋯ menu. */
+  const pick = async (item) => {
+    await boss.at(`person-more-${them.id}`).click();
+    await boss.page.locator('.tree-context-menu [role="menuitem"]', { hasText: item }).click();
+  };
+  await pick("See 2 devices");
+  const hisDevices = (await boss.at(`devices-of-${them.id}`).waitFor({ timeout: 15_000 }).then(() => true, () => false)) && (await boss.page.locator(`[data-testid="devices-of-${them.id}"] > li`).count()) === 2;
+  say("the owner's browser lists them, and their devices are a click away, under their name", person.includes(`Bo ${name}`) && person.endsWith("Member") && hisDevices, person);
+  await boss.show("people");
+  await boss.at(`person-${them.id}`).waitFor({ timeout: 15_000 });
+  await pick("Make an owner");
+  await boss.at(`set-role-${them.id}-yes`).click();
+  const promoted = await until(async () => (await boss.text(`person-${them.id}`)).endsWith("Owner"), 15_000);
   await bo.show("people");
-  say("made an owner, they are offered the invite door the next time they look", promoted && (await bo.at("invite-open").count()) === 1);
-  await boss.at(`remove-person-${them.id}`).click();
-  const removal = (await boss.page.locator(`[data-testid="person-${them.id}"] .cloud-inline-confirm`).innerText()).replace(/\s+/g, " ");
-  await boss.at(`remove-person-yes-${them.id}`).click();
+  say("made an owner, they are offered the invite door the next time they look", promoted && (await bo.at("invite-open").waitFor({ timeout: 15_000 }).then(() => true, () => false)));
+  await pick("Remove from");
+  const removal = await boss.text(`remove-person-${them.id}`);
+  await boss.at(`remove-person-${them.id}-yes`).click();
   const personGone = await until(async () => (await boss.at(`person-${them.id}`).count()) === 0, 15_000);
   const macAfter = await worker("/api/poll", { token: macToken });
   say(
@@ -3637,7 +3651,8 @@ async function driveWebhooks(name) {
 
   /* 1 — set up: a login of its own, a refused key, a test call */
   await her.show("agents");
-  await at(`agent-webhook-${agent.id}`).click();
+  await at(`agent-${agent.id}`).click();
+  await at("agent-webhook").click();
   await at("webhook-service-claude").click();
   await at("webhook-login-make").click();
   await shows("webhook-login");
@@ -3762,7 +3777,8 @@ async function driveWebhooks(name) {
     `${saved ? saved.path : "not saved"}, ${put.status}, ${early.length} early, ${JSON.stringify(files).slice(0, 300)}`,
   );
   await her.show("agents");
-  await at(`agent-webhook-${agent.id}`).click();
+  await at(`agent-${agent.id}`).click();
+  await at("agent-webhook").click();
   await shows("webhook-recent");
   const recent = await at("webhook-call").allInnerTexts();
   say("the page lists what was sent", recent.length >= 3 && recent[0].startsWith("1 file changed in Library / Projects") && recent[1].startsWith("Tagged in Comments"), JSON.stringify(recent));

@@ -54,9 +54,13 @@ export default function ContextMenu({
   groups,
   onClose,
   trigger,
+  fromRight = false,
 }: {
   x: number;
   y: number;
+  // `x` is where its right edge goes: a menu under a button at the end of a
+  // row.
+  fromRight?: boolean;
   // The items, in groups a line apart. An empty group draws nothing, so a
   // caller can leave out what a target doesn't offer.
   groups: ContextMenuItem[][];
@@ -73,9 +77,10 @@ export default function ContextMenu({
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu) return;
-    menu.style.left = `${Math.max(EDGE, Math.min(x, window.innerWidth - menu.offsetWidth - EDGE))}px`;
+    const left = fromRight ? x - menu.offsetWidth : x;
+    menu.style.left = `${Math.max(EDGE, Math.min(left, window.innerWidth - menu.offsetWidth - EDGE))}px`;
     menu.style.top = `${Math.max(EDGE, Math.min(y, window.innerHeight - menu.offsetHeight - EDGE))}px`;
-  }, [x, y]);
+  }, [x, y, fromRight]);
 
   const run: Run = (act) => () => {
     onClose();

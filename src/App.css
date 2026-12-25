@@ -4891,7 +4891,7 @@ body.tree-dragging.tree-drag-invalid * {
   font-size: 16px;
 }
 
-/* On the Agents page, and over an agent's own page. */
+/* On the People and Agents pages, and over an agent's own page. */
 .avatar.is-30 {
   width: 30px;
   height: 30px;
@@ -8139,46 +8139,333 @@ body.tree-dragging.tree-drag-invalid * {
   white-space: nowrap;
 }
 
-/* The People view: one block per person, their Macs indented under them. */
-.cloud-people {
-  list-style: none;
+/* Who has access and how (CloudPeople.tsx, CloudDevices.tsx,
+   CloudAgents.tsx): one line for each person, device and agent, their names
+   under each other and how they stand down the right. */
+
+/* Which list shows: the app's segmented control, with how many each has. */
+.access-segs {
+  display: flex;
+  align-self: flex-start;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  overflow-x: auto;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--text-1) 7%, transparent);
+}
+
+.access-seg {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.access-seg:hover:not(.is-active) {
+  color: var(--text-1);
+}
+
+.access-seg.is-active {
+  background: var(--raised);
+  color: var(--text-1);
+  box-shadow: var(--shadow-card);
+}
+
+.access-seg-count {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.access-list {
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  list-style: none;
 }
 
-.cloud-person {
+.access-row {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  align-items: flex-start;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 14px;
+  border: none;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
 }
 
-.cloud-person-head {
+.access-row.is-link {
+  cursor: pointer;
+}
+
+.access-row.is-link:hover {
+  background: var(--hover);
+}
+
+.access-row.is-link > .integ-icon {
+  color: var(--text-3);
+}
+
+/* The list's own corners, less its border. */
+.access-item:first-child > .access-row {
+  border-radius: 9px 9px 0 0;
+}
+
+.access-item:last-child > .access-row {
+  border-radius: 0 0 9px 9px;
+}
+
+.access-item:only-child > .access-row {
+  border-radius: 9px;
+}
+
+.access-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  color: var(--text-2);
+}
+
+.access-words {
   display: flex;
-  align-items: baseline;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.access-words .integ-note {
+  overflow-wrap: anywhere;
+}
+
+.access-name {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.access-name-text {
+  overflow: hidden;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.access-side {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+/* As wide with a menu as without, so what is before it stays in line. */
+.access-more,
+.access-more-none {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.access-more {
+  display: inline-grid;
+  place-items: center;
+  margin-right: -4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.access-more-none {
+  margin-right: -4px;
+}
+
+.access-more:hover,
+.access-more.is-open {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+.access-more .integ-icon {
+  stroke-width: 3;
+}
+
+/* "Are you sure", part of the row that asked: its words under the name. */
+.access-confirm {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 14px;
+  margin: 0 14px 12px 56px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sunken);
 }
 
-/* A bot has no letters to sit on the name's line: it is centred on it, and
-   makes it no taller. */
-.cloud-person-head .avatar.is-agent {
-  align-self: center;
-  margin-block: -4px;
+.access-confirm > .integ-note {
+  flex: 1 1 260px;
+  color: var(--text-1);
 }
 
-.cloud-person-name {
+.access-confirm-buttons {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.access-confirm > .modal-error {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* A page's own question, in a card over it. */
+.cloud-card > .access-confirm {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+/* Whose the rows under it are. */
+.integ-section h3.access-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.access-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.access-foot {
+  margin-top: 6px;
+}
+
+.access-foot h3 {
+  margin: 0 0 2px;
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-1);
 }
 
+.access-none {
+  padding: 26px 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.access-none b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.access-none .integ-note {
+  max-width: 420px;
+  margin: 4px auto 0;
+}
+
+.access-nowhere {
+  padding: 14px;
+}
+
+/* A permission, or whose an agent is, to tick. */
+.access-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.access-box:has(input:disabled) {
+  cursor: default;
+}
+
+.access-box input {
+  flex: none;
+  margin: 3px 0 0;
+}
+
+.access-box .integ-row-words {
+  flex: 1;
+}
+
+.access-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.access-form .modal-field {
+  margin: 0;
+}
+
+.access-form .modal-field-label {
+  display: block;
+}
+
+.access-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px 12px;
+}
+
+.access-form-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.access-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-size: var(--fs-md);
+  color: var(--text-1);
+}
+
+/* As tall as the buttons beside it (`.integ-row select`). */
+.access-days select {
+  width: auto;
+  height: calc(1lh + 12px);
+  padding: 5px 8px;
+  font-size: var(--fs-sm);
+}
+
+/* The head's one button, beside the window's own close. */
+.cloud-page-head > .modal-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* A word beside a name: "you", "this Mac". */
 .cloud-person-tag {
   font-size: var(--fs-xs);
   text-transform: uppercase;
@@ -8187,35 +8474,6 @@ body.tree-dragging.tree-drag-invalid * {
   border-radius: 999px;
   border: 1px solid var(--border);
   color: var(--text-3);
-}
-
-.cloud-person-email {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
-.cloud-macs {
-  list-style: none;
-  margin: 2px 0 0;
-  padding: 0 0 0 10px;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border-left: 1px solid var(--border);
-}
-
-.cloud-mac-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: var(--fs-md);
-}
-
-.cloud-mac-name {
-  font-weight: 600;
-  color: var(--text-1);
 }
 
 /* A minted invite code: shown once, so it is set out to be read aloud. */

@@ -64,6 +64,22 @@ const openAgents = async () => {
   await tid("cloud-page-agents").click();
   await shows(`agent-${BOT}`);
 };
+/** An agent's own page, from the list, and its webhook's from there. */
+const openAgent = async (id = BOT) => {
+  await tid(`agent-${id}`).click();
+  await shows("agent-page");
+};
+const openHook = async () => {
+  await openAgent();
+  await tid("agent-webhook").click();
+};
+/** From the webhook's page, by the agent's own, to the list. */
+const backToList = async () => {
+  await tid("webhook-back").click();
+  await shows("agent-page");
+  await tid("agent-back").click();
+  await shows(`agent-${BOT}`);
+};
 const closeCloud = async () => {
   await page.keyboard.press("Escape");
   await poll(async () => (await page.locator(".cloud-window").count()) === 0);
@@ -88,13 +104,20 @@ await page.evaluate((id) => {
 /* 1 — the row of an agent with none, and the first step. */
 await openAgents();
 const none = await text(`agent-${BOT}`);
+await shot("01-agents");
+await tid("agents-whose-others").click();
+await openAgent("a-22222222");
+const theirs = (await tid("agent-webhook").count()) + (await tid("agent-called").count());
+await tid("agent-back").click();
+await tid("agents-whose-mine").click();
+await openAgent();
 step(
-  "one's own agent can have a webhook set up; somebody else's can't",
-  (await text(`agent-webhook-${BOT}`)) === "Set up webhook" && !none.includes("Called at") && (await tid("agent-webhook-a-22222222").count()) === 0,
+  "one's own agent can have a webhook set up, on its page; somebody else's can't",
+  (await text("agent-webhook")) === "Set up webhook" && (await tid("agent-called").count()) === 0 && !none.includes("Called at") && theirs === 0,
   none,
 );
-await shot("01-agents");
-await tid(`agent-webhook-${BOT}`).click();
+await shot("01b-agent");
+await tid("agent-webhook").click();
 await shows("webhook-step-1");
 await says("cloud-page-title", "Set up a webhook");
 const services = await page.locator(".webhook-service .integ-row-title").allTextContents();
@@ -209,10 +232,10 @@ await patchHook(
     ],
   },
 );
-await tid("webhook-back").click();
+await backToList();
 await says(`agent-webhook-line-${BOT}`, "Calls about files are paused");
 await shot("07-row-paused");
-await tid(`agent-webhook-${BOT}`).click();
+await openHook();
 await shows("webhook-trouble");
 await shot("08-paused");
 const paused = await text("webhook-trouble");
@@ -230,7 +253,7 @@ step(
 );
 await patchHook({ paused: "key", pausedAt: Date.now() });
 await tid("webhook-back").click();
-await tid(`agent-webhook-${BOT}`).click();
+await tid("agent-webhook").click();
 await shows("webhook-trouble");
 await shot("09-key-refused");
 await tid("webhook-key").fill("rt-newer");
@@ -238,6 +261,8 @@ await tid("webhook-save").click();
 await gone("webhook-trouble");
 step("a refused key has its field in the banner, and a new one ends it", (await text("webhook-badge")) === "Webhook on");
 await tid("webhook-back").click();
+await says("agent-called", "Called at Grok Bot when you tag it, and about 1 folder");
+await tid("agent-back").click();
 await says(`agent-webhook-line-${BOT}`, "Called at Grok Bot when you tag it, and about 1 folder");
 
 /* 7 — somebody else's, to an owner. */
@@ -246,9 +271,12 @@ await page.evaluate(() => {
 });
 await closeCloud();
 await openAgents();
+await tid("agents-whose-others").click();
 await shows("agent-webhook-line-a-22222222");
-step("an owner is told which service somebody else's is called at, and no more", (await text("agent-webhook-line-a-22222222")) === "Called at Claude" && (await tid("agent-webhook-a-22222222").count()) === 0);
+const theirLine = await text("agent-webhook-line-a-22222222");
 await shot("10-agents-called");
+await openAgent("a-22222222");
+step("an owner is told which service somebody else's is called at, and no more", theirLine === "Called at Claude" && (await text("agent-called")) === "Called at Claude" && (await tid("agent-webhook").count()) === 0);
 await closeCloud();
 
 /* 8 — a tag in a comment. */
@@ -395,7 +423,7 @@ await page.keyboard.press("Escape");
 
 /* 13 — Claude: a login to keep there. */
 await openAgents();
-await tid(`agent-webhook-${BOT}`).click();
+await openHook();
 await tid("webhook-move").click();
 await tid("webhook-service-claude").click();
 await tid("webhook-login-make").click();
@@ -418,7 +446,9 @@ await shot("16-remove");
 await tid("webhook-leave-yes").click();
 await shows("webhook-step-1");
 await tid("webhook-back").click();
-await poll(async () => (await text(`agent-webhook-${BOT}`)) === "Set up webhook");
+await poll(async () => (await text("agent-webhook")) === "Set up webhook");
+await tid("agent-back").click();
+await shows(`agent-${BOT}`);
 step("removed, it is as before it was set up", (await tid(`agent-webhook-line-${BOT}`).count()) === 0);
 
 const failed = results.filter((r) => !r.ok);

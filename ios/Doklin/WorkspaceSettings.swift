@@ -246,8 +246,8 @@ struct SettingsView: View {
             }
             Section("People") {
                 row("People", "person.2", .people)
-                if workspace.may("devices.own") { row("Your devices", "laptopcomputer.and.iphone", .devices) }
-                if workspace.may("agents.own") { row("Your agents", "terminal", .agents) }
+                if workspace.may("devices.own") { row("Devices", "laptopcomputer.and.iphone", .devices()) }
+                if workspace.may("agents.own") { row("Agents", "terminal", .agents()) }
             }
             Section {
                 row("Tags", "tag", .tags, count: workspace.tagList.count)

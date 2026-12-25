@@ -22,7 +22,8 @@
 //                     closed iPhones (CloudNotify.tsx)
 //   Integrations      the services whose things arrive here as notes, each
 //                     with a page of its own (CloudIntegrations.tsx)
-//   People, Devices, Agents   who has access and how (CloudPeople.tsx)
+//   People, Devices, Agents   who has access and how (CloudPeople.tsx,
+//                     CloudDevices.tsx, CloudAgents.tsx)
 // and for the domain's superadmin (the owners see Cloudflare usage too):
 //   Cloudflare usage  the plan, today's requests, and the account's counts
 //                     against the plan (UsageView.tsx)
@@ -40,11 +41,12 @@
 // not be cut (the worker being switched, the domain being erased), nothing
 // closes and no other page opens.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { WorkerAnswer } from "../cloud-worker/src/wire";
 import {
   browserAddress,
   inviteToSend,
+  may,
   mayOn,
   versionsLine,
   workerAhead,
@@ -57,8 +59,12 @@ import { useDismiss } from "./dismiss";
 import CloudDelete, { TearDown, type TornDown } from "./CloudDelete";
 import CloudIntegrations, { IntegrationHead, useIntegrations, type IntegrationAt } from "./CloudIntegrations";
 import CloudWebhook, { WebhookHead, useWebhook, type WebhookAt } from "./CloudWebhook";
+import CloudAgents, { AgentHead, useAgents, type AgentAt } from "./CloudAgents";
+import CloudDevices, { useDeviceAdding } from "./CloudDevices";
 import CloudNotify from "./CloudNotify";
-import CloudPeople from "./CloudPeople";
+import CloudPeople, { NEW_INVITE, usePeople, type InviteDraft } from "./CloudPeople";
+import { YOURS, type ListAt } from "./cloudParts";
+import { agentsLede, devicesLede, peopleLede } from "./accessPage";
 import CloudSync from "./CloudSync";
 import DriveCloud from "./DriveCloud";
 import { STORAGE_TITLE } from "./driveWords";
@@ -114,8 +120,8 @@ export default function CloudPanel({
   onPage,
   integration,
   onIntegration,
-  webhook,
-  onWebhook,
+  agent,
+  onAgent,
   onTaggable,
   pendingDeletePaths,
   pendingAdds,
@@ -141,9 +147,9 @@ export default function CloudPanel({
   /** On the Integrations page, the service whose own page shows. */
   integration: IntegrationAt;
   onIntegration: (at: IntegrationAt) => void;
-  /** On the Agents page, the agent whose webhook's page shows. */
-  webhook: WebhookAt;
-  onWebhook: (at: WebhookAt) => void;
+  /** On the Agents page, what of it shows: an agent's page, or its webhook's. */
+  agent: AgentAt;
+  onAgent: (at: AgentAt) => void;
   /** An agent can be tagged from now on, or no more. */
   onTaggable: () => void;
   /** The paths of the held deletions, from the last event (may be empty after a relaunch). */
@@ -231,6 +237,19 @@ export default function CloudPanel({
 
   const connects = cloud != null && integrations != null && mayOn(cloud, "integrations.own");
   const connections = useIntegrations(connects ? cloudRoot : null);
+  // The webhook that shows, of the agent it is of. Left, it leads back to
+  // that agent.
+  const webhook = useMemo<WebhookAt>(
+    () => (agent?.page === "webhook" ? { id: agent.id, name: agent.name, moving: agent.moving, leaving: agent.leaving } : null),
+    [agent],
+  );
+  const onWebhook = useCallback(
+    (at: WebhookAt) => {
+      if (at) onAgent({ page: "webhook", ...at });
+      else if (agent?.page === "webhook") onAgent({ page: "agent", id: agent.id, name: agent.name });
+    },
+    [agent, onAgent],
+  );
   const called = useWebhook(cloudRoot, webhook, onTaggable);
 
   // The pages this person has here, in the rail's groups.
@@ -299,20 +318,55 @@ export default function CloudPanel({
     if (held) return;
     // The rail leads to the list, also from a service's own page.
     if (p === "integrations") onIntegration(null);
-    if (p === "agents") onWebhook(null);
+    if (p === "agents") onAgent(null);
     onPage(p);
   };
 
+  // Who has access and how: asked of the domain once one of its three pages
+  // is opened, and held here, since their heads have what they lead with.
+  const accessRoot = cloudRoot !== null && (["people", "devices", "agents"] as const).some((p) => p === shown || visited.has(p)) ? cloudRoot : null;
+  const people = usePeople(access, accessRoot);
+  const agents = useAgents(access, accessRoot !== null && cloud !== null && mayOn(cloud, "agents.own") ? accessRoot : null, webhook?.id ?? null);
+  const adding = useDeviceAdding(access, accessRoot);
+  const [invite, setInvite] = useState<InviteDraft | null>(null);
+  const [devicesAt, setDevicesAt] = useState<ListAt>(YOURS);
+  const [agentsAt, setAgentsAt] = useState<ListAt>(YOURS);
+
   const domainName = cloud?.domain ?? "";
-  const HEADS: Record<CloudPage, { title: string; lede: string | null }> = {
+  const named = cloud?.name ?? "";
+  const HEADS: Record<CloudPage, { title: string; lede: string | null; action?: ReactNode }> = {
     sync: { title: "Sync", lede: `How this ${device} keeps in step with ${domainName}, and who else is here now.` },
     pages: { title: "Published pages", lede: `Every page on ${domainName} that you can open.` },
     history: { title: "Version history", lede: "How far back documents keep their versions, on this Mac and in the cloud." },
     notify: { title: "Notifications", lede: "Who hears of mentions and shares, and how." },
     integrations: { title: "Integrations", lede: integrationsLede(cloud?.name ?? "") },
-    people: { title: "People", lede: null },
-    devices: { title: "Devices", lede: null },
-    agents: { title: "Agents", lede: null },
+    people: {
+      title: "People",
+      lede: peopleLede(named),
+      action: people.people && may(people.people, "people.invite") && !invite && (
+        <button className="modal-btn is-primary" data-testid="invite-open" onClick={() => setInvite(NEW_INVITE)}>
+          Invite someone
+        </button>
+      ),
+    },
+    devices: {
+      title: "Devices",
+      lede: devicesLede(named),
+      action: people.people && !adding.minted && (
+        <button className="modal-btn is-primary" data-testid="device-add" disabled={adding.busy} onClick={() => void adding.add()}>
+          {adding.busy ? "Making a line…" : "Add a device"}
+        </button>
+      ),
+    },
+    agents: {
+      title: "Agents",
+      lede: agentsLede(named),
+      action: agents.lists && (
+        <button className="modal-btn is-primary" data-testid="agent-open" onClick={() => onAgent({ page: "new" })}>
+          Add an agent
+        </button>
+      ),
+    },
     usage: { title: "Cloudflare usage", lede: "What the Cloudflare account used against its plan: requests, database and file storage, day by day." },
     drive: { title: STORAGE_TITLE, lede: "What the Drive holds, its limits, and the lock that keeps its files safe." },
     worker: { title: "Worker", lede: `The program ${domainName} runs on Cloudflare, and its updates.` },
@@ -362,8 +416,7 @@ export default function CloudPanel({
     const c = cloud;
     const head = HEADS[shown];
     title = head.title;
-    const peoplePage = shown === "people" || shown === "devices" || shown === "agents" ? shown : null;
-    const peopleSeen = visited.has("people") || visited.has("devices") || visited.has("agents");
+    const clip = (key: string, text: string) => void copy(key, text);
     const pageOf = (p: CloudPage, node: ReactNode) =>
       visited.has(p) || shown === p ? (
         <section key={p} className="cloud-page-body" data-page={p} hidden={shown !== p}>
@@ -422,13 +475,22 @@ export default function CloudPanel({
               <IntegrationHead at={integration} held={connections} onAt={onIntegration} />
             ) : shown === "agents" && webhook ? (
               <WebhookHead at={webhook} held={called} onAt={onWebhook} />
+            ) : shown === "agents" && agent && agent.page !== "webhook" ? (
+              <AgentHead at={agent} held={agents} people={people} onAt={onAgent} />
             ) : (
-              <div className="cloud-page-words">
-                <h2 className="cloud-page-title" data-testid="cloud-page-title">
-                  {head.title}
-                </h2>
-                {head.lede && <p className="cloud-hint">{head.lede}</p>}
-              </div>
+              <>
+                <div className="cloud-page-words">
+                  <h2 className="cloud-page-title" data-testid="cloud-page-title">
+                    {head.title}
+                  </h2>
+                  {head.lede && (
+                    <p className="cloud-hint" data-testid="cloud-page-lede">
+                      {head.lede}
+                    </p>
+                  )}
+                </div>
+                {head.action}
+              </>
             )}
             <button className="modal-close" onClick={onClose} aria-label="Close" disabled={held}>
               <CloseIcon />
@@ -483,23 +545,66 @@ export default function CloudPanel({
                   onOpenLink={onOpenLink}
                 />,
               )}
-            {access && (peopleSeen || peoplePage) && (
-              <section className="cloud-page-body" data-page="people" hidden={!peoplePage || (peoplePage === "agents" && webhook !== null)}>
+            {access &&
+              pageOf(
+                "people",
                 <CloudPeople
                   access={access}
                   root={c.root}
                   name={c.name}
                   domain={c.domain}
+                  held={people}
+                  draft={invite}
+                  onDraft={setInvite}
                   toSend={(line) => inviteToSend(line, c)}
-                  browserAt={browserAddress(c)}
-                  tab={peoplePage ?? "people"}
-                  copy={(k, t) => void copy(k, t)}
+                  agentsOf={(id) => agents.lists?.agents.filter((a) => a.memberId === id).length ?? 0}
+                  onDevices={(person) => {
+                    setDevicesAt({ whose: "others", person });
+                    go("devices");
+                  }}
+                  onAgents={(person) => {
+                    setAgentsAt({ whose: "others", person });
+                    go("agents");
+                  }}
+                  copy={clip}
                   copied={copied}
-                  onWebhook={webhooks && onWebhook}
-                  webhookOf={webhook?.id ?? null}
-                />
-              </section>
-            )}
+                />,
+              )}
+            {access &&
+              pageOf(
+                "devices",
+                <CloudDevices
+                  access={access}
+                  root={c.root}
+                  name={c.name}
+                  domain={c.domain}
+                  browserAt={browserAddress(c)}
+                  held={people}
+                  adding={adding}
+                  at={devicesAt}
+                  onAt={setDevicesAt}
+                  copy={clip}
+                  copied={copied}
+                />,
+              )}
+            {access && !webhook &&
+              pageOf(
+                "agents",
+                <CloudAgents
+                  access={access}
+                  root={c.root}
+                  domain={c.domain}
+                  held={agents}
+                  people={people}
+                  at={agent?.page === "webhook" ? null : agent}
+                  onAt={onAgent}
+                  list={agentsAt}
+                  onList={setAgentsAt}
+                  webhooks={webhooks != null}
+                  copy={clip}
+                  copied={copied}
+                />,
+              )}
             {webhooks && webhook && (
               <section className="cloud-page-body" data-page="webhook" key={webhook.id} hidden={shown !== "agents"}>
                 <CloudWebhook

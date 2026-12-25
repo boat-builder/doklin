@@ -1,6 +1,6 @@
 // An agent's webhook, through the real screens against the harness worker
-// and the bot it stands in for: set up from its row under Agents, a key the
-// bot refuses said in words, its own taken by a test call; a login made for
+// and the bot it stands in for: set up from its own screen, under Agents, a
+// key the bot refuses said in words, its own taken by a test call; a login made for
 // the agent to keep; a folder added, and what it is called about there
 // changed. Then the agent tagged in a comment, what became of that said
 // under it, its answer read in the thread and opened from the notification
@@ -18,8 +18,9 @@ final class WebhooksUITests: UITestCase {
 
     /// The screen of the agent's webhook, from Settings.
     private func openWebhook() {
-        setting("Your agents")
-        reveal(marked("agent-webhook-Scout"), "the webhook's row, under the agent").tap()
+        setting("Agents")
+        expect(marked("agent-Scout"), "the agent, among yours").tap()
+        reveal(marked("agent-webhook"), "the webhook's row, on the agent's screen").tap()
     }
 
     private func startSetUp(at service: String) {

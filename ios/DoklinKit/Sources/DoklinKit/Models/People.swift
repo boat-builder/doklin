@@ -1,9 +1,9 @@
 // Who is in a workspace and how they got in: its people and the codes
-// waiting for them, and the devices signed in as each. All of it is asked of
-// the domain, through the engine, every time a screen opens and after every
-// change — never kept here, since a role is the person's and an owner can
-// change it while this iPhone sleeps. The answer to "did that work" is the
-// list read back, not the call.
+// waiting for them, and the devices signed in as each. What is said of them
+// is Access.swift's. All of it is asked of the domain, through the engine,
+// every time a screen opens and after every change — never kept here, since
+// a role is the person's and an owner can change it while this iPhone
+// sleeps. The answer to "did that work" is the list read back, not the call.
 //
 // A code made here — an invite, a line for another device — lives in memory
 // for the screen that shows it, once. The domain kept only its sha256, so
@@ -67,30 +67,9 @@ extension People {
 
     public func isYou(_ member: MemberRecord) -> Bool { member.id == me }
 
-    /// The devices signed in as a person, as far as this person may see.
-    public func devices(of member: MemberRecord) -> [DeviceRecord] {
-        devices.filter { $0.memberId == member.id }
-    }
-
-    /// This person's own devices.
-    public var mine: [DeviceRecord] { devices.filter { $0.memberId == me } }
-
     /// The sign-in this iPhone syncs with: never offered for signing out —
     /// that would delete the copy in hand. Leaving the workspace is how.
     public func isThisDevice(_ device: DeviceRecord) -> Bool { device.id == tokenId }
-
-    /// Whether a person's role or presence here can be changed from this
-    /// device: nobody changes their own row, and nobody the superadmin's.
-    public func changeable(_ member: MemberRecord) -> Bool {
-        !isYou(member) && !member.isSuperadmin && (may("people.roles") || may("people.remove"))
-    }
-
-    /// Whether this person may sign out a device of `member`'s: their own,
-    /// or anybody's but the superadmin's, whose devices are theirs alone. The
-    /// domain refuses the rest (CloudPeople.tsx asks the same).
-    public func signsOut(devicesOf member: MemberRecord) -> Bool {
-        isYou(member) || !member.isSuperadmin
-    }
 
     /// Whether a new code may be made for a person already listed. Once
     /// anybody has signed in as them, a code is theirs to make or the
@@ -104,43 +83,6 @@ extension People {
         let signedIn = person.map { $0.isSuperadmin || $0.lastSeenAt != nil } ?? false
         return !signedIn || may("people.recover") || me == memberId
     }
-
-    /// The workspace's superadmin, when the list names one.
-    public var superadmin: MemberRecord? { members.first { $0.isSuperadmin } }
-
-    /// What a person's row says under their name: how they are here, and
-    /// when they were last seen.
-    public func summary(of member: MemberRecord, now: Int = Clock.now) -> String {
-        let count = member.devices
-        let devices = "\(count) device\(count == 1 ? "" : "s")"
-        var words: String
-        if count == 0 {
-            words = invites.contains { $0.memberId == member.id }
-                ? "Invited — no device has traded the code in yet."
-                : "No device signed in."
-        } else {
-            words = devices
-        }
-        if let seen = member.lastSeenAt { words += " · seen \(Clock.ago(seen, now: now))" }
-        return words
-    }
-
-    /// The name a person goes by here.
-    public func name(of memberId: String) -> String? {
-        members.first { $0.id == memberId }.map { $0.name.isEmpty ? $0.email : $0.name }
-    }
-}
-
-extension DeviceRecord {
-    /// What the device called itself, when it said anything.
-    public var named: String? { deviceName?.isEmpty == false ? deviceName : nil }
-
-    /// Its name on a row, as on a Mac.
-    public var label: String { named ?? "A device" }
-
-    /// What signing it out asks. It is never this iPhone, which is not
-    /// offered, so one with no name is "that device".
-    public var signOutTitle: String { "Sign out \(named ?? "that device")?" }
 }
 
 /// The People and Devices screens: one `cloud_people` answer, the changes

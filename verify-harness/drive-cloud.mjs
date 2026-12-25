@@ -13,11 +13,12 @@
 // boxes, a refused code spending nothing, a code or a key for a domain this
 // Mac already has never traded (open that copy, or disconnect a stopped one
 // first), a download on the member's own
-// credential, the People view: the superadmin listed as you, inviting somebody, the
-// code shown once, and the three ways access goes away, and under the people
-// its Agents section: adding an agent with publishing off until it is ticked,
-// the two lines to hand over shown once, a new login code, changing what it
-// may do, logging one machine out, and removing it — and publishing:
+// credential, the People page: the superadmin listed as you, inviting somebody, the
+// line shown once, and the three ways access goes away; the Devices page, an
+// owner's other list on it; and the Agents page with its three lists: adding
+// an agent with publishing off until it is ticked, the prompt to hand over
+// shown once, a new login code, changing what it may do and its name,
+// logging one machine out, and removing it — and publishing:
 // the Live chip's not-connected
 // door, publishing a note at a random then a chosen address, the chip's five
 // states and the tab's live glyph, the sidebar's live dots, the folder
@@ -1054,9 +1055,8 @@ await poll(async () => (await tid("device-list").count()) === 1);
 const devicesTabOpen =
   (await tid("cloud-page-devices").getAttribute("aria-current")) === "page" &&
   (await tid("cloud-page-title").textContent()) === "Devices" &&
-  (await tid("pane-devices").isVisible()) &&
-  !(await tid("pane-people").isVisible());
-const devicesPane = await tid("pane-devices").textContent();
+  (await page.locator('[data-page="devices"]').isVisible());
+const devicesPane = await dialog("Cloud").textContent();
 step(
   "Devices (the superadmin): the window's Devices page; this Mac is a row, tagged and never offered for signing out; losing every device is answered by the Cloudflare account; no token anywhere",
   devicesTabOpen &&
@@ -1533,12 +1533,28 @@ await setStatuses((await page.evaluate(() => window.__cloud.statuses)).filter((s
 
 /* 24 — People, devices and agents: a page each in the Cloud window, under
    People on its rail, and a door for each in the workspace menu that opens
-   the window at that page. People… lands on People, with the invite door
-   above the list */
+   the window at that page. The three are drawn alike: what the page is, its
+   one button beside that, and a line for each person, device or agent */
 const openAccess = async (door) => {
   await page.locator(".sidebar-header-button").click();
   await poll(async () => (await tid(`sidebar-menu-${door}`).count()) === 1);
   await tid(`sidebar-menu-${door}`).click();
+};
+const pane = (p) => page.locator(`[data-page="${p}"]`);
+const words = async (id) => ((await tid(id).textContent()) ?? "").replace(/\s+/g, " ").trim();
+/** What a person's ⋯ menu offers; none, and it has no button. */
+const offers = async (person) => {
+  if ((await tid(`person-more-${person}`).count()) === 0) return "";
+  await tid(`person-more-${person}`).click();
+  await poll(async () => (await page.locator(".tree-context-menu").count()) === 1);
+  const items = (await page.locator('.tree-context-menu [role="menuitem"]').allTextContents()).map((t) => t.trim());
+  await tid(`person-more-${person}`).click();
+  await poll(async () => (await page.locator(".tree-context-menu").count()) === 0);
+  return items.join("|");
+};
+const pick = async (person, item) => {
+  await tid(`person-more-${person}`).click();
+  await page.locator('.tree-context-menu [role="menuitem"]', { hasText: item }).click();
 };
 await tid("sync-status").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
@@ -1554,9 +1570,10 @@ await poll(async () => (await dialog("Cloud").count()) === 1);
 await poll(async () => (await tid("people-list").count()) === 1);
 const selected = async (tab) => (await tid(`cloud-page-${tab}`).getAttribute("aria-current")) === "page";
 const railName = async (tab) => ((await tid(`cloud-page-${tab}`).locator(".cloud-rail-text").textContent()) ?? "").trim();
-const above = async (a, b) => (await tid(a).boundingBox()).y < (await tid(b).boundingBox()).y;
+/** The page's one button is in its head, beside its title. */
+const inHead = async (id) => (await page.locator(`.cloud-page-head [data-testid="${id}"]`).count()) === 1;
 step(
-  "People, devices and agents: a page each under People on the Cloud window's rail, and a door for each in the workspace menu; People… opens the window on People — what a person is, the invite door above the list — with the agents a click away",
+  "People, devices and agents: a page each under People on the Cloud window's rail, and a door for each in the workspace menu; People… opens the window on People — what it is, with Invite someone beside it — with the agents a click away",
   railGroup === "People" &&
     doors.join("|") === "People…|Devices…|Agents…" &&
     (await railName("people")) === "People" &&
@@ -1565,52 +1582,68 @@ step(
     (await selected("people")) &&
     !(await selected("devices")) &&
     !(await selected("agents")) &&
-    (await tid("pane-people").isVisible()) &&
-    !(await tid("pane-devices").isVisible()) &&
-    !(await tid("pane-agents").isVisible()) &&
-    (await tid("people-intro").textContent()).includes("Everyone in Notes") &&
-    (await tid("people-intro").textContent()).includes("until an owner removes them") &&
-    (await above("people-intro", "invite-open")) &&
-    (await above("invite-open", "people-list")),
+    (await pane("people").isVisible()) &&
+    !(await pane("devices").isVisible()) &&
+    !(await pane("agents").isVisible()) &&
+    (await words("cloud-page-title")) === "People" &&
+    (await words("cloud-page-lede")) === "Everyone in Notes. Owners invite people and remove them." &&
+    (await inHead("invite-open")),
 );
 
-/* 24a — People: the superadmin is listed as you, with nothing to change or
-   remove on their row; everyone is listed with the devices they hold; and a
-   code is on screen once */
-const ownerRow = await tid("person-m-owner").textContent();
-const bobRow = await tid("person-m-bob").textContent();
+/* 24a — People: one line for each, their role at its end and no device on
+   it; the superadmin is listed as you, with nothing to change; an invite is
+   a line to send, on screen once */
+const ownerRow = await words("person-m-owner");
+const bobRow = await words("person-m-bob");
+const ownerOffers = await offers("m-owner");
+const bobOffers = await offers("m-bob");
 
 await tid("invite-open").click();
 await poll(async () => (await tid("invite-form").count()) === 1);
+const inviteDoorGone = (await tid("invite-open").count()) === 0;
+await tid("invite-email").fill("BOB@example.com");
+const noteForBob = await words("invite-note");
 await tid("invite-email").fill("carol@example.com");
+const noteForCarol = await words("invite-note");
 await tid("invite-name").fill("Carol");
 await tid("invite-days").selectOption("30");
 await tid("invite-send").click();
 await poll(async () => (await tid("minted-invite").count()) === 1);
-const shownCode = (await tid("invite-code").textContent()).trim();
-const inviteTerms = (await tid("invite-terms").textContent()).replace(/\s+/g, " ").trim();
+const shownLine = await words("invite-line");
+const inviteTerms = await words("invite-terms");
 const inviteCall = await lastCall("cloud_invite");
 await tid("copy-invite-line").click();
 const copiedLine = await poll(async () => await page.evaluate(() => navigator.clipboard.readText()));
+await tid("copy-invite-code").click();
+const copiedCode = await poll(async () => {
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  return text.startsWith("dkln-") ? text : null;
+});
+await poll(async () => (await tid("invited-list").count()) === 1);
 await page.screenshot({ path: SHOTS + "cloud-10-people.png" });
 step(
-  "People: the superadmin is listed as you, tagged superadmin, with nothing to remove or change on their row and their own Mac never offered for signing out; the code is shown once with the line to send, and its card says only the code runs out",
+  "People: a line each, with the role at its end and no device among them; you are first, with nothing to change; an invite says what it comes to for the address typed, and is a line shown once, copied whole or as its code; whoever is invited is listed apart from those here",
   ownerRow.includes("Ada") &&
-    ownerRow.includes("superadmin") &&
     ownerRow.includes("you") &&
-    ownerRow.includes("1 device") &&
-    (await tid("revoke-mac-t-this-mac").count()) === 0 &&
-    (await tid("remove-person-m-owner").count()) === 0 &&
-    (await tid("set-role-m-owner").count()) === 0 &&
-    inviteTerms === "The code works once, for 30 days. Their access lasts until an owner removes them." &&
+    ownerRow.endsWith("Superadmin") &&
+    ownerOffers === "" &&
     bobRow.includes("bob@example.com") &&
-    (await tid("mac-t-bob-1").textContent()).includes("Bob\u2019s MacBook") &&
+    bobRow.endsWith("Member") &&
+    bobOffers === "See 1 device|See 1 agent|Make an owner…|Make a sign-in code…|Remove from Notes…" &&
+    (await pane("people").locator('[data-testid^="device-"]').count()) === 0 &&
+    !(await words("people-list")).includes("MacBook") &&
+    inviteDoorGone &&
+    noteForBob.startsWith("Bob") &&
+    noteForBob.includes("is in Notes already") &&
+    noteForCarol.startsWith("They join with one line you send them.") &&
+    inviteTerms.includes("It works once, for 30 days") &&
     inviteCall.args.days === 30 &&
-    shownCode === "dkln-9F4TR-2QWXM-7NBKD-5HGVZ" &&
-    copiedLine ===
-      `doklin-invite https://notes.example.com ${shownCode}\nNo Doklin app? Open https://notes.example.com/app and paste the line above.` &&
-    (await tid("invite-list").textContent()).includes("carol@example.com"),
-  shownCode,
+    shownLine === "doklin-invite https://notes.example.com dkln-9F4TR-2QWXM-7NBKD-5HGVZ" &&
+    copiedLine === `${shownLine}\nNo Doklin app? Open https://notes.example.com/app and paste the line above.` &&
+    copiedCode === "dkln-9F4TR-2QWXM-7NBKD-5HGVZ" &&
+    (await words("invited-list")).includes("carol@example.com · the code runs out in 30 days") &&
+    !(await words("people-list")).includes("carol@example.com"),
+  `${bobRow} — ${bobOffers} — ${inviteTerms}`,
 );
 
 /* 24a — Add a device: one click makes a code, the line is shown once and
@@ -1618,10 +1651,11 @@ step(
 await tid("minted-done").click();
 await tid("cloud-page-devices").click();
 await poll(async () => (await tid("device-add").count()) === 1);
+const deviceDoor = await inHead("device-add");
 await tid("device-add").click();
 await poll(async () => (await tid("minted-device").count()) === 1);
 const deviceLine = (await tid("device-line").textContent()).trim();
-const deviceTerms = (await tid("device-terms").textContent()).replace(/\s+/g, " ").trim();
+const deviceTerms = await words("device-terms");
 await tid("copy-device-line").click();
 const copiedDeviceLine = await poll(async () => {
   const text = await page.evaluate(() => navigator.clipboard.readText());
@@ -1631,109 +1665,165 @@ const deviceCodeCall = await lastCall("cloud_device_code");
 const openRoot = await page.evaluate(() => window.__cloud.statuses.at(-1).root);
 step(
   "Devices: Add a device makes a one-time code and shows its line once — the line an invite is, good for an hour, pasted under Join a workspace on the other Mac or iPhone, or at /app in a browser — and the door is gone while it is on screen",
-  deviceCodeCall.args.root === openRoot &&
+  deviceDoor &&
+    deviceCodeCall.args.root === openRoot &&
     deviceLine === "doklin-invite https://notes.example.com dkln-D3V1C-2QWXM-7NBKD-5HGVZ" &&
     copiedDeviceLine === deviceLine &&
     !deviceLine.includes(TOKEN) &&
-    deviceTerms.includes("Paste this line on the other device.") &&
+    (await words("minted-device")).includes("Paste this line on the other device") &&
     deviceTerms.includes("On a Mac or an iPhone, open Doklin and choose Join a workspace.") &&
     deviceTerms.includes("In a browser, open https://notes.example.com/app.") &&
-    deviceTerms.includes("It works once, for 1 h.") &&
-    deviceTerms.includes("signed in as you") &&
+    deviceTerms.includes("It works once, for 1 h, and signs that device in as you.") &&
     (await tid("device-add").count()) === 0,
   deviceLine,
 );
 await page.screenshot({ path: SHOTS + "cloud-10a-add-device.png" });
 await tid("minted-device-done").click();
 await poll(async () => (await tid("device-add").count()) === 1);
+
+/* 24b — an owner is shown everybody's devices, apart from their own: under
+   the person each belongs to, a click from that person's row */
+const ownOnly = (await tid("devices-whose-mine").getAttribute("aria-pressed")) === "true" && (await tid("device-t-bob-1").count()) === 0;
 await tid("cloud-page-people").click();
-await poll(async () => (await tid("people-list").isVisible()));
-
-/* 24b — and each way of taking access away takes exactly one thing */
-await tid("revoke-mac-t-bob-1").click();
-const signOutSays = await tid("mac-t-bob-1").locator(".cloud-inline-confirm").textContent();
-await tid("revoke-mac-yes-t-bob-1").click();
-await poll(async () => (await tid("mac-t-bob-1").count()) === 0);
-const bobKept = (await tid("person-m-bob").count()) === 1;
+await poll(async () => await tid("people-list").isVisible());
+await pick("m-bob", "See 1 device");
+await poll(async () => (await tid("devices-of-m-bob").count()) === 1);
+const bobsDevices = await words("devices-of-m-bob");
+const mineApart = (await selected("devices")) && (await tid("device-list").count()) === 0 && (await tid("device-t-this-mac").count()) === 0;
+await page.screenshot({ path: SHOTS + "cloud-10c-devices-others.png" });
+await tid("device-sign-out-t-bob-1").click();
+const signOutSays = await words("device-asked-t-bob-1");
+await tid("device-asked-t-bob-1-yes").click();
+// His last one gone, there is nobody else's to show, so no choice of list.
+await poll(async () => (await tid("devices-whose").count()) === 0);
 const bobRevoked = await lastCall("cloud_revoke_device");
+step(
+  "Devices (an owner): the page opens on your own; See 1 device on Bob's row leads to other people's, under his name; signing one out says its copy goes; with none left the page is your own list again",
+  ownOnly &&
+    mineApart &&
+    bobsDevices.includes("Bob’s MacBook") &&
+    signOutSays.includes("deletes what it keeps of Notes") &&
+    bobRevoked.args.tokenId === "t-bob-1" &&
+    (await tid("device-list").count()) === 1 &&
+    (await tid("device-t-this-mac").count()) === 1,
+  bobsDevices,
+);
 
-await tid("withdraw-i-new-1").click();
-await tid("withdraw-yes-i-new-1").click();
-await poll(async () => (await tid("invite-list").count()) === 0);
-const carolKept = (await tid("person-m-new-1").count()) === 1;
-
-await tid("remove-person-m-new-1").click();
-const removeSays = await tid("person-m-new-1").locator(".cloud-inline-confirm").textContent();
-await tid("remove-person-yes-m-new-1").click();
+/* 24b′ — and each way of taking access away takes exactly one thing */
+await tid("cloud-page-people").click();
+await poll(async () => await tid("people-list").isVisible());
+const bobKept = (await tid("person-m-bob").count()) === 1;
+const carolOffers = await offers("m-new-1");
+await pick("m-new-1", "Withdraw the code…");
+const withdrawSays = await words("withdraw-m-new-1");
+await tid("withdraw-m-new-1-yes").click();
+await poll(async () => (await words("person-m-new-1")).includes("no code is waiting"));
+const carolKept = (await tid("invited-list").locator('[data-testid="person-m-new-1"]').count()) === 1;
+const withoutCode = await offers("m-new-1");
+await pick("m-new-1", "Remove from Notes…");
+const removeSays = await words("remove-person-m-new-1");
+await tid("remove-person-m-new-1").getByText("Cancel").click();
+const cancelled = (await tid("remove-person-m-new-1").count()) === 0 && (await calls("cloud_revoke_person")).length === 0;
+await pick("m-new-1", "Remove from Notes…");
+await tid("remove-person-m-new-1-yes").click();
 await poll(async () => (await tid("person-m-new-1").count()) === 0);
 step(
-  "People: signing a device out leaves the person, withdrawing a code leaves them too, and removing a person takes their row away — each confirm saying that device's copy is deleted and nothing in the cloud is",
+  "People: signing a device out leaves the person, withdrawing a code leaves them too, and removing a person takes their row away — each asked under the row, the last saying their copies are deleted and nothing in the cloud is",
   bobKept &&
-    signOutSays.includes("deletes what it keeps of Notes") &&
+    carolOffers === "Make an owner…|Make a new code…|Withdraw the code…|Remove from Notes…" &&
+    withdrawSays.includes("The code stops working") &&
+    withoutCode === "Make an owner…|Make a code…|Remove from Notes…" &&
     removeSays.includes("deletes what it keeps of Notes") &&
     removeSays.includes("Nothing in the cloud is deleted") &&
-    bobRevoked.args.tokenId === "t-bob-1" &&
-    (await tid("person-m-bob").textContent()).includes("No device signed in") &&
+    cancelled &&
     carolKept &&
     (await lastCall("cloud_withdraw_invite")).args.inviteId === "i-new-1" &&
     (await lastCall("cloud_revoke_person")).args.memberId === "m-new-1" &&
+    (await tid("invited-list").count()) === 0 &&
     (await tid("person-m-owner").count()) === 1,
+  carolOffers,
 );
 
-/* 24b′ — roles: an owner makes another owner, and a member again. The role
-   is the person's, so it is one button on their row, confirmed inline */
-const bobBefore = (await tid("set-role-m-bob").textContent()).trim();
-await tid("set-role-m-bob").click();
-const promoteSays = await tid("person-m-bob").locator(".cloud-inline-confirm").textContent();
-await tid("set-role-yes-m-bob").click();
-await poll(async () => (await tid("person-m-bob").locator(".cloud-person-tag", { hasText: "owner" }).count()) === 1);
+/* 24b″ — roles: an owner makes another owner, and a member again. The role
+   is the person's, so it is one line of their menu, asked under the row */
+await pick("m-bob", "Make an owner…");
+const promoteSays = await words("set-role-m-bob");
+await tid("set-role-m-bob-yes").click();
+await poll(async () => (await words("person-m-bob")).endsWith("Owner"));
 const promoted = await lastCall("cloud_set_role");
-const bobAfter = (await tid("set-role-m-bob").textContent()).trim();
-await tid("set-role-m-bob").click();
-await tid("set-role-yes-m-bob").click();
-await poll(async () => (await tid("person-m-bob").locator(".cloud-person-tag", { hasText: "owner" }).count()) === 0);
+const bobAfter = await offers("m-bob");
+await pick("m-bob", "Make a member…");
+await tid("set-role-m-bob-yes").click();
+await poll(async () => (await words("person-m-bob")).endsWith("Member"));
 step(
-  "People (roles): Make an owner on a member's row says what an owner can do, then tags them owner and offers Make a member; making them a member again takes the tag away",
-  bobBefore === "Make an owner" &&
-    promoteSays.includes("invite and remove people") &&
+  "People (roles): Make an owner in a member's menu says what an owner can do, then their row says Owner and the menu offers Make a member; making them a member again puts it back",
+  promoteSays.includes("invite and remove people") &&
     promoted.args.memberId === "m-bob" &&
     promoted.args.role === "owner" &&
-    bobAfter === "Make a member" &&
+    bobAfter.includes("Make a member…") &&
+    !bobAfter.includes("Make an owner…") &&
     (await lastCall("cloud_set_role")).args.role === "member",
+  bobAfter,
 );
 
-/* 24c — Agents, on their own tab: the owner adds a bot,
-   ticks what it may do — publishing is off until ticked, reading is not a
-   choice — and is handed ONE thing, once: a short prompt that says what
-   Doklin is and carries the command that installs `doklin` and the one that
-   logs it in. One button copies it; a look at the other tab does not lose it */
+/* 24c — Agents: your own, the workspace's and other people's are three
+   lists, one at a time, a line for each agent. The owner adds a bot, ticks
+   what it may do — publishing is off until ticked, reading is not a choice —
+   and is handed ONE thing, once, on the agent's own page: a short prompt
+   that says what Doklin is and carries the command that installs `doklin`
+   and the one that logs it in. One button copies it; a look at another page
+   does not lose it */
 const INSTALL_LINE = "curl -fsSL https://github.com/boat-builder/doklin/releases/latest/download/install-doklin.sh | sh";
 await tid("cloud-page-agents").click();
 await poll(async () => (await tid("agent-list").count()) === 1);
 const agentsTab =
   (await selected("agents")) &&
-  (await tid("pane-agents").isVisible()) &&
-  !(await tid("pane-people").isVisible()) &&
-  (await tid("agents-intro").textContent()).includes("bots") &&
-  (await above("agents-intro", "agent-open")) &&
-  (await above("agent-open", "agent-list"));
-const reviewBot = await tid("agent-a-11111111").textContent();
-// The owner's own agent is in the list above; Bob's is under it, named as
-// his, with nothing offered but taking it away.
-const yours = await tid("agent-list").textContent();
-const bobsHelper = await tid("agent-a-22222222").textContent();
+  (await pane("agents").isVisible()) &&
+  !(await pane("people").isVisible()) &&
+  (await words("cloud-page-lede")).startsWith("Bots that work in Notes") &&
+  (await inHead("agent-open"));
+const reviewBot = await words("agent-a-11111111");
+const yours = await words("agent-list");
+const segments = await words("agents-whose");
+await tid("agents-whose-others").click();
+await poll(async () => (await tid("agents-of-m-bob").count()) === 1);
+const bobsHelper = await words("agents-of-m-bob");
+const yoursApart = (await tid("agent-list").count()) === 0 && (await tid("agent-a-11111111").count()) === 0;
+await page.screenshot({ path: SHOTS + "cloud-10b-agents-others.png" });
+await tid("agent-a-22222222").click();
+await poll(async () => (await tid("agent-page").count()) === 1);
+const bobsPage = await words("agent-page");
 const bobsHelperIsHis =
   !yours.includes("Bob’s helper") &&
-  (await tid("agent-others").locator('[data-testid="agent-a-22222222"]').count()) === 1 &&
-  (await tid("agent-whose-a-22222222").textContent()).trim() === "Bob" &&
-  bobsHelper.includes("read · edit") &&
-  !bobsHelper.includes("a login code is waiting") &&
-  (await tid("agent-code-a-22222222").count()) === 0 &&
-  (await tid("agent-edit-a-22222222").count()) === 0 &&
-  (await tid("agent-remove-a-22222222").count()) === 1 &&
+  bobsHelper.includes("Read, edit") &&
+  bobsHelper.includes("Not used yet") &&
+  (await words("agent-lede")).startsWith("Bob") &&
+  bobsPage.includes("As an owner you can log it out or remove it.") &&
+  !bobsPage.includes("login code is waiting") &&
+  (await tid("agent-code").count()) === 0 &&
+  (await tid("agent-rename").count()) === 0 &&
+  (await tid("agent-scope-edit").count()) === 0 &&
+  (await tid("agent-webhook").count()) === 0 &&
+  (await tid("agent-remove").count()) === 1 &&
   (await tid("agent-logout-t-bob-box").count()) === 1;
+await tid("agent-back").click();
+await poll(async () => (await tid("agents-of-m-bob").count()) === 1);
+await tid("agents-whose-mine").click();
+step(
+  "Agents (an owner): three lists, yours first, a line each with what it may do and when it was used; other people's are under whose they are, and one's page lets an owner log it out or remove it and nothing else",
+  agentsTab &&
+    segments === "Yours1Workspace0Other people’s1" &&
+    reviewBot.includes("Review bot") &&
+    reviewBot.includes("Read, comment") &&
+    reviewBot.includes("Used 2 h ago") &&
+    yoursApart &&
+    bobsHelperIsHis,
+  `${segments} — ${reviewBot} — ${bobsHelper}`,
+);
+
 await tid("agent-open").click();
 await poll(async () => (await tid("agent-form").count()) === 1);
+const newTitle = await words("cloud-page-title");
 const boxes = async () => ({
   read: await tid("agent-scope-read").isChecked(),
   comment: await tid("agent-scope-comment").isChecked(),
@@ -1741,6 +1831,8 @@ const boxes = async () => ({
   publish: await tid("agent-scope-publish").isChecked(),
 });
 const defaults = await boxes();
+const minePicked = (await tid("agent-whose-mine").isChecked()) && !(await tid("agent-whose-workspace").isChecked());
+const formSays = await words("agent-form");
 const readFixed = await tid("agent-scope-read").isDisabled();
 const saveNeedsName = await tid("agent-save").isDisabled();
 await tid("agent-name").fill("Grok bot");
@@ -1750,148 +1842,171 @@ await poll(async () => (await tid("agent-login").count()) === 1);
 const addCall = await lastCall("cloud_agent_add");
 const prompt = await tid("agent-prompt").textContent();
 const promptLines = prompt.split("\n");
-const loginCard = await tid("agent-login").textContent();
+const loginCard = await words("agent-login");
 const cardButtons = (await tid("agent-login").locator("button").allTextContents()).map((t) => t.trim());
 await tid("copy-agent-prompt").click();
 const copiedPrompt = await poll(async () => {
   const text = await page.evaluate(() => navigator.clipboard.readText());
   return text.startsWith("Doklin is") ? text : null;
 });
-const grokRow = await tid("agent-a-new-1").textContent();
+const grokPage = (await words("cloud-page-title")) === "Grok bot" && (await words("agent-lede")) === "Your agent · login code waiting";
+const grokNowhere = await words("agent-nowhere");
 await page.screenshot({ path: SHOTS + "cloud-10b-agents.png" });
-// the code is shown once: a look at the People tab must not cost it
+// the code is shown once: a look at the People page must not cost it, nor
+// one at the list
 await tid("cloud-page-people").click();
-const hiddenNotGone = !(await tid("agent-login").isVisible()) && (await tid("agent-login").count()) === 1;
+await poll(async () => await pane("people").isVisible());
+const hiddenNotGone = !(await pane("agents").isVisible());
 await tid("cloud-page-agents").click();
+await poll(async () => (await tid("agent-a-new-1").count()) === 1);
+const grokRow = await words("agent-a-new-1");
+await tid("agent-a-new-1").click();
+await poll(async () => (await tid("agent-login").count()) === 1);
 const promptKept = (await tid("agent-prompt").isVisible()) && (await tid("agent-prompt").textContent()) === prompt;
 const LOGIN_1 = "doklin login https://notes.example.com dkla-7QK2M-9XVR4-8TBHN-3WGYD";
 step(
-  "Agents: their own tab, the door above the list; the list is your own agents, naming what each may do and where it is logged in, and an owner is shown other people's under it — whose each is, to log out or remove and nothing else; a new one starts without publishing, reading fixed; what is handed over is one short prompt — what Doklin is, install, login, what the address is, that every path starts with its section and that new work goes under Private/ — copied by one button, shown once, and kept through a look at the other tab",
-  agentsTab &&
-    bobsHelperIsHis &&
-    (await tid("agents-intro").textContent()).includes("it sees what you see — Library, your My files, what is shared with you") &&
+  "Agents: a new one starts without publishing, reading fixed, and yours unless an owner says otherwise; it ends on its own page, where what is handed over is one short prompt — what Doklin is, install, login, what the address is, that every path starts with its section and that new work goes under My files — copied by one button, shown once, and kept through a look at another page",
+  newTitle === "Add an agent" &&
+    minePicked &&
+    formSays.includes("It sees what you see: Library, your My files, and what is shared with you.") &&
     prompt.includes(
       "Every path starts with its section: `Library/` is what everyone sees, `My files/` is theirs, `Shared with me/` is what others shared with them. Put anything new under `My files/` unless they tell you where it goes, and put a path with a space in quotes.",
     ) &&
-    reviewBot.includes("Review bot") &&
-    reviewBot.includes("read · comment") &&
-    !reviewBot.includes("can publish") &&
-    reviewBot.includes("Logged in on 1 machine") &&
-    reviewBot.includes("ci-runner-7") &&
     JSON.stringify(defaults) === JSON.stringify({ read: true, comment: true, edit: true, publish: false }) &&
     readFixed &&
     saveNeedsName &&
     addCall.args.name === "Grok bot" &&
+    addCall.args.workspace === false &&
     JSON.stringify(addCall.args.scopes) === JSON.stringify(["read", "edit"]) &&
     prompt.startsWith("Doklin is a workspace of Markdown documents.") &&
     promptLines.indexOf(INSTALL_LINE) > 0 &&
     promptLines.indexOf(LOGIN_1) === promptLines.indexOf(INSTALL_LINE) + 1 &&
     prompt.includes("notes.example.com is the workspace's address") &&
     prompt.includes("doklin help agent") &&
-    loginCard.includes("Log Grok bot in") &&
-    /stops working in\s+(1 h|59 min)\./.test(loginCard) &&
+    loginCard.includes("Give this to Grok bot") &&
+    /on one machine, for (1 h|59 min)\./.test(loginCard) &&
     cardButtons.join("|") === "Copy prompt|Done" &&
     copiedPrompt === prompt &&
+    grokPage &&
+    grokNowhere.includes("A login code is waiting") &&
     hiddenNotGone &&
     promptKept &&
-    grokRow.includes("Not logged in anywhere") &&
-    grokRow.includes("a login code is waiting") &&
-    (await tid("agent-form").count()) === 0,
+    grokRow.includes("Read, edit") &&
+    grokRow.includes("Login code waiting"),
   LOGIN_1,
 );
 
 /* 24d — and afterwards: the code is gone from the screen for good, a new one
-   replaces it, the boxes can be changed, one machine can be logged out, and
-   removing the agent takes its row */
+   replaces it, a box applies as it is ticked, it takes a new name, one
+   machine can be logged out, and removing the agent takes its row */
 await tid("agent-login-done").click();
 const lineGone = (await tid("agent-login").count()) === 0;
-await tid("agent-code-a-11111111").click();
+const newBoxes = await boxes();
+await tid("agent-scope-publish").check();
+const updateCall = await poll(async () => await lastCall("cloud_agent_update"));
+await poll(async () => (await boxes()).publish && (await tid("agent-scope-publish").isEnabled()));
+await tid("agent-rename").click();
+await poll(async () => (await tid("agent-renaming").count()) === 1);
+await tid("agent-name").fill("Grok desk");
+await tid("agent-save").click();
+await poll(async () => (await words("cloud-page-title")) === "Grok desk");
+const renameCall = await lastCall("cloud_agent_update");
+await tid("agent-back").click();
+await poll(async () => (await tid("agent-a-new-1").count()) === 1);
+const renamedRow = await words("agent-a-new-1");
+
+await tid("agent-a-11111111").click();
+await poll(async () => (await tid("agent-code").count()) === 1);
+await tid("agent-code").click();
 await poll(async () => (await tid("agent-login").count()) === 1);
 const secondPrompt = (await tid("agent-prompt").textContent()).split("\n");
 const codeCall = await lastCall("cloud_agent_code");
 await tid("agent-login-done").click();
-
-await tid("agent-edit-a-new-1").click();
-await poll(async () => (await tid("agent-form").count()) === 1);
-const editBoxes = await boxes();
-await tid("agent-scope-publish").check();
-await tid("agent-save").click();
-await poll(async () => (await tid("agent-a-new-1").textContent()).includes("can publish"));
-const updateCall = await lastCall("cloud_agent_update");
-const noLineOnEdit = (await tid("agent-login").count()) === 0;
-
 await tid("agent-logout-t-box-1").click();
-await tid("agent-logout-yes-t-box-1").click();
+const logoutSays = await words("agent-logout-asked-t-box-1");
+await tid("agent-logout-asked-t-box-1-yes").click();
 await poll(async () => (await tid("agent-machine-t-box-1").count()) === 0);
 const logoutCall = await lastCall("cloud_agent_revoke_machine");
-const reviewBotKept = (await tid("agent-a-11111111").textContent()).includes("Not logged in anywhere");
+const reviewBotKept = (await words("agent-nowhere")).startsWith("Nowhere yet.");
+await tid("agent-back").click();
+await poll(async () => (await tid("agent-a-new-1").count()) === 1);
 
-await tid("agent-remove-a-new-1").click();
-await tid("agent-remove-yes-a-new-1").click();
-await poll(async () => (await tid("agent-a-new-1").count()) === 0);
+await tid("agent-a-new-1").click();
+await poll(async () => (await tid("agent-remove").count()) === 1);
+await tid("agent-remove").click();
+const removeAgentSays = await words("agent-asked");
+await tid("agent-remove-asked-yes").click();
+await poll(async () => (await tid("agent-list").count()) === 1 && (await tid("agent-a-new-1").count()) === 0);
 step(
-  "Agents: Done takes the prompt off the screen; a new login code is another prompt for the same agent; ticking Publish says so on its row; logging a machine out leaves the agent, removing the agent takes its row — and the People tab is untouched",
+  "Agents: Done takes the prompt off the screen; a new login code is another prompt for the same agent; ticking Publish and a new name each change that alone, and its row says so; logging a machine out leaves the agent, removing the agent leads back to the list without it",
   lineGone &&
     codeCall.args.agentId === "a-11111111" &&
     secondPrompt.includes(INSTALL_LINE) &&
     secondPrompt.includes("doklin login https://notes.example.com dkla-2B4D6-8FHKM-PRTVX-Z3579") &&
     !secondPrompt.join("\n").includes("dkla-7QK2M") &&
-    JSON.stringify(editBoxes) === JSON.stringify({ read: true, comment: false, edit: true, publish: false }) &&
+    JSON.stringify(newBoxes) === JSON.stringify({ read: true, comment: false, edit: true, publish: false }) &&
     updateCall.args.agentId === "a-new-1" &&
+    updateCall.args.name === null &&
     JSON.stringify([...updateCall.args.scopes].sort()) === JSON.stringify(["edit", "publish", "read"]) &&
-    noLineOnEdit &&
+    renameCall.args.name === "Grok desk" &&
+    renameCall.args.scopes === null &&
+    renamedRow.includes("Grok desk") &&
+    renamedRow.includes("Read, edit, publish") &&
+    logoutSays.includes("Its next command from there is refused.") &&
     logoutCall.args.agentId === "a-11111111" &&
     logoutCall.args.tokenId === "t-box-1" &&
     reviewBotKept &&
+    removeAgentSays.includes("Remove Grok desk?") &&
+    removeAgentSays.includes("What it wrote stays.") &&
     (await lastCall("cloud_agent_remove")).args.agentId === "a-new-1" &&
-    (await tid("agent-a-11111111").count()) === 1 &&
-    (await tid("person-m-owner").count()) === 1 &&
-    (await tid("person-m-bob").count()) === 1,
+    (await tid("agent-a-11111111").count()) === 1,
+  renamedRow,
 );
 
-/* 24e — workspace agents, an owner's: a section of their own under the
-   person's agents, with its own door. One added is nobody's, its prompt says
-   it has no My files and asks where new work goes, a new code keeps that
-   prompt, and removing one says it comes off its libraries */
-const botHint = (await tid("workspace-agents-hint").textContent()).replace(/\s+/g, " ");
+/* 24e — workspace agents, an owner's: a list of their own. One added is
+   nobody's, its prompt says it has no My files and asks where new work goes,
+   a new code keeps that prompt, and removing one says it comes off its
+   libraries */
+await tid("agents-whose-workspace").click();
+const botHint = await words("workspace-agents-hint");
 const botEmpty = (await tid("workspace-agents-empty").count()) === 1;
-const grokWasPersonal = (await calls("cloud_agent_add"))[0].args.workspace === false;
-await tid("workspace-agent-open").click();
+await tid("agent-open").click();
 await poll(async () => (await tid("agent-form").count()) === 1);
-const botFormTitle = (await tid("agent-form").locator(".cloud-card-title").textContent()).trim();
-const botFormHint = (await tid("agent-form").textContent()).replace(/\s+/g, " ");
+// Added from the workspace's list, it is the workspace's.
+const botPicked = await tid("agent-whose-workspace").isChecked();
 await tid("agent-name").fill("Ops desk");
 await tid("agent-save").click();
 await poll(async () => (await tid("agent-login").count()) === 1);
 const botAdd = await lastCall("cloud_agent_add");
 const botPrompt = await tid("agent-prompt").textContent();
 const botNew = await page.evaluate(() => window.__cloud.agents.list.at(-1));
+const botLede = await words("agent-lede");
+const botHasNoWebhook = (await tid("agent-webhook").count()) === 0;
 await tid("agent-login-done").click();
-await poll(async () => (await tid("workspace-agent-list").count()) === 1);
-const botListed =
-  (await tid("workspace-agent-list").locator(`[data-testid="agent-${botNew.id}"]`).count()) === 1 &&
-  (await tid("agent-list").locator(`[data-testid="agent-${botNew.id}"]`).count()) === 0 &&
-  (await tid("agent-code-" + botNew.id).count()) === 1 &&
-  (await tid("agent-edit-" + botNew.id).count()) === 1;
-await tid("agent-code-" + botNew.id).click();
+await tid("agent-code").click();
 await poll(async () => (await tid("agent-login").count()) === 1);
 const botSecondPrompt = await tid("agent-prompt").textContent();
 await tid("agent-login-done").click();
-await tid("agent-remove-" + botNew.id).click();
-const botRemoveSays = (await tid("agent-" + botNew.id).locator(".cloud-inline-confirm").textContent()).replace(/\s+/g, " ");
-await tid("agent-remove-yes-" + botNew.id).click();
-await poll(async () => (await tid("agent-" + botNew.id).count()) === 0);
+await tid("agent-back").click();
+await poll(async () => (await tid("workspace-agent-list").count()) === 1);
+const botListed = (await tid("workspace-agent-list").locator(`[data-testid="agent-${botNew.id}"]`).count()) === 1 && (await tid("agent-list").count()) === 0;
+await tid(`agent-${botNew.id}`).click();
+await poll(async () => (await tid("agent-remove").count()) === 1);
+await tid("agent-remove").click();
+const botRemoveSays = await words("agent-asked");
+await tid("agent-remove-asked-yes").click();
+await poll(async () => (await tid("workspace-agents-empty").count()) === 1);
 step(
-  "Workspace agents (an owner): a section of their own with its door; one added is nobody's and listed there, not among yours; its prompt says it is a workspace agent with no My files and asks where new work goes, a new code keeps that; removing it says it comes off its libraries",
-  botHint.includes("Bots that are nobody’s") &&
+  "Workspace agents (an owner): a list of their own; one added is nobody's and listed there, not among yours; its prompt says it is a workspace agent with no My files and asks where new work goes, a new code keeps that; removing it says it comes off its libraries",
+  botHint.includes("Bots many people use.") &&
     botHint.includes("no one’s My files") &&
     botEmpty &&
-    grokWasPersonal &&
-    botFormTitle === "Add a workspace agent" &&
-    botFormHint.includes("It sees Library and the private libraries their people add it to, and no one’s My files") &&
+    botPicked &&
     botAdd.args.workspace === true &&
     botAdd.args.name === "Ops desk" &&
     botNew.memberId === null &&
+    botLede.startsWith("Workspace agent") &&
+    botHasNoWebhook &&
     botPrompt.includes("You are a workspace agent: you belong to nobody.") &&
     botPrompt.includes("You have no `My files/`.") &&
     !botPrompt.includes("the person who gave you this") &&
@@ -1899,25 +2014,24 @@ step(
     botSecondPrompt.includes("You are a workspace agent") &&
     botRemoveSays.includes("it comes off every library it is on") &&
     (await lastCall("cloud_agent_remove")).args.agentId === botNew.id,
-  botHint.trim(),
+  botHint,
 );
 
 /* 25 — the same workspace on a Mac that joined with a code: who is here
    is everybody's to see, and nothing that is an owner's to do is offered —
-   not in the Cloud window (no Worker page, no Delete everything) and not in the view
-   (no invite door, no Remove, no role button). Devices and agents are
-   everybody's own: the menu has a door for each, and each tab lists this
-   person's and nobody else's */
+   not in the Cloud window (no Worker page, no Delete everything) and not on the
+   page (no invite door, no menu on anybody). Devices and agents are
+   everybody's own: the menu has a door for each, and each page lists this
+   person's and nobody else's, with no choice of list */
 const MEMBER_CAN = ["work", "people.see", "agents.own", "devices.own"];
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Cloud").count()) === 0);
 
 /* 24f — an owner who is not the superadmin: this Mac's row is tagged and
    never offered for signing out — that would delete the copy in hand — and
-   neither is a device of the superadmin's, which only they sign out. Of the
-   codes nobody has used, they may replace their own and one for somebody who
-   has never signed in; one for a person who has is that person's, or the
-   superadmin's, so no New code is offered for it */
+   neither is a device of the superadmin's, which only they sign out. A new
+   code may be made for somebody who has never signed in; one for a person
+   who has is that person's, or the superadmin's, so none is offered */
 const OWNER_CAN = ["work", "people.see", "people.invite", "people.remove", "people.roles", "agents.own", "agents.manage", "devices.own", "pages.manage", "usage.see"];
 const peopleBefore = await page.evaluate(() => window.__cloud.people);
 const pendingCode = (id, memberId, email) => ({
@@ -1949,11 +2063,7 @@ await setCloud({
       personRow("m-dee", "dee@example.com", Date.now() - 7200000),
       personRow("m-eli", "eli@example.com", null),
     ],
-    invites: [
-      pendingCode("i-bob", "m-bob", "bob@example.com"),
-      pendingCode("i-dee", "m-dee", "dee@example.com"),
-      pendingCode("i-eli", "m-eli", "eli@example.com"),
-    ],
+    invites: [pendingCode("i-dee", "m-dee", "dee@example.com"), pendingCode("i-eli", "m-eli", "eli@example.com")],
     devices: [
       peopleBefore.devices.find((d) => d.id === "t-this-mac"),
       {
@@ -1968,21 +2078,24 @@ await setCloud({
   },
 });
 await openAccess("people");
-await poll(async () => (await tid("mac-t-bob-9").count()) === 1);
+await poll(async () => (await tid("person-m-eli").count()) === 1);
+const bobFirst = (await tid("people-list").locator("li").first().getAttribute("data-testid")) === "person-m-bob";
+const asOwner = { ada: await offers("m-owner"), bob: await offers("m-bob"), dee: await offers("m-dee"), eli: await offers("m-eli") };
+await tid("cloud-page-devices").click();
+await poll(async () => (await tid("device-t-bob-9").count()) === 1);
+const hisMac = (await words("device-t-bob-9")).includes("this Mac") && (await tid("device-sign-out-t-bob-9").count()) === 0;
+await tid("devices-whose-others").click();
+await poll(async () => (await tid("device-t-this-mac").count()) === 1);
 step(
-  "People (an owner, not the superadmin): this Mac's row is tagged and has no Sign out, nor has the superadmin's; the superadmin's row offers no role or removal; a new code is offered for themselves and for somebody who never signed in, not for a person who has",
-  (await tid("mac-t-bob-9").textContent()).includes("this Mac") &&
-    (await tid("revoke-mac-t-bob-9").count()) === 0 &&
-    (await tid("mac-t-this-mac").count()) === 1 &&
-    (await tid("revoke-mac-t-this-mac").count()) === 0 &&
-    (await tid("set-role-m-owner").count()) === 0 &&
-    (await tid("remove-person-m-owner").count()) === 0 &&
-    (await tid("set-role-m-bob").count()) === 0 &&
-    (await tid("remove-person-m-bob").count()) === 0 &&
-    (await tid("reinvite-i-bob").count()) === 1 &&
-    (await tid("reinvite-i-eli").count()) === 1 &&
-    (await tid("reinvite-i-dee").count()) === 0 &&
-    (await tid("withdraw-i-dee").count()) === 1,
+  "People (an owner, not the superadmin): you are first; the superadmin's row offers their devices and agents and no role or removal; a new code is offered for somebody who never signed in, not for a person who has; on Devices this Mac is tagged with no Sign out, and the superadmin's has none either",
+  bobFirst &&
+    asOwner.ada === "See 1 device|See 1 agent" &&
+    asOwner.bob === "" &&
+    asOwner.dee === "Make an owner…|Withdraw the code…|Remove from Notes…" &&
+    asOwner.eli === "Make an owner…|Make a new code…|Withdraw the code…|Remove from Notes…" &&
+    hisMac &&
+    (await tid("device-sign-out-t-this-mac").count()) === 0,
+  JSON.stringify(asOwner),
 );
 await setCloud({ people: peopleBefore });
 await page.keyboard.press("Escape");
@@ -2028,27 +2141,22 @@ const memberMenu = (await tid("sidebar-menu-agents").count()) === 1 && (await ti
 await tid("sidebar-menu-people").click();
 await poll(async () => (await dialog("Cloud").count()) === 1);
 await poll(async () => (await tid("people-list").count()) === 1);
-const memberIntro = await tid("people-intro").textContent();
+const memberLede = await words("cloud-page-lede");
 step(
-  "People (a member): the menu offers People…, Devices… and Agents…, the window no page that is an owner's; People lists everyone — the superadmin tagged so, this person tagged you — with no invite door, no Remove and no role button, and no error",
+  "People (a member): the menu offers People…, Devices… and Agents…, the window no page that is an owner's; People lists everyone — the superadmin's role said, this person tagged you — with no invite door and no menu on anybody, and no error",
   memberPanel &&
     memberMenu &&
-    memberIntro.includes("Everyone in Notes") &&
-    memberIntro.includes("An owner invites people and removes them") &&
-    (await tid("person-m-owner").textContent()).includes("superadmin") &&
-    (await tid("person-m-bob").textContent()).includes("you") &&
-    !(await tid("person-m-owner").textContent()).includes("you") &&
+    memberLede.includes("Owners invite people and remove them.") &&
+    (await words("person-m-owner")).endsWith("Superadmin") &&
+    (await words("person-m-bob")).includes("you") &&
+    !(await words("person-m-owner")).includes("you") &&
     (await tid("cloud-page-people").count()) === 1 &&
     (await tid("cloud-page-devices").count()) === 1 &&
     (await tid("cloud-page-agents").count()) === 1 &&
     (await tid("invite-open").count()) === 0 &&
-    (await page.locator('[data-testid^="remove-person-"]').count()) === 0 &&
-    (await page.locator('[data-testid^="set-role-"]').count()) === 0 &&
-    // Their own other device is theirs to sign out; this Mac never is.
-    (await tid("revoke-mac-t-bob-9").count()) === 0 &&
-    (await page.locator('[data-testid^="revoke-mac-"]').count()) === 1 &&
+    (await page.locator('[data-testid^="person-more-"]').count()) === 0 &&
     (await dialog("Cloud").locator(".modal-error").count()) === 0,
-  memberIntro.trim(),
+  memberLede,
 );
 await page.screenshot({ path: SHOTS + "cloud-11-people-member.png" });
 
@@ -2056,16 +2164,17 @@ await page.screenshot({ path: SHOTS + "cloud-11-people-member.png" });
    This Mac is tagged and has no Sign out; the phone has, and signing it out
    names that one row. No token is shown to a member, anywhere */
 await tid("cloud-page-devices").click();
-await poll(async () => (await tid("device-list").isVisible()));
+await poll(async () => (await tid("device-list").count()) === 1);
 const memberDevices =
   (await tid("device-add").count()) === 1 &&
-  (await tid("lose-every-device").textContent()).includes("Ada, the superadmin, can make you a new code") &&
-  (await tid("device-t-bob-9").textContent()).includes("this Mac") &&
+  (await tid("devices-whose").count()) === 0 &&
+  (await words("lose-every-device")).includes("Ada, the superadmin, can make you a new code") &&
+  (await words("device-t-bob-9")).includes("this Mac") &&
   (await tid("device-sign-out-t-bob-9").count()) === 0 &&
-  (await tid("device-t-bob-phone").textContent()).includes("Bob\u2019s iPhone");
+  (await words("device-t-bob-phone")).includes("Bob\u2019s iPhone");
 await tid("device-sign-out-t-bob-phone").click();
-const phoneSays = await tid("device-t-bob-phone").locator(".cloud-inline-confirm").textContent();
-await tid("device-sign-out-yes-t-bob-phone").click();
+const phoneSays = await words("device-asked-t-bob-phone");
+await tid("device-asked-t-bob-phone-yes").click();
 await poll(async () => (await tid("device-t-bob-phone").count()) === 0);
 const phoneRevoked = await lastCall("cloud_revoke_device");
 step(
@@ -2082,35 +2191,38 @@ await page.screenshot({ path: SHOTS + "cloud-11a-devices-member.png" });
    him at all; and he adds one for himself, which is his from the start */
 await tid("cloud-page-agents").click();
 await poll(async () => (await tid("agent-list").count()) === 1);
-const bobsOwn = await tid("agent-a-22222222").textContent();
-const bobsList =
-  (await tid("agent-list").locator('[data-testid="agent-a-22222222"]').count()) === 1 &&
-  bobsOwn.includes("a login code is waiting") &&
-  (await tid("agent-code-a-22222222").count()) === 1 &&
-  (await tid("agent-edit-a-22222222").count()) === 1 &&
-  (await tid("agent-remove-a-22222222").count()) === 1 &&
-  (await tid("agent-a-11111111").count()) === 0 &&
-  (await tid("agent-others").count()) === 0;
+const bobsOwn = await words("agent-a-22222222");
+const bobsList = (await tid("agents-whose").count()) === 0 && (await tid("agent-a-11111111").count()) === 0;
+await tid("agent-a-22222222").click();
+await poll(async () => (await tid("agent-page").count()) === 1);
+const hisToKeep =
+  (await words("agent-page")).includes("A login code is waiting") &&
+  (await tid("agent-code").count()) === 1 &&
+  (await tid("agent-rename").count()) === 1 &&
+  (await tid("agent-remove").count()) === 1 &&
+  (await tid("agent-scope-publish").isEnabled());
+await tid("agent-back").click();
 await tid("agent-open").click();
 await poll(async () => (await tid("agent-form").count()) === 1);
-const bobsFormTitle = (await tid("agent-form").locator(".cloud-card-title").textContent()).trim();
+const noChoice = (await tid("agent-whose-workspace").count()) === 0;
 await tid("agent-name").fill("Bob’s second");
 await tid("agent-save").click();
 await poll(async () => (await tid("agent-login").count()) === 1);
 const bobsAdd = await lastCall("cloud_agent_add");
 const bobsNew = await page.evaluate(() => window.__cloud.agents.list.at(-1));
 await tid("agent-login-done").click();
+await tid("agent-back").click();
+await poll(async () => (await tid("agent-list").count()) === 1);
 step(
-  "Agents (a member): the tab lists this person's own agents — theirs to log in, edit and remove — and nobody else's, and no workspace agents; adding one makes it theirs",
+  "Agents (a member): the page lists this person's own agents — theirs to log in, change and remove — and nobody else's, and no workspace agents; adding one makes it theirs",
   bobsList &&
-    bobsFormTitle === "Add an agent of your own" &&
+    hisToKeep &&
+    noChoice &&
     bobsAdd.args.name === "Bob’s second" &&
     bobsNew.memberId === "m-bob" &&
     bobsAdd.args.workspace === false &&
-    (await tid("workspace-agent-open").count()) === 0 &&
-    (await tid("workspace-agents-hint").count()) === 0 &&
     (await tid("agent-list").locator(`[data-testid="agent-${bobsNew.id}"]`).count()) === 1,
-  bobsOwn.replace(/\s+/g, " ").trim().slice(0, 120),
+  bobsOwn.slice(0, 120),
 );
 await page.screenshot({ path: SHOTS + "cloud-11b-agents-member.png" });
 

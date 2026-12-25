@@ -1,8 +1,8 @@
 // Who is in the workspace and how they got in, through the real screens
 // against the harness worker: the people, an invite made, made again from
-// further down and withdrawn, a role given and taken back, this iPhone among
+// their menu and withdrawn, a role given and taken back, this iPhone among
 // Sherin's devices and a line for another, the worker's update with a token
-// refused, an agent added and removed, who else
+// refused, an agent added, changed on its own screen and removed, who else
 // is here, and sharing in place: a folder of My files shared with somebody,
 // renamed, stopped, deleted for everyone and restored; a document shared on
 // its own; a folder somebody else shares, found under Shared with me, copied
@@ -81,6 +81,18 @@ final class PeopleUITests: UITestCase {
         reveal(marked("new-mine"), "New in My files, once the domain has said it is hers")
     }
 
+    /// Choose something in the menu at the end of a person's line.
+    private func pick(_ item: String, for email: String, file: StaticString = #filePath, line: UInt = #line) {
+        let more = reveal(marked("person-more-\(email)"), "the menu on \(email)")
+        let offered = app.buttons[item]
+        // The list is drawn again as an answer lands, and a menu goes with it.
+        for _ in 0..<3 where !offered.exists {
+            more.tap()
+            _ = offered.waitForExistence(timeout: 5)
+        }
+        expect(offered, "\(item) in the menu on \(email)", file: file, line: line).tap()
+    }
+
     /// Make a folder in My files, from the plus on its heading.
     private func newFolderInMyFiles(_ name: String) -> XCUIElement {
         newInMyFiles().tap()
@@ -143,51 +155,53 @@ final class PeopleUITests: UITestCase {
         // People: Sherin is the workspace's superadmin, and this iPhone is hers.
         open("People")
         let sherin = expect(marked("person-sherin@example.com"), "Sherin among the people")
-        XCTAssertTrue(sherin.label.contains("Sherin") && sherin.label.contains("you") && sherin.label.contains("superadmin"), sherin.label)
-        expect(app.staticTexts["this iPhone"], "this iPhone among Sherin's devices")
+        XCTAssertTrue(sherin.label.contains("Sherin") && sherin.label.contains("you") && sherin.label.contains("Superadmin"), sherin.label)
+        XCTAssertFalse(marked("person-more-sherin@example.com").exists, "nothing to do with yourself here")
         record("people")
 
         // An invite: the line to send, once, then the code waits until it is withdrawn.
-        app.buttons["Invite someone"].tap()
+        marked("invite-open").tap()
         type("bea@example.com", into: expect(marked("invite-email"), "the invite's email field"))
         type("Bea", into: marked("invite-name"))
         record("an invite, filled in")
         marked("invite-send").tap()
         expect(text(containing: "doklin-invite http://localhost"), "the invite's line")
-        expect(words("A code for bea@example.com"), "whom the code is for")
+        expect(words("Send this line to Bea"), "whom the line is for")
         record("an invite's line")
         reveal(marked("once-done"), "Done under the code").tap()
-        reveal(words("the code runs out in"), "Bea's code among the codes nobody has used")
+        expect(words("Invited, not here yet"), "those who have not come, apart from those here")
+        let bea = reveal(marked("person-bea@example.com"), "Bea, invited")
+        says(bea, "the code runs out in", "Bea's code, waiting")
 
-        // A new code, asked for from the bottom of the list: it is shown at
-        // the top, and the list goes there.
-        reveal(app.buttons["New code"], "New code on Bea's code").tap()
+        // A new code, asked for in Bea's menu: it is shown at the top, and
+        // the list goes there.
+        pick("Make a new code…", for: "bea@example.com")
         expect(marked("invite-send"), "the invite, filled in again").tap()
         inView(marked("once-shown"), "the new code")
-        expect(words("A code for bea@example.com"), "whom the new code is for")
+        expect(words("Send this line to Bea"), "whom the new line is for")
         record("a new code, scrolled into view")
         reveal(marked("once-done"), "Done under the new code").tap()
-        reveal(marked("withdraw-bea@example.com"), "Withdraw on Bea's code").tap()
-        confirm("Withdraw")
-        gone(words("the code runs out in"), "Bea's code, withdrawn")
-        let bea = expect(marked("person-bea@example.com"), "Bea, still invited to nothing")
-        XCTAssertTrue(bea.label.contains("No device signed in."), bea.label)
+        pick("Withdraw the code…", for: "bea@example.com")
+        confirm("Withdraw the code")
+        says(bea, "no code is waiting", "Bea's code, withdrawn")
 
         // A role, given and taken back.
-        app.buttons["Make an owner"].tap()
+        pick("Make an owner…", for: "bea@example.com")
+        record("asking whether to make Bea an owner")
         confirm("Make an owner")
-        expect(app.buttons["Make a member"], "Bea, an owner")
+        waits(for: bea, "label CONTAINS %@", "Owner", "Bea, an owner")
         record("Bea, an owner")
-        app.buttons["Make a member"].tap()
+        pick("Make a member…", for: "bea@example.com")
         confirm("Make a member")
-        expect(app.buttons["Make an owner"], "Bea, a member again")
+        waits(for: bea, "label CONTAINS %@", "Member", "Bea, a member again")
         back()
 
         // Devices: this iPhone, never offered for signing out — her Mac is —
         // the way back in, and a line for another.
-        open("Your devices")
-        expect(app.staticTexts["this iPhone"], "this iPhone among your devices")
+        open("Devices")
         expect(marked("device-Sherin's MacBook Pro"), "her Mac among her devices")
+        expect(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "device-", "this iPhone")).firstMatch, "this iPhone among her devices")
+        record("devices")
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Sign out")).count, 1, "only the Mac is offered for signing out, never this iPhone")
         expect(text(containing: "Recover with your Cloudflare account"), "the way back in, for the superadmin")
         marked("device-add").tap()
@@ -226,21 +240,41 @@ final class PeopleUITests: UITestCase {
         record("Cloudflare usage, before Cloudflare is connected")
         back()
 
-        // Agents: one added, its login shown once, then removed.
-        open("Your agents")
+        // Agents: one added, which opens its own screen with its login, shown
+        // once. What it may do is changed there, and its name; then, back on
+        // the list, its line says so. Then it is removed.
+        open("Agents")
         expect(marked("agents-empty"), "no agents yet")
+        record("no agents yet")
         marked("agent-open").tap()
-        type("Research bot", into: expect(marked("agent-name"), "the agent's name field"))
+        type("Research bot\n", into: expect(marked("agent-name"), "the agent's name field"))
         record("an agent, being added")
-        marked("agent-save").tap()
-        expect(text(containing: "doklin login http://localhost"), "the agent's login")
+        reveal(marked("agent-save"), "Add, under the form").tap()
+        expect(text(containing: "doklin login http://localhost"), "the agent's login, on its screen")
         record("an agent's login")
         reveal(marked("once-done"), "Done under the code").tap()
-        let bot = expect(marked("agent-Research bot"), "the agent among yours")
-        XCTAssertTrue(bot.label.contains("read · comment · edit"), bot.label)
-        reveal(marked("agent-remove-Research bot"), "Remove on the agent").tap()
+        let publish = reveal(app.switches["agent-scope-publish"].firstMatch, "what it may do: publish")
+        tick(publish)
+        waits(for: publish, "value == %@", "1", "publishing, allowed")
+        reveal(marked("agent-rename"), "Rename").tap()
+        let named = expect(app.alerts.textFields.firstMatch, "the agent's name, to change")
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "Desk bot", into: named)
+        answerAlert("Rename this agent", with: "Save")
+        waits(for: reveal(marked("agent-remove"), "Remove, under the rest"), "label CONTAINS %@", "Desk bot", "the agent, renamed")
+        record("an agent's own screen")
+        back()
+        let bot = expect(marked("agent-Desk bot"), "the agent among yours")
+        XCTAssertTrue(bot.label.contains("Read, comment, edit, publish") && bot.label.contains("Login code waiting"), bot.label)
+        record("agents")
+        bot.tap()
+        reveal(marked("agent-remove"), "Remove on the agent's screen").tap()
         confirm("Remove")
         expect(marked("agents-empty"), "no agents once it is removed")
+
+        // The workspace's own agents, an owner's list beside theirs.
+        expect(app.segmentedControls.buttons["Workspace"], "the workspace's agents, in the picker").tap()
+        expect(marked("workspace-agents-empty"), "none of the workspace's")
+        record("the workspace's agents")
         back()
 
         // Here now: nobody else has the workspace open — then another device
@@ -532,8 +566,8 @@ final class PeopleUITests: UITestCase {
 
         // Bea removed from the workspace.
         open("People")
-        expect(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Remove from")).firstMatch, "Remove Bea").tap()
-        confirm("Remove")
+        pick("Remove from Notes…", for: "bea@example.com")
+        confirm("Remove Bea")
         gone(marked("person-bea@example.com"), "Bea, removed")
         record("people, after removing Bea")
         back()

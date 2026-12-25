@@ -152,6 +152,11 @@ jobs:
       - name: Webhooks' and tagged agents' words against the shared cases
         run: node verify-harness/webhooks.test.mjs
 
+      # What the People, Devices and Agents pages say and whom they offer
+      # what, against the cases the iPhone's port reads too.
+      - name: People, devices and agents against the shared cases
+        run: node verify-harness/access.test.mjs
+
       # A browser's walk of the worker updating itself: the steps in order,
       # a file sent again, the new version checked before anyone is moved
       # to it. The engine's walk has its own tests.

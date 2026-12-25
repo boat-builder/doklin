@@ -1,5 +1,6 @@
-// What the People, Devices, Agents and Share screens say and offer, worked
-// out from answers of the engine's shape: no engine, no worker.
+// What the People, Agents and Share screens work out from answers of the
+// engine's shape: no engine, no worker. What the People, Devices and Agents
+// screens say is AccessTests.swift's.
 
 import XCTest
 @testable import DoklinKit
@@ -51,56 +52,6 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(InviteDays.words(30), "30 days")
     }
 
-    func testEachPersonSaysHowTheyAreHere() throws {
-        let people = try people()
-        let now = 1_000_000
-        let (ada, bea, cy) = (people.members[0], people.members[1], people.members[2])
-        XCTAssertEqual(people.summary(of: ada, now: now), "1 device")
-        XCTAssertEqual(people.superadmin?.id, "m-ada")
-        XCTAssertEqual(people.summary(of: bea, now: now), "Invited — no device has traded the code in yet.")
-        XCTAssertEqual(people.summary(of: cy, now: now), "1 device · seen 3 h ago")
-        XCTAssertTrue(people.isYou(ada))
-        XCTAssertEqual(people.devices(of: cy).map(\.id), ["t-cy"])
-        XCTAssertEqual(people.mine.map(\.id), ["t-phone"])
-        XCTAssertTrue(people.isThisDevice(people.mine[0]))
-        XCTAssertEqual(people.name(of: "m-bea"), "bea@example.com")
-        XCTAssertEqual(people.name(of: "m-cy"), "Cy")
-    }
-
-    func testADeviceWithNoNameIsCalledSo() throws {
-        let people = try people()
-        let (phone, cy) = (people.devices[0], people.devices[1])
-        XCTAssertEqual(phone.label, "iPhone")
-        XCTAssertEqual(phone.signOutTitle, "Sign out iPhone?")
-        XCTAssertEqual(cy.label, "A device")
-        XCTAssertEqual(cy.signOutTitle, "Sign out that device?", "never “this device”: this iPhone is not offered")
-        let blank = try decode(DeviceRecord.self, """
-        {"id":"t-x","memberId":"m-cy","email":"cy@example.com","deviceId":null,"deviceName":"","createdAt":0}
-        """)
-        XCTAssertNil(blank.named)
-        XCTAssertEqual(blank.label, "A device")
-    }
-
-    func testNobodyChangesTheirOwnRowOrTheSuperadmins() throws {
-        let people = try people()
-        XCTAssertFalse(people.changeable(people.members[0]), "your own row")
-        XCTAssertTrue(people.changeable(people.members[1]))
-        let cy = try self.people(me: "m-cy")
-        XCTAssertFalse(cy.changeable(cy.members[0]), "the superadmin's row, to another owner")
-        XCTAssertTrue(cy.changeable(cy.members[1]))
-        let member = try self.people(can: ["work", "people.see", "devices.own", "agents.own"])
-        XCTAssertFalse(member.changeable(member.members[1]), "a member changes nobody")
-    }
-
-    func testOnlyTheSuperadminSignsOutADeviceOfTheirs() throws {
-        let ada = try people()
-        XCTAssertTrue(ada.signsOut(devicesOf: ada.members[0]), "her own")
-        XCTAssertTrue(ada.signsOut(devicesOf: ada.members[2]))
-        let cy = try people(me: "m-cy")
-        XCTAssertFalse(cy.signsOut(devicesOf: cy.members[0]), "the superadmin's, to another owner")
-        XCTAssertTrue(cy.signsOut(devicesOf: cy.members[2]), "his own")
-    }
-
     func testANewCodeForSomebodySignedInIsTheirsOrTheSuperadmins() throws {
         let owner = try people()
         XCTAssertTrue(owner.mayInviteAgain("m-bea"), "nobody has signed in as Bea")
@@ -111,38 +62,27 @@ final class PeopleTests: XCTestCase {
         XCTAssertFalse(try people(can: ["work"]).mayInviteAgain("m-bea"), "whoever may not invite may not")
     }
 
-    func testAnAgentsBoxesAndWhatItsRowSays() throws {
+    func testAnAgentsBoxesAreKeptInOrderWithReadAmongThem() {
         XCTAssertEqual(AgentScope.ordered([.publish, .edit]), ["read", "edit", "publish"])
         XCTAssertEqual(AgentScope.ordered([]), ["read"])
         XCTAssertEqual(AgentScope.ordered(AgentScope.usual), ["read", "comment", "edit"])
-        let now = 1_000_000
-        let agent = try decode(AgentRecord.self, """
-        {"id":"a-1","name":"Research bot","scopes":["read","edit","publish"],"createdAt":0,"lastUsedAt":\(now - 2 * minute),
-         "memberId":"m-ada","mine":true,"machines":[{"id":"t-1","host":"build-box","createdAt":0}],
-         "code":{"id":"c-1","createdAt":0,"expiresAt":\(now + 40 * minute)}}
-        """)
-        XCTAssertEqual(agent.scopeWords, "read · edit · publish")
-        XCTAssertTrue(agent.canPublish)
-        XCTAssertEqual(agent.picked, [.read, .edit, .publish])
-        XCTAssertEqual(agent.summary(now: now), "Logged in on 1 machine · last used 2 min ago · a login code is waiting, for 40 min more")
-        XCTAssertEqual(agent.summary(now: now + hour), "Logged in on 1 machine · last used 1 h ago", "a code run out waits for nobody")
-        XCTAssertFalse(agent.isWorkspace)
     }
 
     /// `cloud_agents`: the personal agents, and the workspace agents only
-    /// for an owner — whose waiting code shows as their own agent's does.
+    /// for an owner, who keeps them as their own.
     func testAWorkspaceAgentIsNobodysAndListedToAnOwner() throws {
-        let now = 1_000_000
         let owner = try decode(AgentLists.self, """
-        {"agents":[],"workspaceAgents":[{"id":"a-2","name":"Scout","scopes":["read","comment"],"createdAt":0,"lastUsedAt":null,
-         "memberId":null,"mine":false,"machines":[],"code":{"id":"c-2","createdAt":0,"expiresAt":\(now + 10 * minute)}}]}
+        {"agents":[{"id":"a-1","name":"Helper","scopes":["read"],"createdAt":0,"lastUsedAt":null,"memberId":"m-cy","mine":false,"machines":[],"code":null}],
+         "workspaceAgents":[{"id":"a-2","name":"Scout","scopes":["read","comment"],"createdAt":0,"lastUsedAt":null,
+         "memberId":null,"mine":false,"machines":[],"code":null}]}
         """)
         let scout = try XCTUnwrap(owner.workspaceAgents?.first)
         XCTAssertTrue(scout.isWorkspace)
-        XCTAssertNil(scout.memberId)
-        XCTAssertEqual(scout.summary(now: now), "Not logged in anywhere · a login code is waiting, for 10 min more")
+        XCTAssertTrue(scout.kept)
+        XCTAssertEqual(scout.picked, [.read, .comment])
+        XCTAssertFalse(owner.agents[0].kept, "somebody else's")
         let anyoneElse = try decode(AgentLists.self, #"{"agents":[],"workspaceAgents":null}"#)
-        XCTAssertNil(anyoneElse.workspaceAgents, "the section is an owner's alone")
+        XCTAssertNil(anyoneElse.workspaceAgents, "the list is an owner's alone")
     }
 
     func testTheAgentsLoginPromptCarriesBothCommands() {

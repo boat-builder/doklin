@@ -1,4 +1,4 @@
-// The page of one agent's webhook, reached from its row under Agents
+// The page of one agent's webhook, reached from that agent’s own page
 // (CloudAgents.tsx): where Doklin calls it, and what about. What the page
 // says is src/webhookPage.ts's; the domain does the rest
 // (cloud-worker/src/webhooks.ts) and says what each service calls things.
@@ -49,7 +49,7 @@ import {
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Whose webhook shows, null the Agents page. `moving`: the steps again, for
+/** Whose webhook shows, null the agent's own page. `moving`: the steps again, for
  *  one that is set up. `leaving`: it asks whether to remove it. */
 export type WebhookAt = { id: string; name: string; moving?: boolean; leaving?: boolean } | null;
 
@@ -110,7 +110,7 @@ export function WebhookHead({ at, held, onAt }: { at: NonNullable<WebhookAt>; he
     <div className="integ-head" data-testid="webhook-head">
       <button className="cloud-link integ-back" data-testid="webhook-back" onClick={() => onAt(at.moving ? { id: at.id, name: at.name } : null)}>
         <Icon name="back" size={13} />
-        {at.moving ? at.name : "Agents"}
+        {at.moving ? "Webhook" : at.name}
       </button>
       <div className="integ-head-row">
         <Avatar name={at.name} size={48} agent />
