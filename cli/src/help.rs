@@ -80,7 +80,7 @@ This Mac
 
 Everywhere
   -w <domain>     which workspace, when this machine is logged in to several
-  --json          answer in JSON (already the case when the output is not a terminal)
+  --json          answer in JSON, for a script: every field, and times in milliseconds
   --dry-run       say what a change would do, without doing it
 
 More
@@ -417,8 +417,8 @@ Shared with me/. Whoever can open a folder can open everything in it, so what
 you write into a shared folder is its people's too.
 
   doklin ls "Shared with me"       what is shared with your person, as it is named here
-  doklin ls "My files/Work"        a shared document there says (shared), or
-                                   "shared": true in JSON; --deep opens it
+  doklin ls "My files/Work"        a shared document there says (shared);
+                                   --deep opens it
 
 Two shared things of one name are told apart by whose they are: the second is
 "Shared with me/Plan (Dave)". A shared folder is listed like any other folder, so
@@ -809,14 +809,14 @@ Who sees it
   itself shared (exit 5): people do that in the Doklin app. What is inside a
   shared folder is its people's work: remove from it only what you are told to.
 
-Every change takes --dry-run. Output is JSON when it is not going to a terminal
-(or with --json). A file's `version` is its current one, `byName` and `at` who
-uploaded that and when, `createdByName` and `createdAt` its first; a time is
-milliseconds since 1970; an `id` never changes. A refusal is one sentence on
-stderr that says what to do next. Exit codes are doklin's: 2 bad usage, 3 not
-there, 4 not permitted, 5 a conflict (the file moved on, the name is taken,
-the thing is shared), 1 a file too large, a full Drive, or a download that
-arrived damaged and was not saved."#;
+Every change takes --dry-run. --json answers in JSON, for a script: there a
+file's `version` is its current one, `byName` and `at` who uploaded that and
+when, `createdByName` and `createdAt` its first; a time is milliseconds since
+1970; an `id` never changes. A refusal is one sentence on stderr that says what
+to do next. Exit codes are doklin's: 2 bad usage, 3 not there, 4 not permitted,
+5 a conflict (the file moved on, the name is taken, the thing is shared), 1 a
+file too large, a full Drive, or a download that arrived damaged and was not
+saved."#;
 
 const VIEWS: &str = r##"VIEWS
 
@@ -1131,18 +1131,19 @@ This machine's login
   other one. An agent that starts on a new computer each time has its login in
   DOKLIN_LOGIN instead, which its person fills in (doklin help calls).
 
-Output is JSON whenever it is not going to a terminal. A refusal is one sentence
-on stderr that says what to do next, with an exit code: 2 bad usage, 3 not found,
-4 not permitted, 5 conflict (the document changed, or the name is taken), 6 not
-logged in, 7 the workspace's worker is too old for the command, 8 the domain asked
-to slow down, or today's Cloudflare requests are used up, 9 this doklin is too old
-for the domain. On 8, stop: wait as long as its sentence says before the next
-command, and never retry it in a loop. On 9, update doklin the way its sentence
-says, then run the command again. A request Cloudflare cuts off (on Workers
-Free, past the CPU it allows one) doklin asks again by itself, and a change
-that had landed is answered as it was, not made twice. When it still fails, its
-sentence says so: the change may have gone through, so look before running the
-command again."#;
+Answers are plain words, the same for you as for a person. When a script of yours
+reads one, add --json: it holds more fields, and costs far more to read yourself. A
+refusal is one sentence on stderr that says what to do next (with --json, its
+"error"), with an exit code: 2 bad usage, 3 not found, 4 not permitted, 5 conflict
+(the document changed, or the name is taken), 6 not logged in, 7 the workspace's
+worker is too old for the command, 8 the domain asked to slow down, or today's
+Cloudflare requests are used up, 9 this doklin is too old for the domain. On 8, stop:
+wait as long as its sentence says before the next command, and never retry it in a
+loop. On 9, update doklin the way its sentence says, then run the command again. A
+request Cloudflare cuts off (on Workers Free, past the CPU it allows one) doklin asks
+again by itself, and a change that had landed is answered as it was, not made twice.
+When it still fails, its sentence says so: the change may have gone through, so look
+before running the command again."#;
 
 /// Print the overview, a topic, or one command's own help. A topic wins over
 /// a command of the same name: `doklin help comments` is how comments work,

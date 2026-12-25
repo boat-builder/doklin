@@ -77,13 +77,25 @@ pub fn home(name: &str) -> PathBuf {
     dir
 }
 
-/// `doklin <args>`, piped (so it answers in JSON), with `home` as its HOME.
+/// `doklin <args>` as a script asks it, with `--json` and `home` as its HOME.
 pub fn doklin(home: &Path, args: &[&str]) -> Output {
     doklin_with(home, args, &[])
 }
 
 /// `doklin` with more of its environment set, such as the time zone.
 pub fn doklin_with(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    // After the command's own words, where no flag left without its value takes it.
+    let words = if args.first() == Some(&"drive") { 2 } else { 1 };
+    let (command, rest) = args.split_at(words.min(args.len()));
+    run(home, &[command, &["--json"], rest].concat(), env)
+}
+
+/// `doklin <args>` as an agent or a person asks it: it answers in words.
+pub fn in_words(home: &Path, args: &[&str]) -> Output {
+    run(home, args, &[])
+}
+
+fn run(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_doklin"))
         .args(args)
         .env("HOME", home)

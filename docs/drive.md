@@ -513,16 +513,16 @@ tags: doklin help drive."
   own." `--if-rev` and `--force` together are exit `2`.
 - **A put of several goes through all of them.** Each file is answered by
   the replace rules on its own; what was refused is said, the rest lands,
-  and the exit is the first refusal's. JSON on stdout: `{put: [{from, path,
+  and the exit is the first refusal's. With `--json`: `{put: [{from, path,
   version, size, sha256, created, unchanged?, replaced?: {version, byName,
   at}, usedIn?}], refused: <count>, madeFolders?}`; each refusal is one
-  line on stderr, `{error, code, exit, path, current?}`.
+  line on stderr, its sentence, or `{error, code, exit, path, current?}`.
 - **`get` never writes over a local file that differs.** Same SHA-256:
   "logo.svg is already version 5 of Library/Brand/logo.svg. Nothing was
   downloaded." (exit `0`, no bytes asked for: `info` first). Different:
   exit `5`, "logo.svg is already on this machine and is not version 5 of
   Library/Brand/logo.svg. Say -o <another name> to keep both, or --force to
-  replace it." Its answer: `{path, version, size, sha256, byName, at,
+  replace it." With `--json`: `{path, version, size, sha256, byName, at,
   saved, unchanged?, current?}` (`current` when `--version` named an older
   one); a folder: `{got: [these]}`.
 - **`rm` of a folder that holds anything needs `-r`.** The CLI asks
@@ -562,7 +562,7 @@ tags: doklin help drive."
   that was cut off resumes when the same command runs again: the upload's
   id is kept in the login's folder beside the file's path, size and
   modified time (*Uploading*, 3), "Going on from 350 MB of 1.2 GB."
-- **Words for a terminal** (`cli/src/text.rs`): a file's row is `version n
+- **The words** (`cli/src/text.rs`): a file's row is `version n
   · size · who, ago`; a time in a sentence is the machine's clock, "today
   10:02", "yesterday 10:02", else the date. `size` gains GB. A file's row
   gains two lines beneath it when it has them: its tags, `status:
@@ -715,14 +715,14 @@ Who sees it
   itself shared (exit 5): people do that in the Doklin app. What is inside a
   shared folder is its people's work: remove from it only what you are told to.
 
-Every change takes --dry-run. Output is JSON when it is not going to a terminal
-(or with --json). A file's `version` is its current one, `byName` and `at` who
-uploaded that and when, `createdByName` and `createdAt` its first; a time is
-milliseconds since 1970; an `id` never changes. A refusal is one sentence on
-stderr that says what to do next. Exit codes are doklin's: 2 bad usage, 3 not
-there, 4 not permitted, 5 a conflict (the file moved on, the name is taken,
-the thing is shared), 1 a file too large, a full Drive, or a download that
-arrived damaged and was not saved.
+Every change takes --dry-run. --json answers in JSON, for a script: there a
+file's `version` is its current one, `byName` and `at` who uploaded that and
+when, `createdByName` and `createdAt` its first; a time is milliseconds since
+1970; an `id` never changes. A refusal is one sentence on stderr that says what
+to do next. Exit codes are doklin's: 2 bad usage, 3 not there, 4 not permitted,
+5 a conflict (the file moved on, the name is taken, the thing is shared), 1 a
+file too large, a full Drive, or a download that arrived damaged and was not
+saved.
 ```
 
 ## Uploading

@@ -99,11 +99,12 @@ fn home(name: &str) -> PathBuf {
     dir
 }
 
-/// `doklin <args>`, piped (so it answers in JSON), with `home` as its HOME
+/// `doklin <args> --json`, with `home` as its HOME
 /// and `cert_file` as the only store it is told of.
 fn doklin(home: &Path, cert_file: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_doklin"))
         .args(args)
+        .arg("--json")
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env_remove("DOKLIN_CONFIG_DIR")
