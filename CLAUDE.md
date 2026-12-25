@@ -71,6 +71,7 @@ Read a doc only when the change is in its area.
 | Building what is left of notifications (not built): Request access, the email digest, a browser's push | `docs/notifications-plan.md` |
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
+| Building the MCP server for chat apps, and agents signing in through it (not approved, not built) | `docs/mcp-plan.md` |
 | Building custom views (not built past the format, sync, `--view`, the editor's sections, drawing and islands on every app, public pages, and html kept readable and never written while people move off it): removing HTML documents | `docs/custom-views-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a
