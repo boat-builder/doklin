@@ -79,11 +79,7 @@ struct AgentsView: View {
 
     private var list: some View {
         List {
-            Section {
-            } header: {
-                Intro(AccessWords.agentsLede(workspace.name))
-            }
-            if choices.count > 1 { WhosePicker(choices: choices, whose: $whose, id: "agents-whose") }
+            WhosePicker(lede: AccessWords.agentsLede(workspace.name), choices: choices, whose: $whose, id: "agents-whose")
             switch shown {
             case .mine:
                 rows(model.mine, none: "No agents yet", id: "agents-empty", footer: model.mine.isEmpty ? AccessWords.noAgentsText : nil)

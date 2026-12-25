@@ -103,22 +103,28 @@ struct Called: View {
     }
 }
 
-/// Which list shows, where there is more than one's own: an owner's choice.
+/// The top of a list that can be of more than one's own things: what the
+/// screen is about, and, where there is a choice, an owner's, whose are shown.
 struct WhosePicker: View {
+    let lede: String
     let choices: [Whose]
     @Binding var whose: Whose
     let id: String
 
     var body: some View {
         Section {
-            Picker("Whose", selection: $whose) {
-                ForEach(choices) { Text($0.label).tag($0) }
+            if choices.count > 1 {
+                Picker("Whose", selection: $whose) {
+                    ForEach(choices) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .accessibilityIdentifier(id)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-            .accessibilityIdentifier(id)
+        } header: {
+            Intro(lede)
         }
     }
 }

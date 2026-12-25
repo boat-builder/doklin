@@ -63,10 +63,7 @@ struct DevicesView: View {
         let others = AccessWords.byPerson(people, people.devices, whose: \.memberId)
         let shown: Whose = others.isEmpty ? .mine : whose
         return List {
-            Section {
-            } header: {
-                Intro(AccessWords.devicesLede(workspace.name))
-            }
+            WhosePicker(lede: AccessWords.devicesLede(workspace.name), choices: others.isEmpty ? [.mine] : [.mine, .others], whose: $whose, id: "devices-whose")
             if let code = model.deviceCode {
                 OnceCard(
                     title: "Paste this line on the other device",
@@ -81,9 +78,6 @@ struct DevicesView: View {
                     // The device may have joined meanwhile.
                     Task { await model.load() }
                 }
-            }
-            if !others.isEmpty {
-                WhosePicker(choices: [.mine, .others], whose: $whose, id: "devices-whose")
             }
             if shown == .mine {
                 Section {

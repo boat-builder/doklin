@@ -566,8 +566,8 @@ final class PeopleUITests: UITestCase {
 
         // Bea removed from the workspace.
         open("People")
-        expect(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Remove from")).firstMatch, "Remove Bea").tap()
-        confirm("Remove")
+        pick("Remove from Notes…", for: "bea@example.com")
+        confirm("Remove Bea")
         gone(marked("person-bea@example.com"), "Bea, removed")
         record("people, after removing Bea")
         back()
