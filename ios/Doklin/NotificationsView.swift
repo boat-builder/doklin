@@ -196,7 +196,7 @@ extension Shell {
             return
         }
         if item.kind == .webhook {
-            open(.webhook(WebhookAgent(id: item.actor, name: item.by)))
+            open(.webhook(AgentRef(id: item.actor, name: item.by)))
             return
         }
         if item.kind == .unowned, workspace.recoversLibraries {

@@ -8,11 +8,12 @@
 // An owner also keeps the workspace agents: bots that are nobody's, which
 // see Library and the private libraries their people add them to, and no
 // one's My files — for a bot many people use. Owners add, change, log in and
-// remove them; a library's people put one on it (`LibraryModel`). The
-// section shows when the domain lists them, which it does to an owner only.
+// remove them; a library's people put one on it (`LibraryModel`). The domain
+// lists them to an owner only.
 //
 // As with people, every list is asked of the domain and read again after a
-// change, and a login code made here is held only while it is on screen.
+// change, and a login code made here is held in memory until it is put away
+// or runs out. What the screens say is Access.swift's.
 
 import Foundation
 import Observation
@@ -35,10 +36,10 @@ public enum AgentScope: String, CaseIterable, Identifiable, Sendable {
 
     public var what: String {
         switch self {
-        case .read: return "list, read and search documents, and read their comments"
-        case .comment: return "start, answer and remove comment threads"
-        case .edit: return "write, move and remove documents and files"
-        case .publish: return "make anything it can open public, and stop publishing"
+        case .read: return "List, read and search documents, and read their comments"
+        case .comment: return "Start, answer and remove comment threads"
+        case .edit: return "Write, move and remove documents and files"
+        case .publish: return "Make anything it can open public, and stop publishing"
         }
     }
 
@@ -56,25 +57,11 @@ extension AgentRecord {
     /// A workspace agent: nobody's.
     public var isWorkspace: Bool { memberId == nil }
 
+    /// Whether this person keeps it: their own, or, to an owner, the
+    /// workspace's. The rest of what an owner is shown is another person's.
+    public var kept: Bool { mine || isWorkspace }
+
     public var picked: Set<AgentScope> { Set(scopes.compactMap(AgentScope.init(rawValue:))) }
-    public var canPublish: Bool { scopes.contains(AgentScope.publish.rawValue) }
-
-    /// "read · comment · edit".
-    public var scopeWords: String {
-        AgentScope.allCases.filter { scopes.contains($0.rawValue) }.map { $0.label.lowercased() }.joined(separator: " · ")
-    }
-
-    /// Where it is logged in and when it last did something.
-    public func summary(now: Int = Clock.now) -> String {
-        var words = machines.isEmpty
-            ? "Not logged in anywhere"
-            : "Logged in on \(machines.count) machine\(machines.count == 1 ? "" : "s")"
-        if let used = lastUsedAt { words += " · last used \(Clock.ago(used, now: now))" }
-        if mine || isWorkspace, let code, code.expiresAt > now {
-            words += " · a login code is waiting, for \(Clock.left(code.expiresAt, now: now)) more"
-        }
-        return words
-    }
 }
 
 /// What a person hands an agent to log it in — pasted into its chat, or read
@@ -114,131 +101,121 @@ public enum AgentPrompt {
     }
 }
 
-/// A login just made for an agent: shown once.
-public struct AgentLoginShown: Identifiable, Sendable {
-    public let name: String
-    /// A workspace agent's, whose prompt says it is nobody's.
-    public let workspace: Bool
-    public let login: AgentLogin
-
-    public var id: String { login.code }
-}
-
-/// The Agents screen: this person's agents (and, for an owner, everyone
-/// else's and the workspace agents), the changes made to them, and a login
-/// while it is on screen.
+/// The agents of a workspace, which the screens of them share: this person's
+/// own (and, for an owner, everyone else's and the workspace agents), the
+/// changes made to them, and a login just made for one until it is put away.
 @MainActor
 @Observable
 public final class AgentsModel {
-    public let workspace: Workspace
+    private let root: String
     public private(set) var lists: AgentLists?
     /// Everyone on the workspace, for whose somebody else's agent is.
     public private(set) var people: People?
     public private(set) var phase: LoadPhase = .idle
-    public private(set) var busy = false
-    public var problem: String?
-    /// A login code just made — shown once, then never again.
-    public var login: AgentLoginShown?
+    /// By agent: the login just made for it, never told again.
+    private var logins: [String: AgentLogin] = [:]
+    /// An answer that was on its way when another was asked for is older,
+    /// and says nothing.
+    @ObservationIgnored private var turn = 0
 
-    public init(workspace: Workspace) {
-        self.workspace = workspace
+    public init(root: String) {
+        self.root = root
     }
 
-    private var root: JSONValue { .string(workspace.root) }
-
+    /// The agents of one list. `workspace` is nil for anyone but an owner, to
+    /// whom the domain lists them; `others`, everyone else's, is empty for
+    /// anyone but an owner.
     public var mine: [AgentRecord] { lists?.agents.filter(\.mine) ?? [] }
-
-    /// Everyone else's agents, for an owner; nobody else is shown them.
+    public var workspace: [AgentRecord]? { lists?.workspaceAgents }
     public var others: [AgentRecord] {
         guard people?.may("agents.manage") == true else { return [] }
         return lists?.agents.filter { !$0.mine } ?? []
     }
 
-    /// The workspace agents: nil for anyone but an owner, to whom the
-    /// domain lists them, and the section shows only then.
-    public var workspaceAgents: [AgentRecord]? { lists?.workspaceAgents }
-
-    /// Whose an agent is, in words.
-    public func whose(_ agent: AgentRecord) -> String {
-        agent.memberId.flatMap { people?.name(of: $0) } ?? "somebody"
+    public func agent(_ id: String) -> AgentRecord? {
+        lists.flatMap { ($0.agents + ($0.workspaceAgents ?? [])).first { $0.id == id } }
     }
 
+    /// How many agents of a person's this one is shown.
+    public func count(of member: MemberRecord) -> Int { lists?.agents.filter { $0.memberId == member.id }.count ?? 0 }
+
+    /// The login just made for an agent, while its code is good.
+    public func login(of id: String, now: Int = Clock.now) -> AgentLogin? { logins[id].flatMap { $0.expiresAt > now ? $0 : nil } }
+
+    /// It was handed over: it is gone.
+    public func putAway(loginOf id: String) { logins[id] = nil }
+
+    /// Ask the domain for them. Throws why not.
+    public func refresh() async throws {
+        turn += 1
+        let this = turn
+        async let listed: AgentLists = Engine.shared.call("cloud_agents", ["root": .string(root)])
+        async let everyone: People = Engine.shared.call("cloud_people", ["root": .string(root)])
+        let (answer, who) = (try await listed, try? await everyone)
+        guard this == turn else { return }
+        lists = answer
+        if let who { people = who }
+        phase = .loaded
+    }
+
+    /// The same as a screen opens, which says why there is nothing on it.
     public func load() async {
         if lists == nil { phase = .loading }
         do {
-            async let listed: AgentLists = Engine.shared.call("cloud_agents", ["root": root])
-            async let everyone: People = Engine.shared.call("cloud_people", ["root": root])
-            lists = try await listed
-            people = try? await everyone
-            phase = .loaded
+            try await refresh()
         } catch {
-            let message = (error as? DoklinError)?.message ?? error.localizedDescription
-            if lists == nil { phase = .failed(message) } else { problem = message }
+            if lists == nil { phase = .failed((error as? DoklinError)?.message ?? error.localizedDescription) }
         }
-    }
-
-    @discardableResult
-    private func act(_ change: () async throws -> Void) async -> Bool {
-        busy = true
-        problem = nil
-        defer { busy = false }
-        do {
-            try await change()
-        } catch {
-            problem = (error as? DoklinError)?.message ?? error.localizedDescription
-            return false
-        }
-        await load()
-        return true
     }
 
     /// Add an agent of this person's own — or, `workspace`, a workspace
-    /// agent, an owner's to add — and make its first login. True when it
-    /// was added.
-    public func add(name: String, scopes: Set<AgentScope>, workspace: Bool) async -> Bool {
-        await act {
-            let added: AgentAdded = try await Engine.shared.call("cloud_agent_add", [
-                "root": root,
-                "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
-                "scopes": .strings(AgentScope.ordered(scopes)),
-                "workspace": .bool(workspace),
-            ])
-            login = AgentLoginShown(name: added.agent.name, workspace: workspace, login: added.login)
-        }
+    /// agent, an owner's to add — and make its first login.
+    public func add(name: String, scopes: Set<AgentScope>, workspace: Bool) async throws -> AgentRecord {
+        let added: AgentAdded = try await Engine.shared.call("cloud_agent_add", [
+            "root": .string(root),
+            "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "scopes": .strings(AgentScope.ordered(scopes)),
+            "workspace": .bool(workspace),
+        ])
+        logins[added.agent.id] = added.login
+        try await refresh()
+        return added.agent
     }
 
-    /// Rename an agent, or change what it may do: it hears on its next command.
-    public func update(_ agent: AgentRecord, name: String, scopes: Set<AgentScope>) async -> Bool {
-        await act {
-            try await Engine.shared.run("cloud_agent_update", [
-                "root": root,
-                "agentId": .string(agent.id),
-                "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
-                "scopes": .strings(AgentScope.ordered(scopes)),
-            ])
-        }
+    /// Give it a new name, or change what it may do: it hears on its next
+    /// command.
+    public func rename(_ agent: AgentRecord, to name: String) async throws {
+        try await update(agent, name: .string(name.trimmingCharacters(in: .whitespacesAndNewlines)), scopes: .null)
+    }
+
+    public func allow(_ agent: AgentRecord, _ scopes: Set<AgentScope>) async throws {
+        try await update(agent, name: .null, scopes: .strings(AgentScope.ordered(scopes)))
+    }
+
+    private func update(_ agent: AgentRecord, name: JSONValue, scopes: JSONValue) async throws {
+        try await Engine.shared.run("cloud_agent_update", ["root": .string(root), "agentId": .string(agent.id), "name": name, "scopes": scopes])
+        try await refresh()
     }
 
     /// A new login code, for another machine or a lost one. The last one
     /// stops working.
-    public func newLogin(for agent: AgentRecord) async {
-        await act {
-            let made: AgentLogin = try await Engine.shared.call("cloud_agent_code", ["root": root, "agentId": .string(agent.id)])
-            login = AgentLoginShown(name: agent.name, workspace: agent.isWorkspace, login: made)
-        }
+    public func newLogin(for agent: AgentRecord) async throws {
+        logins[agent.id] = try await Engine.shared.call("cloud_agent_code", ["root": .string(root), "agentId": .string(agent.id)])
+        try await refresh()
     }
 
     /// Every machine it is logged in on is refused from its next command,
     /// and a workspace agent comes off every library it is on.
-    public func remove(_ agent: AgentRecord) async {
-        await act { try await Engine.shared.run("cloud_agent_remove", ["root": root, "agentId": .string(agent.id)]) }
+    public func remove(_ agent: AgentRecord) async throws {
+        try await Engine.shared.run("cloud_agent_remove", ["root": .string(root), "agentId": .string(agent.id)])
+        logins[agent.id] = nil
+        try await refresh()
     }
 
-    public func logOut(_ agent: AgentRecord, from machine: AgentMachine) async {
-        await act {
-            try await Engine.shared.run(
-                "cloud_agent_revoke_machine", ["root": root, "agentId": .string(agent.id), "tokenId": .string(machine.id)]
-            )
-        }
+    public func logOut(_ agent: AgentRecord, from machine: AgentMachine) async throws {
+        try await Engine.shared.run(
+            "cloud_agent_revoke_machine", ["root": .string(root), "agentId": .string(agent.id), "tokenId": .string(machine.id)]
+        )
+        try await refresh()
     }
 }

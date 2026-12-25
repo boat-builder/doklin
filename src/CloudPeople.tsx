@@ -1,47 +1,87 @@
-// The Cloud window's People, Devices and Agents pages (CloudPanel.tsx draws
-// the window, its rail the three). Three kinds of access, a page each,
-// because they are let in differently and nobody should have to scroll past
-// one to find another:
+// The Cloud window's People page (CloudPanel.tsx draws the window, and the
+// page's head with its button). Three kinds of access have a page each, and
+// each thing is on one of them only:
 //
-//   People   work in the Doklin app or in a browser, on devices of their own.
-//            Everybody here sees who is in it; an owner also lets people in,
-//            takes access away, and makes other owners. The one superadmin
-//            nobody changes, removes or signs out but themselves.
-//   Devices  a person's own Macs, iPhones and browsers (CloudDevices.tsx).
-//            Everybody adds and signs out their own; an owner signs out
-//            anybody's, from the People page.
-//   Agents   bots that work through the `doklin` command line with no copy of
-//            the folder (CloudAgents.tsx). Everybody has their own; an owner
-//            also sees everyone else's.
+//   People   who is in the workspace. Everybody here sees it; an owner also
+//            lets people in, takes access away, and makes other owners. The
+//            one superadmin nobody changes, removes or signs out but
+//            themselves.
+//   Devices  the Macs, iPhones and browsers people are signed in on
+//            (CloudDevices.tsx).
+//   Agents   bots that work through the `doklin` command line with no copy
+//            of the folder (CloudAgents.tsx).
 //
-// Every page stays mounted while the window is open — a code that is shown
-// once must not be lost to a look at another page. In each, what its person came to
-// do is at the top: the door ("Invite someone", "Add a device", "Add an
-// agent"), its form, and the one-time code it ends in; the lists follow.
+// Everybody has devices and agents of their own on the last two; an owner
+// also sees other people's, on a list apart from theirs. A person is one row
+// here: what can be done about them is behind the row's own menu, and that
+// leads to their devices and agents.
 //
-// Everything comes from the backend's `people` in one answer — including who
+// Everything comes from the backend's `people` in one answer, including who
 // this device is here and what it may do, which the domain is asked every
-// time one of the pages first opens: a role is the person's, and an owner can change it.
-// Every button below is offered by `may(people, …)`, the same table the
+// time one of the pages first opens: a role is the person's, and an owner can
+// change it. What is offered is asked of `may(people, …)`, the same table the
 // domain decides by (cloud-worker/src/roles.ts), so nothing is drawn that
 // would be refused. No `fetch` here either; the backend makes every call.
+// What the page says is src/accessPage.ts's. The iPhone has the same screen
+// (ios/Doklin/PeopleView.swift): change both.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  may,
-  mayInviteAgain,
-  revealSoon,
-  timeAgo,
-  timeUntil,
-  type CloudInvited,
-  type CloudMember,
-  type CloudPeople as People,
-} from "./cloud";
-import CloudAgents from "./CloudAgents";
-import CloudDevices, { signedOutSentence } from "./CloudDevices";
-import { backend, type CloudAccess } from "./backend";
+import Avatar from "./Avatar";
+import type { ContextMenuItem } from "./ContextMenu";
+import { ROLES, WITHDRAW_TEXT, codeOf, hasJoined, inviteNote, nameOf, personActions, personLine, removePersonText, roleText, rosterOf } from "./accessPage";
+import type { CloudAccess } from "./backend";
+import { revealSoon, timeUntil, type CloudInvited, type CloudMember, type CloudPeople as People } from "./cloud";
+import { AccessRow, Confirm, MoreMenu } from "./cloudParts";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/* ---------- What the domain said ---------- */
+
+export type PeopleHeld = {
+  /** Null until the domain has answered. */
+  people: People | null;
+  error: string | null;
+  /** Ask again: a change is done when the list says so. */
+  load: () => Promise<void>;
+  /** Moves while the window is open, so "runs out in 3 h" keeps counting. */
+  now: number;
+};
+
+/** Who is on the workspace at `root` and what each is signed in on: the
+ *  People and Devices pages both read it. Null: not asked for yet. */
+export function usePeople(access: CloudAccess | undefined, root: string | null): PeopleHeld {
+  const [people, setPeople] = useState<People | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const load = useCallback(async () => {
+    if (!access || root === null) return;
+    try {
+      setPeople(await access.people(root));
+      setNow(Date.now());
+      setError(null);
+    } catch (e) {
+      setError(errText(e));
+    }
+  }, [access, root]);
+  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return { people, error, load, now };
+}
+
+/** While the domain is asked, or why it could not be: an empty list and a
+ *  button would both be claims a page cannot make then. */
+export function AskingWho({ held, domain }: { held: { error: string | null }; domain: string }) {
+  return held.error ? (
+    <div className="modal-error">{held.error}</div>
+  ) : (
+    <p className="cloud-hint">Asking {domain}…</p>
+  );
+}
+
+/* ---------- The page ---------- */
 
 /** How long a fresh code is good for. The engine clamps anything longer: a
  *  year of "pending" is not a pending invite, it is a credential nobody is
@@ -52,494 +92,259 @@ const EXPIRY_CHOICES: { days: number; label: string }[] = [
   { days: 30, label: "30 days" },
 ];
 
-type Draft = { email: string; name: string; days: number };
+/** An invite being filled in. */
+export type InviteDraft = { email: string; name: string; days: number };
+export const NEW_INVITE: InviteDraft = { email: "", name: "", days: 7 };
 
-/** The page showing. The window owns which: each has a door of its own in
- *  the workspace menu. */
-export type AccessTab = "people" | "devices" | "agents";
-
-export default function CloudPeople({
-  access,
-  root,
-  name,
-  domain,
-  toSend,
-  browserAt,
-  tab,
-  copy,
-  copied,
-  onWebhook,
-  webhookOf,
-}: {
+type Parts = {
   access: CloudAccess;
-  /** The connected workspace's folder — every command is keyed by it. */
+  /** The connected workspace's folder: every command is keyed by it. */
   root: string;
-  /** What the workspace is called — what people are invited to and removed from. */
+  /** What the workspace is called. */
   name: string;
   domain: string;
-  /** An invite's line as it is sent (`inviteToSend`, cloud.ts). */
-  toSend: (line: string) => string;
-  /** Where the workspace opens in a browser (`browserAddress`, cloud.ts). */
-  browserAt: string | null;
-  tab: AccessTab;
+  held: PeopleHeld;
   /** The window's clipboard helper, so "Copied ✓" reads the same everywhere. */
   copy: (key: string, text: string) => void;
   copied: string | null;
-  /** Show the webhook of an agent of theirs; and whose shows now, over the
-   *  Agents page. */
-  onWebhook?: (agent: { id: string; name: string }) => void;
-  webhookOf: string | null;
+};
+
+/** What a row is asking "are you sure" about. */
+type Asking = { id: string; about: "role" | "withdraw" | "remove" } | null;
+
+export default function CloudPeople({
+  draft,
+  onDraft,
+  toSend,
+  agentsOf,
+  onDevices,
+  onAgents,
+  ...parts
+}: Parts & {
+  /** The invite being filled in, which the head's button opens. */
+  draft: InviteDraft | null;
+  onDraft: (draft: InviteDraft | null) => void;
+  /** An invite's line as it is sent (`inviteToSend`, cloud.ts). */
+  toSend: (line: string) => string;
+  /** How many agents of theirs the reader is shown. */
+  agentsOf: (memberId: string) => number;
+  /** Show somebody's devices, or their agents, on that page. */
+  onDevices: (memberId: string) => void;
+  onAgents: (memberId: string) => void;
 }) {
-  const [people, setPeople] = useState<People | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  /** The code a fresh invite minted — on screen once, and never again. */
+  const { access, root, name, domain, held, copy, copied } = parts;
+  const { people, load, now } = held;
+  /** The code a fresh invite made: on screen once, and never again. */
   const [minted, setMinted] = useState<CloudInvited | null>(null);
-  /** Which row is asking "are you sure": `person:<id>`, `role:<id>`, `mac:<id>`, `code:<id>`. */
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  /** The invite door, its form and the code it mints. */
+  const [asking, setAsking] = useState<Asking>(null);
+  /** The invite's form, and the code it makes. */
   const top = useRef<HTMLDivElement>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setPeople(await access.people(root));
-    } catch (e) {
-      setError(errText(e));
-    }
-  }, [root, access]);
-
+  const opened = draft !== null;
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (opened) revealSoon(top);
+  }, [opened]);
 
-  // "expires in 3 h" keeps counting while the view is open.
-  useEffect(() => {
-    const h = window.setInterval(() => setNow(Date.now()), 15000);
-    return () => window.clearInterval(h);
-  }, []);
+  if (!people) return <AskingWho held={held} domain={domain} />;
 
-  /** Do something to the domain, then read the list back — the answer to
-   *  "did that work" is the list, not the call. */
-  const act = useCallback(
-    async (f: () => Promise<unknown>) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await f();
-        setConfirm(null);
-        await load();
-      } catch (e) {
-        setError(errText(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [load],
-  );
+  const act = async (change: () => Promise<unknown>) => {
+    await change();
+    setAsking(null);
+    await load();
+  };
+  const { here, invited } = rosterOf(people);
 
-  const send = useCallback(async () => {
-    if (!draft) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const invited = await access.invite(root, draft.email.trim(), draft.name.trim() || null, draft.days);
-      // The one moment the code exists in the clear: nothing here writes it
-      // down, and the domain kept only its sha256.
-      setMinted(invited);
-      setDraft(null);
-      revealSoon(top);
-      await load();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [draft, root, load, access]);
-
-  if (!people) {
-    // A domain that could not be asked says so and offers nothing: an empty
-    // roster and an Invite button would both be claims this view cannot make.
-    return error ? (
-      <div className="modal-error">{error}</div>
-    ) : (
-      <p className="cloud-hint">Asking {domain} who is here…</p>
+  const row = (m: CloudMember) => {
+    const can = personActions(people, m);
+    const code = codeOf(people, m);
+    const devices = people.devices.filter((d) => d.memberId === m.id).length;
+    const agents = agentsOf(m.id);
+    const other = m.role === "owner" ? "member" : "owner";
+    const you = m.id === people.me;
+    const again = { label: hasJoined(m) ? "Make a sign-in code…" : code ? "Make a new code…" : "Make a code…", onClick: () => onDraft({ email: m.email, name: m.name, days: 7 }) };
+    const groups: ContextMenuItem[][] = [
+      // Your own are the first list on both pages.
+      you ? [] : [
+        ...(devices > 0 ? [{ label: `See ${devices} device${devices === 1 ? "" : "s"}`, onClick: () => onDevices(m.id) }] : []),
+        ...(agents > 0 ? [{ label: `See ${agents} agent${agents === 1 ? "" : "s"}`, onClick: () => onAgents(m.id) }] : []),
+      ],
+      [
+        ...(can.role ? [{ label: other === "owner" ? "Make an owner…" : "Make a member…", onClick: () => setAsking({ id: m.id, about: "role" }) }] : []),
+        ...(can.code ? [again] : []),
+        ...(can.withdraw ? [{ label: "Withdraw the code…", onClick: () => setAsking({ id: m.id, about: "withdraw" }) }] : []),
+      ],
+      can.remove ? [{ label: `Remove from ${name}…`, danger: true, onClick: () => setAsking({ id: m.id, about: "remove" }) }] : [],
+    ];
+    const about = asking?.id === m.id && !draft ? asking.about : null;
+    const no = () => setAsking(null);
+    return (
+      <AccessRow
+        key={m.id}
+        testid={`person-${m.id}`}
+        mark={<Avatar name={nameOf(m)} size={30} />}
+        name={nameOf(m)}
+        tag={you ? "you" : null}
+        line={personLine(people, m, now)}
+        side={ROLES[m.role]}
+        action={groups.some((g) => g.length > 0) ? <MoreMenu about={nameOf(m)} groups={groups} testid={`person-more-${m.id}`} /> : <span className="access-more-none" />}
+        under={
+          about === "role" ? (
+            <Confirm testid={`set-role-${m.id}`} text={roleText(other)} yes={other === "owner" ? "Make an owner" : "Make a member"} danger={false} onNo={no} onYes={() => act(() => access.setRole(root, m.id, other))} />
+          ) : about === "withdraw" && code ? (
+            <Confirm testid={`withdraw-${m.id}`} text={WITHDRAW_TEXT} yes="Withdraw the code" onNo={no} onYes={() => act(() => access.withdrawInvite(root, code.id))} />
+          ) : about === "remove" ? (
+            <Confirm testid={`remove-person-${m.id}`} text={removePersonText(name, m.role)} yes={`Remove ${nameOf(m)}`} onNo={no} onYes={() => act(() => access.revokePerson(root, m.id))} />
+          ) : null
+        }
+      />
     );
-  }
-
-  const { members, invites } = people;
-  const canInvite = may(people, "people.invite");
-  const canRemove = may(people, "people.remove");
-  const canSetRoles = may(people, "people.roles");
-  const canAgents = may(people, "agents.own");
-  const canDevices = may(people, "devices.own");
-  // The page showing: one the domain does not offer this person falls back
-  // to People.
-  const showing: AccessTab = tab === "devices" ? (canDevices ? tab : "people") : tab === "agents" ? (canAgents ? tab : "people") : "people";
-  const macsOf = (m: CloudMember) => people.devices.filter((d) => d.memberId === m.id);
+  };
 
   return (
     <>
-      <div
-        className="cloud-stack"
-        data-testid="pane-people"
-        hidden={showing !== "people"}
-      >
-        <p className="cloud-hint" data-testid="people-intro">
-          {canInvite
-            ? `Everyone in ${name}. Each works in it from devices of their own. You let someone in with an invite code, and they stay until an owner removes them.`
-            : `Everyone in ${name}. Each works in it from devices of their own. An owner invites people and removes them.`}
-        </p>
-
-        {canInvite && (
-          <div className="cloud-stack" ref={top}>
-            {minted && (
-              <div className="cloud-card cloud-card--ok" data-testid="minted-invite">
-                <div className="cloud-card-title">A code for {minted.invite.email}</div>
-                <pre className="cloud-code" data-testid="invite-code">
-                  {minted.code}
-                </pre>
-                <p className="cloud-hint" data-testid="invite-terms">
-                  The code works once, for {timeUntil(minted.invite.expiresAt, now)}. Their access lasts
-                  until an owner removes them.
-                </p>
-                <p className="cloud-hint">
-                  Send the whole line: it carries the address too, and they join with one paste. This
-                  is the only time the code is shown — {domain} kept nothing but its fingerprint, so
-                  nobody, you included, can read it back.
-                </p>
-                <div className="modal-buttons">
-                  <button className="modal-btn is-primary" data-testid="copy-invite-line" onClick={() => copy("invite-line", toSend(minted.blob))}>
-                    {copied === "invite-line" ? "Copied ✓" : "Copy the line to send"}
-                  </button>
-                  <button className="modal-btn" onClick={() => copy("invite-code", minted.code)}>
-                    {copied === "invite-code" ? "Copied ✓" : "Copy the code alone"}
-                  </button>
-                  <button className="modal-btn" data-testid="minted-done" onClick={() => setMinted(null)}>
-                    Done
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {draft ? (
-              <div className="cloud-card" data-testid="invite-form">
-                <div className="cloud-card-title">Invite someone to {name}</div>
-                <div className="modal-field">
-                  <div className="modal-field-label">Their email</div>
-                  <input
-                    className="modal-field-input"
-                    data-testid="invite-email"
-                    placeholder="them@example.com"
-                    value={draft.email}
-                    spellCheck={false}
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-                  />
-                </div>
-                <div className="modal-field">
-                  <div className="modal-field-label">Their name (optional)</div>
-                  <input
-                    className="modal-field-input"
-                    data-testid="invite-name"
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                  />
-                </div>
-                <div className="modal-field">
-                  <div className="modal-field-label">The code is good for</div>
-                  <select
-                    className="modal-field-input"
-                    data-testid="invite-days"
-                    value={draft.days}
-                    onChange={(e) => setDraft({ ...draft, days: Number(e.target.value) })}
-                  >
-                    {EXPIRY_CHOICES.map((c) => (
-                      <option key={c.days} value={c.days}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <p className="cloud-hint">
-                  Only the code runs out. Once they have joined, their access lasts until an owner
-                  removes them.{" "}
-                  {may(people, "people.recover")
-                    ? "Inviting somebody already here gives them a fresh code and stops the one they had. Inviting somebody who was removed brings them back as the same person."
-                    : "A new code for somebody who has already signed in is theirs to make, or the workspace superadmin’s."}
-                </p>
-                <div className="modal-buttons">
-                  <button
-                    className="modal-btn is-primary"
-                    data-testid="invite-send"
-                    disabled={busy || !draft.email.trim()}
-                    onClick={() => void send()}
-                  >
-                    {busy ? "Making a code…" : "Make a code"}
-                  </button>
-                  <button className="modal-btn" disabled={busy} onClick={() => setDraft(null)}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="cloud-actions">
-                <button
-                  className="modal-btn is-primary"
-                  data-testid="invite-open"
-                  onClick={() => {
-                    setMinted(null);
-                    setDraft({ email: "", name: "", days: 7 });
-                    revealSoon(top);
-                  }}
-                >
-                  Invite someone
-                </button>
-                <span className="cloud-hint">They join with one line you send them.</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="cloud-section-label">
-          {members.length} {members.length === 1 ? "person" : "people"}
+      {(minted || draft) && (
+        <div className="cloud-stack" ref={top}>
+          {minted && !draft && (
+            <Minted minted={minted} domain={domain} now={now} toSend={toSend} copy={copy} copied={copied} onDone={() => setMinted(null)} />
+          )}
+          {draft && (
+            <InviteForm
+              {...parts}
+              people={people}
+              draft={draft}
+              onDraft={onDraft}
+              onMade={(made) => {
+                setMinted(made);
+                setAsking(null);
+                onDraft(null);
+                revealSoon(top);
+                void load();
+              }}
+            />
+          )}
         </div>
-        {members.length === 0 ? (
-          <p className="cloud-hint" data-testid="people-empty">
-            Nobody but you yet.
-          </p>
-        ) : (
-          <ul className="cloud-people" data-testid="people-list">
-            {members.map((m) => {
-              const macs = macsOf(m);
-              const waiting = invites.some((i) => i.memberId === m.id);
-              const you = m.id === people.me;
-              // Nobody changes their own row, and nobody the superadmin's: the
-              // domain refuses both, so neither is offered. Nor does anybody
-              // but the superadmin sign out a device of theirs.
-              const changeable = !you && m.role !== "superadmin";
-              const signsOut = you || m.role !== "superadmin";
-              return (
-                <li className="cloud-person" key={m.id} data-testid={`person-${m.id}`}>
-                  <div className="cloud-person-head">
-                    <span className="cloud-person-name">{m.name || m.email}</span>
-                    {you && <span className="cloud-person-tag">you</span>}
-                    {m.role !== "member" && <span className="cloud-person-tag">{m.role}</span>}
-                    <span className="cloud-person-email">{m.email}</span>
-                  </div>
-                  <div className="cloud-hint">
-                    {m.devices === 0
-                      ? waiting
-                        ? "Invited — no device has traded the code in yet."
-                        : "No device signed in."
-                      : `${m.devices} device${m.devices === 1 ? "" : "s"}`}
-                    {m.lastSeenAt != null && ` · seen ${timeAgo(m.lastSeenAt, now)}`}
-                  </div>
-                  {macs.length > 0 && (
-                    <ul className="cloud-macs">
-                      {macs.map((d) => {
-                        // This device's own sign-in: the row it redeemed.
-                        const thisMac = d.id === people.tokenId;
-                        return (
-                          <li className="cloud-mac-row" key={d.id} data-testid={`mac-${d.id}`}>
-                            <span className="cloud-mac-name">{d.deviceName || "A device"}</span>
-                            {thisMac && <span className="cloud-person-tag">this {backend.device}</span>}
-                            <span className="cloud-presence-what">joined {timeAgo(d.createdAt, now)}</span>
-                            {/* Never this one: signing it out would delete the
-                                copy being looked at. Disconnect, or a browser's
-                                own Sign out, is the way to leave from here. */}
-                            {thisMac || !signsOut ? null : confirm === `mac:${d.id}` ? (
-                              <span className="cloud-inline-confirm">
-                                <span className="cloud-hint">{signedOutSentence(name)}</span>
-                                <button
-                                  className="modal-btn is-danger-solid"
-                                  data-testid={`revoke-mac-yes-${d.id}`}
-                                  disabled={busy}
-                                  onClick={() => void act(() => access.revokeDevice(root, d.id))}
-                                >
-                                  Sign out
-                                </button>
-                                <button className="modal-btn" disabled={busy} onClick={() => setConfirm(null)}>
-                                  Cancel
-                                </button>
-                              </span>
-                            ) : (
-                              <button
-                                className="modal-btn"
-                                data-testid={`revoke-mac-${d.id}`}
-                                onClick={() => setConfirm(`mac:${d.id}`)}
-                              >
-                                Sign out
-                              </button>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                  {changeable && (canSetRoles || canRemove) && (
-                    <div className="cloud-actions">
-                      {canSetRoles &&
-                        (confirm === `role:${m.id}` ? (
-                          <span className="cloud-inline-confirm">
-                            <span className="cloud-hint">
-                              {m.role === "owner"
-                                ? "They keep working here, and stop being able to invite or remove people. Codes nobody has used yet are withdrawn."
-                                : "They will be able to invite and remove people, and make other owners."}
-                            </span>
-                            <button
-                              className="modal-btn is-primary"
-                              data-testid={`set-role-yes-${m.id}`}
-                              disabled={busy}
-                              onClick={() =>
-                                void act(() => access.setRole(root, m.id, m.role === "owner" ? "member" : "owner"))
-                              }
-                            >
-                              {m.role === "owner" ? "Make a member" : "Make an owner"}
-                            </button>
-                            <button className="modal-btn" disabled={busy} onClick={() => setConfirm(null)}>
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            className="modal-btn"
-                            data-testid={`set-role-${m.id}`}
-                            onClick={() => setConfirm(`role:${m.id}`)}
-                          >
-                            {m.role === "owner" ? "Make a member" : "Make an owner"}
-                          </button>
-                        ))}
-                      {canRemove &&
-                        (confirm === `person:${m.id}` ? (
-                          <span className="cloud-inline-confirm">
-                            <span className="cloud-hint">
-                              Their code stops working, and every device they signed in on is signed out, and
-                              deletes what it keeps of {name}, the next time it is used. Nothing in the
-                              cloud is deleted, and their name stays on what they wrote.
-                              {m.role === "owner" && " Codes nobody has used yet are withdrawn with them."}
-                            </span>
-                            <button
-                              className="modal-btn is-danger-solid"
-                              data-testid={`remove-person-yes-${m.id}`}
-                              disabled={busy}
-                              onClick={() => void act(() => access.revokePerson(root, m.id))}
-                            >
-                              Remove
-                            </button>
-                            <button className="modal-btn" disabled={busy} onClick={() => setConfirm(null)}>
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            className="modal-btn is-danger-outline"
-                            data-testid={`remove-person-${m.id}`}
-                            onClick={() => setConfirm(`person:${m.id}`)}
-                          >
-                            Remove from {name}
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
+      )}
+      <section className="integ-section">
+        <h3 data-testid="people-count">
+          {here.length} {here.length === 1 ? "person" : "people"}
+        </h3>
+        <ul className="integ-rows access-list" data-testid="people-list">
+          {here.map(row)}
+        </ul>
+      </section>
+      {invited.length > 0 && (
+        <section className="integ-section">
+          <h3>Invited, not here yet</h3>
+          <ul className="integ-rows access-list" data-testid="invited-list">
+            {invited.map(row)}
           </ul>
-        )}
-
-        {canInvite && invites.length > 0 && (
-          <>
-            <div className="cloud-section-label">Codes nobody has used yet</div>
-            <ul className="cloud-people" data-testid="invite-list">
-              {invites.map((i) => (
-                <li className="cloud-person" key={i.id} data-testid={`invite-${i.id}`}>
-                  <div className="cloud-person-head">
-                    <span className="cloud-person-name">{i.name || i.email}</span>
-                    <span className="cloud-person-email">{i.email}</span>
-                  </div>
-                  <div className="cloud-hint">the code runs out in {timeUntil(i.expiresAt, now)}</div>
-                  <div className="cloud-actions">
-                    {mayInviteAgain(people, i.memberId) && (
-                      <button
-                        className="modal-btn"
-                        data-testid={`reinvite-${i.id}`}
-                        onClick={() => {
-                          setMinted(null);
-                          setDraft({ email: i.email, name: i.name, days: 7 });
-                          revealSoon(top);
-                        }}
-                      >
-                        New code
-                      </button>
-                    )}
-                    {confirm === `code:${i.id}` ? (
-                      <span className="cloud-inline-confirm">
-                        <span className="cloud-hint">The code stops working; they stay invited to nothing.</span>
-                        <button
-                          className="modal-btn is-danger-solid"
-                          data-testid={`withdraw-yes-${i.id}`}
-                          disabled={busy}
-                          onClick={() => void act(() => access.withdrawInvite(root, i.id))}
-                        >
-                          Withdraw
-                        </button>
-                        <button className="modal-btn" disabled={busy} onClick={() => setConfirm(null)}>
-                          Cancel
-                        </button>
-                      </span>
-                    ) : (
-                      <button
-                        className="modal-btn"
-                        data-testid={`withdraw-${i.id}`}
-                        onClick={() => setConfirm(`code:${i.id}`)}
-                      >
-                        Withdraw
-                      </button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        {error && <div className="modal-error">{error}</div>}
-      </div>
-
-      {canDevices && (
-        <div className="cloud-stack" data-testid="pane-devices" hidden={showing !== "devices"}>
-          <CloudDevices
-            access={access}
-            root={root}
-            name={name}
-            domain={domain}
-            browserAt={browserAt}
-            people={people}
-            reload={load}
-            now={now}
-            copy={copy}
-            copied={copied}
-          />
-        </div>
+        </section>
       )}
-
-      {canAgents && (
-        <div className="cloud-stack" data-testid="pane-agents" hidden={showing !== "agents"}>
-          <CloudAgents
-            access={access}
-            root={root}
-            domain={domain}
-            people={members}
-            everyone={may(people, "agents.manage")}
-            copy={copy}
-            copied={copied}
-            onWebhook={onWebhook}
-            webhookOf={webhookOf}
-          />
-        </div>
-      )}
+      {held.error && <div className="modal-error">{held.error}</div>}
+      {people.members.length === 1 && <p className="integ-note">Nobody but you yet.</p>}
     </>
+  );
+}
+
+/* ---------- An invite ---------- */
+
+function InviteForm({ access, root, name, people, draft, onDraft, onMade }: Parts & { people: People; draft: InviteDraft; onDraft: (draft: InviteDraft | null) => void; onMade: (invited: CloudInvited) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const note = inviteNote(people, name, draft.email);
+  const setDraft = (change: Partial<InviteDraft>) => onDraft({ ...draft, ...change });
+  const send = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      // The one moment the code exists in the clear: nothing here writes it
+      // down, and the domain kept only its sha256.
+      onMade(await access.invite(root, draft.email.trim(), draft.name.trim() || null, draft.days));
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="cloud-card access-form"
+      data-testid="invite-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
+    >
+      <div className="cloud-card-title">Invite someone to {name}</div>
+      <div className="access-fields">
+        <label className="modal-field">
+          <span className="modal-field-label">Their email</span>
+          <input
+            className="modal-field-input"
+            data-testid="invite-email"
+            placeholder="them@example.com"
+            value={draft.email}
+            autoFocus
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            onChange={(e) => setDraft({ email: e.target.value })}
+          />
+        </label>
+        <label className="modal-field">
+          <span className="modal-field-label">Their name (optional)</span>
+          <input className="modal-field-input" data-testid="invite-name" value={draft.name} onChange={(e) => setDraft({ name: e.target.value })} />
+        </label>
+      </div>
+      <p className="integ-note" data-testid="invite-note">
+        {note.text}
+      </p>
+      <div className="access-form-foot">
+        <label className="access-days">
+          The code is good for
+          <select className="modal-field-input" data-testid="invite-days" value={draft.days} onChange={(e) => setDraft({ days: Number(e.target.value) })}>
+            {EXPIRY_CHOICES.map((c) => (
+              <option key={c.days} value={c.days}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="access-confirm-buttons">
+          <button type="button" className="modal-btn" disabled={busy} onClick={() => onDraft(null)}>
+            Cancel
+          </button>
+          <button type="submit" className="modal-btn is-primary" data-testid="invite-send" disabled={busy || !draft.email.trim() || !note.may}>
+            {busy ? "Making the line…" : "Make the line to send"}
+          </button>
+        </span>
+      </div>
+      {error && <div className="modal-error">{error}</div>}
+    </form>
+  );
+}
+
+/** The line a fresh invite is, shown once. */
+function Minted({ minted, domain, now, toSend, copy, copied, onDone }: { minted: CloudInvited; domain: string; now: number; toSend: (line: string) => string; copy: (key: string, text: string) => void; copied: string | null; onDone: () => void }) {
+  return (
+    <div className="cloud-card cloud-card--ok" data-testid="minted-invite">
+      <div className="cloud-card-title">Send this line to {minted.invite.name || minted.invite.email}</div>
+      <pre className="cloud-code cloud-code--line" data-testid="invite-line">
+        {minted.blob}
+      </pre>
+      <p className="integ-note" data-testid="invite-terms">
+        They paste it whole in Doklin, under Join a workspace. It works once, for {timeUntil(minted.invite.expiresAt, now)}, and this is the only time it is shown: {domain} kept nothing
+        but its fingerprint.
+      </p>
+      <div className="modal-buttons">
+        <button className="modal-btn is-primary" data-testid="copy-invite-line" onClick={() => copy("invite-line", toSend(minted.blob))}>
+          {copied === "invite-line" ? "Copied ✓" : "Copy the line"}
+        </button>
+        <button className="modal-btn" data-testid="copy-invite-code" onClick={() => copy("invite-code", minted.code)}>
+          {copied === "invite-code" ? "Copied ✓" : "Copy the code alone"}
+        </button>
+        <button className="modal-btn" data-testid="minted-done" onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
   );
 }

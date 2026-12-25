@@ -46,7 +46,7 @@ import {
 } from "./cloud";
 import { integrationPage, type IntegrationAt } from "./CloudIntegrations";
 import CloudPanel from "./CloudPanel";
-import type { WebhookAt } from "./CloudWebhook";
+import type { AgentAt } from "./CloudAgents";
 import InfoDialog from "./InfoDialog";
 import ShareChip from "./ShareChip";
 import ShareDialog, { type ShareTarget } from "./ShareDialog";
@@ -1468,7 +1468,7 @@ export default function App() {
   // the event that announced it; the Sync page lists them.
   const [cloudPage, setCloudPage] = useState<CloudPage | null>(null);
   const [cloudIntegration, setCloudIntegration] = useState<IntegrationAt>(null);
-  const [cloudAgent, setCloudAgent] = useState<WebhookAt>(null);
+  const [cloudAgent, setCloudAgent] = useState<AgentAt>(null);
   const [cloudSetup, setCloudSetup] = useState<CloudSetupMode | null>(null);
   // The workspace's own surfaces, reached from its menu and its sections:
   // the Share dialog, with the folder or the document it is open on.
@@ -1572,8 +1572,8 @@ export default function App() {
     setCloudPage(page ?? cloudOpening(cloudForRootRef.current, backend.worker != null));
   }, []);
   // The webhook of one of the reader's agents, in it.
-  const openWebhook = useCallback((agent: NonNullable<WebhookAt>) => {
-    setCloudAgent(agent);
+  const openWebhook = useCallback((agent: { id: string; name: string }) => {
+    setCloudAgent({ page: "webhook", ...agent });
     setCloudPage("agents");
   }, []);
   // Stopping from the sidebar is immediate and undoable: the toast's Undo
@@ -8946,8 +8946,8 @@ export default function App() {
           onPage={setCloudPage}
           integration={cloudIntegration}
           onIntegration={setCloudIntegration}
-          webhook={cloudAgent}
-          onWebhook={setCloudAgent}
+          agent={cloudAgent}
+          onAgent={setCloudAgent}
           onTaggable={() => readDirectory(false)}
           pendingDeletePaths={
             pendingDeletes && pendingDeletes.root === workspaceRoot ? pendingDeletes.paths : []

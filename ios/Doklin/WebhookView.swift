@@ -2,19 +2,13 @@ import DoklinKit
 import SwiftUI
 
 // The webhook of one agent: where Doklin calls it, and what about. Reached
-// from its row under Agents, and by a notification of one that stopped. What
+// from the agent's own screen, and by a notification of one that stopped. What
 // the screens say is DoklinKit's `WebhookWords`; what each service calls
 // things, and what its person does there, is the domain's (`WebhookSetup`).
 // The Mac's page (src/CloudWebhook.tsx: change both).
 //
 // Only for an agent of one's own. The address and the key are never shown
 // again, here or anywhere.
-
-/// The agent a webhook's screens are of.
-struct WebhookAgent: Hashable {
-    let id: String
-    let name: String
-}
 
 /// What a row of the webhook's screen leads to.
 enum WebhookPart: Hashable {
@@ -25,7 +19,7 @@ enum WebhookPart: Hashable {
 /* ---------- The webhook's screen ---------- */
 
 struct WebhookView: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
     @Binding var path: [Route]
 
@@ -283,7 +277,7 @@ private struct WebhookFolderWords {
 /// kept once a test call was taken. `service`: the one it has, where only
 /// the address changes.
 private struct WebhookSheet: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
     let done: (String) -> Void
 
@@ -294,7 +288,7 @@ private struct WebhookSheet: View {
     @State private var problem: String?
     @State private var busy = false
 
-    init(agent: WebhookAgent, workspace: Workspace, service: String?, done: @escaping (String) -> Void) {
+    init(agent: AgentRef, workspace: Workspace, service: String?, done: @escaping (String) -> Void) {
         self.agent = agent
         self.workspace = workspace
         self.done = done
@@ -471,7 +465,7 @@ private struct WebhookLines: View {
 /// A login to be kept as a secret where the agent runs. Shown this once.
 /// `words`: where it goes, as the domain says it.
 private struct WebhookLogin: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
     let words: String
 
@@ -521,7 +515,7 @@ private struct WebhookLogin: View {
 
 /// A login for an agent whose runs start on a new computer each time.
 struct WebhookLoginView: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
 
     private var words: String? {
@@ -541,7 +535,7 @@ struct WebhookLoginView: View {
 
 /// A new key for the address there is.
 struct WebhookKeyView: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
 
     @Environment(\.dismiss) private var dismiss
@@ -610,7 +604,7 @@ struct WebhookKeyView: View {
 
 /// The last calls, and what became of each.
 struct WebhookCallsView: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
     @Binding var path: [Route]
 
@@ -672,7 +666,7 @@ struct WebhookCallsView: View {
 /// How many files were added to a folder lately: what being called about it
 /// comes to.
 private struct WebhookAdded: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
     let folder: IntegrationFolder?
 
@@ -692,7 +686,7 @@ private struct WebhookAdded: View {
 /// What an agent is called about in a folder: a switch for each. `fixed`:
 /// the one that is not to be turned off.
 private struct WebhookKinds: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let service: String
     let folder: WebhookFolder
     let fixed: FolderKind?
@@ -719,7 +713,7 @@ private struct WebhookKinds: View {
 /// A folder the agent is called about: each switch holds from the moment it
 /// is turned.
 struct WebhookFolderView: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
     let at: IntegrationFolder
 
@@ -788,7 +782,7 @@ struct WebhookFolderView: View {
 
 /// A folder to be called about: which, and what about.
 struct WebhookAddFolderView: View {
-    let agent: WebhookAgent
+    let agent: AgentRef
     let workspace: Workspace
 
     @Environment(\.dismiss) private var dismiss

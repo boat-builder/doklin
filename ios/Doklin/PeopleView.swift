@@ -1,17 +1,23 @@
 import DoklinKit
 import SwiftUI
 
-/// Everyone in the workspace, each on a device of their own. Everybody sees
-/// who is here; an owner also lets people in with a code, takes access away,
-/// makes other owners, and signs out anybody's devices. What is offered is
-/// what the domain said this person may do, asked as the screen opens.
+/// Everyone in the workspace, on a line each: who they are, when they were
+/// last here, and their role. An owner invites somebody from the top, and has
+/// a menu on each of the others: their devices and their agents, which are
+/// screens of their own, their role, a code, and taking their access away.
+/// Whoever is invited and has not come is listed apart. What is offered is
+/// what the domain said this person may do, asked as the screen opens; what
+/// it says is DoklinKit's `AccessWords`. The Mac's page
+/// (src/CloudPeople.tsx: change both).
 struct PeopleView: View {
+    @Binding private var path: [Route]
     @State private var model: PeopleModel
     @State private var inviting: InviteDraft?
     @State private var question: Question?
     @State private var now = Clock.now
 
-    init(workspace: Workspace) {
+    init(workspace: Workspace, path: Binding<[Route]>) {
+        _path = path
         _model = State(initialValue: PeopleModel(workspace: workspace))
     }
 
@@ -27,7 +33,21 @@ struct PeopleView: View {
         }
         .navigationTitle("People")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if model.people?.may("people.invite") == true {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        inviting = InviteDraft()
+                    } label: {
+                        Label("Invite someone", systemImage: "person.badge.plus")
+                    }
+                    .accessibilityIdentifier("invite-open")
+                }
+            }
+        }
         .task { await model.load() }
+        // How many agents each has, which their menu says.
+        .task { await workspace.agentAccess.load() }
         .ticking($now)
         .sheet(item: $inviting) { draft in
             InviteSheet(model: model, draft: draft)
@@ -44,54 +64,33 @@ struct PeopleView: View {
     }
 
     private func rows(_ people: People) -> some View {
-        List {
+        let (here, invited) = AccessWords.roster(of: people)
+        return List {
             Section {
             } header: {
-                Intro(people.may("people.invite")
-                    ? "Everyone in \(workspace.name). Each has a copy of it on a device of their own, kept in step with yours. You let someone in with an invite code, and they stay until an owner removes them."
-                    : "Everyone in \(workspace.name). Each has a copy of it on a device of their own, kept in step with yours. An owner invites people and removes them.")
+                Intro(AccessWords.peopleLede(workspace.name))
             }
-            if let invited = model.invited {
+            if let made = model.invited {
                 OnceCard(
-                    title: "A code for \(invited.invite.email)",
-                    shown: invited.blob,
-                    copyLabel: "Copy the line to send",
-                    alsoCopy: ("Copy the code alone", invited.code),
+                    title: "Send this line to \(made.invite.name.isEmpty ? made.invite.email : made.invite.name)",
+                    shown: made.blob,
+                    copyLabel: "Copy the line",
+                    alsoCopy: ("Copy the code alone", made.code),
                     words: [
-                        "The code works once, for \(Clock.left(invited.invite.expiresAt, now: now)). Their access lasts until an owner removes them.",
-                        "Send the whole line: it carries the address too, and they join with one paste. This is the only time the code is shown — \(workspace.domain) kept nothing but its fingerprint, so nobody, you included, can read it back.",
+                        "They paste it whole in Doklin, under Join a workspace. It works once, for \(Clock.left(made.invite.expiresAt, now: now)), and this is the only time it is shown: \(workspace.domain) kept nothing but its fingerprint.",
                     ]
                 ) { model.invited = nil }
             }
-
-            if people.may("people.invite") {
-                Section {
-                    Button("Invite someone") {
-                        model.invited = nil
-                        inviting = InviteDraft()
-                    }
-                    .accessibilityIdentifier("invite-open")
-                } footer: {
-                    Text("They join with one line you send them.")
-                }
+            Section {
+                ForEach(here) { row($0, in: people) }
+            } header: {
+                Text("\(here.count) \(here.count == 1 ? "person" : "people")")
+            } footer: {
+                if people.members.count == 1 { Text("Nobody but you yet.") }
             }
-
-            if people.members.isEmpty {
-                Section("0 people") { Hint("Nobody but you yet.") }
-            }
-            ForEach(Array(people.members.enumerated()), id: \.element.id) { index, member in
-                Section {
-                    person(member, in: people)
-                } header: {
-                    if index == 0 { Text("\(people.members.count) \(people.members.count == 1 ? "person" : "people")") }
-                }
-            }
-
-            if people.may("people.invite"), !people.invites.isEmpty {
-                Section("Codes nobody has used yet") {
-                    ForEach(people.invites) { invite in
-                        code(invite, in: people)
-                    }
+            if !invited.isEmpty {
+                Section("Invited, not here yet") {
+                    ForEach(invited) { row($0, in: people) }
                 }
             }
         }
@@ -101,128 +100,92 @@ struct PeopleView: View {
 
     /* ---------- A person ---------- */
 
-    @ViewBuilder private func person(_ member: MemberRecord, in people: People) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            NameLine(
-                name: member.name.isEmpty ? member.email : member.name,
-                tags: (people.isYou(member) ? ["you"] : []) + (member.role == "member" ? [] : [member.role])
-            )
-            if !member.name.isEmpty {
-                Text(member.email)
+    private func row(_ member: MemberRecord, in people: People) -> some View {
+        let name = AccessWords.nameOf(member)
+        return HStack(spacing: 4) {
+            HStack(spacing: 4) {
+                AccessLine(name: name, tags: people.isYou(member) ? ["you"] : [], line: AccessWords.personLine(member, in: people, now: now)) {
+                    PersonMark(name: name, size: 30)
+                }
+                Text(AccessWords.role(member))
                     .font(.footnote)
                     .foregroundStyle(Theme.text2)
             }
-            Hint(people.summary(of: member, now: now))
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("person-\(member.email)")
-
-        ForEach(people.devices(of: member)) { device in
-            deviceRow(device, of: member, in: people)
-        }
-
-        if people.changeable(member) {
-            if people.may("people.roles") {
-                Button(member.role == "owner" ? "Make a member" : "Make an owner") {
-                    question = roleQuestion(member)
-                }
-                .disabled(model.busy)
-            }
-            if people.may("people.remove") {
-                Button("Remove from \(workspace.name)", role: .destructive) {
-                    question = removeQuestion(member)
-                }
-                .disabled(model.busy)
-            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("person-\(member.email)")
+            menu(member, called: name, in: people)
         }
     }
 
-    private func deviceRow(_ device: DeviceRecord, of member: MemberRecord, in people: People) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                NameLine(name: device.label, tags: people.isThisDevice(device) ? ["this iPhone"] : [])
-                    .font(.subheadline)
-                Hint("joined \(Clock.ago(device.createdAt, now: now))")
-            }
-            .padding(.leading, 12)
-            Spacer(minLength: 8)
-            // Never this iPhone: signing it out would delete the copy being
-            // looked at. Removing the workspace from this iPhone is how. Nor
-            // anybody's but the superadmin a device of theirs.
-            if !people.isThisDevice(device), people.signsOut(devicesOf: member) {
-                Button("Sign out") {
-                    question = signOutQuestion(device)
-                }
-                .buttonStyle(.borderless)
-                .disabled(model.busy)
-            }
-        }
-    }
-
-    private func roleQuestion(_ member: MemberRecord) -> Question {
-        let name = member.name.isEmpty ? member.email : member.name
-        return member.role == "owner"
-            ? Question(
-                "Make \(name) a member?",
-                "They keep working here, and stop being able to invite or remove people. Codes nobody has used yet are withdrawn.",
-                button: "Make a member", destructive: false
-            ) { await model.flipRole(of: member) }
-            : Question(
-                "Make \(name) an owner?",
-                "They will be able to invite and remove people, and make other owners.",
-                button: "Make an owner", destructive: false
-            ) { await model.flipRole(of: member) }
-    }
-
-    private func removeQuestion(_ member: MemberRecord) -> Question {
-        let name = member.name.isEmpty ? member.email : member.name
-        var words = "Their code stops working, and every device they signed in on stops syncing and deletes its copy of \(workspace.name) the next time Doklin runs there. Nothing in the cloud is deleted, and their name stays on what they wrote."
-        if member.role == "owner" { words += " Codes nobody has used yet are withdrawn with them." }
-        return Question("Remove \(name) from \(workspace.name)?", words, button: "Remove") { await model.remove(member) }
-    }
-
-    private func signOutQuestion(_ device: DeviceRecord) -> Question {
-        Question(
-            device.signOutTitle,
-            "It stops syncing, and deletes its copy of \(workspace.name) the next time Doklin runs there.",
-            button: "Sign out"
-        ) { await model.signOut(device) }
-    }
-
-    /* ---------- A code nobody has used ---------- */
-
-    @ViewBuilder private func code(_ invite: InviteRecord, in people: People) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            NameLine(name: invite.name.isEmpty ? invite.email : invite.name)
-            if !invite.name.isEmpty {
-                Text(invite.email)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text2)
-            }
-            Hint("the code runs out in \(Clock.left(invite.expiresAt, now: now))")
-            HStack(spacing: 20) {
-                if people.mayInviteAgain(invite.memberId) {
-                    Button("New code") {
-                        model.invited = nil
-                        inviting = InviteDraft(email: invite.email, name: invite.name)
+    /// What can be done with a person, behind one button at the row's end.
+    @ViewBuilder private func menu(_ member: MemberRecord, called name: String, in people: People) -> some View {
+        let can = AccessWords.actions(on: member, in: people)
+        // One's own devices and agents are the first list on both screens.
+        let devices = people.isYou(member) ? 0 : people.devices.filter { $0.memberId == member.id }.count
+        let agents = people.isYou(member) ? 0 : workspace.agentAccess.count(of: member)
+        if !can.none || devices > 0 || agents > 0 {
+            Menu {
+                Section {
+                    if devices > 0 {
+                        Button("See \(devices) device\(devices == 1 ? "" : "s")") { path.append(.devices(of: member.id)) }
+                    }
+                    if agents > 0 {
+                        Button("See \(agents) agent\(agents == 1 ? "" : "s")") { path.append(.agents(of: member.id)) }
                     }
                 }
-                Button("Withdraw", role: .destructive) {
-                    question = Question(
-                        "Withdraw the code for \(invite.name.isEmpty ? invite.email : invite.name)?",
-                        "The code stops working; they stay invited to nothing.",
-                        button: "Withdraw"
-                    ) { await model.withdraw(invite) }
+                Section {
+                    if can.role {
+                        Button(member.role == "owner" ? "Make a member…" : "Make an owner…") { question = roleQuestion(member, called: name) }
+                    }
+                    if can.code {
+                        Button(codeLabel(member, in: people)) { inviting = InviteDraft(email: member.email, name: member.name) }
+                    }
+                    if can.withdraw, let code = AccessWords.code(of: member, in: people) {
+                        Button("Withdraw the code…") {
+                            question = Question("Withdraw the code for \(name)?", AccessWords.withdrawText, button: "Withdraw the code") {
+                                await model.withdraw(code)
+                            }
+                        }
+                    }
                 }
-                .accessibilityIdentifier("withdraw-\(invite.email)")
+                Section {
+                    if can.remove {
+                        Button("Remove from \(workspace.name)…", role: .destructive) {
+                            question = Question(
+                                "Remove \(name) from \(workspace.name)?",
+                                AccessWords.removePersonText(workspace.name, owner: member.role == "owner"),
+                                button: "Remove \(name)"
+                            ) { await model.remove(member) }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(Theme.text2)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .font(.subheadline)
-            .padding(.top, 4)
             .disabled(model.busy)
+            .accessibilityLabel("What can be done with \(name)")
+            .accessibilityIdentifier("person-more-\(member.email)")
+        } else if people.may("people.remove") {
+            // As wide with a menu as without, so the roles stay in line.
+            Color.clear.frame(width: 32, height: 32)
         }
-        .padding(.vertical, 2)
+    }
+
+    private func codeLabel(_ member: MemberRecord, in people: People) -> String {
+        if AccessWords.hasJoined(member) { return "Make a sign-in code…" }
+        return AccessWords.code(of: member, in: people) == nil ? "Make a code…" : "Make a new code…"
+    }
+
+    private func roleQuestion(_ member: MemberRecord, called name: String) -> Question {
+        let owner = member.role != "owner"
+        let label = owner ? "Make an owner" : "Make a member"
+        return Question("Make \(name) \(owner ? "an owner" : "a member")?", AccessWords.roleText(owner: owner), button: label, destructive: false) {
+            await model.flipRole(of: member)
+        }
     }
 }
 
@@ -244,7 +207,10 @@ private struct InviteSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var failure: String?
 
-    private var people: People? { model.people }
+    /// What an invite to the address typed comes to.
+    private var note: InviteNote? {
+        model.people.map { AccessWords.inviteNote($0, name: model.workspace.name, email: draft.email) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -269,30 +235,30 @@ private struct InviteSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Only the code runs out. Once they have joined, their access lasts until an owner removes them. "
-                        + (people?.may("people.recover") == true
-                            ? "Inviting somebody already here gives them a fresh code and stops the one they had. Inviting somebody who was removed brings them back as the same person."
-                            : "A new code for somebody who has already signed in is theirs to make, or the workspace superadmin’s."))
+                    if let note {
+                        Text(note.text)
+                            .accessibilityIdentifier("invite-note")
+                    }
                 }
                 Section {
                     Button {
                         Task { await send() }
                     } label: {
                         HStack {
-                            Text(model.busy ? "Making a code…" : "Make a code")
+                            Text(model.busy ? "Making the line…" : "Make the line to send")
                             if model.busy {
                                 Spacer()
                                 ProgressView()
                             }
                         }
                     }
-                    .disabled(model.busy || draft.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.busy || draft.email.isBlank || note?.may == false)
                     .accessibilityIdentifier("invite-send")
                 } footer: {
                     if let failure { Text(failure).foregroundStyle(Theme.errorInk) }
                 }
             }
-            .navigationTitle("Invite someone to \(model.workspace.name)")
+            .navigationTitle("Invite someone")
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(model.busy)
             .toolbar {

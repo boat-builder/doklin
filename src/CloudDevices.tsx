@@ -1,32 +1,62 @@
-// The Devices tab of the workspace's "People, devices and agents" view.
-// A device is a Mac, an iPhone or a browser signed in as its person. Everybody
-// adds their own, as many as they have, with a code that works once — pasted
-// on the other device, it joins as them on a sign-in of its own, so any one
-// device can be signed out without touching the rest. No token is ever shown
-// or carried between two, and no device is special: the superadmin's are rows
-// like anybody's.
+// The Cloud window's Devices page. A device is a Mac, an iPhone or a browser
+// signed in as its person. Everybody adds their own, as many as they have,
+// with a code that works once: pasted on the other device, it joins as them
+// on a sign-in of its own, so any one device can be signed out without
+// touching the rest. No token is ever shown or carried between two, and no
+// device is special: the superadmin's are rows like anybody's.
 //
-// The order is the other tabs': the door and the code it ends in at the top,
-// the list under them. As everywhere in the view, no `fetch` here — the
-// backend makes every call, and the list is its `people` answer.
+// Yours is the list it opens on. An owner has a second one, other people's,
+// under the person each is signed in as, to sign out; the superadmin's are
+// theirs alone to sign out. As everywhere in the window, no `fetch` here: the
+// backend makes every call, and the lists are its `people` answer. What the
+// page says is src/accessPage.ts's. The iPhone has the same screen
+// (ios/Doklin/DevicesView.swift): change both.
 
-import { useCallback, useRef, useState } from "react";
-import {
-  revealSoon,
-  timeAgo,
-  timeUntil,
-  type CloudDeviceCode,
-  type CloudPeople,
-} from "./cloud";
+import { useCallback, useState } from "react";
+import { byPerson, deviceKind, deviceLine, deviceName, loseEveryDevice, signOutText, signsOut } from "./accessPage";
+import { AskingWho, type PeopleHeld } from "./CloudPeople";
+import { AccessRow, Confirm, Icon, PersonHeading, WhoseLists, type ListAt } from "./cloudParts";
+import { timeUntil, type CloudDevice, type CloudDeviceCode, type CloudMember } from "./cloud";
 import { backend, type CloudAccess } from "./backend";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** What signing a device out does, said before it is done. A list of devices
- *  does not say which are browsers, so this is true of each kind: a Mac or
- *  an iPhone deletes its copy, a browser what it stored. */
-export const signedOutSentence = (name: string): string =>
-  `It is signed out, and deletes what it keeps of ${name}, the next time it is used.`;
+/* ---------- Adding one ---------- */
+
+export type DeviceAdding = {
+  /** The code just made: on screen once, and never again. */
+  minted: CloudDeviceCode | null;
+  busy: boolean;
+  error: string | null;
+  add: () => Promise<void>;
+  done: () => void;
+};
+
+/** A line for another device of this person's: the head's button makes it,
+ *  and the page shows it. */
+export function useDeviceAdding(access: CloudAccess | undefined, root: string | null): DeviceAdding {
+  const [minted, setMinted] = useState<CloudDeviceCode | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const add = useCallback(async () => {
+    if (!access || root === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // The one moment the code exists in the clear: nothing here writes it
+      // down, and the domain kept only its sha256.
+      setMinted(await access.deviceCode(root));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [access, root]);
+  const done = useCallback(() => setMinted(null), []);
+  return { minted, busy, error, add, done };
+}
+
+/* ---------- The page ---------- */
 
 export default function CloudDevices({
   access,
@@ -34,174 +64,139 @@ export default function CloudDevices({
   name,
   domain,
   browserAt,
-  people,
-  reload,
-  now,
+  held,
+  adding,
+  at,
+  onAt,
   copy,
   copied,
 }: {
   access: CloudAccess;
-  /** The connected workspace's folder — every command is keyed by it. */
+  /** The connected workspace's folder: every command is keyed by it. */
   root: string;
   name: string;
   domain: string;
   /** Where the workspace opens in a browser, when the domain serves that. */
   browserAt: string | null;
-  /** The People answer: who this device is, and the devices it may be told of. */
-  people: CloudPeople;
-  /** Read that answer again — a change is done when the list says so. */
-  reload: () => Promise<void>;
-  now: number;
+  held: PeopleHeld;
+  adding: DeviceAdding;
+  /** Which list shows, and whose part of it was asked for. */
+  at: ListAt;
+  onAt: (at: ListAt) => void;
   copy: (key: string, text: string) => void;
   copied: string | null;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  /** The code a click just minted — on screen once, and never again. */
-  const [minted, setMinted] = useState<CloudDeviceCode | null>(null);
+  const { people, load, now } = held;
   /** Which row is asking "are you sure". */
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const top = useRef<HTMLDivElement>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const { minted } = adding;
 
-  const add = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      // The one moment the code exists in the clear: nothing here writes it
-      // down, and the domain kept only its sha256.
-      setMinted(await access.deviceCode(root));
-      revealSoon(top);
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [root, access]);
-
-  const signOut = useCallback(
-    async (id: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await access.revokeDevice(root, id);
-        setConfirm(null);
-        await reload();
-      } catch (e) {
-        setError(errText(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [root, reload, access],
-  );
+  if (!people) return <AskingWho held={held} domain={domain} />;
 
   const mine = people.devices.filter((d) => d.memberId === people.me);
-  const superadmin = people.members.find((m) => m.role === "superadmin");
+  const others = byPerson(people, people.devices);
+  const theirs = people.devices.length - mine.length;
+
+  const row = (d: CloudDevice, person: CloudMember | null) => {
+    const here = d.id === people.tokenId;
+    return (
+      <AccessRow
+        key={d.id}
+        testid={`device-${d.id}`}
+        mark={<Icon name={deviceKind(d)} size={18} />}
+        name={deviceName(d)}
+        tag={here ? `this ${backend.device}` : null}
+        line={deviceLine(d, now)}
+        action={
+          // Never this one: signing it out would delete the copy being looked
+          // at. Disconnect, or a browser's own Sign out, is the way to leave
+          // from here.
+          !here && (person === null || signsOut(people, person)) ? (
+            <button className="modal-btn" data-testid={`device-sign-out-${d.id}`} disabled={asking === d.id} onClick={() => setAsking(d.id)}>
+              Sign out
+            </button>
+          ) : null
+        }
+        under={
+          asking === d.id ? (
+            <Confirm
+              testid={`device-asked-${d.id}`}
+              text={signOutText(name)}
+              yes="Sign out"
+              onNo={() => setAsking(null)}
+              onYes={async () => {
+                await access.revokeDevice(root, d.id);
+                setAsking(null);
+                await load();
+              }}
+            />
+          ) : null
+        }
+      />
+    );
+  };
 
   return (
     <>
-      <p className="cloud-hint" data-testid="devices-intro">
-        Your devices in {name}: the Macs, iPhones and browsers signed in as you. Each has a sign-in
-        of its own, so any one of them can be signed out without touching the others.
-      </p>
-
-      <div className="cloud-stack" ref={top}>
-        {minted && (
-          <div className="cloud-card cloud-card--ok" data-testid="minted-device">
-            <div className="cloud-card-title">A code for another device of yours</div>
-            <pre className="cloud-code cloud-code--line" data-testid="device-line">
-              {minted.blob}
-            </pre>
-            <p className="cloud-hint" data-testid="device-terms">
-              {browserAt
-                ? `Paste this line on the other device. On a Mac or an iPhone, open Doklin and choose Join a workspace. In a browser, open ${browserAt}.`
-                : "On the other Mac or iPhone, open Doklin, choose Join a workspace and paste this line."}{" "}
-              It works once, for {timeUntil(minted.expiresAt, now)}. That device is then signed in as
-              you: it sees what you see, and you can sign it out here.
-            </p>
-            <p className="cloud-hint">
-              This is the only time the code is shown — {domain} kept nothing but its fingerprint.
-              Making another code stops this one.
-            </p>
-            <div className="modal-buttons">
-              <button className="modal-btn is-primary" data-testid="copy-device-line" onClick={() => copy("device-line", minted.blob)}>
-                {copied === "device-line" ? "Copied ✓" : "Copy the line"}
-              </button>
-              <button className="modal-btn" data-testid="minted-device-done" onClick={() => setMinted(null)}>
-                Done
-              </button>
-            </div>
-          </div>
-        )}
-
-        {!minted && (
-          <div className="cloud-actions">
-            <button className="modal-btn is-primary" data-testid="device-add" disabled={busy} onClick={() => void add()}>
-              {busy ? "Making a code…" : "Add a device"}
+      {minted && (
+        <div className="cloud-card cloud-card--ok" data-testid="minted-device">
+          <div className="cloud-card-title">Paste this line on the other device</div>
+          <pre className="cloud-code cloud-code--line" data-testid="device-line">
+            {minted.blob}
+          </pre>
+          <p className="integ-note" data-testid="device-terms">
+            On a Mac or an iPhone, open Doklin and choose Join a workspace.{browserAt && ` In a browser, open ${browserAt}.`} It works once, for {timeUntil(minted.expiresAt, now)}, and signs that
+            device in as you.
+          </p>
+          <p className="integ-note">
+            This is the only time it is shown: {domain} kept nothing but its fingerprint. Making another stops this one.
+          </p>
+          <div className="modal-buttons">
+            <button className="modal-btn is-primary" data-testid="copy-device-line" onClick={() => copy("device-line", minted.blob)}>
+              {copied === "device-line" ? "Copied ✓" : "Copy the line"}
             </button>
-            <span className="cloud-hint">
-              {browserAt
-                ? "Another Mac, an iPhone, or a browser on any computer. It joins with one line you paste there."
-                : "Another Mac, or an iPhone. It joins with one line you paste there."}
-            </span>
+            <button
+              className="modal-btn"
+              data-testid="minted-device-done"
+              onClick={() => {
+                adding.done();
+                // The device may have joined meanwhile.
+                void load();
+              }}
+            >
+              Done
+            </button>
           </div>
-        )}
-      </div>
-
-      <div className="cloud-section-label">Your devices</div>
-      {/* A card each, as the People and Agents tabs list theirs: the name
-          and its tag, what it is on a line of its own, then its action. */}
-      <ul className="cloud-people" data-testid="device-list">
-        {mine.map((d) => {
-          const thisMac = d.id === people.tokenId;
-          return (
-            <li className="cloud-person" key={d.id} data-testid={`device-${d.id}`}>
-              <div className="cloud-person-head">
-                <span className="cloud-person-name">{d.deviceName || "A device"}</span>
-                {thisMac && <span className="cloud-person-tag">this {backend.device}</span>}
-              </div>
-              <div className="cloud-hint">Joined {timeAgo(d.createdAt, now)}</div>
-              {/* Never this one: signing it out would delete the copy being
-                  looked at. Disconnect, or a browser's own Sign out, is the
-                  way to leave from here. */}
-              {!thisMac && (
-                <div className="cloud-actions">
-                  {confirm === d.id ? (
-                    <span className="cloud-inline-confirm">
-                      <span className="cloud-hint">{signedOutSentence(name)}</span>
-                      <button
-                        className="modal-btn is-danger-solid"
-                        data-testid={`device-sign-out-yes-${d.id}`}
-                        disabled={busy}
-                        onClick={() => void signOut(d.id)}
-                      >
-                        Sign out
-                      </button>
-                      <button className="modal-btn" disabled={busy} onClick={() => setConfirm(null)}>
-                        Cancel
-                      </button>
-                    </span>
-                  ) : (
-                    <button className="modal-btn" data-testid={`device-sign-out-${d.id}`} onClick={() => setConfirm(d.id)}>
-                      Sign out
-                    </button>
-                  )}
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="cloud-section-label">If you lose every device</div>
-      <p className="cloud-hint" data-testid="lose-every-device">
-        {people.role === "superadmin"
-          ? `On a new Mac: the gear → Cloud… → Recover with your Cloudflare account. An agent puts a fresh key on ${domain}’s worker, and that Mac signs in as you.`
-          : superadmin
-            ? `${superadmin.name || superadmin.email}, the superadmin, can make you a new code to join with.`
-            : "The workspace’s superadmin can make you a new code to join with."}
-      </p>
-      {error && <div className="modal-error">{error}</div>}
+        </div>
+      )}
+      {adding.error && <div className="modal-error">{adding.error}</div>}
+      <WhoseLists what="Whose devices" at={at} onAt={onAt} counts={{ mine: mine.length, ...(theirs > 0 ? { others: theirs } : {}) }} testid="devices-whose">
+        {(whose) =>
+          whose === "mine" ? (
+            <>
+              <ul className="integ-rows access-list" data-testid="device-list">
+                {mine.map((d) => row(d, null))}
+              </ul>
+              <section className="access-foot">
+                <h3>If you lose every device</h3>
+                <p className="integ-note" data-testid="lose-every-device">
+                  {loseEveryDevice(people, domain)}
+                </p>
+              </section>
+            </>
+          ) : (
+            others.map(({ person, things }) => (
+              <section className="integ-section" key={person.id}>
+                <PersonHeading person={person} asked={at.person === person.id} />
+                <ul className="integ-rows access-list" data-testid={`devices-of-${person.id}`}>
+                  {things.map((d) => row(d, person))}
+                </ul>
+              </section>
+            ))
+          )
+        }
+      </WhoseLists>
+      {held.error && <div className="modal-error">{held.error}</div>}
     </>
   );
 }

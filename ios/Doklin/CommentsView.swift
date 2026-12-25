@@ -91,7 +91,7 @@ struct CommentsView: View {
     /// comment leads.
     let openDocument: (String) -> Void
     /// Open where the key of an agent's webhook is put right.
-    let openWebhook: (WebhookAgent) -> Void
+    let openWebhook: (AgentRef) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(Workspaces.self) private var device
@@ -111,7 +111,7 @@ struct CommentsView: View {
 
     init(
         model: CommentsModel, start: CommentStart, mayComment: Bool,
-        openDocument: @escaping (String) -> Void, openWebhook: @escaping (WebhookAgent) -> Void
+        openDocument: @escaping (String) -> Void, openWebhook: @escaping (AgentRef) -> Void
     ) {
         self.model = model
         self.start = start
@@ -454,7 +454,7 @@ struct CommentsView: View {
     private func act(on line: TagLine, of entry: CommentEntry, in thread: CommentThread) {
         switch line.act?.does {
         case .again: Task { await model.tag(line.agent, thread: thread.id, at: entry.at) }
-        case .key: openWebhook(WebhookAgent(id: line.agent, name: model.workspace.directory.first { $0.id == line.agent }?.name ?? ""))
+        case .key: openWebhook(AgentRef(id: line.agent, name: model.workspace.directory.first { $0.id == line.agent }?.name ?? ""))
         case nil: break
         }
     }

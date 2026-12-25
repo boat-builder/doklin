@@ -152,14 +152,18 @@ enum Route: Hashable {
     case settings
     case history(HistoryPlace)
     case people
-    case devices
-    case agents
+    /// The devices signed in: this person's, or, `of` somebody, theirs among
+    /// other people's, which an owner is shown. The agents the same.
+    case devices(of: String? = nil)
+    case agents(of: String? = nil)
+    /// An agent's own screen.
+    case agent(AgentRef)
     case integrations
     /// One service's screen, by its id, or one a row of it leads to.
     case integration(String, IntegrationPart? = nil)
     /// The webhook of one of this person's agents, or what a row of it
     /// leads to.
-    case webhook(WebhookAgent, WebhookPart? = nil)
+    case webhook(AgentRef, WebhookPart? = nil)
     case hereNow
     case publishedPages
     case tags

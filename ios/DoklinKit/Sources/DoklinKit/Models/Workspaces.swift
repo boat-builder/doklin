@@ -856,6 +856,8 @@ public final class Workspace: Identifiable {
     public let drive: DriveModel
     /// Its integrations: what Settings and their own screens share.
     public let integrations: IntegrationsModel
+    /// The agents and what each may do: what the screens of them share.
+    public let agentAccess: AgentsModel
     /// The webhooks of this person's agents: what their screens share.
     public let webhooks: WebhooksModel
     /// What became of this person's tags of their agents, by the note's
@@ -870,6 +872,7 @@ public final class Workspace: Identifiable {
         self.device = device
         drive = DriveModel(root: root) { [weak device] in device?.dataDirectory }
         integrations = IntegrationsModel(root: root)
+        agentAccess = AgentsModel(root: root)
         webhooks = WebhooksModel(root: root)
     }
 

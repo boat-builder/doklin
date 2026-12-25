@@ -1,18 +1,26 @@
 import DoklinKit
 import SwiftUI
 
-/// This person's devices here: the Macs and iPhones signed in as them, each
-/// on a sign-in of its own, so any one can be signed out without touching
-/// the others — every one but this iPhone, which leaves by being removed
-/// from it. Another is added with a line that works once. No device is
-/// special: the superadmin's are rows like anybody's.
+/// The Macs, iPhones and browsers signed in to the workspace, each on a
+/// sign-in of its own, so any one can be signed out without touching the
+/// others — every one but this iPhone, which leaves by being removed from
+/// it. This person's own, and to an owner other people's as well, under whose
+/// they are. Another of one's own is added from the top, with a line that
+/// works once. What the screen says is DoklinKit's `AccessWords`. The Mac's
+/// page (src/CloudDevices.tsx: change both).
 struct DevicesView: View {
+    /// Whose part of other people's to bring into view.
+    private let asked: String?
+    @Environment(Workspaces.self) private var device
     @State private var model: PeopleModel
+    @State private var whose: Whose
     @State private var question: Question?
     @State private var now = Clock.now
 
-    init(workspace: Workspace) {
+    init(workspace: Workspace, of person: String?) {
+        asked = person
         _model = State(initialValue: PeopleModel(workspace: workspace))
+        _whose = State(initialValue: person == nil ? .mine : .others)
     }
 
     private var workspace: Workspace { model.workspace }
@@ -20,13 +28,31 @@ struct DevicesView: View {
     var body: some View {
         Group {
             if let people = model.people {
-                list(people)
+                ScrollViewReader { proxy in
+                    list(people)
+                        .revealing(model.deviceCode?.code, in: proxy)
+                        .showing(asked, in: proxy)
+                }
             } else {
-                Asking(phase: model.phase, words: "Asking \(workspace.domain) about your devices…") { await model.load() }
+                Asking(phase: model.phase, words: "Asking \(workspace.domain) about its devices…") { await model.load() }
             }
         }
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if model.people != nil, model.deviceCode == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        whose = .mine
+                        Task { await model.addDevice() }
+                    } label: {
+                        Label("Add a device", systemImage: "plus")
+                    }
+                    .disabled(model.busy)
+                    .accessibilityIdentifier("device-add")
+                }
+            }
+        }
         .task { await model.load() }
         .ticking($now)
         .asking($question)
@@ -34,83 +60,87 @@ struct DevicesView: View {
     }
 
     private func list(_ people: People) -> some View {
-        List {
+        let others = AccessWords.byPerson(people, people.devices, whose: \.memberId)
+        let shown: Whose = others.isEmpty ? .mine : whose
+        return List {
             Section {
             } header: {
-                Intro("Your devices in \(workspace.name): the Macs and iPhones signed in as you. Each holds a copy of the workspace and keeps it in step, on a sign-in of its own — so any one of them can be signed out without touching the others.")
+                Intro(AccessWords.devicesLede(workspace.name))
             }
             if let code = model.deviceCode {
                 OnceCard(
-                    title: "A code for another device of yours",
+                    title: "Paste this line on the other device",
                     shown: code.blob,
                     copyLabel: "Copy the line",
                     words: [
-                        "On the other Mac or iPhone, open Doklin, choose Join a workspace and paste this line. It works once, for \(Clock.left(code.expiresAt, now: now)). That device is then signed in as you: it sees what you see, and you can sign it out here.",
-                        "This is the only time the code is shown — \(workspace.domain) kept nothing but its fingerprint. Making another code stops this one.",
+                        "On a Mac or an iPhone, open Doklin and choose Join a workspace. It works once, for \(Clock.left(code.expiresAt, now: now)), and signs that device in as you.",
+                        "This is the only time it is shown: \(workspace.domain) kept nothing but its fingerprint. Making another stops this one.",
                     ]
-                ) { model.deviceCode = nil }
-            } else {
+                ) {
+                    model.deviceCode = nil
+                    // The device may have joined meanwhile.
+                    Task { await model.load() }
+                }
+            }
+            if !others.isEmpty {
+                WhosePicker(choices: [.mine, .others], whose: $whose, id: "devices-whose")
+            }
+            if shown == .mine {
                 Section {
-                    Button {
-                        Task { await model.addDevice() }
-                    } label: {
-                        HStack {
-                            Text(model.busy ? "Making a code…" : "Add a device")
-                            if model.busy {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(model.busy)
-                    .accessibilityIdentifier("device-add")
-                } footer: {
-                    Text("Another Mac, or an iPhone. It joins with one line you paste there.")
+                    ForEach(people.devices.filter { $0.memberId == people.me }) { row($0, in: people, signsOut: true) }
                 }
-            }
-
-            Section("Your devices") {
-                ForEach(people.mine) { device in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            NameLine(name: device.label, tags: people.isThisDevice(device) ? ["this iPhone"] : [])
-                            Hint("Joined \(Clock.ago(device.createdAt, now: now))")
-                        }
-                        Spacer(minLength: 8)
-                        if !people.isThisDevice(device) {
-                            Button("Sign out") {
-                                question = Question(
-                                    device.signOutTitle,
-                                    "It stops syncing, and deletes its copy of \(workspace.name) the next time Doklin runs there.",
-                                    button: "Sign out"
-                                ) { await model.signOut(device) }
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(model.busy)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                    .accessibilityIdentifier("device-\(device.named ?? device.id)")
+                Section("If you lose every device") {
+                    Hint(AccessWords.loseEveryDevice(people, domain: workspace.domain))
+                        .accessibilityIdentifier("lose-every-device")
                 }
-            }
-
-            Section("If you lose every device") {
-                Hint(loseEveryDevice(people))
-                    .accessibilityIdentifier("lose-every-device")
+            } else {
+                ForEach(others, id: \.person.id) { person, devices in
+                    Section {
+                        ForEach(devices) { row($0, in: people, signsOut: AccessWords.signsOut(devicesOf: person, in: people)) }
+                    } header: {
+                        PersonHeading(person: person)
+                    }
+                    .id(person.id)
+                }
             }
         }
         .listStyle(.insetGrouped)
         .refreshable { await model.load() }
     }
 
-    /// The way back in, as the Mac's Devices tab says it (CloudDevices.tsx).
-    private func loseEveryDevice(_ people: People) -> String {
-        if people.role == "superadmin" {
-            return "On a new Mac: the gear → Cloud… → Recover with your Cloudflare account. An agent puts a fresh key on \(workspace.domain)’s worker, and that Mac signs in as you."
+    private func row(_ one: DeviceRecord, in people: People, signsOut: Bool) -> some View {
+        let name = AccessWords.deviceName(one)
+        let here = people.isThisDevice(one)
+        return HStack(spacing: 4) {
+            AccessLine(name: name, tags: here ? ["this \(device.kind)"] : [], line: AccessWords.deviceLine(one, now: now)) {
+                Image(systemName: AccessWords.deviceKind(one).symbol)
+                    .foregroundStyle(Theme.text2)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("device-\(name)")
+            // Never this iPhone: signing it out would delete the copy being
+            // looked at. Removing the workspace from this iPhone is how.
+            if !here, signsOut {
+                Button("Sign out") {
+                    question = Question("Sign out \(one.deviceName?.isEmpty == false ? name : "that device")?", AccessWords.signOutText(workspace.name), button: "Sign out") {
+                        await model.signOut(one)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.busy)
+            }
         }
-        if let superadmin = people.superadmin {
-            return "\(superadmin.name.isEmpty ? superadmin.email : superadmin.name), the superadmin, can make you a new code to join with."
+    }
+}
+
+extension DeviceKind {
+    /// Its picture, as the Mac's page draws one (src/cloudParts.tsx).
+    var symbol: String {
+        switch self {
+        case .browser: return "macwindow"
+        case .phone: return "iphone"
+        case .tablet: return "ipad"
+        case .mac: return "laptopcomputer"
         }
-        return "The workspace’s superadmin can make you a new code to join with."
     }
 }

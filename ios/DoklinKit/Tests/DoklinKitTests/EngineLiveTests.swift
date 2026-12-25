@@ -319,27 +319,47 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertNil(roster.invited)
         XCTAssertFalse(roster.people?.invites.contains { $0.id == waiting.id } ?? true)
 
-        let agents = AgentsModel(workspace: workspace)
-        let added = await agents.add(name: "Kit bot", scopes: AgentScope.usual, workspace: false)
-        XCTAssertTrue(added, agents.problem ?? "")
-        XCTAssertNil(agents.problem)
-        XCTAssertTrue(agents.login?.login.line.hasPrefix("doklin login ") ?? false)
-        let bot = try XCTUnwrap(agents.mine.first { $0.name == "Kit bot" })
+        let agents = workspace.agentAccess
+        await agents.load()
+        XCTAssertTrue(agents.others.isEmpty, "nobody else has an agent")
+        let added = try await agents.add(name: " Kit bot ", scopes: AgentScope.usual, workspace: false)
+        XCTAssertTrue(agents.login(of: added.id)?.line.hasPrefix("doklin login ") ?? false)
+        let bot = try XCTUnwrap(agents.mine.first { $0.id == added.id })
+        XCTAssertEqual(bot.name, "Kit bot")
         XCTAssertEqual(bot.scopes, ["read", "comment", "edit"])
-        await agents.remove(bot)
-        XCTAssertFalse(agents.mine.contains { $0.id == bot.id })
+        XCTAssertEqual(AccessWords.agentLede(bot, people: agents.people), "Your agent · login code waiting")
+        // Its name and what it may do are changed apart, each leaving the
+        // other as it was.
+        try await agents.rename(bot, to: "Kit helper")
+        try await agents.allow(bot, [.read, .publish])
+        let changed = try XCTUnwrap(agents.agent(bot.id))
+        XCTAssertEqual(changed.name, "Kit helper")
+        XCTAssertEqual(changed.scopes, ["read", "publish"])
+        // A login put away is gone; a new one is another code.
+        let first = try XCTUnwrap(agents.login(of: bot.id)?.line)
+        agents.putAway(loginOf: bot.id)
+        XCTAssertNil(agents.login(of: bot.id))
+        try await agents.newLogin(for: changed)
+        XCTAssertNotEqual(try XCTUnwrap(agents.login(of: bot.id)?.line), first)
+        try await agents.remove(changed)
+        XCTAssertNil(agents.agent(bot.id))
+        XCTAssertNil(agents.login(of: bot.id))
+        do {
+            try await agents.rename(changed, to: "Gone")
+            XCTFail("an agent that is gone was renamed")
+        } catch {
+            XCTAssertFalse((error as? DoklinError)?.message.isEmpty ?? true, "\(error)")
+        }
         // A workspace agent: nobody's, listed to an owner alone, and logged
         // in with the prompt that says so.
-        XCTAssertNotNil(agents.workspaceAgents, "the superadmin keeps the workspace agents")
-        let addedDesk = await agents.add(name: "Desk bot", scopes: AgentScope.usual, workspace: true)
-        XCTAssertTrue(addedDesk, agents.problem ?? "")
-        XCTAssertEqual(agents.login?.workspace, true)
-        let desk = try XCTUnwrap(agents.workspaceAgents?.first { $0.name == "Desk bot" })
+        XCTAssertNotNil(agents.workspace, "the superadmin keeps the workspace agents")
+        let addedDesk = try await agents.add(name: "Desk bot", scopes: AgentScope.usual, workspace: true)
+        XCTAssertNotNil(agents.login(of: addedDesk.id))
+        let desk = try XCTUnwrap(agents.workspace?.first { $0.id == addedDesk.id })
         XCTAssertTrue(desk.isWorkspace)
         XCTAssertFalse(agents.mine.contains { $0.id == desk.id }, "it is nobody's")
-        await agents.remove(desk)
-        XCTAssertNil(agents.problem)
-        XCTAssertFalse(agents.workspaceAgents?.contains { $0.id == desk.id } ?? true)
+        try await agents.remove(desk)
+        XCTAssertFalse(agents.workspace?.contains { $0.id == desk.id } ?? true)
 
         // Sharing in place. A folder made in My files, with a note in it, is
         // shared with Kit where it is: nothing moves, and it is a section of
@@ -1247,9 +1267,8 @@ final class EngineLiveTests: XCTestCase {
         // An agent of hers, and its webhook: a key its bot refuses is said
         // and nothing is kept; its own is taken by a test call. From then
         // on it is hers to tag in a comment.
-        let hired = await agents.add(name: "Scout", scopes: AgentScope.usual, workspace: false)
-        XCTAssertTrue(hired, agents.problem ?? "")
-        let scout = try XCTUnwrap(agents.mine.first { $0.name == "Scout" })
+        let hired = try await agents.add(name: "Scout", scopes: AgentScope.usual, workspace: false)
+        let scout = try XCTUnwrap(agents.mine.first { $0.id == hired.id })
         XCTAssertNil(scout.webhook)
         let webhooks = workspace.webhooks
         await webhooks.load(scout.id)
@@ -1370,7 +1389,6 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertNil(webhooks.answer(scout.id)?.webhook)
         await workspace.loadDirectory(fresh: true)
         XCTAssertFalse(onComments.asking(in: "@Sco", from: 0, on: .md)?.rows.contains { $0.group == "Your agents" } ?? false)
-        await agents.remove(scout)
-        XCTAssertNil(agents.problem)
+        try await agents.remove(scout)
     }
 }

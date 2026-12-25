@@ -2,7 +2,7 @@ import DoklinKit
 import SwiftUI
 import UIKit
 
-/// A word beside a name: "you", "owner", "this iPhone".
+/// A word beside a name: "you", "this iPhone".
 struct Tag: View {
     let word: String
 
@@ -64,6 +64,79 @@ struct Hint: View {
         Text(words)
             .font(.footnote)
             .foregroundStyle(Theme.text3)
+    }
+}
+
+/// Somebody or something with access, on a line of a list: its picture, its
+/// name, and what is said under it.
+struct AccessLine<Mark: View>: View {
+    let name: String
+    var tags: [String] = []
+    let line: String
+    /// How it is called, under an agent's name.
+    var called: (text: String, warns: Bool)?
+    @ViewBuilder let mark: Mark
+
+    var body: some View {
+        HStack(spacing: 12) {
+            mark.frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                NameLine(name: name, tags: tags)
+                if !line.isEmpty { Hint(line) }
+                if let called { Called(text: called.text, warns: called.warns) }
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// How an agent is called, in a line.
+struct Called: View {
+    let text: String
+    let warns: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(warns ? Theme.warnInk : Theme.text3)
+    }
+}
+
+/// Which list shows, where there is more than one's own: an owner's choice.
+struct WhosePicker: View {
+    let choices: [Whose]
+    @Binding var whose: Whose
+    let id: String
+
+    var body: some View {
+        Section {
+            Picker("Whose", selection: $whose) {
+                ForEach(choices) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            .accessibilityIdentifier(id)
+        }
+    }
+}
+
+/// Whose the rows under it are.
+struct PersonHeading: View {
+    let person: MemberRecord
+
+    var body: some View {
+        HStack(spacing: 8) {
+            PersonMark(name: AccessWords.nameOf(person), size: 22)
+            Text(AccessWords.nameOf(person))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text1)
+        }
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("whose-\(person.email)")
     }
 }
 
@@ -217,6 +290,18 @@ extension View {
             DispatchQueue.main.async {
                 withAnimation { proxy.scrollTo(OnceCard.anchor, anchor: .top) }
             }
+        }
+    }
+}
+
+extension View {
+    /// Bring a person's part of a list into view as the list first shows:
+    /// whose it was opened for.
+    func showing(_ person: String?, in proxy: ScrollViewProxy) -> some View {
+        task {
+            guard let person else { return }
+            // Once the list has its rows.
+            DispatchQueue.main.async { proxy.scrollTo(person, anchor: .top) }
         }
     }
 }

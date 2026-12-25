@@ -1,509 +1,593 @@
-// The Agents tab of the workspace's "People, devices and agents" view.
-// An agent is an identity that is not a person: a bot on another computer
-// that works with this workspace through the `doklin` command line, with no
-// copy of the folder. It belongs to the person who adds it here, and sees
-// what they see — Library, their My files, what is shared with them. They
-// tick what it may do there, and are handed one short
-// prompt to give it (cloudPrompts.ts): what Doklin is, the command that
-// installs `doklin`, and `doklin login <address> <code>`. That is the whole
-// of setting it up, and there is one button for it. Nothing on the bot's
-// machine can widen what the boxes say.
+// The Cloud window's Agents page. An agent is an identity that is not a
+// person: a bot on another computer that works with this workspace through
+// the `doklin` command line, with no copy of the folder.
 //
-// The order is the People tab's: the door, its form and the prompt it ends
-// in at the top, the list under them.
+//   the list   one line for each agent: its name, what it may do, how it
+//              stands. Yours is the list it opens on; an owner has two more,
+//              the workspace agents, which are nobody's, and other people's,
+//              under the person each belongs to
+//   adding     its name, whose it is (an owner's to choose) and what it may
+//              do; it ends on the agent's own page, with its login
+//   an agent   what it may do, where it is logged in, whether Doklin calls
+//              it (CloudWebhook.tsx has the page of that), its new name and
+//              its removal
+//
+// An agent is handed one short prompt (cloudPrompts.ts): what Doklin is, the
+// command that installs `doklin`, and `doklin login <address> <code>`.
+// Nothing on the bot's machine can widen what the boxes say.
 //
 // Everybody's own agents are theirs to add, change, log in and remove. An
-// owner is also shown everyone else's, to remove and nothing more: a login
-// code for somebody's agent is a way in as that person. The domain decides
-// both (cloud-worker/src/agentApi.ts); this draws what it would allow. As
-// everywhere in the view, no `fetch` here — the engine makes every call.
-//
-// One's own agent can be called by Doklin, when its person tags it in a
-// comment or files change: its webhook, set up and kept on a page of its own
-// (CloudWebhook.tsx), which its row leads to. An owner sees which of the
-// others' are called, and where.
-//
-// An owner also keeps the workspace agents: bots that are nobody's, which
-// see Library and the private libraries their people add them to, and no
-// one's My files — for a bot many people use. Owners add, change, log in and
-// remove them; a library's people put one on it (LibraryDialog.tsx). The
-// section shows when the domain lists them, which it does to an owner only.
+// owner is shown everyone else's to log out or remove and nothing more: a
+// login code for somebody's agent is a way in as that person. The workspace
+// agents are the owners' to add, change, log in and remove; a library's
+// people put one on it (LibraryDialog.tsx). The domain decides all of it
+// (cloud-worker/src/agentApi.ts); this draws what it would allow. As
+// everywhere in the window, no `fetch` here: the engine makes every call.
+// What the page says is src/accessPage.ts's. The iPhone has the same screens
+// (ios/Doklin/AgentsView.swift): change both.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  revealSoon,
-  timeAgo,
-  timeUntil,
-  type AgentScope,
-  type CloudAgent,
-  type CloudAgentLists,
-  type CloudAgentLogin,
-  type CloudMember,
-} from "./cloud";
-import { buildAgentLoginPrompt } from "./cloudPrompts";
+import { useCallback, useEffect, useState } from "react";
 import Avatar from "./Avatar";
+import {
+  DEFAULT_SCOPES,
+  LOG_OUT_TEXT,
+  NO_AGENTS_TEXT,
+  OTHERS_TEXT,
+  SCOPES,
+  SCOPES_TEXT,
+  WHOSE_AGENT,
+  WORKSPACE_TEXT,
+  agentLede,
+  agentStanding,
+  byPerson,
+  nowhereText,
+  othersAgentText,
+  removeAgentText,
+  scopeWords,
+  waitingText,
+} from "./accessPage";
 import type { CloudAccess } from "./backend";
+import { agoOrDay, may, timeUntil, type AgentScope, type CloudAgent, type CloudAgentLists, type CloudAgentLogin } from "./cloud";
+import { AskingWho, type PeopleHeld } from "./CloudPeople";
+import { AccessRow, Confirm, Icon, PersonHeading, Row, WhoseLists, type ListAt } from "./cloudParts";
+import { buildAgentLoginPrompt } from "./cloudPrompts";
+import type { WebhookAt } from "./CloudWebhook";
 import { rowLine } from "./webhookPage";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The four permissions, in the order they are shown, with what each lets an
- *  agent do. `read` is not a choice — an agent that cannot read can do
- *  nothing else — so its box is ticked and fixed. */
-const SCOPES: { scope: AgentScope; label: string; what: string }[] = [
-  { scope: "read", label: "Read", what: "list, read and search documents, and read their comments" },
-  { scope: "comment", label: "Comment", what: "start, answer and remove comment threads" },
-  { scope: "edit", label: "Edit", what: "write, move and remove documents and files" },
-  { scope: "publish", label: "Publish", what: "make anything it can open public, and stop publishing" },
-];
+/** What of the Agents page shows, null its lists: adding one, an agent's own
+ *  page, or that agent's webhook. `asking`: its page asks for a new name, or
+ *  whether to remove it. */
+export type AgentAt =
+  | { page: "new" }
+  | { page: "agent"; id: string; name: string; asking?: "name" | "remove" }
+  | ({ page: "webhook" } & NonNullable<WebhookAt>)
+  | null;
 
-/** What a new agent starts with. Publishing is off until its person says so:
- *  a remote agent cannot be asked to confirm, so the box is the whole gate. */
-const DEFAULT_SCOPES: AgentScope[] = ["read", "comment", "edit"];
+/* ---------- What the domain said ---------- */
 
-/** The form: a new agent (`id` null) or one being changed; `workspace`, a
- *  workspace agent. */
-type Draft = { id: string | null; name: string; scopes: AgentScope[]; workspace: boolean };
+export type AgentsHeld = {
+  /** Null until the domain has answered. */
+  lists: CloudAgentLists | null;
+  error: string | null;
+  load: () => Promise<void>;
+  /** The login just made for an agent, by its id: shown on its page until it
+   *  is put away, and never again. */
+  logins: Record<string, CloudAgentLogin>;
+  showLogin: (id: string, login: CloudAgentLogin | null) => void;
+};
 
-const isWorkspace = (a: CloudAgent) => a.memberId === null;
-
-/** What an agent is — the first thing on the tab, whatever else it shows. */
-const INTRO = (
-  <p className="cloud-hint" data-testid="agents-intro">
-    Agents are bots. Each works with this workspace from another computer through the{" "}
-    <code>doklin</code> command line, with no copy of the folder. An agent you add is yours: it
-    sees what you see — Library, your My files, what is shared with you — and reads, writes,
-    comments and publishes there within what you allow.
-  </p>
-);
-
-const scopesOf = (a: CloudAgent) =>
-  SCOPES.filter((s) => a.scopes.includes(s.scope))
-    .map((s) => s.label.toLowerCase())
-    .join(" · ");
-
-export default function CloudAgents({
-  access,
-  root,
-  domain,
-  people,
-  everyone,
-  copy,
-  copied,
-  onWebhook,
-  webhookOf,
-}: {
-  access: CloudAccess;
-  root: string;
-  domain: string;
-  /** Everyone on the workspace: whose somebody else's agent is, by name. */
-  people: CloudMember[];
-  /** An owner: shown everybody's agents, not only their own. */
-  everyone: boolean;
-  copy: (key: string, text: string) => void;
-  copied: string | null;
-  /** Show an agent's webhook. Absent where there are none. */
-  onWebhook?: (agent: { id: string; name: string }) => void;
-  /** Whose webhook shows, over this page. */
-  webhookOf: string | null;
-}) {
+/** The agents the reader is shown, asked for when one of the pages that
+ *  names them opens, and again once a webhook's page is left: an agent's row
+ *  says what it is. */
+export function useAgents(access: CloudAccess | undefined, root: string | null, webhookOf: string | null): AgentsHeld {
   const [lists, setLists] = useState<CloudAgentLists | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  /** A login code just minted — on screen once, and never again. */
-  const [login, setLogin] = useState<{ name: string; workspace: boolean; login: CloudAgentLogin } | null>(null);
-  /** Which row is asking "are you sure": `agent:<id>` or `machine:<id>`. */
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  /** The door, its form and the prompt it ends in. */
-  const top = useRef<HTMLDivElement>(null);
-
+  const [logins, setLogins] = useState<Record<string, CloudAgentLogin>>({});
   const load = useCallback(async () => {
+    if (!access || root === null) return;
     try {
       setLists(await access.agents(root));
+      setError(null);
     } catch (e) {
       setError(errText(e));
     }
-  }, [root, access]);
-
-  // Read again once a webhook's page is left: its row says what it is.
+  }, [access, root]);
   useEffect(() => {
     if (webhookOf === null) void load();
   }, [load, webhookOf]);
-
-  // "expires in 40 min" keeps counting while the view is open.
-  useEffect(() => {
-    const h = window.setInterval(() => setNow(Date.now()), 15000);
-    return () => window.clearInterval(h);
+  const showLogin = useCallback((id: string, login: CloudAgentLogin | null) => {
+    setLogins(({ [id]: _put, ...rest }) => (login ? { ...rest, [id]: login } : rest));
   }, []);
+  return { lists, error, load, logins, showLogin };
+}
 
-  /** Do something to the domain, then read the list back. */
-  const act = useCallback(
-    async (f: () => Promise<unknown>) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await f();
-        setConfirm(null);
-        await load();
-      } catch (e) {
-        setError(errText(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [load],
-  );
+const allOf = (lists: CloudAgentLists | null): CloudAgent[] => (lists ? [...lists.agents, ...(lists.workspaceAgents ?? [])] : []);
 
-  const save = useCallback(() => {
-    if (!draft) return;
-    const name = draft.name.trim();
-    void act(async () => {
-      if (draft.id === null) {
-        const added = await access.agentAdd(root, name, draft.scopes, draft.workspace);
-        // The one moment the code exists in the clear.
-        setLogin({ name: added.agent.name, workspace: draft.workspace, login: added.login });
-        revealSoon(top);
-      } else {
-        await access.agentUpdate(root, draft.id, name, draft.scopes);
-      }
-      setDraft(null);
-    });
-  }, [act, draft, root, access]);
+/** Whether the reader keeps it: their own, or, to an owner, the workspace's.
+ *  The rest of what an owner is shown is another person's. */
+const kept = (agent: CloudAgent): boolean => agent.mine || agent.memberId === null;
 
-  const newCode = useCallback(
-    (agent: CloudAgent) => {
-      setDraft(null);
-      void act(async () => {
-        setLogin({ name: agent.name, workspace: isWorkspace(agent), login: await access.agentCode(root, agent.id) });
-        revealSoon(top);
-      });
-    },
-    [act, root, access],
-  );
+/* ---------- The head ---------- */
 
-  const toggle = (scope: AgentScope) => {
-    if (!draft || scope === "read") return;
-    const has = draft.scopes.includes(scope);
-    setDraft({ ...draft, scopes: has ? draft.scopes.filter((s) => s !== scope) : [...draft.scopes, scope] });
-  };
-
-  if (!lists) {
-    // Until the domain answers, or when it cannot, this says so under what an
-    // agent is; the People tab is unaffected.
-    return (
-      <>
-        {INTRO}
-        <p className="cloud-hint" data-testid="agents-unavailable">
-          {error ?? `Asking ${domain} about its agents…`}
-        </p>
-      </>
-    );
-  }
-
-  const prompt = login
-    ? buildAgentLoginPrompt({ domain, line: login.login.line, expiresAt: login.login.expiresAt, workspace: login.workspace })
-    : "";
-  const mine = lists.agents.filter((a) => a.mine);
-  const others = everyone ? lists.agents.filter((a) => !a.mine) : [];
-  const workspaceAgents = lists.workspaceAgents;
-  const open = (d: Draft) => {
-    setLogin(null);
-    setDraft(d);
-    revealSoon(top);
-  };
-  const whose = (a: CloudAgent) => {
-    const person = people.find((m) => m.id === a.memberId);
-    return person ? person.name || person.email : "somebody";
-  };
-  const machines = (a: CloudAgent) => (
-    <ul className="cloud-macs">
-      {a.machines.map((m) => (
-        <li className="cloud-mac-row" key={m.id} data-testid={`agent-machine-${m.id}`}>
-          <span className="cloud-mac-name">{m.host}</span>
-          <span className="cloud-presence-what">logged in {timeAgo(m.createdAt, now)}</span>
-          {confirm === `machine:${m.id}` ? (
-            <span className="cloud-inline-confirm">
-              <span className="cloud-hint">Its next command is refused.</span>
-              <button
-                className="modal-btn is-danger-solid"
-                data-testid={`agent-logout-yes-${m.id}`}
-                disabled={busy}
-                onClick={() => void act(() => access.agentRevokeMachine(root, a.id, m.id))}
-              >
-                Log out
-              </button>
-              <button className="modal-btn" disabled={busy} onClick={() => setConfirm(null)}>
-                Cancel
-              </button>
-            </span>
-          ) : (
-            <button className="modal-btn" data-testid={`agent-logout-${m.id}`} onClick={() => setConfirm(`machine:${m.id}`)}>
-              Log out
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-  /** Where an agent is called, on its row. */
-  const called = (a: CloudAgent) => {
-    const line = rowLine(a.webhook);
-    return line && (
-      <div className={`cloud-called is-${line.tone}`} data-testid={`agent-webhook-line-${a.id}`}>
-        <span className="cloud-called-dot" aria-hidden />
-        {line.text}
-      </div>
-    );
-  };
-  const remove = (a: CloudAgent) =>
-    confirm === `agent:${a.id}` ? (
-      <span className="cloud-inline-confirm">
-        <span className="cloud-hint">
-          Every machine it is logged in on is refused from its next command
-          {isWorkspace(a) && ", and it comes off every library it is on"}. What it wrote stays.
-        </span>
-        <button
-          className="modal-btn is-danger-solid"
-          data-testid={`agent-remove-yes-${a.id}`}
-          disabled={busy}
-          onClick={() => void act(() => access.agentRemove(root, a.id))}
-        >
-          Remove
-        </button>
-        <button className="modal-btn" disabled={busy} onClick={() => setConfirm(null)}>
-          Cancel
-        </button>
-      </span>
-    ) : (
-      <button className="modal-btn is-danger-outline" data-testid={`agent-remove-${a.id}`} onClick={() => setConfirm(`agent:${a.id}`)}>
-        Remove
+/** What stands over adding an agent, and over an agent's own page, in the
+ *  place of the window's own title. */
+export function AgentHead({ at, held, people, onAt }: { at: Extract<NonNullable<AgentAt>, { page: "new" | "agent" }>; held: AgentsHeld; people: PeopleHeld; onAt: (at: AgentAt) => void }) {
+  const agent = at.page === "agent" ? (allOf(held.lists).find((a) => a.id === at.id) ?? null) : null;
+  return (
+    <div className="integ-head" data-testid="agent-head">
+      <button className="cloud-link integ-back" data-testid="agent-back" onClick={() => onAt(null)}>
+        <Icon name="back" size={13} />
+        Agents
       </button>
-    );
-
-  /** A row of an agent this person keeps: their own, or, to an owner, a
-   *  workspace agent. */
-  const kept = (a: CloudAgent) => (
-    <li className="cloud-person" key={a.id} data-testid={`agent-${a.id}`}>
-      <div className="cloud-person-head">
-        <Avatar name={a.name} size={22} agent />
-        <span className="cloud-person-name">{a.name}</span>
-        {a.scopes.includes("publish") && <span className="cloud-person-tag">can publish</span>}
-        <span className="cloud-person-email">{scopesOf(a)}</span>
-      </div>
-      <div className="cloud-hint">
-        {a.machines.length === 0
-          ? "Not logged in anywhere"
-          : `Logged in on ${a.machines.length} machine${a.machines.length === 1 ? "" : "s"}`}
-        {a.lastUsedAt != null && ` · last used ${timeAgo(a.lastUsedAt, now)}`}
-        {a.code && a.code.expiresAt > now && ` · a login code is waiting, for ${timeUntil(a.code.expiresAt, now)} more`}
-      </div>
-      {called(a)}
-      {a.machines.length > 0 && machines(a)}
-      <div className="cloud-actions">
-        {onWebhook && a.mine && (
-          <button className="modal-btn" data-testid={`agent-webhook-${a.id}`} onClick={() => onWebhook({ id: a.id, name: a.name })}>
-            {a.webhook ? "Webhook" : "Set up webhook"}
-          </button>
-        )}
-        <button className="modal-btn" data-testid={`agent-code-${a.id}`} disabled={busy} onClick={() => newCode(a)}>
-          New login code
-        </button>
-        <button
-          className="modal-btn"
-          data-testid={`agent-edit-${a.id}`}
-          onClick={() => open({ id: a.id, name: a.name, scopes: a.scopes, workspace: isWorkspace(a) })}
-        >
-          Edit
-        </button>
-        {remove(a)}
-      </div>
-    </li>
+      {at.page === "new" ? (
+        <h2 className="cloud-page-title" data-testid="cloud-page-title">
+          Add an agent
+        </h2>
+      ) : (
+        <div className="integ-head-row">
+          <Avatar name={agent?.name ?? at.name} size={48} agent />
+          <div className="integ-head-words">
+            <h2 className="cloud-page-title" data-testid="cloud-page-title">
+              {agent?.name ?? at.name}
+            </h2>
+            {agent && (
+              <p className="integ-note" data-testid="agent-lede">
+                {agentLede(agent, people.people, people.now)}
+              </p>
+            )}
+          </div>
+          {agent && !at.asking && (
+            <div className="integ-head-actions">
+              {kept(agent) && (
+                <button className="modal-btn" data-testid="agent-rename" onClick={() => onAt({ ...at, asking: "name" })}>
+                  Rename
+                </button>
+              )}
+              <button className="modal-btn is-danger-outline" data-testid="agent-remove" onClick={() => onAt({ ...at, asking: "remove" })}>
+                Remove
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
+}
 
+/* ---------- The page ---------- */
+
+type Parts = {
+  access: CloudAccess;
+  /** The connected workspace's folder: every command is keyed by it. */
+  root: string;
+  domain: string;
+  held: AgentsHeld;
+  /** Who is here, for whose an agent is. */
+  people: PeopleHeld;
+  onAt: (at: AgentAt) => void;
+  copy: (key: string, text: string) => void;
+  copied: string | null;
+  /** The domain has webhooks: one's own agent can be called. */
+  webhooks: boolean;
+};
+
+export default function CloudAgents({ at, list, onList, ...parts }: Parts & { at: Extract<AgentAt, { page: "new" | "agent" }> | null; list: ListAt; onList: (at: ListAt) => void }) {
+  const { held, people, domain } = parts;
+  const { lists } = held;
+  // Whose an agent is takes both answers; without the people it is still
+  // listed, as nobody's name.
+  if (!lists || (!people.people && !people.error)) return <AskingWho held={held} domain={domain} />;
+
+  if (at?.page === "new") {
+    return <NewAgent {...parts} whose={lists.workspaceAgents === null ? null : list.whose === "workspace" ? "workspace" : "mine"} onMade={(whose) => onList({ whose, person: null })} />;
+  }
+  if (at?.page === "agent") {
+    const agent = allOf(lists).find((a) => a.id === at.id);
+    return agent ? <AgentPage key={agent.id} {...parts} agent={agent} at={at} /> : <p className="integ-note">That agent isn’t here any more.</p>;
+  }
+  return <AgentLists {...parts} lists={lists} list={list} onList={onList} />;
+}
+
+function AgentLists({ held, people, onAt, lists, list, onList }: Parts & { lists: CloudAgentLists; list: ListAt; onList: (at: ListAt) => void }) {
+  const mine = lists.agents.filter((a) => a.mine);
+  const theirs = people.people && may(people.people, "agents.manage") ? lists.agents.filter((a) => !a.mine) : [];
+  const { workspaceAgents } = lists;
+  const row = (a: CloudAgent) => {
+    const called = rowLine(a.webhook);
+    return (
+      <AccessRow
+        key={a.id}
+        testid={`agent-${a.id}`}
+        mark={<Avatar name={a.name} size={30} agent />}
+        name={a.name}
+        line={
+          <>
+            {scopeWords(a)}
+            {called && (
+              <span className={`cloud-called is-${called.tone}`} data-testid={`agent-webhook-line-${a.id}`}>
+                <span className="cloud-called-dot" aria-hidden />
+                {called.text}
+              </span>
+            )}
+          </>
+        }
+        side={agentStanding(a, people.now)}
+        onOpen={() => onAt({ page: "agent", id: a.id, name: a.name })}
+      />
+    );
+  };
   return (
     <>
-      {INTRO}
-
-      <div className="cloud-stack" ref={top}>
-        {login && (
-          <div className="cloud-card cloud-card--ok" data-testid="agent-login">
-            <div className="cloud-card-title">Log {login.name} in</div>
-            <p className="cloud-hint">
-              Give this to the agent — paste it into its chat and it sets itself up — or run the two
-              commands in it on the machine the agent works from.
-            </p>
-            <pre className="cloud-prompt cloud-prompt--whole" data-testid="agent-prompt">
-              {prompt}
-            </pre>
-            <p className="cloud-hint">
-              The code in it works once, on one machine, and stops working in{" "}
-              {timeUntil(login.login.expiresAt, now)}. This is the only time it is shown: {domain} kept
-              nothing but its fingerprint. A second machine needs a code of its own —{" "}
-              <em>New login code</em> on the agent’s row.
-            </p>
-            <div className="modal-buttons">
-              <button
-                className="modal-btn is-primary"
-                data-testid="copy-agent-prompt"
-                onClick={() => copy("agent-prompt", prompt)}
-              >
-                {copied === "agent-prompt" ? "Copied ✓" : "Copy prompt"}
-              </button>
-              <button className="modal-btn" data-testid="agent-login-done" onClick={() => setLogin(null)}>
-                Done
-              </button>
-            </div>
-          </div>
-        )}
-
-        {draft ? (
-          <div className="cloud-card" data-testid="agent-form">
-            <div className="cloud-card-title">
-              {draft.id !== null ? "Edit this agent" : draft.workspace ? "Add a workspace agent" : "Add an agent of your own"}
-            </div>
-            <div className="modal-field">
-              <div className="modal-field-label">Its name</div>
-              <input
-                className="modal-field-input"
-                data-testid="agent-name"
-                placeholder="Research bot"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
-            </div>
-            <div className="modal-field">
-              <div className="modal-field-label">It may</div>
-              <div className="cloud-scopes">
-                {SCOPES.map((s) => (
-                  <label className="cloud-scope" key={s.scope}>
-                    <input
-                      type="checkbox"
-                      data-testid={`agent-scope-${s.scope}`}
-                      checked={draft.scopes.includes(s.scope)}
-                      disabled={s.scope === "read"}
-                      onChange={() => toggle(s.scope)}
-                    />
-                    <span>
-                      <strong>{s.label}</strong> — {s.what}
-                    </span>
-                  </label>
-                ))}
+      <WhoseLists
+        what="Whose agents"
+        at={list}
+        onAt={onList}
+        counts={{ mine: mine.length, ...(workspaceAgents ? { workspace: workspaceAgents.length } : {}), ...(theirs.length > 0 ? { others: theirs.length } : {}) }}
+        testid="agents-whose"
+      >
+        {(whose) => {
+          if (whose === "mine")
+            return mine.length === 0 ? (
+              <div className="access-none" data-testid="agents-empty">
+                <b>No agents yet</b>
+                <p className="integ-note">{NO_AGENTS_TEXT}</p>
               </div>
-            </div>
-            <p className="cloud-hint">
-              The name is what its comments and changes are signed with.{" "}
-              {draft.workspace
-                ? "It sees Library and the private libraries their people add it to, and no one’s My files,"
-                : "It sees what you see and no more,"}{" "}
-              and the boxes are what it may do there: it cannot see or change who is on this workspace, its
-              history or its settings, whatever is ticked. A change to the boxes reaches it on its next
-              command.
-            </p>
-            <div className="modal-buttons">
-              <button
-                className="modal-btn is-primary"
-                data-testid="agent-save"
-                disabled={busy || !draft.name.trim()}
-                onClick={save}
-              >
-                {draft.id === null ? (busy ? "Adding…" : "Add, and make a login code") : busy ? "Saving…" : "Save"}
-              </button>
-              <button className="modal-btn" disabled={busy} onClick={() => setDraft(null)}>
-                Cancel
-              </button>
-            </div>
+            ) : (
+              <ul className="integ-rows access-list" data-testid="agent-list">
+                {mine.map(row)}
+              </ul>
+            );
+          if (whose === "workspace")
+            return (
+              <>
+                <p className="integ-note" data-testid="workspace-agents-hint">
+                  {WORKSPACE_TEXT}
+                </p>
+                {workspaceAgents!.length === 0 ? (
+                  <div className="access-none" data-testid="workspace-agents-empty">
+                    <b>No workspace agents yet</b>
+                  </div>
+                ) : (
+                  <ul className="integ-rows access-list" data-testid="workspace-agent-list">
+                    {workspaceAgents!.map(row)}
+                  </ul>
+                )}
+              </>
+            );
+          return (
+            <>
+              <p className="integ-note">{OTHERS_TEXT}</p>
+              {byPerson(people.people!, theirs).map(({ person, things }) => (
+                <section className="integ-section" key={person.id}>
+                  <PersonHeading person={person} asked={list.person === person.id} />
+                  <ul className="integ-rows access-list" data-testid={`agents-of-${person.id}`}>
+                    {things.map(row)}
+                  </ul>
+                </section>
+              ))}
+            </>
+          );
+        }}
+      </WhoseLists>
+      {held.error && <div className="modal-error">{held.error}</div>}
+    </>
+  );
+}
+
+/* ---------- Adding one ---------- */
+
+/** The permissions, to tick. */
+function Boxes({ scopes, disabled = false, onFlip }: { scopes: AgentScope[]; disabled?: boolean; onFlip: (scope: AgentScope) => void }) {
+  return (
+    <div className="integ-rows">
+      {SCOPES.map((s) => (
+        <label className="access-box" key={s.scope}>
+          <input type="checkbox" data-testid={`agent-scope-${s.scope}`} checked={scopes.includes(s.scope)} disabled={disabled || s.scope === "read"} onChange={() => onFlip(s.scope)} />
+          <span className="integ-row-words">
+            <span className="integ-row-title">{s.label}</span>
+            <span className="integ-note">{s.what}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+const flipped = (scopes: AgentScope[], scope: AgentScope): AgentScope[] => (scopes.includes(scope) ? scopes.filter((s) => s !== scope) : [...scopes, scope]);
+
+/** `whose`: what the choice starts on, null for whoever has none. */
+function NewAgent({ access, root, held, onAt, whose: first, onMade }: Parts & { whose: "mine" | "workspace" | null; onMade: (whose: "mine" | "workspace") => void }) {
+  const [name, setName] = useState("");
+  const [scopes, setScopes] = useState(DEFAULT_SCOPES);
+  const [whose, setWhose] = useState(first ?? "mine");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const add = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { agent, login } = await access.agentAdd(root, name.trim(), scopes, whose === "workspace");
+      // The one moment the code exists in the clear.
+      held.showLogin(agent.id, login);
+      await held.load();
+      onMade(whose);
+      onAt({ page: "agent", id: agent.id, name: agent.name });
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="integ-page"
+      data-testid="agent-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void add();
+      }}
+    >
+      <label className="integ-section">
+        <h3>Its name</h3>
+        <input className="modal-field-input" data-testid="agent-name" placeholder="Research bot" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+        <span className="integ-note">What its comments and changes are signed with.</span>
+      </label>
+      {first !== null && (
+        <section className="integ-section" role="radiogroup" aria-label="Whose it is">
+          <h3>Whose it is</h3>
+          <div className="integ-rows">
+            {(["mine", "workspace"] as const).map((w) => (
+              <label className="access-box" key={w}>
+                <input type="radio" name="agent-whose" data-testid={`agent-whose-${w}`} checked={whose === w} onChange={() => setWhose(w)} />
+                <span className="integ-row-words">
+                  <span className="integ-row-title">{WHOSE_AGENT[w].label}</span>
+                  <span className="integ-note">{WHOSE_AGENT[w].what}</span>
+                </span>
+              </label>
+            ))}
           </div>
+        </section>
+      )}
+      <section className="integ-section">
+        <h3>What it may do</h3>
+        <Boxes scopes={scopes} onFlip={(s) => setScopes(flipped(scopes, s))} />
+      </section>
+      <div className="access-form-foot">
+        <button type="button" className="modal-btn" disabled={busy} onClick={() => onAt(null)}>
+          Cancel
+        </button>
+        <button type="submit" className="modal-btn is-primary" data-testid="agent-save" disabled={busy || !name.trim()}>
+          {busy ? "Adding…" : "Add, and make a login"}
+        </button>
+      </div>
+      {error && <div className="modal-error">{error}</div>}
+    </form>
+  );
+}
+
+/* ---------- An agent's own page ---------- */
+
+function AgentPage({ access, root, domain, held, people, onAt, copy, copied, webhooks, agent, at }: Parts & { agent: CloudAgent; at: Extract<NonNullable<AgentAt>, { page: "agent" }> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** The machine it asks whether to log out. */
+  const [asking, setAsking] = useState<string | null>(null);
+  const { now } = people;
+  const login = held.logins[agent.id] ?? null;
+  const own = kept(agent);
+  const page = { page: "agent", id: agent.id, name: agent.name } as const;
+
+  /** Do something to the domain, then read the lists back. */
+  const act = async (change: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await change();
+      await held.load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const called = rowLine(agent.webhook);
+  const waiting = waitingText(agent, now);
+
+  return (
+    <div className="integ-page" data-testid="agent-page">
+      {at.asking === "remove" && (
+        <div className="cloud-card" data-testid="agent-asked">
+          <div className="cloud-card-title">Remove {agent.name}?</div>
+          <Confirm
+            testid="agent-remove-asked"
+            text={removeAgentText(agent)}
+            yes="Remove"
+            onNo={() => onAt(page)}
+            onYes={async () => {
+              await access.agentRemove(root, agent.id);
+              onAt(null);
+              await held.load();
+            }}
+          />
+        </div>
+      )}
+      {at.asking === "name" && (
+        <Rename
+          was={agent.name}
+          onCancel={() => onAt(page)}
+          onSave={async (name) => {
+            await access.agentUpdate(root, agent.id, name, null);
+            await held.load();
+            onAt({ ...page, name });
+          }}
+        />
+      )}
+      {login && (
+        <Login agent={agent} login={login} domain={domain} now={now} copy={copy} copied={copied} onDone={() => held.showLogin(agent.id, null)} />
+      )}
+
+      <section className="integ-section">
+        <h3>What it may do</h3>
+        {own ? (
+          <>
+            <Boxes scopes={agent.scopes} disabled={busy} onFlip={(s) => void act(() => access.agentUpdate(root, agent.id, null, flipped(agent.scopes, s)))} />
+            <p className="integ-note">{SCOPES_TEXT}</p>
+          </>
         ) : (
-          <div className="cloud-actions">
-            <button
-              className="modal-btn is-primary"
-              data-testid="agent-open"
-              onClick={() => open({ id: null, name: "", scopes: DEFAULT_SCOPES, workspace: false })}
-            >
-              Add an agent
-            </button>
-            {workspaceAgents !== null && (
-              <button
-                className="modal-btn"
-                data-testid="workspace-agent-open"
-                onClick={() => open({ id: null, name: "", scopes: DEFAULT_SCOPES, workspace: true })}
-              >
-                Add a workspace agent
-              </button>
-            )}
-            <span className="cloud-hint">A bot gets an identity of its own, which you can take back.</span>
+          <div className="integ-rows">
+            <Row title={scopeWords(agent)}>{othersAgentText(agent, people.people)}</Row>
           </div>
         )}
-      </div>
+      </section>
 
-      <div className="cloud-section-label">
-        Your agents · {mine.length}
-      </div>
-      {mine.length === 0 ? (
-        <p className="cloud-hint" data-testid="agents-empty">
-          None yet.
-        </p>
-      ) : (
-        <ul className="cloud-people" data-testid="agent-list">
-          {mine.map(kept)}
-        </ul>
-      )}
-
-      {others.length > 0 && (
-        <>
-          <div className="cloud-section-label">Other people’s agents · {others.length}</div>
-          <p className="cloud-hint">
-            Each sees what its person sees. As an owner you can log one out or remove it; changing it, logging it in
-            and its webhook are its person’s. The address and the key of a webhook stay hidden from you.
-          </p>
-          <ul className="cloud-people" data-testid="agent-others">
-            {others.map((a) => (
-              <li className="cloud-person" key={a.id} data-testid={`agent-${a.id}`}>
-                <div className="cloud-person-head">
-                  <Avatar name={a.name} size={22} agent />
-                  <span className="cloud-person-name">{a.name}</span>
-                  <span className="cloud-person-tag" data-testid={`agent-whose-${a.id}`}>
-                    {whose(a)}
-                  </span>
-                  {a.scopes.includes("publish") && <span className="cloud-person-tag">can publish</span>}
-                  <span className="cloud-person-email">{scopesOf(a)}</span>
-                </div>
-                <div className="cloud-hint">
-                  {a.machines.length === 0
-                    ? "Not logged in anywhere"
-                    : `Logged in on ${a.machines.length} machine${a.machines.length === 1 ? "" : "s"}`}
-                  {a.lastUsedAt != null && ` · last used ${timeAgo(a.lastUsedAt, now)}`}
-                </div>
-                {called(a)}
-                {a.machines.length > 0 && machines(a)}
-                <div className="cloud-actions">{remove(a)}</div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
-      {workspaceAgents !== null && (
-        <>
-          <div className="cloud-section-label">Workspace agents · {workspaceAgents.length}</div>
-          <p className="cloud-hint" data-testid="workspace-agents-hint">
-            Bots that are nobody’s, for one many people use. Each sees Library and the private libraries their
-            people add it to under <em>People…</em>, and no one’s My files. Owners add, change and remove them.
-          </p>
-          {workspaceAgents.length === 0 ? (
-            <p className="cloud-hint" data-testid="workspace-agents-empty">
-              None yet.
-            </p>
-          ) : (
-            <ul className="cloud-people" data-testid="workspace-agent-list">
-              {workspaceAgents.map(kept)}
-            </ul>
+      <section className="integ-section">
+        <div className="access-heading">
+          <h3>Logged in on</h3>
+          {own && !login && (
+            <button
+              className="modal-btn"
+              data-testid="agent-code"
+              disabled={busy}
+              onClick={() => void act(async () => held.showLogin(agent.id, await access.agentCode(root, agent.id)))}
+            >
+              New login code
+            </button>
           )}
-        </>
+        </div>
+        <ul className="integ-rows access-list" data-testid="agent-machines">
+          {agent.machines.map((m) => (
+            <AccessRow
+              key={m.id}
+              testid={`agent-machine-${m.id}`}
+              mark={<Icon name="mac" size={18} />}
+              name={m.host}
+              line={`Logged in ${agoOrDay(m.createdAt, now)}`}
+              action={
+                <button className="modal-btn" data-testid={`agent-logout-${m.id}`} disabled={asking === m.id} onClick={() => setAsking(m.id)}>
+                  Log out
+                </button>
+              }
+              under={
+                asking === m.id ? (
+                  <Confirm
+                    testid={`agent-logout-asked-${m.id}`}
+                    text={LOG_OUT_TEXT}
+                    yes="Log out"
+                    onNo={() => setAsking(null)}
+                    onYes={async () => {
+                      await access.agentRevokeMachine(root, agent.id, m.id);
+                      setAsking(null);
+                      await held.load();
+                    }}
+                  />
+                ) : null
+              }
+            />
+          ))}
+          {agent.machines.length === 0 && (
+            <li className="access-nowhere integ-note" data-testid="agent-nowhere">
+              {nowhereText(agent, now)}
+            </li>
+          )}
+        </ul>
+        {waiting && <p className="integ-note">{waiting}</p>}
+      </section>
+
+      {((webhooks && agent.mine) || called) && (
+        <section className="integ-section">
+          <h3>Webhook</h3>
+          <div className="integ-rows">
+            <Row
+              title={
+                called ? (
+                  <span className={`cloud-called is-${called.tone}`} data-testid="agent-called">
+                    <span className="cloud-called-dot" aria-hidden />
+                    {called.text}
+                  </span>
+                ) : (
+                  "Doklin doesn’t call it"
+                )
+              }
+              action={
+                webhooks && agent.mine ? (
+                  <button className="modal-btn" data-testid="agent-webhook" onClick={() => onAt({ page: "webhook", id: agent.id, name: agent.name })}>
+                    {called ? "Open" : "Set up webhook"}
+                  </button>
+                ) : null
+              }
+            >
+              {!called && "Set one up for Doklin to call it when you tag it in a comment, or when files change."}
+            </Row>
+          </div>
+        </section>
       )}
       {error && <div className="modal-error">{error}</div>}
-    </>
+    </div>
+  );
+}
+
+function Rename({ was, onSave, onCancel }: { was: string; onSave: (name: string) => Promise<void>; onCancel: () => void }) {
+  const [name, setName] = useState(was);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(name.trim());
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="cloud-card access-form"
+      data-testid="agent-renaming"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label className="modal-field">
+        <span className="modal-field-label">Its name</span>
+        <input className="modal-field-input" data-testid="agent-name" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+      </label>
+      <div className="access-form-foot">
+        <button type="button" className="modal-btn" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="modal-btn is-primary" data-testid="agent-save" disabled={busy || !name.trim() || name.trim() === was}>
+          {busy ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {error && <div className="modal-error">{error}</div>}
+    </form>
+  );
+}
+
+/** What logs it in: one prompt, copied by one button, shown once. */
+function Login({ agent, login, domain, now, copy, copied, onDone }: { agent: CloudAgent; login: CloudAgentLogin; domain: string; now: number; copy: (key: string, text: string) => void; copied: string | null; onDone: () => void }) {
+  const prompt = buildAgentLoginPrompt({ domain, line: login.line, expiresAt: login.expiresAt, workspace: agent.memberId === null });
+  return (
+    <div className="cloud-card cloud-card--ok" data-testid="agent-login">
+      <div className="cloud-card-title">Give this to {agent.name}</div>
+      <p className="integ-note">Paste it into its chat and it logs itself in, or run the two commands on the machine it works from.</p>
+      <pre className="cloud-prompt cloud-prompt--whole" data-testid="agent-prompt">
+        {prompt}
+      </pre>
+      <p className="integ-note" data-testid="agent-login-terms">
+        The code in it works once, on one machine, for {timeUntil(login.expiresAt, now)}. This is the only time it is shown: {domain} kept nothing but its fingerprint.
+      </p>
+      <div className="modal-buttons">
+        <button className="modal-btn is-primary" data-testid="copy-agent-prompt" onClick={() => copy("agent-prompt", prompt)}>
+          {copied === "agent-prompt" ? "Copied ✓" : "Copy prompt"}
+        </button>
+        <button className="modal-btn" data-testid="agent-login-done" onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
   );
 }

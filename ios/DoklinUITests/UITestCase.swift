@@ -272,7 +272,7 @@ class UITestCase: XCTestCase {
         expect(marked("workspace-settings"), "Settings in the switcher").tap()
     }
 
-    /// One of the workspace's settings — People, Your devices, Workspace
+    /// One of the workspace's settings — People, Devices, Workspace
     /// history…
     func setting(_ item: String) {
         settings()

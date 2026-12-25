@@ -256,11 +256,13 @@ struct RouteView: View {
         case .history(let place):
             HistoryScreen(place: place, workspace: workspace, route: $path)
         case .people:
-            PeopleView(workspace: workspace)
-        case .devices:
-            DevicesView(workspace: workspace)
-        case .agents:
-            AgentsView(workspace: workspace)
+            PeopleView(workspace: workspace, path: $path)
+        case .devices(let person):
+            DevicesView(workspace: workspace, of: person)
+        case .agents(let person):
+            AgentsView(workspace: workspace, of: person, path: $path)
+        case .agent(let agent):
+            AgentView(ref: agent, workspace: workspace)
         case .integrations:
             IntegrationsView(workspace: workspace)
         case .integration(let id, let part):
