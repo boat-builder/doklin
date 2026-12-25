@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "doklin-cli"
-version = "0.1.220"
+version = "0.1.221"
 dependencies = [
  "gethostname",
  "libc",
