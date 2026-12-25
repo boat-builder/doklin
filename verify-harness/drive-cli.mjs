@@ -804,6 +804,10 @@ await check("an agent reads words, as a person does: a pipe is no reason for JSO
   const files = await words(["drive", "ls"]);
   const missing = await words(["read", "Library/Nope"]);
   const usage = await words(["ls", "--nonsense"]);
+  // What a script that failed leaves behind it: nothing, piped into a write.
+  const blank = await words(["write", "Library/Scratch", "--force"]);
+  const kept = await words(["read", "Library/Scratch", "--clean"]);
+  const before = await words(["--json", "-w", DOMAIN, "whoami"]);
   return {
     whoami: me.code === 0 && me.out.startsWith(`Editor bot, Sherin's agent on Notes (${DOMAIN})\n`) && me.err === "",
     "ls is a line a document, with nothing on stderr": ls.code === 0 && ls.err === "" && ls.out.startsWith("Library/Projects/Roadmap/\n") && /^Library\/Projects\/status  \[md\]  · edited [^\n]+$/m.test(ls.out),
@@ -812,6 +816,8 @@ await check("an agent reads words, as a person does: a pipe is no reason for JSO
     "search is the documents and the lines": search.code === 0 && /^Library\/Scratch  · edited [^\n]+\n  \d+: Not public\./m.test(search.out),
     "drive ls": files.code === 0 && files.out.startsWith("Library/"),
     "a refusal is a sentence on stderr, with its exit code": missing.code === 3 && missing.out === "" && missing.err.startsWith('doklin: there is no document at "Library/Nope"'),
+    "a write with no text is refused, and the note keeps its own": blank.code === 2 && blank.err === "doklin: no text was piped in, so nothing was written — for an empty note, say --empty\n" && kept.out === read.out,
+    "the flags every command takes may come before its name": before.code === 0 && before.json.agent.name === "Editor bot",
     "so is bad usage": usage.code === 2 && usage.out === "" && usage.err.startsWith("doklin: "),
   };
 });
@@ -881,6 +887,8 @@ await check("info: a document's versions, when it was made and changed and by wh
     "its comment threads are counted": comments.comments === 1,
     "a plain file is bad usage that names what syncs": refused(await doklin(editorBox, ["info", "Library/Projects/assets/pic.png"]), 2, /^Doklin syncs markdown and html documents only — "pic\.png" is neither/),
     "what is not there is exit 3": refused(await doklin(editorBox, ["info", "Library/Nope"]), 3, /there is no document at "Library\/Nope"/),
+    "a folder is told it is one": refused(await doklin(editorBox, ["read", "Library/Projects"]), 3, /^"Library\/Projects" is a folder, not a document — doklin ls lists it$/),
+    "and a document, asked for as a folder": refused(await doklin(editorBox, ["ls", "Library/Projects/plan"]), 3, /^"Library\/Projects\/plan" is a document, not a folder — doklin info says what it has$/),
   };
 });
 
@@ -1607,6 +1615,7 @@ await check("search: the first search waits while the domain reads the workspace
 await check("search: whatever its case; a phrase, quoted or not; --in a folder; --limit; what was said in a comment; an html-only document; what a Mac just changed; nothing found is still exit 0; a name", async () => {
   await doklin(editorBox, ["write", "Library/Drive/zebra-note"], { input: `${Array.from({ length: 7 }, (_, i) => `Line ${i + 1}: the Zebrafish again.`).join("\n")}\n` });
   const inDrive = (await doklin(editorBox, ["search", "ZEBRAFISH", "--in", "Library/Drive"])).json;
+  const inNowhere = await doklin(editorBox, ["search", "zebrafish", "--in", "Library/Hred"]);
   const inHerd = (await doklin(readerBox, ["search", "zebrafish", "--in", "Library/Herd", "--limit", "30"])).json;
   const capped = (await doklin(editorBox, ["search", "zebrafish", "--limit=100"])).json;
   const phrase = (await doklin(editorBox, ["search", "or", "a", "jetpack"])).json;
@@ -1621,6 +1630,7 @@ await check("search: whatever its case; a phrase, quoted or not; --in a folder; 
   const afterRm = (await doklin(editorBox, ["search", "zebrafish", "--in", "Library/Drive"])).json;
   const poster = htmlOnly.results.find((r) => r.path === "Library/Drive/poster") ?? { matches: [{}] };
   return {
+    "--in a folder that is not there is exit 3, not nothing found": refused(inNowhere, 3, /^there is no folder "Library\/Hred"$/),
     "case does not matter; --in keeps to a folder": inDrive.total === 1 && inDrive.dir === "Library/Drive" && inDrive.results[0].path === "Library/Drive/zebra-note",
     "five lines are shown and the rest counted": inDrive.results[0].matches.length === 5 && inDrive.results[0].moreLines === 2 && same(inDrive.results[0].matches[0], { line: 1, text: "Line 1: the Zebrafish again." }),
     "--limit shows that many": inHerd.total === 60 && inHerd.results.length === 30 && inHerd.truncated === true,
@@ -1944,7 +1954,7 @@ if (!canTty) {
       "write --dry-run": dryWrite.out.includes("Would replace the markdown version of Library/Drive/typed, making it revision 2."),
       edit: edit.out.includes("Changed 1 place in the markdown version of Library/Drive/typed — revision 2."),
       comment: /Started thread #\S+ on "By machine", line 3 in Library\/Drive\/typed\./.test(comment.out),
-      comments: /#\S+  markdown, line 3 — on "By machine"/.test(comments.out) && /Terminal bot · \d{4}-\d\d-\d\d \d\d:\d\d UTC: Really\?/.test(comments.out),
+      comments: /#\S+  markdown, line 3 — on "By machine"/.test(comments.out) && /Terminal bot · today \d\d:\d\d: Really\?/.test(comments.out),
       "mv --dry-run": mv.out.includes("Would move the document Library/Drive/typed to Library/Drive/typed-2 (2 files)."),
       "publish --dry-run": /^Would publish Library\/Drive\/typed at http:\S+\n$/.test(publish.out),
       published: /\/home  Library\/Home  \(the home page; published by /.test(pages.out) && /\/status  Library\/Projects\/status  \(published by /.test(pages.out),
@@ -2004,7 +2014,7 @@ if (!canTty) {
       "ls, behind": /^Library\/Pair  \[md · html, html is behind\]  · edited [^\n]+$/m.test(behind.out),
       "info, behind": info.out.includes("(made from an older text than the markdown, and from before custom views: doklin help html)") && /comments\s+2 threads/.test(info.out) && /public\s+no/.test(info.out),
       "read, behind": read.out.includes("The mast is just right.") && read.out.includes("Library/Pair · markdown · revision 3 · its html version is behind this text"),
-      "comments, with an orphan": comments.out.includes("#m4st01  markdown   (orphaned: the text it was on is gone)") && /#\S+  html, <p> — on "The mast is too tall\."/.test(comments.out) && comments.out.includes("Ada · 2025-09-04 15:33 UTC: How tall?"),
+      "comments, with an orphan": comments.out.includes("#m4st01  markdown   (orphaned: the text it was on is gone)") && /#\S+  html, <p> — on "The mast is too tall\."/.test(comments.out) && /Ada · 2025-09-0\d \d\d:\d\d: How tall\?/.test(comments.out),
       "a thread removed": rmThread.out.includes("Removed thread #m4st01 from Library/Pair."),
       publish: publish.out.includes(`Published Library/Pair at ${WORKER}/pair-page`),
       "publish again": again.out.includes(`Library/Pair is published at ${WORKER}/pair-page`),
@@ -2521,7 +2531,7 @@ await check("drive link --download: the address alone on stdout, the sentence on
     "the sentence on stderr": /^Anyone with this address can download version 4 of Library\/Brand\/logo\.svg until today \d\d:\d\d\. It is shown this once\. Switch it off with doklin drive link rm Library\/Brand\/logo\.svg k-[0-9a-f]{8}\.\n$/.test(made.err) ||
       /^Anyone with this address can download version 4 of Library\/Brand\/logo\.svg until tomorrow \d\d:\d\d\./.test(made.err),
     "it fetches the bytes with no sign-in": fetched.status === 200 && fetchedBytes === LOGO_1,
-    "info lists it by its id, never its address": info.links.some((l) => l.id === id && l.url === undefined),
+    "info lists it by its id and who made it, never its address": info.links.some((l) => l.id === id && l.byName === "Editor bot" && l.url === undefined),
     "link rm switches it off": off.code === 0 && off.json.removed === id && after.status >= 400,
   };
 });

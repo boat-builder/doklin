@@ -410,8 +410,8 @@ GET  ls?dir=[&deep=1][&deleted=1][&after=]  {dir, folders: [folder], files: [fil
 GET  ls?dir=&(where=|kind=|type=|sort=)…[&deep=1][&after=]  {dir, where, folders?, files: [file],
      next?} (Tags, descriptions and search)
 GET  info?path=[&v=<n>][&after=<n>]  {file, versions: [version] (newest 20), next?, usedIn:
-     [{path}], usedInMore?, links: [link], link, thumbnail?}: link = its Copy link (pinned with v; `link`
-     and `v`); thumbnail = its small one's data: address; `next` =
+     [{path}], usedInMore?, links: [link + byName], link, thumbnail?}: link = its Copy link (pinned with v;
+     `link` and `v`); thumbnail = its small one's data: address; `next` =
      the number to pass as `after` for the 20 older versions, absent at the last page; every
      page carries the rest of info
 GET  get?path=[&v=<n>]  the bytes + x-doklin-path, -file, -version, -sha256, -size, -name

@@ -66,6 +66,39 @@ impl Args {
     }
 }
 
+/// Whether a word is a flag every command accepts. `--help` is not one of
+/// them here: before a command it is a command itself.
+pub fn is_global(word: &str) -> bool {
+    global(word).is_some()
+}
+
+/// How many words a flag every command accepts takes on the line, its value
+/// among them. None for any other word.
+fn global(word: &str) -> Option<usize> {
+    let (name, inline) = match word.strip_prefix("--") {
+        Some(long) => long.split_once('=').map_or((long, false), |(name, _)| (name, true)),
+        None => (SHORT.iter().find(|(short, _)| word.strip_prefix('-') == Some(*short))?.1, false),
+    };
+    if GLOBAL_VALUES.contains(&name) {
+        Some(if inline { 1 } else { 2 })
+    } else {
+        (name != "help" && GLOBAL_SWITCHES.contains(&name)).then_some(1)
+    }
+}
+
+/// The line with its command first: the flags every command accepts may come
+/// before its name too (`doklin -w <domain> ls`), and are read after it.
+pub fn command_first(raw: &[String]) -> Vec<String> {
+    let mut at = 0;
+    while let Some(words) = raw.get(at).and_then(|word| global(word)) {
+        at += words;
+    }
+    match raw.get(at) {
+        Some(command) => [std::slice::from_ref(command), &raw[..at], &raw[at + 1..]].concat(),
+        None => raw.to_vec(),
+    }
+}
+
 /// Read `raw` (everything after the command word) against what the command
 /// accepts. `--name value`, `--name=value` and the short forms all work, and
 /// `--` ends the flags, for a document whose name begins with a dash.
