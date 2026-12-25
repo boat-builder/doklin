@@ -266,7 +266,7 @@ async function walk(db: D1Database, section: DriveSection, names: readonly strin
 }
 
 const notThere = (section: DriveSection, names: readonly string[]): Refusal =>
-  new Refusal(404, `${[section.name, ...names].join("/")} is not there. See what is with doklin drive ls.`);
+  new Refusal(404, `${[section.name, ...names].join("/")} is not there. See what is with doklin drive ls, and the documents with doklin ls.`);
 
 /** What is at a path beneath a section's top: a file or a folder, and the
  *  folders it is in. */
@@ -498,6 +498,14 @@ async function scopeOf(c: Call, dir: string, deep: boolean): Promise<{ scope: Dr
   return { scope: { space: at.section.space, folder: trail.at(-1)?.id ?? "", deep }, at, base: pathIn(at.section, trail, "").replace(/\/$/, "") };
 }
 
+export const noDriveFolder = (dir: string): Refusal => new Refusal(404, `${dir} is no folder of the Drive. See what is with doklin drive ls.`);
+
+/** Whether `dir` is somewhere in the Drive an agent can look. */
+export async function driveFolder(c: Call, dir: string): Promise<boolean> {
+  const at = await scopeOf(c, dir, true);
+  return at !== null && !(at instanceof Refusal);
+}
+
 /** The files a search found, as an agent is answered them: each at its
  *  path, the section it is in named as the agent names it, with the names
  *  of who made it and who changed it last. */
@@ -531,7 +539,7 @@ async function filteredLs(c: Call, dir: string): Promise<Response | Refusal> {
   const ask = { ...asked, limit: DRIVE_PAGE_ROWS, after };
   const at = await scopeOf(c, dir, deep);
   if (at instanceof Refusal) return at;
-  if (at === null) return new Refusal(404, `${dir} is no folder of the Drive. See what is with doklin drive ls.`);
+  if (at === null) return noDriveFolder(dir);
   const db = await dbOf(c.env);
   const page = await searchDrive(db, at.scope, ask, "");
   const files = await foundAnswers(c, db, page.found, at.at?.section ?? null);
@@ -639,7 +647,8 @@ async function getInfo(c: Call): Promise<Response | Refusal> {
   const used = sections === null ? null : await usedInOf(c.env, sections, found.file.id, found.file.space_id);
   const link = await copyLink(c, found.file, pin);
   const { versions, next } = await listVersions(db, at.section, found.file, after === null ? null : countOf(after), INFO_VERSIONS);
-  const names = await namesFor(db, [found.file.by_id, found.file.created_by, ...versions.map((v) => v.by)]);
+  const links = await listLinks(db, at.section, found.file.id);
+  const names = await namesFor(db, [found.file.by_id, found.file.created_by, ...versions.map((v) => v.by), ...links.map((l) => l.by)]);
   const small = thumbOf(found.file.ext, found.file.size, found.file).small;
   return json({
     file: fileAnswer(found.file, pathIn(at.section, found.trail, found.file.name), names, caller),
@@ -647,7 +656,7 @@ async function getInfo(c: Call): Promise<Response | Refusal> {
     ...(next === undefined ? {} : { next }),
     usedIn: used ? agentUsedIn(used) : [],
     ...(used?.more ? { usedInMore: true } : {}),
-    links: await listLinks(db, at.section, found.file.id),
+    links: links.map((l) => ({ ...l, ...named(names, "byName", l.by) })),
     ...(link === null ? {} : { link }),
     // What the file looks like, for an agent that reads pictures.
     ...(small === undefined ? {} : { thumbnail: `data:image/webp;base64,${small}` }),

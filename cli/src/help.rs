@@ -44,7 +44,7 @@ Reading
   calls                        what Doklin calls this agent about
 
 Changing
-  write <doc>                  create or replace a document   [--view] [--if-rev n|--force] [--from file]
+  write <doc>                  create or replace a document   [--view] [--if-rev n|--force] [--from file|--empty]
   edit <doc>                   change part of a document      --find "…" --replace "…" [--all] [--view]
   tag <doc> <tag>=<value>…     set a document's tags; <tag>= removes one
   mv <from> <to>               move or rename a document or a folder
@@ -1198,7 +1198,7 @@ fn options_of(command: &str) -> &'static str {
             "  --view         the note's custom view instead (doklin help views)\n  --html         its html version from before views, where it has one (doklin help html)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
         }
         "write" => {
-            "  --view         the note's custom view instead (doklin help views)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --dry-run      say what would happen"
+            "  --view         the note's custom view instead (doklin help views)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --empty        an empty note: without it, a write with no text is refused\n  --dry-run      say what would happen"
         }
         "edit" => {
             "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --view         the note's custom view instead\n  --md           the note, where the name alone would not say so\n  --dry-run      say what would happen"

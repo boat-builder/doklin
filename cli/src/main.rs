@@ -175,9 +175,9 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "write",
-        usage: "doklin write <doc> [--view] [--if-rev <n> | --force] [--from <file>]",
-        about: "Create a document, or replace its text, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
-        accepts: Accepts { values: &["if-rev", "from"], switches: &["md", "html", "view", "force"] },
+        usage: "doklin write <doc> [--view] [--if-rev <n> | --force] [--from <file> | --empty]",
+        about: "Create a document, or replace its text, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. With no text to write it is refused, so that a script that failed never empties a note; --empty is for one that is meant to be. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
+        accepts: Accepts { values: &["if-rev", "from"], switches: &["md", "html", "view", "force", "empty"] },
         run: commands::write,
     },
     Command {
@@ -251,7 +251,7 @@ fn main() {
     // the answer would have been. Only when it is asked for: who reads the
     // answer, a person or an agent, reads the same words.
     let json = raw.iter().any(|a| a == "--json");
-    let code = match run(&raw, json) {
+    let code = match run(&args::command_first(&raw), json) {
         Ok(()) => 0,
         Err(failure) => {
             report(&failure, json);
@@ -268,7 +268,7 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
     match first.as_str() {
         // The topic is the first word: help is words, whatever options come with it.
         "help" | "--help" | "-h" => return help::print(raw[1..].iter().map(String::as_str).find(|a| !a.starts_with('-'))),
-        "drive" => return drive::run(&raw[1..], json),
+        "drive" => return drive::run(&args::command_first(&raw[1..]), json),
         "version" | "--version" | "-V" => {
             println!("doklin {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -276,7 +276,9 @@ fn run(raw: &[String], json: bool) -> Result<(), Failure> {
         _ => {}
     }
     let Some(command) = COMMANDS.iter().find(|c| c.name == first) else {
-        return Err(Failure::usage(if first.starts_with('-') {
+        return Err(Failure::usage(if args::is_global(first) {
+            format!("say which command {} is for — run `doklin help`", first)
+        } else if first.starts_with('-') {
             format!("there is no {} option — run `doklin help`", first)
         } else {
             format!("\"{}\" is not a doklin command — run `doklin help`", first)

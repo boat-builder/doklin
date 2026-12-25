@@ -89,3 +89,55 @@ fn a_drive_link_is_the_address_alone_on_stdout_or_the_whole_answer_in_json() {
     assert_eq!(serde_json::from_slice::<Value>(&script.stdout).unwrap(), made);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_write_with_no_text_is_refused_unless_an_empty_note_is_what_is_meant() {
+    let home = home("words-empty");
+    let blank = home.join("blank.md");
+    std::fs::write(&blank, "\n").unwrap();
+    let worker = Fake::serve(vec![
+        (201, "", login_answer_with(100, &["read", "edit"])),
+        (200, "", json!({ "path": "Library/Plan", "version": "md", "rev": 5, "created": false }).to_string()),
+    ]);
+    in_words(&home, &["login", &worker.endpoint, "dkla-TEST"]);
+
+    // Nothing piped in: what a script that failed leaves.
+    let refused = in_words(&home, &["write", "Library/Plan", "--force"]);
+    assert_eq!(
+        (refused.status.code(), String::from_utf8_lossy(&refused.stderr).as_ref()),
+        (Some(2), "doklin: no text was piped in, so nothing was written — for an empty note, say --empty\n")
+    );
+    let refused = in_words(&home, &["write", "Library/Plan", "--if-rev", "4", "--from", blank.to_str().unwrap()]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("blank.md, so nothing was written"), "{:?}", refused);
+    assert_eq!(in_words(&home, &["write", "Library/Plan", "--empty", "--view"]).status.code(), Some(2));
+    assert_eq!(worker.heads().len(), 1, "the domain was asked for the login alone");
+
+    let emptied = in_words(&home, &["write", "Library/Plan", "--force", "--empty"]);
+    assert_eq!(out(&emptied), "Wrote the markdown version of Library/Plan — revision 5.\n");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_flags_every_command_takes_may_come_before_its_name() {
+    let home = home("words-flags");
+    let listed = json!({ "dir": "Library", "folders": ["Library/Projects"], "documents": [] });
+    let worker = Fake::serve(vec![
+        (201, "", login_answer_with(100, &["read"])),
+        (200, "", listed.to_string()),
+        (200, "", json!({ "dir": "Library", "folders": [], "files": [] }).to_string()),
+    ]);
+    in_words(&home, &["login", &worker.endpoint, "dkla-TEST"]);
+
+    let ls = in_words(&home, &["--json", "-w", worker.domain(), "ls", "Library"]);
+    assert_eq!(serde_json::from_slice::<Value>(&ls.stdout).unwrap(), listed, "{:?}", ls);
+    let drive = in_words(&home, &["--json", "drive", "--workspace", worker.domain(), "ls", "Library"]);
+    assert_eq!(serde_json::from_slice::<Value>(&drive.stdout).unwrap()["files"], json!([]), "{:?}", drive);
+
+    // The flag of one command stays behind it, and a flag alone is no command.
+    let refused = in_words(&home, &["--force", "write", "Library/Plan"]);
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("there is no --force option"), "{:?}", refused);
+    let refused = in_words(&home, &["-w", "nowhere.dev"]);
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("say which command -w is for"), "{:?}", refused);
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -15,7 +15,7 @@ use crate::args::Args;
 use crate::creds::{self, Workspace};
 use crate::http::{not_a_worker, too_old, Body, Client, Reply};
 use crate::link::PageLink;
-use crate::text::{ago, list, local_day, local_stamp, local_zone, now_ms, plural, size, stamp, version_word};
+use crate::text::{ago, list, local_day, local_stamp, local_zone, now_ms, plural, size, stamp, version_word, when};
 use crate::{usage, Failure};
 
 /// What every command is told about the line it was run from.
@@ -875,6 +875,17 @@ fn incoming(args: &Args) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
+/// A write that was given no text. Whatever was to make it failed, far more
+/// often than an empty note is wanted, and it would take the note's text with
+/// it: so an empty note is asked for by name.
+fn nothing_came(from: Option<&str>) -> Failure {
+    let what = match from {
+        Some(file) => format!("there is no text in {}", file),
+        None => "no text was piped in".to_string(),
+    };
+    Failure::usage(format!("{}, so nothing was written — for an empty note, say --empty", what))
+}
+
 /// The sentence for what a write did, from the worker's answer.
 fn wrote_words(v: &Value, dry: bool) -> String {
     let what = format!("the {} version of {}", version_word(text(v, "version")), text(v, "path"));
@@ -1055,7 +1066,18 @@ pub fn write(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             return Err(Failure::usage("--if-rev takes the revision number that reading the document showed"));
         }
     }
-    let bytes = incoming(args)?;
+    let bytes = if args.has("empty") {
+        if view || args.value("from").is_some() {
+            return Err(Failure::usage("--empty makes the note empty, so it goes with neither --view nor --from"));
+        }
+        Vec::new()
+    } else {
+        let bytes = incoming(args)?;
+        if !view && bytes.iter().all(u8::is_ascii_whitespace) {
+            return Err(nothing_came(args.value("from")));
+        }
+        bytes
+    };
     let s = session(ctx)?;
     let part = if view { Part::View } else { Part::Version(version) };
     let v = put_content(&s, ctx, path, part, if_rev, args.has("force"), &bytes)?;
@@ -1571,7 +1593,7 @@ pub fn comments(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
             lines.push(format!("#{}  {}{}{}", text(t, "id"), place, on, orphaned));
             for c in t["comments"].as_array().into_iter().flatten() {
                 let author = if text(c, "author").is_empty() { "someone" } else { text(c, "author") };
-                lines.push(format!("    {} · {}: {}", author, stamp(c["at"].as_u64().unwrap_or(0)), text(c, "body")));
+                lines.push(format!("    {} · {}: {}", author, when(c["at"].as_u64().unwrap_or(0)), text(c, "body")));
                 // What its links to documents open now, as `links` shows them.
                 for l in c["links"].as_array().into_iter().flatten() {
                     let to = if l.get("closed").is_some() { "can't be opened" } else { text(l, "path") };

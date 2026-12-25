@@ -84,6 +84,8 @@ import {
   listPage,
   locate,
   nameOf,
+  noDocument,
+  noFolder,
   pathProblem,
   primaryOf,
   versionFlag,
@@ -98,7 +100,7 @@ import {
 import type { Env } from "./env";
 import { PersonDocs, linksWritten, movedOf, relinker, sectionOfCall, shownNote } from "./agentLinks";
 import { notesOn } from "./agentNotes";
-import { findDrive, searchForAgent } from "./agentDrive";
+import { driveFolder, findDrive, noDriveFolder, searchForAgent } from "./agentDrive";
 import { asksSomething, driveAskOf } from "./driveTags";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { json, readJsonObject } from "./http";
@@ -290,7 +292,8 @@ export async function getTree(c: Call): Promise<Response> {
   // A section is there with nothing in it; any other folder is what is in it.
   const nothing = listing.folders.length + listing.documents.length === 0;
   if (nothing && after === 0 && typeof at !== "string" && !sameName(dir, at.mount)) {
-    return json({ error: `there is no folder "${dir}"` }, 404);
+    const own = opened.find(({ section: s }) => s.space === at.space);
+    return refuse(own ? await noFolder(own.ws.tree(at), dir) : new Refusal(404, `there is no folder "${dir}"`));
   }
   listing.folders.sort(byName);
   listing.documents.sort((a, b) => byName(a.path, b.path));
@@ -524,6 +527,7 @@ export async function getSearch(c: Call): Promise<Response> {
     if (driveAsk !== null && !asksSomething(driveAsk)) return refuse(new Refusal(400, "say what to search for"));
     const drive = await driveOf();
     if (drive instanceof Refusal) return refuse(drive);
+    if (drive?.drive.length === 0 && !(await driveFolder(c, dir))) return refuse(noDriveFolder(dir));
     return json({ query: (q.get("q") ?? "").trim(), dir, ...(where.length > 0 ? { where: where.map(said) } : {}), results: [], total: 0, ...(drive ?? { drive: [], driveMore: 0 }) });
   }
   const ask = askOf(url.searchParams, dir, where);
@@ -542,6 +546,13 @@ export async function getSearch(c: Call): Promise<Response> {
   if ("indexing" in found) return json({ indexing: true, pending: found.indexing }, 202);
   const drive = await driveOf();
   if (drive instanceof Refusal) return refuse(drive);
+  // Nothing found where nothing is: said, or a folder mistyped reads as a
+  // text that is nowhere in it.
+  const nothing = after === 0 && found.total === 0 && found.left.length === 0 && (drive === null || drive.drive.length === 0);
+  if (nothing && typeof at !== "string" && !sameName(dir, at.mount) && sections.length === 1 && !(await driveFolder(c, dir))) {
+    const ws = await places.open(at);
+    if (ws && !(await ws.tree(at).isFolder(dir))) return refuse(await noFolder(ws.tree(at), dir));
+  }
   const names = found.hits.length > 0 ? await namesOf(env) : new Map<string, string>();
   const results = found.hits.map((hit) => ({
     path: nameOf(hit.path).stem,
@@ -568,9 +579,9 @@ export async function getSearch(c: Call): Promise<Response> {
 }
 
 /** Which version a read means: the one asked for, else the markdown, else the html. */
-function versionToRead(at: Named, typed: string): { version: Version; entry: Entry } | Refusal {
+async function versionToRead(index: Index, at: Named, typed: string): Promise<{ version: Version; entry: Entry } | Refusal> {
   const { doc } = at;
-  if (!docExists(doc)) return new Refusal(404, `there is no document at "${typed}"`);
+  if (!docExists(doc)) return noDocument(index, typed);
   const version: Version = at.asked ?? (doc.md ? "md" : "html");
   const entry = version === "md" ? doc.md : doc.html;
   if (entry) return { version, entry };
@@ -580,9 +591,9 @@ function versionToRead(at: Named, typed: string): { version: Version; entry: Ent
 }
 
 /** The note whose view a request names: a document's markdown. */
-function viewedNote(at: Named, typed: string): Entry | Refusal {
+async function viewedNote(index: Index, at: Named, typed: string): Promise<Entry | Refusal> {
   const { doc } = at;
-  if (!docExists(doc)) return new Refusal(404, `there is no document at "${typed}"`);
+  if (!docExists(doc)) return noDocument(index, typed);
   if (at.asked === "html") return new Refusal(400, `a custom view is its note's — name ${doc.stem}, not its html version`);
   if (!doc.md) return new Refusal(400, `${doc.stem} has only an html version, and a custom view is a note's`, { code: "no_md" });
   return doc.md;
@@ -602,10 +613,10 @@ export async function getDoc(c: Call): Promise<Response> {
   if (at instanceof Refusal) return refuse(at);
 
   if (url.searchParams.get("info") === "1") {
-    if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
+    if (!docExists(at.doc)) return refuse(await noDocument(ws.index, path));
     return json(await docInfo(env, await ws.ws.pages(), url.origin, at.doc));
   }
-  const picked = versionToRead(at, path);
+  const picked = await versionToRead(ws.index, at, path);
   if (picked instanceof Refusal) return refuse(picked);
   // A note whose links have records reads as they are now.
   let show: ((text: string) => Promise<string>) | null = null;
@@ -644,7 +655,7 @@ export async function getView(c: Call): Promise<Response> {
   if (!ws) return notBound();
   const at = await locate(ws.index, path, null);
   if (at instanceof Refusal) return refuse(at);
-  const note = viewedNote(at, path);
+  const note = await viewedNote(ws.index, at, path);
   if (note instanceof Refusal) return refuse(note);
   if (!at.doc.view) return refuse(new Refusal(404, `${at.doc.stem} has no custom view — writing one with --view makes it`, { code: "no_view" }));
   return content(c.env, at.doc.view, { kind: "view", path: at.doc.stem }, false, null);
@@ -968,7 +979,7 @@ async function writeVersion(
  * revision, as a version's write does.
  */
 async function writeView(tx: Tx, at: Named, typed: string, bytes: Uint8Array, pre: Precondition, force: boolean): Promise<Written | Refusal> {
-  const note = viewedNote(at, typed);
+  const note = await viewedNote(tx.index, at, typed);
   if (note instanceof Refusal) return note;
   const current = at.doc.view;
   const stale = checkRevision(pre, force, current, `the custom view of ${at.doc.stem}`);
@@ -1156,7 +1167,7 @@ export async function deleteDoc(c: Call): Promise<Response> {
       const { doc } = at;
       // Sent again by whoever removed it a moment ago: answered as it was.
       const again = async () => (dry || !sentAgain(c.request) ? null : await removedAgain(tx, { stem: doc.stem, version: flag }));
-      if (!docExists(doc)) return (await again()) ?? new Refusal(404, `there is no document at "${path}"`);
+      if (!docExists(doc)) return (await again()) ?? noDocument(tx.index, path);
       const gone = flag && !(flag === "md" ? doc.md : doc.html) ? await again() : null;
       if (gone) return gone;
       // A version is removed only when the flag says so: `rm plan.md` means
@@ -1181,7 +1192,7 @@ export async function deleteView(c: Call): Promise<Response> {
     async (tx) => {
       const at = await locate(tx.index, path, null);
       if (at instanceof Refusal) return at;
-      const note = viewedNote(at, path);
+      const note = await viewedNote(tx.index, at, path);
       return note instanceof Refusal ? note : removeView(tx, at.doc, !dry && sentAgain(c.request));
     },
     dry,
@@ -1420,6 +1431,6 @@ const trimSlashes = (p: string): string => p.replace(/^\/+|\/+$/g, "");
 export async function documentAt(index: Index, path: string): Promise<Doc | Refusal> {
   const at = await locate(index, path, null);
   if (at instanceof Refusal) return at;
-  if (!docExists(at.doc)) return new Refusal(404, `there is no document at "${path}"`);
+  if (!docExists(at.doc)) return noDocument(index, path);
   return at.doc;
 }

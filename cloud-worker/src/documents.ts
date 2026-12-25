@@ -519,6 +519,15 @@ export type Named = {
   htmlPath: string;
 };
 
+/** The refusal for a path with no document at it: what is there instead,
+ *  when the documents have a folder of that name. */
+export const noDocument = async (index: Index, path: string): Promise<Refusal> =>
+  new Refusal(404, (await index.isFolder(path)) ? `"${path}" is a folder, not a document — doklin ls lists it` : `there is no document at "${path}"`);
+
+/** The same for a path with no folder at it. */
+export const noFolder = async (index: Index, dir: string): Promise<Refusal> =>
+  new Refusal(404, docExists(await index.doc(nameOf(dir).stem)) ? `"${dir}" is a document, not a folder — doklin info says what it has` : `there is no folder "${dir}"`);
+
 /**
  * Resolve a path, and an optional version flag, to the document they name.
  *
@@ -544,7 +553,7 @@ export async function locate(index: Index, path: string, flag: Version | null): 
   if (named.version === null && !asked && hasExtension(path) && !docExists(doc) && !(await index.isFolder(path))) {
     return new Refusal(
       400,
-      `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan or plan.md. For a document really called "${basename(path)}", say --md.`,
+      `${UNSYNCED_SENTENCE} — "${basename(path)}" is neither. Name a document: plan or plan.md. For a document really called "${basename(path)}", say --md. Files of other kinds are in the Drive: doklin help drive.`,
     );
   }
 

@@ -32,7 +32,7 @@ import { driveFileFor, postDriveWords } from "./agentDrive";
 import type { Section } from "./agentPlace";
 import { readWorkspace } from "./bucket";
 import { Refusal } from "./commit";
-import { MD_EXTENSIONS, docExists, locate, nameOf, pathProblem, type Doc, type Entry, type Index } from "./documents";
+import { MD_EXTENSIONS, docExists, locate, nameOf, noDocument, pathProblem, type Doc, type Entry, type Index } from "./documents";
 import type { Env } from "./env";
 import { json, readJsonObject } from "./http";
 import { DRIVE_FILE_ID_RE, LIBRARY_FOLDER, blobKey } from "./layout";
@@ -502,7 +502,7 @@ export async function getLinks(c: Call): Promise<Response> {
   if (!tree) return notBound();
   const at = await locate(tree.index, path, null);
   if (at instanceof Refusal) return refuse(at);
-  if (!docExists(at.doc)) return json({ error: `there is no document at "${path}"` }, 404);
+  if (!docExists(at.doc)) return refuse(await noDocument(tree.index, path));
   const doc = at.doc;
   const answer: Record<string, unknown> = { path: doc.stem };
 

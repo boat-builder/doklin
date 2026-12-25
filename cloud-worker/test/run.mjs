@@ -4177,14 +4177,15 @@ await test("agents: the owner adds one with its first code; the code is redeemed
 
   // "Last used" is a date in a list: the first request writes it, and then
   // nothing does for an hour — a request reads its token, the section's row
-  // and the path it asks for, and writes nothing.
+  // and the path it asks for, and writes nothing. With no document there it
+  // reads one row more: whether a folder has that name.
   const used = db.value("SELECT last_used_at FROM agents WHERE id = ?", agent.id);
   assert.ok(used >= before, "the first request said the agent was here");
   db.queries.length = 0;
   assert.equal((await call("/api/agent/doc?path=Library/Nowhere/at-all", { token, device: null })).status, 404);
   assert.ok(
-    db.queries.length === 3 && db.queries.every((q) => /^\s*SELECT/i.test(q)),
-    `a request in Library, within the hour, is three reads: ${db.queries.join(" | ")}`,
+    db.queries.length === 4 && db.queries.every((q) => /^\s*SELECT/i.test(q)),
+    `a request in Library that finds nothing, within the hour, is four reads: ${db.queries.join(" | ")}`,
   );
   db.run("UPDATE agents SET last_used_at = ? WHERE id = ?", Date.now() - 2 * HOUR, agent.id);
   await call("/api/agent/me", { token, device: null });
@@ -5029,6 +5030,13 @@ await test("documents: what a Mac would never see is refused — and so is anyth
   assert.deepEqual((await api("/api/agent/tree?dir=library/case")).json.documents.map((d) => d.path), ["Library/Case/Report"], "a folder is found whatever case it is typed in");
   assert.equal((await api("/api/agent/tree?dir=Library/Nope")).status, 404);
   assert.equal((await api("/api/agent/tree?dir=Library/.git")).status, 400);
+  // A folder named as a document, and a document as a folder, is told which it is.
+  const asFolder = await api("/api/agent/tree?dir=Library/Case/Report");
+  assert.deepEqual([asFolder.status, asFolder.json.error], [404, '"Library/Case/Report" is a document, not a folder — doklin info says what it has']);
+  for (const more of ["", "&info=1"]) {
+    const asDocument = await api(docUrl("Library/Case", "", more));
+    assert.deepEqual([asDocument.status, asDocument.json.error], [404, '"Library/Case" is a folder, not a document — doklin ls lists it'], more);
+  }
   assert.equal((await api(docUrl("Library/Case/Report", "", "&info=1"))).json.comments, 1, "its comments are counted, not shown");
 
   // The workspace lives on a case-insensitive disk: a name typed in another
@@ -6157,7 +6165,14 @@ await test("search: nothing is mirrored until somebody searches; the first searc
   assert.equal((await found("shared", "&dir=Library/lib")).total, 50, "a folder in whatever case");
   const away = await found("shared", "&dir=/Library/Other/");
   assert.deepEqual([away.dir, away.total], ["Library/Other", 1]);
-  assert.deepEqual(await found("shared", "&dir=Library/Nowhere"), { query: "shared", dir: "Library/Nowhere", results: [], total: 0, drive: [], driveMore: 0 });
+  // Nothing in a folder is an answer; a folder that is not there is not.
+  assert.deepEqual(await found("nothing says this", "&dir=Library/Other"), { query: "nothing says this", dir: "Library/Other", results: [], total: 0, drive: [], driveMore: 0 });
+  const nowhere = await api(searchUrl("shared", "&dir=Library/Nowhere"));
+  assert.deepEqual([nowhere.status, nowhere.json.error], [404, 'there is no folder "Library/Nowhere"']);
+  const document = await api(searchUrl("shared", "&dir=Library/Other/away"));
+  assert.deepEqual([document.status, document.json.error], [404, '"Library/Other/away" is a document, not a folder — doklin info says what it has']);
+  const noDrive = await api(searchUrl("shared", "&dir=Library/Nowhere&only=drive"));
+  assert.deepEqual([noDrive.status, noDrive.json.error], [404, "Library/Nowhere is no folder of the Drive. See what is with doklin drive ls."]);
   assert.equal((await api(searchUrl("shared", "&dir=Library/.git"))).status, 400);
   assert.equal((await api("/api/agent/search")).status, 400, "say what to search for");
   assert.equal((await api(searchUrl("   "))).status, 400);
@@ -13154,7 +13169,7 @@ await test("drive: an agent works by path — ls of a folder or of everything be
   assert.equal(deep.next, undefined);
   assert.ok((await bot("/ls?dir=Library")).json.folders.some((f) => f.path === "Library/Brand"));
   const none = await bot(`/ls?dir=${q("Library/Agents/Nope")}`);
-  assert.deepEqual([none.status, none.json.error], [404, "Library/Agents/Nope is not there. See what is with doklin drive ls."]);
+  assert.deepEqual([none.status, none.json.error], [404, "Library/Agents/Nope is not there. See what is with doklin drive ls, and the documents with doklin ls."]);
 
   // info and get.
   const info = (await bot(`/info?path=${q("Library/Agents/Reports/2026/q1.csv")}`)).json;
@@ -13549,7 +13564,7 @@ await test("drive: an agent deletes and restores by path — rm with a dry run a
   const one = await bot(`/item?path=${q("Studio/Notes/ONE.txt")}`, { method: "DELETE" });
   assert.deepEqual([one.status, one.json], [200, { kind: "file", path: "Studio/Notes/one.txt" }]);
   const missing = await bot(`/item?path=${q("Studio/Notes/one.txt")}`, { method: "DELETE" });
-  assert.deepEqual([missing.status, missing.json.error], [404, "Studio/Notes/one.txt is not there. See what is with doklin drive ls."]);
+  assert.deepEqual([missing.status, missing.json.error], [404, "Studio/Notes/one.txt is not there. See what is with doklin drive ls, and the documents with doklin ls."]);
   assert.equal((await bot(`/item?path=${q("Studio/Notes/one.txt")}`, { method: "DELETE", headers: sentAgainHeader })).status, 200, "sent again: the delete it made");
   const year = await bot(`/item?path=${q("Studio/Notes/2026")}`, { method: "DELETE" });
   assert.deepEqual(year.json, { kind: "folder", path: "Studio/Notes/2026", files: 2 });

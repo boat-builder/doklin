@@ -29,7 +29,7 @@ import { change, refuse, type Call } from "./agentCall";
 import { finish, saveSidecar, type Told } from "./agentDocs";
 import { mentionsBefore, peopleWritten } from "./agentPeople";
 import { Refusal } from "./commit";
-import { docExists, locate } from "./documents";
+import { docExists, locate, noDocument } from "./documents";
 import { json, readJsonObject } from "./http";
 import { listDirectory } from "./members";
 import { tellAfter } from "./notifications";
@@ -155,7 +155,7 @@ export async function postTag(c: Call): Promise<Response> {
       const at = await locate(tx.index, path, null);
       if (at instanceof Refusal) return at;
       const { doc } = at;
-      if (!docExists(doc)) return new Refusal(404, `there is no document at "${path}"`);
+      if (!docExists(doc)) return noDocument(tx.index, path);
       if (at.asked === "html" || !doc.md) {
         return new Refusal(400, `${doc.stem} has only an html version — tags are a note's, in its markdown`, { code: "html_only" });
       }
