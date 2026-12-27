@@ -4,14 +4,15 @@
 // the worker. Keep the declaration on one line in exactly this shape: the
 // bundle script and the app parse it with /^export const WORKER_VERSION = (\d+);$/m.
 //
-// Bump it when a deployed domain needs this build: the API grew, or a rule
-// or a page's look changed — the update badge is the only way a new worker
+// Bump it when a deployed domain needs this build: the API grew, a rule or a
+// page's look changed, or the browser version did (what `src/` draws at /app
+// is served by the worker) — the update badge is the only way a new worker
 // reaches a domain. Once per release, from the number main has. GET /api/meta
 // reports it, the engine compares it with the integer the app was built
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 74;
+export const WORKER_VERSION = 75;
 
 // The oldest worker the apps of this release sync with: an app that finds
 // its domain's worker older (GET /api/meta, the engine's probe) waits in
