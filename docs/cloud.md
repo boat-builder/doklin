@@ -261,7 +261,7 @@ The domain calls a person's agent ([cloud-people-agents.md](cloud-people-agents.
 ## Worker versions and updates
 
 - `cloud-worker/src/version.ts` is the one source of `WORKER_VERSION`, `MINIMUM_WORKER`, `COMPATIBILITY_DATE`, and of `MINIMUM_APP` and `MINIMUM_IOS`, which only `release.yml` writes (*Mandatory releases*, [release.md](release.md)). Parsed, never copied, by `engine/build.rs`, `vite.config.ts` (`virtual:cloud-worker-version`) and the bundle script: keep the one-line shape `/^export const WORKER_VERSION = (\d+);$/m`.
-- **Bump `WORKER_VERSION` for every wire change and any change to how a public page looks** (renderer, theme, tokens, fonts). It drives the update badge; without it deployed domains never update.
+- **Bump `WORKER_VERSION` for every wire change and any change to how a public page looks** (renderer, theme, tokens, fonts) **or to the browser version**: a change in `src/` that shows at `/app` reaches a domain only with its worker. It drives the update badge; without it deployed domains never update.
 - `WORKER_VERSION` is the one thing read off a worker about what it does: no feature list, nothing gated on one. The engine, app and CLI expect every route and field of the version they were built with. The one thing an app holds back by the number is *New Private Library…* (`LIBRARIES_FROM`, *Sections in the app*): it waits for a worker's iPhone minimum, not for a route.
 - Neither side must work with the other's next release; a skewed pair must say so (badge, `worker-outdated`, `410`) and never corrupt. So retired routes and fields are deleted, not kept.
 - Move `COMPATIBILITY_DATE` only on purpose: it changes every new deploy's runtime.
