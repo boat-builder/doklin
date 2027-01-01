@@ -25,6 +25,7 @@ use super::engine::{
 };
 use super::flows::{bind_domain, seed_download, seed_upload, wipe_all, FlowError};
 use super::invite;
+use super::kept::{Kept, KeptVersion, NoteHistory};
 use super::manifest::*;
 use super::pace::{Cause, Limits, Mode, Plan, Usage};
 use super::push::{Push, PushDevice, PushEnv, SharedPush, SignUp};
@@ -154,6 +155,9 @@ struct FakeWorker {
     hooked: BTreeSet<String>,
     /// Every tag a device said (`webhook_calls`), and what its line says.
     agent_tags: Vec<(String, NewAgentTag, AgentTag)>,
+    /// The versions the domain keeps of a note, as a test says them, by the
+    /// section and the file they are asked of.
+    note_histories: HashMap<(String, String), NoteHistory>,
     /// What this many tags are answered with, first to last.
     tag_failures: Vec<RemoteError>,
     /// What each person person was told: the `notifications` table, a row per
@@ -1249,6 +1253,34 @@ impl Remote for FakeRemote {
 
     /// A row per sign-in, replaced when its device says so again; an address
     /// is one sign-in's (`handlePush`, cloud-worker/src/push.ts).
+    fn note_history(&self, space: &str, file: &str) -> impl std::future::Future<Output = RemoteResult<NoteHistory>> + Send {
+        let this = self.clone();
+        let at = (space.to_string(), file.to_string());
+        async move {
+            this.ready()?;
+            let b = this.be.lock().unwrap();
+            b.note_histories.get(&at).cloned().ok_or(RemoteError::NotFound)
+        }
+    }
+
+    fn name_version(
+        &self,
+        space: &str,
+        file: &str,
+        rev: u64,
+        name: Option<&str>,
+    ) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
+        let this = self.clone();
+        let (at, name) = ((space.to_string(), file.to_string()), name.map(String::from));
+        async move {
+            this.ready()?;
+            let mut b = this.be.lock().unwrap();
+            let history = b.note_histories.get_mut(&at).ok_or(RemoteError::NotFound)?;
+            history.versions.iter_mut().find(|v| v.rev == rev).ok_or(RemoteError::NotFound)?.name = name;
+            Ok(())
+        }
+    }
+
     fn push_sign_up(&self, sign_up: &SignUp) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
         let this = self.clone();
         let sign_up = sign_up.clone();
@@ -8378,6 +8410,10 @@ async fn a_file_moved_into_a_shared_folder_stays_in_place_for_the_people_it_is_s
     }
     alice.cycle().await;
     assert_eq!(paths(&manifest_in(&be, &finance)), ["budget.md", "untouched.md"]);
+    assert!(
+        manifest_in(&be, &finance).files.values().all(|f| f.rev == 2),
+        "each goes on from the revision it had: a version is named by it"
+    );
 
     let fetched = be.lock().unwrap().blob_gets;
     bob.engine.poll_for_test().await;
@@ -8389,7 +8425,7 @@ async fn a_file_moved_into_a_shared_folder_stays_in_place_for_the_people_it_is_s
     // His edit went up as the next revision of the moved file — in the folder, and nowhere else.
     let there = manifest_in(&be, &finance);
     let budget = there.files.values().find(|f| f.path == "budget.md").unwrap();
-    assert_eq!((budget.rev, budget.by.as_str()), (2, member_of(&bob).as_str()));
+    assert_eq!((budget.rev, budget.by.as_str()), (3, member_of(&bob).as_str()));
     assert!(paths(&manifest_of(&be)).is_empty(), "Library got nothing back");
     alice.engine.poll_for_test().await;
     assert_eq!(alice.read("My files/Finance/budget.md").as_deref(), Some("line one\nline two\nBob's line\n"));
@@ -12443,6 +12479,58 @@ fn tags_said(be: &SharedWorker) -> Vec<(u64, String)> {
 
 fn states(tags: &[AgentTag]) -> Vec<&str> {
     tags.iter().map(|tag| tag.state.as_str()).collect()
+}
+
+/// A note's history is asked for beside the task, by where the note is now,
+/// and a version is read from the section it was kept in, with the sidecar
+/// and the view it had then.
+#[tokio::test]
+async fn a_notes_versions_are_read_from_the_domain_where_each_was_kept() {
+    let be = fake_worker();
+    let mut ada = person(&be, "Ada").await;
+    ada.write("Plan.md", "today\n");
+    ada.sync().await;
+    let finance = shared_folder(&mut ada, "Finance").await;
+    ada.sync().await;
+    ada.engine.write_down();
+    let desk = ada.engine.history_desk(None);
+    let fid = fid_at(&be, "Plan.md");
+    assert!(desk.of("Library/Plan.md").await.unwrap().versions.is_empty(), "a domain from before it kept any");
+
+    let side = "{\"doklin\":\"meta\",\"v\":1}\n";
+    let old = KeptVersion {
+        space: finance.clone(),
+        rev: 1,
+        hash: hash16(b"before\n"),
+        at: 1_000,
+        by: BOT.into(),
+        meta: Some(format!("f-side/{}", hash16(side.as_bytes()))),
+        ..Default::default()
+    };
+    {
+        let mut be = be.lock().unwrap();
+        let now = KeptVersion { rev: 2, now: true, hash: hash16(b"today\n"), at: 2_000, ..Default::default() };
+        let history = NoteHistory { file: fid.clone(), versions: vec![now, old.clone()] };
+        be.note_histories.insert((String::new(), fid.clone()), history);
+        let there = be.spaces.get_mut(&finance).unwrap();
+        there.section.blobs.insert((fid.clone(), old.hash.clone()), b"before\n".to_vec());
+        there.section.blobs.insert(("f-side".into(), hash16(side.as_bytes())), side.as_bytes().to_vec());
+    }
+    let history = desk.of("Library/Plan.md").await.unwrap();
+    assert_eq!((history.file.as_str(), history.versions.len()), (fid.as_str(), 2));
+    assert!(desk.of("Library/Nowhere.md").await.unwrap().versions.is_empty(), "on no list yet");
+
+    let at = Kept { space: finance, file: fid.clone(), rev: 1, meta: old.meta.clone(), view: None };
+    let then = desk.then(&at, &old.hash, old.at).await.unwrap();
+    assert_eq!((then.text.as_str(), then.sidecar.as_deref(), then.view), ("before\n", Some(side), None));
+    let now = Kept { space: String::new(), rev: 2, meta: None, ..at.clone() };
+    desk.name(&now, Some("Before the launch")).await.unwrap();
+    assert_eq!(desk.of("Library/Plan.md").await.unwrap().versions[0].name.as_deref(), Some("Before the launch"));
+    let gone = desk.name(&Kept { rev: 9, ..now }, None).await.unwrap_err();
+    assert_eq!(gone, "That version isn't kept any more.");
+
+    be.lock().unwrap().says_removed_to_all = true;
+    assert!(desk.of("Library/Plan.md").await.is_err(), "a domain that gives no history is not an empty one");
 }
 
 #[tokio::test]

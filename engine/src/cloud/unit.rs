@@ -42,8 +42,7 @@ use super::tags::{self as tag_list, newly_tagged, tagged_people, TagDef, TagOp, 
 // The cloud half of versioning. `crate::versions` is the local versioner —
 // this module only mirrors what that one wrote.
 use super::versions as version_store;
-use super::versions::{MirrorReport, VersionsIndex};
-use crate::versions::store::Snapshot as VersionSnapshot;
+use super::versions::MirrorReport;
 
 /* ---------- Tunables ---------- */
 
@@ -197,6 +196,14 @@ struct StagedPush {
     seen: (u64, u64),
 }
 
+/// A file that came into a unit from another section on this device: the id
+/// it had there, which it keeps, and the revision it was at.
+#[derive(Clone, Debug)]
+pub(crate) struct Arrival {
+    pub file_id: String,
+    pub rev: u64,
+}
+
 #[derive(Debug)]
 struct StagedMove {
     file_id: String,
@@ -243,9 +250,9 @@ pub(crate) struct Ctx<'a> {
     /// Files of this unit that are in another section on this Mac now.
     pub moved_out: &'a HashMap<String, MovedOut>,
     /// Files that came into this unit from another section on this Mac:
-    /// their path here, and the id they had there, which they keep. Links
-    /// and *Copy link*s name a file by its id, so a move never breaks one.
-    pub moved_in: &'a HashMap<String, String>,
+    /// by their path here. Links and *Copy link*s name a file by its id, so
+    /// a move never breaks one.
+    pub moved_in: &'a HashMap<String, Arrival>,
     /// Every file id the other sections on this device last applied: with
     /// this unit's own, whether a link's file exists (`sidecar::merge`).
     pub elsewhere: &'a HashSet<String>,
@@ -371,9 +378,6 @@ pub(crate) struct Unit<R: Remote> {
     /// it any more, or it is gone. Nothing more is asked of it until a poll
     /// says which.
     pub gone: bool,
-    /// The last cloud version index this device read, so the rail still has
-    /// something to show when the domain is unreachable.
-    cloud_versions: Option<VersionsIndex>,
     pub mirror: Option<MirrorReport>,
     pub last_mirror_ms: Option<u64>,
     /// The last cycle left work for the bulk lane: uploads it did not send,
@@ -419,7 +423,6 @@ impl<R: Remote> Unit<R> {
             deferred: HashSet::new(),
             poke: false,
             gone: false,
-            cloud_versions: None,
             mirror: None,
             last_mirror_ms: None,
             owes: false,
@@ -999,7 +1002,7 @@ impl<R: Remote> Unit<R> {
     /// index, so every device that reads it next agrees; the local horizon
     /// is separate and stays this Mac's business.
     pub(crate) async fn set_cloud_horizon(&mut self, days: Option<u32>) -> Result<(), String> {
-        let index = version_store::set_horizon(self.remote.as_ref(), days)
+        version_store::set_horizon(self.remote.as_ref(), days)
             .await
             .map_err(|e| format!("Couldn't change what the cloud keeps: {}.", e))?;
         // The panel shows what the bucket now says without waiting an hour
@@ -1007,26 +1010,7 @@ impl<R: Remote> Unit<R> {
         if let Some(report) = self.mirror.as_mut() {
             report.horizon_days = days;
         }
-        self.cloud_versions = Some(index);
         Ok(())
-    }
-
-    /// What the bucket holds of this section's history: fresh when the
-    /// domain answers, last-known when it doesn't — an unreachable bucket
-    /// should not empty a rail that was full a minute ago.
-    pub(crate) async fn versions_index(&mut self) -> Option<VersionsIndex> {
-        if let Ok(Some((index, _))) = self.remote.get_versions_index().await {
-            self.cloud_versions = Some(index);
-        }
-        self.cloud_versions.clone()
-    }
-
-    pub(crate) async fn version_snapshot(&self, id: &str) -> Option<VersionSnapshot> {
-        version_store::snapshot(self.remote.as_ref(), &self.version_store(), id).await
-    }
-
-    pub(crate) async fn version_blob(&self, hash: &str) -> RemoteResult<Vec<u8>> {
-        version_store::blob(self.remote.as_ref(), hash).await
     }
 
     /// The public map as this device believes it: the last applied list
@@ -1678,6 +1662,7 @@ impl<R: Remote> Unit<R> {
                     let kept = ctx
                         .moved_in
                         .get(&path)
+                        .map(|arrival| &arrival.file_id)
                         .filter(|fid| !self.state.files.contains_key(*fid) && !remote.files.contains_key(*fid));
                     let fid = self
                         .state
@@ -1728,7 +1713,12 @@ impl<R: Remote> Unit<R> {
         for push in &staged.pushes {
             let prev = next.files.get(&push.file_id);
             let tomb_rev = next.tombstones.get(&push.file_id).map(|t| t.rev).unwrap_or(0);
-            let rev = prev.map(|p| p.rev).unwrap_or(0).max(tomb_rev) + 1;
+            // A file that moves here goes on from the revision it had where
+            // it was: none of its revisions ever means two things, which is
+            // what its versions are named by. So does the worker's own move
+            // (`write`, cloud-worker/src/commit.ts). Change both.
+            let past = ctx.moved_in.get(&push.path).filter(|a| a.file_id == push.file_id).map(|a| a.rev).unwrap_or(0);
+            let rev = prev.map(|p| p.rev).unwrap_or(0).max(tomb_rev).max(past) + 1;
             // An edit keeps the making; a file new to the list learns its
             // own from the change's answer (`list::write`).
             let (made, made_by) = prev.map(|p| (p.made, p.made_by.clone())).unwrap_or_default();
