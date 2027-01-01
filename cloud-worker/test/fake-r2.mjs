@@ -193,13 +193,14 @@ export class FakeR2 {
       }
       return { objects, delimitedPrefixes, truncated: false };
     }
-    const start = cursor ? Number(cursor) : 0;
-    const page = keys.slice(start, start + limit);
-    const truncated = start + limit < keys.length;
+    // A cursor is where the page before it ended, whatever else is asked.
+    const rest = cursor ? keys.filter((k) => k > cursor) : keys;
+    const page = rest.slice(0, limit);
+    const truncated = limit < rest.length;
     return {
       objects: page.map((k) => this.#object(k, this.store.get(k))),
       truncated,
-      cursor: truncated ? String(start + limit) : undefined,
+      cursor: truncated ? page.at(-1) : undefined,
       delimitedPrefixes: [],
     };
   }

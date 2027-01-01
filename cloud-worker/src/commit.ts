@@ -11,7 +11,8 @@
 //
 // What every change here keeps, because that cycle reads it:
 //
-//   · a new file gets a fresh id and `rev: 1`; a changed one `rev + 1` with
+//   · a new file gets a fresh id and `rev: 1` — one moved here from another
+//     section keeps its id and counts on from its revision there; a changed one `rev + 1` with
 //     its new `hash`, `size` and `mtime`; `by` is whoever changed it;
 //   · a move changes `path` and bumps `rev`, and keeps the hash — a device
 //     renames in place when the bytes did not change;
@@ -195,9 +196,12 @@ export class Tx {
    * Give a file new content: a new revision of `fid` when it exists, a new
    * file at `path` when it does not. Answers the file as it leaves it.
    * Nothing is uploaded yet — the commit does that once the whole change is
-   * known to be wanted.
+   * known to be wanted. `past` is the revision a file that moves here had
+   * where it was: it goes on from it, so none of its revisions ever means
+   * two things (noteVersions.ts), as the engine's own move has it
+   * (`build_manifest`, unit.rs). Change both.
    */
-  async write(fid: string, path: string, bytes: Uint8Array, contentType: string): Promise<Readonly<ManifestFile>> {
+  async write(fid: string, path: string, bytes: Uint8Array, contentType: string, past = 0): Promise<Readonly<ManifestFile>> {
     const hash = await contentHash(bytes);
     const prev = (await this.made.file(fid))?.file;
     // The same bytes are not a new revision.
@@ -207,7 +211,7 @@ export class Tx {
     const tomb = prev ? null : await this.buriedAs(fid);
     await this.made.set(fid, {
       path: prev?.path ?? this.storedAt(path),
-      rev: Math.max(prev?.rev ?? 0, tomb?.rev ?? 0) + 1,
+      rev: Math.max(prev?.rev ?? 0, tomb?.rev ?? 0, past) + 1,
       hash,
       size: bytes.byteLength,
       mtime: this.now,

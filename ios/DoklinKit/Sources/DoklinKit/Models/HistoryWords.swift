@@ -1,10 +1,10 @@
 // How the history screens lay a history out and what they say about it:
-// days and times, why a version was kept, what restoring a moment would do,
-// a comparison read line by line, and where a deleted file comes back. The
-// Mac's rules and words (src/HistoryRail.tsx, VersionPreview.tsx,
-// WorkspaceHistory.tsx, RecentlyDeleted.tsx), with one difference: a phone
-// has no Trash, so what a restore would move there on a Mac is removed here —
-// and stays in the history, under Recently deleted.
+// days and times, who made a version, what a restore did and what restoring
+// a moment would do, and where a deleted file comes back. The Mac's rules
+// and words (src/historyWords.ts, change both; WorkspaceHistory.tsx,
+// RecentlyDeleted.tsx), with one difference: a phone has no Trash, so what a
+// restore would move there on a Mac is removed here, and stays in the
+// history, under Recently deleted.
 
 import Foundation
 
@@ -18,14 +18,6 @@ extension FileVersion: Moment {}
 extension SnapshotMeta: Moment {}
 
 // Hashable, so a screen can be a place to go: by what names each one.
-extension FileVersion: Hashable {
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(ts)
-        hasher.combine(hash)
-        hasher.combine(source)
-    }
-}
-
 extension SnapshotMeta: Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(ts)
@@ -39,11 +31,25 @@ extension DeletedFile: Hashable {
     }
 }
 
+/// Whoever an id names: a person or an agent of the workspace.
+public struct Maker: Hashable, Sendable {
+    public let name: String
+    public let agent: Bool
+    /// The person here.
+    public let me: Bool
+
+    public init(name: String, agent: Bool, me: Bool) {
+        self.name = name
+        self.agent = agent
+        self.me = me
+    }
+}
+
 /// One day of a history, newest first.
 public struct DayGroup<Item: Moment>: Identifiable {
     /// The day's first instant.
     public let day: Date
-    /// `Today`, `Yesterday`, `Tue 2 Sep`, `2 Sep 2025`.
+    /// `Today`, `Yesterday`, `Tue, Dec 29`, `Dec 29, 2025`.
     public let label: String
     /// Today or yesterday: shown open, since that is where the version a
     /// person is looking for usually is. Older days fold to a count.
@@ -54,10 +60,12 @@ public struct DayGroup<Item: Moment>: Identifiable {
 }
 
 /// Dates and times as the history screens write them, in this person's
-/// language and time zone — the Mac's `dayLabel`, `timeLabel` and the rest.
+/// language and time zone: `dayLabel`, `timeLabel` and the rest of
+/// src/historyWords.ts.
 public struct HistoryDates {
     public let now: Date
     public let calendar: Calendar
+    private let locale: Locale
     private let dayFormat: DateFormatter
     private let yearFormat: DateFormatter
     private let timeFormat: DateFormatter
@@ -66,6 +74,7 @@ public struct HistoryDates {
     public init(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) {
         self.now = now
         self.calendar = calendar
+        self.locale = locale
         func formatter(_ template: String) -> DateFormatter {
             let formatter = DateFormatter()
             formatter.locale = locale
@@ -89,14 +98,23 @@ public struct HistoryDates {
         return calendar.dateComponents([.day], from: then, to: calendar.startOfDay(for: now)).day ?? 0
     }
 
+    /// A day this close is known without its year.
+    private func near(_ ms: Int) -> Bool { daysAgo(ms) < 180 }
+
     /// The heading a day of versions sits under: `Today`, `Yesterday`,
-    /// `Tue 2 Sep` this year, `2 Sep 2025` before it.
+    /// `Tue, Dec 29`, and `Dec 29, 2025` once it is half a year ago.
     public func day(_ ms: Int) -> String {
         let days = daysAgo(ms)
         if days <= 0 { return "Today" }
         if days == 1 { return "Yesterday" }
-        let sameYear = calendar.component(.year, from: date(ms)) == calendar.component(.year, from: now)
-        return (sameYear ? dayFormat : yearFormat).string(from: date(ms))
+        return (near(ms) ? dayFormat : yearFormat).string(from: date(ms))
+    }
+
+    /// A day in a sentence or at the end of a row: `Thu 31 Dec`, and
+    /// `31 Dec 2026` in another year.
+    public func dated(_ ms: Int) -> String {
+        let thisYear = calendar.isDate(date(ms), equalTo: now, toGranularity: .year)
+        return (thisYear ? dayFormat : yearFormat).string(from: date(ms))
     }
 
     /// `14:32`, or `2:32 PM`: the hour and minute, as this person reads them.
@@ -104,14 +122,29 @@ public struct HistoryDates {
         timeFormat.string(from: date(ms))
     }
 
-    /// The date a trust line names: "Every change since 3 Jun".
-    public func since(_ ms: Int) -> String {
-        shortFormat.string(from: date(ms))
+    /// `Today, 2:32 PM`: one moment, on its own.
+    public func moment(_ ms: Int) -> String {
+        "\(day(ms)), \(time(ms))"
     }
 
-    /// `Tue 2 Sep, 14:32`: one moment, on its own.
-    public func moment(_ ms: Int) -> String {
-        "\(dayFormat.string(from: date(ms))), \(time(ms))"
+    /// The same in the middle of a sentence: `today, 2:32 PM`.
+    public func inWords(_ ms: Int) -> String {
+        "\(daysAgo(ms) <= 1 ? day(ms).lowercased() : day(ms)), \(time(ms))"
+    }
+
+    /// The same where today goes without saying: `2:32 PM`.
+    func short(_ ms: Int) -> String {
+        daysAgo(ms) <= 0 ? time(ms) : inWords(ms)
+    }
+
+    /// Read on the day of `ms`, and not now.
+    func on(_ ms: Int) -> HistoryDates {
+        HistoryDates(now: date(ms), calendar: calendar, locale: locale)
+    }
+
+    /// How far back a document's versions go, under the list of them.
+    public func goesBack(to oldest: Int) -> String {
+        "Versions go back to \((near(oldest) ? shortFormat : yearFormat).string(from: date(oldest)))"
     }
 
     /// Newest first, in days. The history comes newest first, so a day's
@@ -136,14 +169,64 @@ public struct HistoryDates {
         let (stem, ext) = HistoryWords.split(path)
         let parts = calendar.dateComponents([.hour, .minute], from: date(ts))
         let time = String(format: "%02d.%02d", parts.hour ?? 0, parts.minute ?? 0)
-        let suffix = "version \(since(ts)) \(time)" + (n > 1 ? " \(n)" : "")
+        let suffix = "version \(shortFormat.string(from: date(ts))) \(time)" + (n > 1 ? " \(n)" : "")
         return "\(stem) (\(suffix))\(ext)"
     }
 }
 
 public enum HistoryWords {
-    /// The small word a version or a moment wears: why it was kept. The
-    /// Mac's `versionReasonWord` (src/versions.ts) — change both.
+    /* ---------- The list of a document's versions ---------- */
+
+    public static let title = "Version history"
+    public static let promise = "Restoring never removes a version, so you can always come back."
+    public static let empty = "No versions of this document yet. One is kept a couple of minutes after you stop typing."
+    public static let partial =
+        "The workspace’s domain isn’t answering, so versions made by other people and on other devices may be missing."
+
+    public static func versions(_ n: Int) -> String { n == 1 ? "1 version" : "\(n) versions" }
+
+    /// Whose version it is, as its row says it: a person or an agent where
+    /// the domain says, else the device that kept it.
+    public static func who(_ version: FileVersion, _ maker: Maker?) -> String {
+        if let maker { return maker.me ? "You" : maker.name }
+        return version.device.map { "On \($0)" } ?? "Someone"
+    }
+
+    /// "Restored from 10:42 AM", on a version that is an earlier one again.
+    public static func restoredFrom(_ version: FileVersion, _ dates: HistoryDates) -> String? {
+        version.restoredFrom.map { "Restored from \(dates.on(version.ts).short($0))" }
+    }
+
+    /* ---------- One version, and putting it back ---------- */
+
+    private static func possessive(_ maker: Maker?, start: Bool) -> String {
+        guard let maker else { return start ? "The version" : "the version" }
+        if maker.me { return start ? "Your version" : "your version" }
+        return "\(maker.name)’s version"
+    }
+
+    /// What the line over an old version calls it, before its moment: "Your
+    /// version", "“Before the rewrite”, Maya Chen’s version".
+    public static func name(_ label: String?, _ maker: Maker?) -> String {
+        label.map { "“\($0)”, \(possessive(maker, start: false))" } ?? possessive(maker, start: true)
+    }
+
+    /// What a restore did.
+    public static func restored(_ ts: Int, by maker: Maker?, _ dates: HistoryDates) -> String {
+        "Restored \(possessive(maker, start: false)) from \(dates.short(ts))."
+    }
+
+    /// That what a restore took the place of is still there, by whoever
+    /// made that.
+    public static func stillThere(_ replaced: Maker?) -> String {
+        let left = replaced.map { $0.me ? "The version you had" : "\($0.name)’s version" } ?? "What it replaced"
+        return "\(left) is still in the history."
+    }
+
+    /* ---------- The moments of a folder ---------- */
+
+    /// The small word a moment wears: why it was kept. The Mac's
+    /// `snapshotReasonWord` (src/versions.ts): change both.
     public static func reason(_ reason: String) -> String {
         switch reason {
         case "interval": return "while editing"
@@ -189,7 +272,6 @@ public enum HistoryWords {
         ].compactMap { $0 }
         return parts.isEmpty ? "Nothing needed changing." : "Restored — \(parts.joined(separator: ", "))."
     }
-
 
     /// `Couldn't restore that version. There's no version to restore.`
     public static func failed(_ lead: String, _ error: Error) -> String {
@@ -243,59 +325,6 @@ public struct PlanRow: Identifiable, Hashable, Sendable {
         diff.changed.map { PlanRow(path: $0.path, kind: .changes) }
             + diff.missing.map { PlanRow(path: $0, kind: .comesBack) }
             + diff.added.map { PlanRow(path: $0, kind: .isRemoved) }
-    }
-}
-
-/* ---------- A comparison, line by line ---------- */
-
-/// One line of a comparison between two versions of a note.
-public struct DiffLine: Identifiable, Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
-        /// Where a run of changes starts, by its line in the newer text.
-        case starts(line: Int)
-        case added
-        case removed
-        /// Unchanged, around what changed.
-        case same
-    }
-
-    public let id: Int
-    public let kind: Kind
-    /// The line itself, without the mark the patch puts before it.
-    public let text: String
-
-    /// Read a unified patch, as `versions_diff` answers one: its two file
-    /// lines first, then each run of changes under an `@@ -a,b +c,d @@`.
-    /// The note a patch adds about a missing last newline is left out.
-    public static func read(_ patch: String) -> [DiffLine] {
-        var lines = patch.components(separatedBy: "\n")
-        if lines.last == "" { lines.removeLast() }
-        if lines.count >= 2, lines[0].hasPrefix("--- "), lines[1].hasPrefix("+++ ") { lines.removeFirst(2) }
-        var out: [DiffLine] = []
-        for line in lines {
-            let kind: Kind
-            let text: String
-            if line.hasPrefix("@@") {
-                // "@@ -3,7 +3,8 @@": the run starts at line 3 of the newer text.
-                let newer = line.split(separator: " ").first { $0.hasPrefix("+") }
-                let start = newer.flatMap { Int($0.dropFirst().split(separator: ",").first ?? "") } ?? 1
-                kind = .starts(line: max(start, 1))
-                text = ""
-            } else if line.hasPrefix("\\") {
-                continue
-            } else if line.hasPrefix("+") {
-                kind = .added
-                text = String(line.dropFirst())
-            } else if line.hasPrefix("-") {
-                kind = .removed
-                text = String(line.dropFirst())
-            } else {
-                kind = .same
-                text = line.hasPrefix(" ") ? String(line.dropFirst()) : line
-            }
-            out.append(DiffLine(id: out.count, kind: kind, text: text))
-        }
-        return out
     }
 }
 

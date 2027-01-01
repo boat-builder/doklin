@@ -11,14 +11,11 @@
 // copy would be a name that doesn't sync.
 
 import { canonicalJson, newBoard, parseBoards, serializeBoards, type Board } from "../boards";
+import { hunksOf } from "../diff";
 import { mergeHtmlThreads, type HtmlThread } from "../htmlComments";
 import { parseEntityMeta, serializeEntityMeta, type LinkRecord, type MdThread, type PersonRecord } from "../metaFile";
 
 /* ---------- Text ---------- */
-
-/** Past this many changed lines between two versions no merge is tried: the
- *  search keeps a table that grows with their square. */
-const MAX_EDITS = 3000;
 
 /** A text as its lines, each with the line ending it has. */
 const linesOf = (text: string): string[] => (text === "" ? [] : text.split(/(?<=\n)/));
@@ -26,79 +23,10 @@ const linesOf = (text: string): string[] => (text === "" ? [] : text.split(/(?<=
 /** The base's lines a side replaced: `len` of them from `at`, by `lines`. */
 type Hunk = { at: number; len: number; lines: string[] };
 
-/**
- * How one side differs from the base, as the runs of lines it replaced, in
- * order; null when the two are too far apart to compare (`MAX_EDITS`). The
- * shortest edit script, found the way Myers finds it: for each number of
- * edits, how far along every diagonal a path can get.
- */
-function hunksOf(base: string[], side: string[]): Hunk[] | null {
-  let head = 0;
-  while (head < base.length && head < side.length && base[head] === side[head]) head += 1;
-  let tail = 0;
-  while (tail < base.length - head && tail < side.length - head && base[base.length - 1 - tail] === side[side.length - 1 - tail]) tail += 1;
-  const a = base.slice(head, base.length - tail);
-  const b = side.slice(head, side.length - tail);
-  const n = a.length;
-  const m = b.length;
-  if (n === 0 && m === 0) return [];
-
-  const reach: Int32Array[] = [];
-  let found = -1;
-  // `v[k + d]` is the furthest x on diagonal k (x - y) after d edits.
-  let v = new Int32Array(1);
-  for (let d = 0; d <= n + m && found < 0; d += 1) {
-    if (d > MAX_EDITS) return null;
-    const next = new Int32Array(2 * d + 1);
-    for (let k = -d; k <= d; k += 2) {
-      let x: number;
-      if (d === 0) x = 0;
-      else if (k === -d || (k !== d && v[k - 1 + d - 1] < v[k + 1 + d - 1])) x = v[k + 1 + d - 1];
-      else x = v[k - 1 + d - 1] + 1;
-      let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
-        x += 1;
-        y += 1;
-      }
-      next[k + d] = x;
-      if (x >= n && y >= m) found = d;
-    }
-    reach.push(next);
-    v = next;
-  }
-
-  // Back along the path, collecting every edit: a base line dropped, or a
-  // side line put in, at a place in the base.
-  const edits: { at: number; drop: boolean; line: string }[] = [];
-  let x = n;
-  let y = m;
-  for (let d = found; d > 0; d -= 1) {
-    const prev = reach[d - 1];
-    const k = x - y;
-    const down = k === -d || (k !== d && prev[k - 1 + d - 1] < prev[k + 1 + d - 1]);
-    const fromK = down ? k + 1 : k - 1;
-    const fromX = prev[fromK + d - 1];
-    const fromY = fromX - fromK;
-    if (down) edits.push({ at: fromX, drop: false, line: b[fromY] });
-    else edits.push({ at: fromX, drop: true, line: a[fromX] });
-    x = fromX;
-    y = fromY;
-  }
-  edits.reverse();
-
-  const hunks: Hunk[] = [];
-  for (const e of edits) {
-    let hunk = hunks[hunks.length - 1];
-    if (!hunk || hunk.at + hunk.len !== e.at) {
-      hunk = { at: e.at, len: 0, lines: [] };
-      hunks.push(hunk);
-    }
-    if (e.drop) hunk.len += 1;
-    else hunk.lines.push(e.line);
-  }
-  for (const h of hunks) h.at += head;
-  return hunks;
-}
+/** How one side differs from the base, as the runs of lines it replaced;
+ *  null when the two are too far apart to compare, and no merge is tried. */
+const replaced = (base: string[], side: string[]): Hunk[] | null =>
+  hunksOf(base, side)?.map((h) => ({ at: h.at, len: h.len, lines: side.slice(h.from, h.from + h.put) })) ?? null;
 
 /** The base's lines from `start` to `end` as one side left them. */
 function applied(base: string[], start: number, end: number, hunks: Hunk[]): string[] {
@@ -121,8 +49,8 @@ export function mergeText(base: string, ours: string, theirs: string): string | 
   if (ours === theirs || theirs === base) return ours;
   if (ours === base) return theirs;
   const lines = linesOf(base);
-  const mine = hunksOf(lines, linesOf(ours));
-  const other = hunksOf(lines, linesOf(theirs));
+  const mine = replaced(lines, linesOf(ours));
+  const other = replaced(lines, linesOf(theirs));
   if (!mine || !other) return null;
   const all = [...mine.map((h) => ({ h, mine: true })), ...other.map((h) => ({ h, mine: false }))].sort((p, q) => p.h.at - q.h.at);
 

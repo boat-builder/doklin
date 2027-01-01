@@ -399,13 +399,13 @@ public enum IntegrationWords {
         switch dates.daysAgo(at) {
         case ...0: return "today at \(dates.time(at))"
         case 1: return "yesterday at \(dates.time(at))"
-        default: return "on \(dates.day(at))"
+        default: return "on \(dates.dated(at))"
         }
     }
 
     /// The same on its own: "Today 14:32", "Yesterday 09:31", "Tue 2 Sep".
     public static func row(_ at: Int, dates: HistoryDates = HistoryDates()) -> String {
-        dates.daysAgo(at) > 1 ? dates.day(at) : "\(dates.day(at)) \(dates.time(at))"
+        dates.daysAgo(at) > 1 ? dates.dated(at) : "\(dates.day(at)) \(dates.time(at))"
     }
 }
 

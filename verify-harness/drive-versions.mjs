@@ -5,10 +5,12 @@
 // version is read where the document is, and a restore is undoable.
 //
 // The walk: the rail from the sidebar with NO cloud connected, its day
-// groups and the ladder collapsed under an older day, the trust line, the
-// in-place read-only preview and the live editor surviving it, Esc, Show
-// changes, Restore + the toast's Undo, Make a copy, Name this version, the
-// tab menu and ⌘⌥H, an untitled note having none, and a revision only the cloud has.
+// groups with an older day closed, the promise over them and how far back they
+// go, the in-place read-only preview with what a restore would change marked
+// in it, the live editor surviving it, Esc, Restore + the toast's Undo, Make a
+// copy, naming a version, the tab menu and ⌥⇧⌘H, an untitled note having none,
+// the line over the note that says who edited it last, and versions the
+// domain keeps, with who made each.
 // Then the whole folder: the timeline, a partial restore, *Restore all*, the
 // deleted row and its column — and the settings the two horizons, the space
 // each store uses, the export and *Forget* live in.
@@ -51,6 +53,34 @@ const context = await browser.newContext({ viewport: { width: 1400, height: 900 
 const page = await context.newPage();
 page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
 
+await page.addInitScript(() => {
+  // The status of this folder's workspace, when a step connects it.
+  window.__connected = () => ({
+    root: "/docs",
+    domain: "notes.example.com",
+    endpoint: "https://notes.example.com",
+    wsId: "ws-1",
+    name: "Docs",
+    phase: "idle",
+    lastSyncMs: Date.now(),
+    error: null,
+    pendingDeletes: 0,
+    pendingAdds: 0,
+    usage: { mode: "normal", cause: null, today: 0, fleetToday: null, cap: 100000, plan: "free", resumesAt: null, waiting: 0, liftable: false, lifted: false },
+    workerVersion: 3,
+    versions: { mirrored: 4, cloud: 212, lastMirrorMs: Date.now(), horizonDays: null },
+    me: "Ada",
+    meId: "m-owner",
+    tags: [{ name: "Status", values: ["draft", "live"] }],
+    public: [],
+    presence: [],
+    leases: [],
+    notifications: { unread: 0, latest: 0 },
+    push: { on: true, signedUp: false },
+    spaces: [],
+    can: [],
+  });
+});
 await page.goto(`http://localhost:${PORT}/verify-harness/cloud.html`);
 
 const tid = (name) => page.locator(`[data-testid="${name}"]`);
@@ -66,6 +96,8 @@ const openRail = async (path) => {
 
 await poll(async () => (await page.locator(".sidebar").count()) === 1);
 await poll(async () => (await page.locator('[data-tree-path="/docs/other.md"]').count()) === 1);
+// The document as its newest version has it.
+await page.evaluate(() => window.__fs.set("/docs/other.md", window.__versions.blobs["a".repeat(64)]));
 
 /* 1 — the entry point exists with nothing connected: history is every
       workspace's, cloud or not. */
@@ -88,29 +120,36 @@ step(
     (await page.locator(".tab.is-active .tab-label").textContent()) === "other",
 );
 
-/* 3 — the ladder, visible in the list: today and yesterday open, an older
-      day collapsed to one row until it is asked to expand. */
-await poll(async () => (await tid("history-day").count()) === 3);
-const dayLabels = await page.locator(".history-day-label").allTextContents();
+/* 3 — the list: today and yesterday open, an older day one row with its
+      count until it is pressed. Nobody is named in a folder that is on this
+      Mac alone, so a row is its time. */
+await poll(async () => (await page.locator(".history-day").count()) === 3);
+const dayLabels = await page.locator(".history-day-head").allTextContents();
 const openRows = await tid("history-version").count();
-await tid("history-day").last().click();
+await tid("history-day").click();
 await poll(async () => (await tid("history-version").count()) === openRows + 1);
 step(
-  "day groups: Today, Yesterday, then one row per older day that expands",
-  dayLabels[0] === "Today" && dayLabels[1] === "Yesterday" && dayLabels.length === 3 && openRows === 3,
+  "day groups: Today, Yesterday, then one row per older day that opens",
+  dayLabels[0] === "Today" && dayLabels[1] === "Yesterday" && /^\w+, .*1 version$/.test(dayLabels[2]) && openRows === 3 &&
+    (await tid("history-rail").locator(".member-avatar").count()) === 0 &&
+    (await tid("history-version-name").first().textContent()) === "11:00 AM",
   dayLabels.join(" | "),
 );
 
-/* 4 — the trust line: the promise as a sentence. */
-const trust = await tid("history-trust").textContent();
-step("the trust line says how far back this document reaches", /^Every change since \w/.test(trust), trust);
+/* 4 — the promise over the list, and how far back it goes under it. */
+const promise = await tid("history-promise").textContent();
+const foot = await tid("history-foot").textContent();
+step(
+  "the rail promises that nothing is lost and says how far back it goes",
+  promise === "Restoring never removes a version, so you can always come back." && /^Versions go back to \w/.test(foot),
+  foot,
+);
 
-/* 5 — a named version keeps its own row with its name in it, even though
-      the ladder would otherwise have thinned that moment away. */
+/* 5 — a named version shows its name, pinned. */
 step(
   "a named version shows its name",
-  (await tid("history-version-label").textContent()) === "Before the rewrite" &&
-    (await page.locator(".history-version-pin").count()) >= 1,
+  (await page.locator(".history-version-name.is-label").textContent()) === "Before the rewrite" &&
+    (await page.locator(".history-version-pin").count()) === 1,
 );
 await page.screenshot({ path: SHOTS + "versions-01-rail.png" });
 
@@ -119,14 +158,17 @@ await page.screenshot({ path: SHOTS + "versions-01-rail.png" });
 const liveText = await page.locator(".editor-wrap .milkdown").first().innerText();
 await tid("history-version").nth(3).click(); // the oldest — "the first text"
 await poll(async () => (await tid("version-preview").count()) === 1);
-await poll(async () => (await tid("version-preview").innerText()).includes("the first text"));
+await poll(async () => (await tid("version-preview").innerText()).includes("first"));
 const bannerText = await tid("version-banner").textContent();
+await poll(async () => (await page.locator(".version-preview .dk-note-title textarea").count()) === 1);
 step(
   "a version renders in the document area, read-only, under its banner",
-  bannerText.startsWith("Viewing the version from") &&
+  bannerText.startsWith("The version from") &&
+    (await page.locator(".version-preview .dk-note-title textarea").inputValue()) === "other" &&
     (await page.locator(".editor-wrap.is-version-preview").count()) === 1 &&
     (await page.locator(".version-preview .ProseMirror").first().getAttribute("contenteditable")) === "false" &&
-    (await lastVersionCall("versions_read")).args.root === "/docs",
+    (await lastVersionCall("versions_read")).args.root === "/docs" &&
+    (await lastVersionCall("versions_read")).args.version.hash === "d".repeat(64),
 );
 // Hidden, not merely covered: with the live editor still laid out the
 // preview lands below it, out of sight.
@@ -144,18 +186,28 @@ step(
 );
 await page.screenshot({ path: SHOTS + "versions-02-preview.png" });
 
-/* 7 — Show changes: the same version as a unified diff, additions marked. */
+/* 7 — what putting it back would change is marked in the version itself:
+      what comes back, and what goes away, struck. Off, it is the version. */
+await poll(async () => (await page.locator(".version-preview .dk-back").count()) > 0);
+const comesBack = await page.locator(".version-preview .dk-back").allTextContents();
+const goesAway = await page.locator(".version-preview .dk-gone").allTextContents();
+const legend = await tid("version-legend").innerText();
 await tid("show-changes").click();
-await poll(async () => (await tid("version-diff").count()) === 1);
-const addLines = await page.locator(".version-diff-line.is-add").allTextContents();
+await poll(async () => (await page.locator(".version-preview .dk-back, .version-preview .dk-gone").count()) === 0);
+const plainText = await page.locator(".version-preview .ProseMirror").innerText();
+await tid("show-changes").click();
+await poll(async () => (await page.locator(".version-preview .dk-gone").count()) > 0);
 step(
-  "Show changes swaps the preview for a diff with its + lines marked",
-  addLines.some((l) => l.startsWith("+the current text")) &&
-    (await page.locator(".version-diff-line.is-del").count()) === 1 &&
-    (await lastVersionCall("versions_diff")).args.from === "d".repeat(64),
+  "the version marks what comes back and what goes away, in place, and Show changes turns the marks off",
+  comesBack.join("") === "first" &&
+    goesAway.join("") === "current" &&
+    legend.includes("comes back if you restore") &&
+    legend.includes("goes away") &&
+    plainText.includes("the first text") &&
+    !plainText.includes("current") &&
+    (await page.evaluate(() => window.__fs.get("/docs/other.md"))) === "# Other\n\nthe current text\n",
+  `${comesBack.join("|")} / ${goesAway.join("|")} / ${legend.replace(/\n/g, " ")}`,
 );
-await tid("show-changes").click();
-await poll(async () => (await tid("version-diff").count()) === 0);
 
 /* 8 — Esc goes back to now, and the live document is exactly as it was. */
 await page.keyboard.press("Escape");
@@ -196,23 +248,25 @@ const restoreCall = await lastVersionCall("versions_restore_file");
 await poll(async () => (await page.locator(".toast").count()) === 1);
 const toast = await page.locator(".toast-text").textContent();
 step(
-  "Restore is one command: the version's hash and its ts, and the file is written",
+  "Restore is one command and no question: the version as it was listed, and the file is written",
   restoreCall.args.path === "/docs/other.md" &&
-    restoreCall.args.hash === "d".repeat(64) &&
-    typeof restoreCall.args.ts === "number" &&
-    restoreCall.args.text === null &&
-    toast.startsWith("Restored the version from"),
+    restoreCall.args.root === "/docs" &&
+    restoreCall.args.version.hash === "d".repeat(64) &&
+    typeof restoreCall.args.version.ts === "number" &&
+    JSON.stringify(Object.keys(restoreCall.args.version).sort()) === JSON.stringify(["hash", "kept", "path", "ts"]) &&
+    toast.startsWith("Restored the version from") &&
+    toast.endsWith("is still in the history."),
   toast,
 );
 
 /* 11 — the restore left both states behind, and the rail says where the
        newest one came from. The preview closed; the live document reloaded. */
 await poll(async () => (await tid("history-restored-from").count()) === 1);
+await poll(async () => (await tid("history-version").count()) === 5);
 step(
   "the rail gains a row that says what it was restored from, and nothing was removed",
   (await tid("version-preview").count()) === 0 &&
-    (await tid("history-restored-from").textContent()).startsWith("restored from") &&
-    (await tid("history-version").count()) >= 6 &&
+    (await tid("history-restored-from").textContent()).startsWith("Restored from") &&
     (await page.locator(".editor-wrap .milkdown").first().innerText()).includes("the first text"),
 );
 await page.screenshot({ path: SHOTS + "versions-03-restored.png" });
@@ -224,31 +278,42 @@ const undo = await lastVersionCall("versions_restore_file");
 await poll(async () => (await page.evaluate(() => window.__fs.get("/docs/other.md"))) === "# Other\n\nthe current text\n");
 step(
   "Undo restores the state the restore left — the same command, pointed back",
-  undo.args.hash === "a".repeat(64) && undo.args.hash !== restoreCall.args.hash,
+  undo.args.version.hash === "a".repeat(64) && undo.args.path === "/docs/other.md",
 );
 
-/* 13 — Name this version: a pinned moment with a name, in the list. */
-await tid("name-version-input").fill("Before the rewrite II");
-await page.keyboard.press("Enter");
-await poll(async () => (await versionCalls("versions_capture_now")).length === 1);
-const named = await lastVersionCall("versions_capture_now");
-await poll(async () => (await page.locator(".history-version-label").first().textContent()) === "Before the rewrite II");
+/* 13 — a version is named in its row: pinned under that name, kept for good.
+       Emptied, the name goes. */
+const namedNow = () => page.locator(".history-version-name.is-label").allTextContents();
+const nameRow = async (nth, name) => {
+  await tid("history-version").nth(nth).hover();
+  await tid("history-version").nth(nth).locator('[data-testid="name-version"]').click();
+  await tid("name-version-input").fill(name);
+  await page.keyboard.press("Enter");
+};
+await nameRow(1, "Before the rewrite II");
+await poll(async () => (await namedNow()).includes("Before the rewrite II"));
+const named = await lastVersionCall("versions_name");
+const both = await namedNow();
+await nameRow(1, "");
+await poll(async () => (await namedNow()).length === 1);
 step(
-  "Name this version pins the moment under the name given",
-  named.args.label === "Before the rewrite II" &&
-    named.args.reason === "manual" &&
+  "a version is named in its row, and the name taken off again",
+  named.args.name === "Before the rewrite II" &&
     named.args.root === "/docs" &&
-    (await tid("name-version-input").inputValue()) === "",
+    named.args.current === false &&
+    both.length === 2 &&
+    (await lastVersionCall("versions_name")).args.name === null,
+  both.join(" | "),
 );
 
-/* 14 — the rail closes, then ⌘⌥H opens it again for whatever is open. */
+/* 14 — the rail closes, then ⌥⇧⌘H opens it again for whatever is open. */
 await page.locator(".history-rail-close").click();
 await poll(async () => (await tid("history-rail").count()) === 0);
-await page.keyboard.press("Meta+Alt+KeyH");
+await page.keyboard.press("Meta+Alt+Shift+KeyH");
 await poll(async () => (await tid("history-rail").count()) === 1);
-await page.keyboard.press("Meta+Alt+KeyH");
+await page.keyboard.press("Meta+Alt+Shift+KeyH");
 await poll(async () => (await tid("history-rail").count()) === 0);
-step("⌘⌥H toggles the rail for the open document", true);
+step("⌥⇧⌘H toggles the rail for the open document", true);
 
 /* 15 — the tab's own menu is the second way in: after its Close items, a
        document's tab offers Finder and its history — and, in a folder that
@@ -276,7 +341,7 @@ await poll(async () => (await tid("history-rail").count()) === 0);
 
 /* 16 — an untitled note has no history: it is unsaved until it is a file,
        and gone when its tab closes. Its tab's menu has only the Close items
-       and ⌘⌥H does nothing. */
+       and ⌥⇧⌘H does nothing. */
 await page.keyboard.press("Meta+KeyN");
 await poll(async () => (await page.locator(".tab.is-active .tab-label").innerText()) === "Untitled");
 await page.locator(".tab.is-active").click({ button: "right" });
@@ -284,38 +349,25 @@ await poll(async () => (await page.locator(".tree-context-menu").count()) === 1)
 const noteTabMenu = await page.locator(".tree-context-menu .sidebar-menu-item").allTextContents();
 await page.keyboard.press("Escape");
 await poll(async () => (await page.locator(".tree-context-menu").count()) === 0);
-await page.keyboard.press("Meta+Alt+KeyH");
+await page.keyboard.press("Meta+Alt+Shift+KeyH");
 await page.waitForTimeout(200);
 step(
-  "an untitled note has no version history, from its tab or from ⌘⌥H",
+  "an untitled note has no version history, from its tab or from ⌥⇧⌘H",
   noteTabMenu.every((l) => l.startsWith("Close")) && (await tid("history-rail").count()) === 0,
   noteTabMenu.join(" · "),
 );
 await page.keyboard.press("Meta+KeyW"); // nothing typed: it closes without a question
 await poll(async () => (await page.locator(".tab-label", { hasText: "Untitled" }).count()) === 0);
 
-/* 17 — a version another Mac mirrored: the same rail, the same reads. What
-   the cloud adds is depth, and it arrives looking like everything else. */
+/* 17 — a version another Mac mirrored: the same rail, the same reads. It
+   says which Mac, and can't be named from here. */
 await page.evaluate(() => {
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
   const h = window.__versions.histories["/docs/other.md"];
   h.versions = [
-    ...h.versions.slice(0, 2),
-    {
-      ts: midnight.getTime() - 86400000 + 17 * 3600000,
-      hash: "f".repeat(64),
-      size: 25,
-      by: "Sherin's iMac",
-      reason: "interval",
-      label: null,
-      pinned: false,
-      restoredFrom: null,
-      path: "other.md",
-      source: "cloud",
-      current: false,
-    },
-    ...h.versions.slice(2),
+    window.__version(Date.now() - 1000, "a".repeat(64), { current: true }),
+    window.__version(midnight.getTime() - 86400000 + 17 * 3600000, "f".repeat(64), { device: "Sherin's iMac", source: "cloud" }),
   ];
   // With a table long enough to scroll past the top of the pane.
   window.__versions.blobs["f".repeat(64)] =
@@ -323,19 +375,17 @@ await page.evaluate(() => {
 });
 await openRail("/docs/other.md");
 await poll(async () => (await page.locator('[data-source="cloud"]').count()) === 1);
-const mirroredRow = await page.locator('[data-source="cloud"]').textContent();
-const bothCounted = await tid("history-trust").textContent();
-await page.locator('[data-source="cloud"]').click();
+const mirroredRow = await page.locator('[data-source="cloud"]').innerText();
+const mirroredNamed = await page.locator('[data-source="cloud"] [data-testid="name-version"]').count();
+await page.locator('[data-source="cloud"] .history-version-pick').click();
 await poll(async () => (await tid("version-preview").innerText()).includes("written on the iMac"));
 step(
-  "a version another Mac made rides the same rail: its device, its reason, read through the store and comparable",
-  mirroredRow.includes("Sherin's iMac") &&
-    mirroredRow.includes("while editing") &&
-    bothCounted.includes("1 in the cloud") &&
-    (await page.evaluate(() => window.__versions.calls.filter((c) => c.cmd === "versions_read").at(-1)?.args.hash)) ===
-      "f".repeat(64) &&
+  "a version another Mac made rides the same rail: its device, read through the store and comparable",
+  mirroredRow.includes("On Sherin's iMac") &&
+    mirroredNamed === 0 &&
+    (await lastVersionCall("versions_read")).args.version.hash === "f".repeat(64) &&
     (await tid("show-changes").count()) === 1,
-  `${mirroredRow} / ${bothCounted}`,
+  mirroredRow.replace(/\n/g, " "),
 );
 await page.screenshot({ path: SHOTS + "versions-04-cloud.png" });
 
@@ -363,19 +413,109 @@ step(
   JSON.stringify(headInView),
 );
 
-/* 18 — the file list is out of the history business. Every row
-   the rail has shown, on every document walked so far, came out of a version
-   store — this Mac's or a mirrored one — and nothing has asked the file list
-   for a revision at any point in this session. */
+/* 18 — connected: who edited it last stands over the note, and is the way
+   into its versions. What the domain keeps says who made each, and while it
+   takes long to answer, what this Mac holds shows, marked as not all of it. */
+await tid("back-to-now").click();
+await page.locator(".history-rail-close").click();
+await poll(async () => (await tid("history-rail").count()) === 0);
+const quietChip = await tid("edited-chip").innerText();
+await page.evaluate(() => {
+  const at = Date.now() - 5 * 60000;
+  window.__cloud.facts = { "/docs/other.md": { created: at - 86400000 * 9, createdBy: "m-bob", edited: at, editedBy: "a-helper" } };
+  const h = window.__versions.histories["/docs/other.md"];
+  h.versions = [
+    window.__keptVersion(at, "a".repeat(64), "a-helper", 4, { current: true }),
+    window.__keptVersion(at - 60000, "b".repeat(64), "m-owner", 3),
+    window.__keptVersion(at - 120000, "c".repeat(64), "m-bob", 2, { label: "Before the rewrite", pinned: true }),
+    window.__version(at - 180000, "d".repeat(64)),
+  ];
+  h.partial = true;
+  window.__versions.wait = 1500;
+  window.__setStatuses([window.__connected()]);
+});
+await poll(async () => (await tid("edited-chip").innerText()).includes("Helper"));
+const chip = await tid("edited-chip").innerText();
+await tid("edited-chip").click();
+await poll(async () => (await tid("history-version").count()) === 1);
+const waiting = await tid("history-rail").innerText();
+await poll(async () => (await tid("history-version").count()) === 4);
+const made = (await tid("history-version").allInnerTexts()).map((t) => t.replace(/\n/g, " "));
 step(
-  "the rail's whole answer is the version store: the file list is never asked for a revision",
-  (await page.evaluate(() =>
-    window.__cloud.calls.every((c) => c.cmd !== "cloud_history" && c.cmd !== "cloud_revision"),
-  )) &&
-    (await page.evaluate(() =>
-      window.__versions.calls.filter((c) => c.cmd === "versions_history").length > 1,
-    )),
+  "the line over the note says who edited it last and opens its versions, each with who made it",
+  quietChip !== chip &&
+    chip === "Helper edited 5 min ago" &&
+    waiting.includes("Looking for versions made elsewhere…") &&
+    /^Helper Now Agent \d/.test(made[0]) &&
+    /^A You \d/.test(made[1]) &&
+    /^B Before the rewrite Bob \d/.test(made[2]) &&
+    /^TM On Test Mac \d/.test(made[3]) &&
+    (await tid("history-partial").count()) === 1,
+  `${quietChip} → ${chip}: ${made.join(" | ")}`,
 );
+
+/* 18b — restoring a version of the domain's names whose it was and whose it
+   took the place of; the rail's Now row goes back to the note. */
+await tid("history-version").nth(1).locator(".history-version-pick").click();
+await poll(async () => (await tid("version-banner").count()) === 1);
+const mine = await tid("version-banner").innerText();
+await tid("history-version").first().locator(".history-version-pick").click();
+await poll(async () => (await tid("version-banner").count()) === 0);
+await tid("history-version").nth(1).locator(".history-version-pick").click();
+await poll(async () => (await tid("restore-version").isEnabled()));
+await page.screenshot({ path: SHOTS + "versions-04b-people.png" });
+await tid("restore-version").click();
+await poll(async () => (await page.locator(".toast-text", { hasText: "Restored your version" }).count()) === 1);
+const said = await page.locator(".toast-text", { hasText: "Restored your version" }).innerText();
+step(
+  "a restore hands back where the domain keeps the version, and says whose version it replaced",
+  mine.startsWith("Your version from") &&
+    (await lastVersionCall("versions_restore_file")).args.version.kept.rev === 3 &&
+    said.endsWith("Helper’s version is still in the history."),
+  said,
+);
+
+/* 18c — what is marked is the smallest thing that changed: a word, a list's
+   item, a table's cell, a whole block, and the tags over the note. */
+await page.evaluate(() => {
+  const was = "---\nStatus: draft\n---\n\nWe open with twelve teams.\n\n- Invites\n- Pricing\n- Rota\n\n> A quote\n\n| Step | Owner |\n| --- | --- |\n| Invites | Ada |\n| Press | Scout |\n\nThe end.\n";
+  const now = "---\nStatus: live\n---\n\nWe open with forty teams.\n\n- Invites\n- Status page\n- Rota\n\n| Step | Owner |\n| --- | --- |\n| Invites | Maya |\n| Press | Scout |\n\nThe end.\n\nAnd more.\n";
+  window.__fs.set("/docs/other.md", now);
+  window.__versions.blobs["7".repeat(64)] = now;
+  window.__versions.blobs["8".repeat(64)] = was;
+  window.__versions.histories["/docs/other.md"].versions = [
+    window.__keptVersion(Date.now() - 1000, "7".repeat(64), "m-owner", 9, { current: true }),
+    window.__keptVersion(Date.now() - 2000, "8".repeat(64), "m-owner", 8),
+  ];
+  window.__emit("versions-applied", { root: "/docs", paths: ["/docs/other.md"] });
+});
+await page.locator(".history-rail-close").click();
+await tid("edited-chip").click();
+await poll(async () => (await tid("history-version").count()) === 2);
+await tid("history-version").nth(1).locator(".history-version-pick").click();
+await poll(async () => (await page.locator(".version-preview td.dk-back, .version-preview .dk-back").count()) >= 4);
+const marksOf = (fate) =>
+  page.locator(`.version-preview .ProseMirror .${fate}`).evaluateAll((els) =>
+    els.filter((el) => !el.parentElement.closest(".dk-back, .dk-gone")).map((el) => el.textContent.trim()),
+  );
+const back = await marksOf("dk-back");
+const gone = await marksOf("dk-gone");
+const tagsThen = await page.locator(".version-preview .version-head.is-back").innerText();
+const tagsNow = await tid("version-head-now").innerText();
+step(
+  "what is marked is the word, the item, the cell, the block and the tags that changed, and no more",
+  JSON.stringify(back) === JSON.stringify(["twelve", "Pricing", "A quote", "Ada"]) &&
+    JSON.stringify(gone) === JSON.stringify(["forty", "Status page", "Maya", "And more."]) &&
+    /Status\s+draft/.test(tagsThen) &&
+    /Status\s+live/.test(tagsNow),
+  `${back.join(" | ")} / ${gone.join(" | ")} / ${tagsThen} → ${tagsNow}`,
+);
+await page.screenshot({ path: SHOTS + "versions-04c-marks.png" });
+await tid("back-to-now").click();
+await page.evaluate(() => {
+  window.__setStatuses([]);
+  window.__versions.wait = 0;
+});
 
 /* ---------- The workspace, as it was -------- */
 
@@ -520,8 +660,8 @@ const gonePreview = await tid("version-preview").innerText();
 step(
   "Open shows what the file last held, read-only",
   gonePreview.includes("the note that was deleted") &&
-    (await page.evaluate(() => window.__versions.calls.filter((c) => c.cmd === "versions_read").at(-1)?.args.hash)) ===
-      "9".repeat(64),
+    (await tid("version-banner").innerText()).startsWith("Deleted. Last seen") &&
+    (await lastVersionCall("versions_read")).args.version.hash === "9".repeat(64),
   gonePreview.slice(0, 60),
 );
 
@@ -531,7 +671,7 @@ await tid("back-to-now").click();
 await poll(async () => (await tid("version-preview").count()) === 0);
 await tid("deleted-restore").click();
 await poll(async () => (await page.evaluate(() => window.__versions.calls.some((c) => c.cmd === "versions_restore_file" && c.args.path.includes("gone")))));
-const back = await page.evaluate(() =>
+const putBack = await page.evaluate(() =>
   window.__versions.calls.filter((c) => c.cmd === "versions_restore_file").at(-1),
 );
 // And again, now that the path is taken: the restore lands beside it.
@@ -544,7 +684,7 @@ await tid("deleted-restore").click();
 await poll(async () =>
   (await page.evaluate(
     () => window.__versions.calls.filter((c) => c.cmd === "versions_restore_file").at(-1)?.args.path,
-  )) !== back.args.path,
+  )) !== putBack.args.path,
 );
 const restores = await page.evaluate(() =>
   window.__versions.calls.filter((c) => c.cmd === "versions_restore_file").map((c) => c.args.path),
@@ -552,8 +692,8 @@ const restores = await page.evaluate(() =>
 const collided = restores.at(-1);
 step(
   "Restore puts a deleted note back where it was with its sidecar, written first, and both beside it when the path is taken",
-  back.args.path === "/docs/Projects/gone.md" &&
-    back.args.hash === "9".repeat(64) &&
+  putBack.args.path === "/docs/Projects/gone.md" &&
+    putBack.args.version.hash === "9".repeat(64) &&
     JSON.stringify(restores.slice(-4)) ===
       JSON.stringify([
         "/docs/Projects/gone.meta.jsonl",
@@ -561,7 +701,7 @@ step(
         "/docs/Projects/gone (restored).meta.jsonl",
         "/docs/Projects/gone (restored).md",
       ]),
-  `${back.args.path} → ${collided}; ${restores.join(", ")}`,
+  `${putBack.args.path} → ${collided}; ${restores.join(", ")}`,
 );
 
 /* ---------- Phase 5: the settings, the space, the copy you keep ---------- */
@@ -658,30 +798,7 @@ step(
 await tid("versions-settings").locator(".modal-close").click();
 await poll(async () => (await tid("versions-settings").count()) === 0);
 await page.evaluate(() => {
-  window.__setStatuses([
-    {
-      root: "/docs",
-      domain: "notes.example.com",
-      endpoint: "https://notes.example.com",
-      wsId: "ws-1",
-      name: "Docs",
-      phase: "idle",
-      lastSyncMs: Date.now(),
-      error: null,
-      pendingDeletes: 0,
-      pendingAdds: 0,
-      usage: { mode: "normal", cause: null, today: 0, fleetToday: null, cap: 100000, plan: "free", resumesAt: null, waiting: 0, liftable: false, lifted: false },
-      workerVersion: 3,
-      versions: { mirrored: 4, cloud: 212, lastMirrorMs: Date.now(), horizonDays: null },
-      public: [],
-      presence: [],
-      leases: [],
-      notifications: { unread: 0, latest: 0 },
-      push: { on: true, signedUp: false },
-      spaces: [],
-      can: [],
-    },
-  ]);
+  window.__setStatuses([window.__connected()]);
 });
 await openVersionsSettings();
 await poll(async () => (await tid("vs-cloud-horizon").count()) === 1);

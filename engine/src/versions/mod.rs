@@ -10,7 +10,8 @@
 //! mod.rs        the manager, the versioner task, the commands, init at boot
 //! store.rs      the store on disk: the index, snapshot files, blobs, gzip
 //! capture.rs    the cadence state machine and the scan that takes a snapshot
-//! history.rs    one file's versions, read out of the snapshots; the diff
+//! history.rs    one file's versions, read out of the snapshots
+//! one_list.rs   those and the versions the domain keeps, as one list
 //! workspace.rs  the whole folder: a snapshot's diff, deleted files, restore
 //! moves.rs      which file or folder went where: the log Recently deleted reads through
 //! stores.rs     every store on this Mac: sizes, forgetting one, the export
@@ -32,6 +33,7 @@
 mod capture;
 pub mod history;
 pub mod moves;
+pub mod one_list;
 // The cloud mirror reads the ladder and the store on disk; nothing outside
 // this module ever writes into one.
 pub(crate) mod retain;
@@ -57,7 +59,7 @@ use crate::cloud::versions::VersionsEntry;
 use crate::Core;
 
 use capture::{Cadence, CaptureError};
-use history::{FileHistory, SnapshotCache};
+use history::{Disk, FileHistory, SnapshotCache, Then, VersionAt, Walk};
 use retain::SWEEP_EVERY;
 use settings::{read_settings, write_settings, Settings};
 use status::{
@@ -274,7 +276,7 @@ impl Versioner {
             return Err("that version is no longer in this folder's history".to_string());
         };
         row.pinned = pinned;
-        if label.is_some() {
+        if label.is_some() || !pinned {
             row.label = label;
         }
         let index = std::mem::take(&mut self.index);
@@ -285,15 +287,18 @@ impl Versioner {
         Ok(())
     }
 
-    /// One document's versions, and what is on disk right now. `cloud` is
-    /// what the bucket holds — empty for a folder that isn't connected, and
-    /// walked exactly like this Mac's own snapshots when it isn't.
-    fn history(&mut self, rel: &str, cloud: &[VersionsEntry]) -> FileHistory {
-        let current_hash = history::hash_on_disk(&self.store.abs(rel));
+    /// One file's versions in the snapshots, and what is on disk right now.
+    /// `cloud` is what the bucket holds — empty for a folder that isn't
+    /// connected, and walked exactly like this Mac's own snapshots when it
+    /// isn't.
+    fn history(&mut self, rel: &str, cloud: &[VersionsEntry]) -> Walk {
         let retained = history::retained_set(&self.index, cloud);
-        let versions =
-            history::file_versions(&self.store, &retained, &mut self.cache, rel, current_hash.as_deref());
-        FileHistory { root: self.store.display(), current_hash, versions }
+        Walk {
+            root: self.store.display(),
+            device: self.by.clone(),
+            disk: Disk::read(&self.store.abs(rel)),
+            versions: history::file_versions(&self.store, &self.index.moves, &retained, &mut self.cache, rel),
+        }
     }
 
     /// What restoring one retained snapshot would do to the folder as it
@@ -440,9 +445,7 @@ impl Versioner {
     fn restore_file(
         &mut self,
         path: &Path,
-        from_ts: Option<u64>,
-        hash: Option<String>,
-        text: Option<String>,
+        then: Then,
         write: &dyn Fn(&Path, &str) -> Result<(), String>,
     ) -> Result<RestoreOutcome, String> {
         if !self.enabled {
@@ -452,14 +455,6 @@ impl Versioner {
             .store
             .rel_of(path)
             .ok_or_else(|| "that file isn't in a folder with version history".to_string())?;
-        // A revision only the cloud still holds arrives as text; everything
-        // else is a blob in this store.
-        let local = text.is_none();
-        let contents = match (text, hash.as_deref()) {
-            (Some(text), _) => text,
-            (None, Some(hash)) => history::read_version(&self.store, hash)?,
-            (None, None) => return Err("there's no version to restore".to_string()),
-        };
 
         let pre = self.capture(Reason::PreRestore, None);
         if pre.is_none() {
@@ -469,44 +464,44 @@ impl Versioner {
         }
         // Taken before the write, from the stat cache the capture just
         // refreshed: this is the document as the user last had it.
-        let pre_restore_ts = pre.map(|row| row.ts).or_else(|| self.index.newest().map(|n| n.ts));
-        let pre_restore_hash = self.last.get(&rel).map(|entry| entry.h.clone());
+        let at = pre.map(|row| row.ts).or_else(|| self.index.newest().map(|n| n.ts));
+        let replaced = at
+            .zip(self.last.get(&rel))
+            .map(|(ts, entry)| VersionAt { ts, hash: entry.h.clone(), path: rel.clone(), kept: None });
 
         // A file restored after its folder was deleted brings the folder
         // back with it.
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {}", parent.display(), e))?;
         }
-        // A document's sidecar from the same snapshot goes down first, beside
-        // what the sidecar holds now: the old text finds every record it
-        // uses (its comments' bodies, its links' ids) and nothing is lost.
-        // What no text uses any more goes at the app's next save.
+        // The sidecar the document had then goes down first, beside what the
+        // sidecar holds now: the old text finds every record it uses (its
+        // comments' bodies, its links' ids) and nothing is lost. What no
+        // text uses any more goes at the app's next save.
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         let mut paths = vec![path.to_string_lossy().to_string()];
-        let then = hash.as_deref().zip(from_ts).filter(|_| local).and_then(|(hash, ts)| self.sidecar_then(&rel, ts, hash));
-        if let Some(then) = then {
-            let sidecar = path.with_file_name(crate::sidecar::sidecar_of(&path.file_name().unwrap_or_default().to_string_lossy()));
+        if let Some(sidecar_then) = &then.sidecar {
+            let sidecar = path.with_file_name(crate::sidecar::sidecar_of(&name));
             let now = std::fs::read_to_string(&sidecar).ok();
-            let both = crate::sidecar::with_records_of(now.as_deref(), &then);
+            let both = crate::sidecar::with_records_of(now.as_deref(), sidecar_then);
             if now.as_deref() != Some(both.as_str()) {
                 write(&sidecar, &both)?;
                 paths.push(sidecar.to_string_lossy().to_string());
             }
         }
-        // A note's view from the same snapshot goes down too, where it had
-        // one: the view was written for the text as it was then. One it had
-        // none of leaves the view as it is; the one replaced is in the
-        // pre-restore capture.
-        let view = hash.as_deref().zip(from_ts).filter(|_| local).and_then(|(hash, ts)| self.view_then(&rel, ts, hash));
-        if let Some(then) = view {
-            let file = path.with_file_name(crate::view::view_of(&path.file_name().unwrap_or_default().to_string_lossy()));
-            if std::fs::read_to_string(&file).ok().as_deref() != Some(then.as_str()) {
-                write(&file, &then)?;
+        // So does the view a note had then: it was written for the text as
+        // it was. Where it had none, the view stays as it is; the one
+        // replaced is in the pre-restore capture.
+        if let Some(view_then) = &then.view {
+            let file = path.with_file_name(crate::view::view_of(&name));
+            if std::fs::read_to_string(&file).ok().as_deref() != Some(view_then.as_str()) {
+                write(&file, view_then)?;
                 paths.push(file.to_string_lossy().to_string());
             }
         }
-        write(path, &contents)?;
+        write(path, &then.text)?;
 
-        let made = self.capture(Reason::Restore, from_ts);
+        let made = self.capture(Reason::Restore, Some(then.ts));
         if made.is_none() {
             if let Some(message) = self.error.clone() {
                 return Err(message);
@@ -519,37 +514,7 @@ impl Versioner {
                 "paths": paths,
             }),
         );
-        Ok(RestoreOutcome { pre_restore_ts, pre_restore_hash, ts: made.map(|row| row.ts) })
-    }
-
-    /// The sidecar of the document at `rel` in the snapshot taken at `ts`,
-    /// when that snapshot holds the document at `hash`: the comments and
-    /// links its text had then. None for a file that is no document.
-    fn sidecar_then(&self, rel: &str, ts: u64, hash: &str) -> Option<String> {
-        if !crate::is_document(rel) {
-            return None;
-        }
-        let snap = self.store.read_snapshot(ts)?;
-        if snap.files.get(rel)?.h != hash {
-            return None;
-        }
-        let entry = snap.files.get(&crate::sidecar::sidecar_of(rel))?;
-        history::read_version(&self.store, &entry.h).ok()
-    }
-
-    /// The view of the note at `rel` in the snapshot taken at `ts`, when
-    /// that snapshot holds the note at `hash` and a view beside it. None for
-    /// a file that is no note.
-    fn view_then(&self, rel: &str, ts: u64, hash: &str) -> Option<String> {
-        if !crate::links::rule::is_markdown(rel) {
-            return None;
-        }
-        let snap = self.store.read_snapshot(ts)?;
-        if snap.files.get(rel)?.h != hash {
-            return None;
-        }
-        let entry = snap.files.get(&crate::view::view_of(rel))?;
-        history::read_version(&self.store, &entry.h).ok()
+        Ok(RestoreOutcome { replaced })
     }
 
     fn set_enabled(&mut self, enabled: bool) {
@@ -640,14 +605,12 @@ enum VersionerCmd {
     History {
         rel: String,
         cloud: Vec<VersionsEntry>,
-        reply: oneshot::Sender<FileHistory>,
+        reply: oneshot::Sender<Walk>,
     },
     RestoreFile {
         core: Arc<Core>,
         path: PathBuf,
-        from_ts: Option<u64>,
-        hash: Option<String>,
-        text: Option<String>,
+        then: Then,
         reply: oneshot::Sender<Result<RestoreOutcome, String>>,
     },
     SnapshotDiff {
@@ -759,9 +722,9 @@ async fn run(state: Shared, mut cmds: mpsc::UnboundedReceiver<VersionerCmd>, mut
                         let _ = reply.send(history);
                     }
                 }
-                Some(VersionerCmd::RestoreFile { core, path, from_ts, hash, text, reply }) => {
+                Some(VersionerCmd::RestoreFile { core, path, then, reply }) => {
                     let answer = blocking(&state, move |v| {
-                        v.restore_file(&path, from_ts, hash, text, &|path, contents| {
+                        v.restore_file(&path, then, &|path, contents| {
                             core.host.write_file(path, contents.as_bytes())
                         })
                     })
@@ -1235,23 +1198,6 @@ pub async fn versions_snapshots(core: &Arc<Core>, root: String) -> Result<Vec<Sn
     ask(tx, |reply| VersionerCmd::Snapshots { reply }).await
 }
 
-/// Capture now, whatever the cadence says. A `manual` capture (the default)
-/// is pinned and may carry a name; the answer is null when the folder is
-/// already exactly what the newest snapshot holds and no name was given.
-pub async fn versions_capture_now(
-    core: &Arc<Core>,
-    root: String,
-    reason: Option<String>,
-    label: Option<String>,
-) -> Result<Option<SnapshotMeta>, String> {
-    let reason = match reason.as_deref() {
-        None => Reason::Manual,
-        Some(name) => Reason::parse(name).ok_or_else(|| format!("\"{}\" isn't a kind of snapshot", name))?,
-    };
-    let tx = sender_for(core, &root)?;
-    ask(tx, |reply| VersionerCmd::CaptureNow { reason, label, reply }).await?
-}
-
 /// Keep a version out of the ladder's reach, and optionally name it.
 pub async fn versions_set_pinned(
     core: &Arc<Core>,
@@ -1278,18 +1224,30 @@ pub fn versions_set_enabled(core: &Arc<Core>, enabled: bool) -> Result<(), Strin
 }
 
 /// How many mirrored snapshots one history call will download before it
-/// answers. Opening the rail on a Mac that connected a minute ago should
+/// answers. Opening the list on a Mac that connected a minute ago should
 /// cost a moment, not the whole bucket; the mirror's daily sweep fetches
 /// the rest into the same cache in the background.
 const CLOUD_PREFETCH: usize = 48;
 
-/// What the bucket holds for the workspace `path` is in, with the snapshots
-/// the rail is about to read pulled into the store's cache. Empty for a
-/// folder that isn't connected — history is ungated, so that is no error.
-async fn mirrored_set(core: &Arc<Core>, path: &str, root: &str) -> Vec<VersionsEntry> {
-    let Ok(Some(index)) = crate::cloud::versions_index_for(core, path).await else { return Vec::new() };
-    let Ok(store) = store_for(core, root) else { return index.snapshots };
-    let mut newest = index.snapshots.clone();
+/// The section of a connected workspace whose files `store` versions, and
+/// the workspace's folder. None for a folder that is connected to nothing.
+fn section_of(core: &Arc<Core>, store: &Store) -> Option<(String, crate::cloud::status::SectionAt)> {
+    let table = core.sections.lock().ok()?;
+    table.iter().find_map(|(root, sections)| {
+        let section = sections.iter().find(|section| section_key(&section.ws_id, &section.id) == store.key)?;
+        Some((root.clone(), section.clone()))
+    })
+}
+
+/// What the bucket holds of the files the store called `root` versions from
+/// before `before`, with the snapshots the walk is about to read pulled into
+/// the store's cache. Empty for a folder that isn't connected.
+async fn mirrored_set(core: &Arc<Core>, root: &str, before: u64) -> Vec<VersionsEntry> {
+    let Ok(store) = store_for(core, root) else { return Vec::new() };
+    let Some((workspace, section)) = section_of(core, &store) else { return Vec::new() };
+    let Some(at) = crate::cloud::history_of(core, &workspace) else { return Vec::new() };
+    let mut newest = at.desk.mirrored(&section.id).await;
+    newest.retain(|entry| entry.ts < before);
     newest.sort_by(|a, b| b.ts.cmp(&a.ts));
     let mut fetched = 0;
     for entry in &newest {
@@ -1301,36 +1259,69 @@ async fn mirrored_set(core: &Arc<Core>, path: &str, root: &str) -> Vec<VersionsE
         }
         // Offline, or a snapshot another device's sweep has since dropped:
         // stop asking rather than time out once per row.
-        if crate::cloud::version_snapshot(core, path, &entry.id).await.is_err() {
+        if at.desk.snapshot(&section.id, &store, &entry.id).await.is_none() {
             break;
         }
         fetched += 1;
     }
-    index.snapshots
+    newest
 }
 
-/// Every version of one document, newest first — the rail's whole model.
-/// This Mac's snapshots and the ones other devices mirrored are one walk,
-/// and that walk is the whole answer.
+/// Every version of one document, newest first, as one list: what the
+/// domain keeps of it, with who wrote each, and what this device's
+/// snapshots and the ones other devices mirrored add to that
+/// (`one_list.rs`).
+///
+/// `here`: only what this device's own snapshots say, which takes no time at
+/// all — to show while the whole list is on its way.
+pub async fn versions_history(core: &Arc<Core>, path: String, here: bool) -> Result<FileHistory, String> {
+    let (tx, root, rel) = route(core, &path)?;
+    let at = crate::cloud::history_of(core, &path);
+    let asked = match &at {
+        Some(at) if !here => at.desk.of(&at.rel).await,
+        _ => Ok(Default::default()),
+    };
+    let partial = asked.is_err();
+    let domain = asked.unwrap_or_default();
+    // What the domain keeps, no mirrored snapshot says better.
+    let before = domain.versions.last().map_or(u64::MAX, |oldest| oldest.at);
+    let walk = walk_of(core, tx, &root, &rel, (!here).then_some(before)).await?;
+    let root = walk.root.clone();
+    let me = at.and_then(|at| at.me);
+    let versions = one_list::one_list(walk, &domain, &rel, me.as_deref(), crate::cloud::scan::now_ms());
+    Ok(FileHistory { root, versions, partial })
+}
+
+/// What the snapshots say of the file the store called `root` has at `rel`:
+/// this device's, and with `mirrored` the ones other devices mirrored from
+/// before that time.
 ///
 /// A document in something shared has its history from before it was shared
 /// in the section it was shared from. Somebody who can open that section —
-/// this device has its store then — reads on into it: the same document,
-/// one list. For anyone else it starts at the share.
-pub async fn versions_history(core: &Arc<Core>, path: String) -> Result<FileHistory, String> {
-    let (tx, root, rel) = route(core, &path)?;
-    let cloud = mirrored_set(core, &path, &root).await;
-    let before = earlier(core, &root, Some(&rel));
-    let mut history: FileHistory = ask(tx, move |reply| VersionerCmd::History { rel, cloud, reply }).await?;
-    if let Some((from, Some(rel))) = before {
+/// this device has its store then — reads on into it: the same document, one
+/// walk. For anyone else it starts at the share.
+async fn walk_of(
+    core: &Arc<Core>,
+    tx: mpsc::UnboundedSender<VersionerCmd>,
+    root: &str,
+    rel: &str,
+    mirrored: Option<u64>,
+) -> Result<Walk, String> {
+    let cloud = async |root: &str| match mirrored {
+        Some(before) => mirrored_set(core, root, before).await,
+        None => Vec::new(),
+    };
+    let (held, asked) = (cloud(root).await, rel.to_string());
+    let mut walk: Walk = ask(tx, move |reply| VersionerCmd::History { rel: asked, cloud: held, reply }).await?;
+    if let Some((from, Some(rel))) = earlier(core, root, Some(rel)) {
         if let Ok(tx) = sender_for(core, &from) {
-            let cloud = mirrored_set(core, &from, &from).await;
-            if let Ok(older) = ask(tx, move |reply| VersionerCmd::History { rel, cloud, reply }).await {
-                history::carry_on(&mut history, older);
+            let held = cloud(&from).await;
+            if let Ok(older) = ask(tx, move |reply| VersionerCmd::History { rel, cloud: held, reply }).await {
+                history::carry_on(&mut walk, older);
             }
         }
     }
-    Ok(history)
+    Ok(walk)
 }
 
 /// Where the history of the store called `root` carries on from: the store
@@ -1362,65 +1353,96 @@ fn earlier(core: &Arc<Core>, root: &str, rel: Option<&str>) -> Option<(String, O
     .flatten()
 }
 
-/// One version's text: this Mac's blob, or — for a version only another
-/// device ever held — the mirrored one, fetched through the engine.
+/// What a version was, read from wherever it is: the domain, when it keeps
+/// it; this device's store; or the bucket, for one only another device ever
+/// held.
 ///
 /// A version from before its document was shared is in the store of the
-/// section it was shared from (`versions_history`): looked for there next.
-async fn version_text(core: &Arc<Core>, root: &str, hash: &str) -> Result<String, String> {
-    let mut at = root.to_string();
+/// section it was shared from (`walk_of`): looked for there next.
+async fn then_of(core: &Arc<Core>, root: &str, at: &VersionAt) -> Result<Then, String> {
+    if let Some(kept) = &at.kept {
+        let asked = crate::cloud::history_of(core, root).ok_or_else(|| "That folder isn't connected any more.".to_string())?;
+        return asked.desk.then(kept, &at.hash, at.ts).await;
+    }
+    let mut from = root.to_string();
     let mut refusal: Option<String> = None;
     // A share inside a share inside My files is three stores deep.
     for _ in 0..4 {
-        let store = store_for(core, &at)?;
-        let owned = hash.to_string();
-        let local = tokio::task::spawn_blocking(move || history::read_version(&store, &owned))
+        let store = store_for(core, &from)?;
+        let (held, wanted) = (store.clone(), at.clone());
+        let local = tokio::task::spawn_blocking(move || history::then_of(&held, &wanted))
             .await
-            .map_err(|_| "that version couldn't be read".to_string())?;
+            .map_err(|_| "That version couldn't be read.".to_string())?;
         match local {
-            Ok(text) => return Ok(text),
-            Err(missing) => match crate::cloud::version_blob(core, &at, hash).await {
-                Ok(bytes) => return history::text_of(bytes),
-                Err(_) => refusal = refusal.or(Some(missing)),
+            Ok(then) => return Ok(then),
+            Err(missing) => match mirrored_then(core, &store, at).await {
+                Some(then) => return then,
+                None => refusal = refusal.or(Some(missing)),
             },
         }
-        match earlier(core, &at, None) {
-            Some((from, _)) => at = from,
+        match earlier(core, &from, None) {
+            Some((older, _)) => from = older,
             None => break,
         }
     }
-    Err(refusal.unwrap_or_else(|| "that version's content is no longer in this folder's history".to_string()))
+    Err(refusal.unwrap_or_else(|| "That version's content is no longer in this folder's history.".to_string()))
 }
 
-/// One version's text, for the preview.
-pub async fn versions_read(core: &Arc<Core>, root: String, hash: String) -> Result<String, String> {
-    version_text(core, &root, &hash).await
+/// A version another device mirrored: its text, and the sidecar and the view
+/// its snapshot has beside it. None when the bucket has no such version, or
+/// can't be asked.
+async fn mirrored_then(core: &Arc<Core>, store: &Store, at: &VersionAt) -> Option<Result<Then, String>> {
+    let (workspace, section) = section_of(core, store)?;
+    let asked = crate::cloud::history_of(core, &workspace)?;
+    let text = match history::text_of(asked.desk.blob(&section.id, &at.hash).await.ok()?) {
+        Ok(text) => text,
+        Err(not_text) => return Some(Err(not_text)),
+    };
+    let mut then = Then { ts: at.ts, text, ..Then::default() };
+    let entry = asked.desk.mirrored(&section.id).await.into_iter().find(|entry| entry.ts == at.ts);
+    if let Some(entry) = entry {
+        if let Some(snap) = asked.desk.snapshot(&section.id, store, &entry.id).await {
+            let (sidecar, view) = history::companions(&snap, at);
+            let read = async |name: Option<String>| {
+                let hash = &snap.files.get(&name?)?.h;
+                history::text_of(asked.desk.blob(&section.id, hash).await.ok()?).ok()
+            };
+            (then.sidecar, then.view) = (read(sidecar).await, read(view).await);
+        }
+    }
+    Some(Ok(then))
 }
 
-/// A unified diff between two versions. A null hash means the file on disk,
-/// which is how the newest version is compared against now.
-pub async fn versions_diff(
+/// What a version said: to show it, or to hold it to what the note says now.
+/// `root` is its store's (`FileHistory::root`).
+pub async fn versions_read(core: &Arc<Core>, root: String, version: VersionAt) -> Result<String, String> {
+    if let (Some(kept), Some(asked)) = (&version.kept, crate::cloud::history_of(core, &root)) {
+        return asked.desk.text(kept, &version.hash).await;
+    }
+    then_of(core, &root, &version).await.map(|then| then.text)
+}
+
+/// Call a version something, so it is never thinned out, or nothing again.
+/// One the domain keeps is called that for everybody; any other is a
+/// snapshot of this device's. `current`: the document as it is now, which
+/// may be in no snapshot yet.
+pub async fn versions_name(
     core: &Arc<Core>,
     root: String,
-    path: Option<String>,
-    from: Option<String>,
-    to: Option<String>,
-) -> Result<String, String> {
-    let side = |hash: Option<String>| async {
-        match hash {
-            Some(hash) => version_text(core, &root, &hash).await,
-            None => {
-                let on_disk = path.clone().ok_or_else(|| "there's no file to compare with".to_string())?;
-                let kind = core.device_kind.clone();
-                tokio::task::spawn_blocking(move || history::read_disk(Path::new(&on_disk), &kind))
-                    .await
-                    .map_err(|_| "that comparison didn't finish".to_string())?
-            }
-        }
-    };
-    let before = side(from).await?;
-    let after = side(to).await?;
-    history::diff_texts(&before, &after)
+    version: VersionAt,
+    current: bool,
+    name: Option<String>,
+) -> Result<(), String> {
+    let name = name.map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
+    if let Some(kept) = &version.kept {
+        let asked = crate::cloud::history_of(core, &root).ok_or_else(|| "That folder isn't connected any more.".to_string())?;
+        return asked.desk.name(kept, name.as_deref()).await;
+    }
+    let tx = sender_for(core, &root)?;
+    if current && name.is_some() {
+        return ask(tx, |reply| VersionerCmd::CaptureNow { reason: Reason::Manual, label: name, reply }).await?.map(|_| ());
+    }
+    ask(tx, |reply| VersionerCmd::SetPinned { ts: version.ts, pinned: name.is_some(), label: name, reply }).await?
 }
 
 /// What restoring one snapshot would do to the folder as it is now — the
@@ -1507,33 +1529,17 @@ pub async fn versions_export(core: &Arc<Core>, root: String, dest: String) -> Re
     .map_err(|_| "That export didn't finish.".to_string())?
 }
 
-/// Put an earlier version back. The content is named either by `hash` (a
-/// version in this store) or by `text` (one only the cloud still holds);
-/// `ts` is the version's own, and the snapshot this makes records it as
-/// where the content came from.
+/// Put an earlier version back as the document at `path`, with the comments
+/// and the view it had then. Answers the version it replaced, which is what
+/// takes the restore back.
 pub async fn versions_restore_file(
     core: &Arc<Core>,
     root: String,
     path: String,
-    ts: Option<u64>,
-    hash: Option<String>,
-    text: Option<String>,
+    version: VersionAt,
 ) -> Result<RestoreOutcome, String> {
     let tx = sender_for(core, &root)?;
-    // A version this store does not hold the bytes of — one from before the
-    // document was shared — is restored as the text it was.
-    let text = match (&text, &hash) {
-        (None, Some(hash)) if !store_for(core, &root)?.has_blob(hash) => Some(version_text(core, &root, hash).await?),
-        _ => text,
-    };
+    let then = then_of(core, &root, &version).await?;
     let core = core.clone();
-    ask(tx, move |reply| VersionerCmd::RestoreFile {
-        core,
-        path: PathBuf::from(path),
-        from_ts: ts,
-        hash,
-        text,
-        reply,
-    })
-    .await?
+    ask(tx, move |reply| VersionerCmd::RestoreFile { core, path: PathBuf::from(path), then, reply }).await?
 }

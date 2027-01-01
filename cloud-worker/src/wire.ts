@@ -55,6 +55,30 @@ export type FilesStored = {
   making?: Record<string, { made: number; madeBy: string }>;
 };
 
+/** A version of a note (noteVersions.ts): what it said at the revision
+ *  `rev`, and who wrote that and when. Its text is the stored copy
+ *  `<file>/<hash>` of the section `space`, and its sidecar and its view then
+ *  are `meta` and `view`, each `<file id>/<hash>` there. `now`: what the note
+ *  says now. `name`: what somebody called it. `from`: the earlier version it
+ *  says the same as, which was restored. */
+export type NoteVersion = {
+  space: string;
+  rev: number;
+  hash: string;
+  size: number;
+  at: number;
+  by: string;
+  now?: true;
+  meta?: string;
+  view?: string;
+  name?: string;
+  from?: { rev: number; at: number; by: string };
+};
+
+/** `GET /api/history?space=&file=`: a note's versions, newest first — what it
+ *  says now, then what it said before, in every section its reader can open. */
+export type NoteHistory = { space: string; file: string; versions: NoteVersion[] };
+
 /** The binding: one domain, one workspace (`workspace.json`). */
 export type WorkspaceRecord = {
   id: string;

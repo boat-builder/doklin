@@ -17,6 +17,9 @@ section has its own history.
 - **Local history:** each Mac keeps snapshots of each section it holds, in app
   data (`engine/src/versions/`). They're thinned by age, and the default limit
   is 90 days.
+- **A note's versions:** the domain keeps what each note said, whoever wrote
+  over it ([versioning.md](versioning.md)): rows in D1, and the copies in
+  `blobs/` they name, which the sweep leaves.
 - **Cloud history:** every Mac uploads its snapshots to that section's
   `versions/` in the bucket (`versions/` for Library, `spaces/<id>/versions/`
   for the others). The default is to keep them forever.
@@ -33,7 +36,7 @@ What can erase history today:
 
 | What | What it erases | Who can do it |
 | --- | --- | --- |
-| Changing the cloud horizon | that section's cloud history older than the new limit | anyone in the section |
+| Changing the cloud horizon | that section's cloud history and its notes' versions older than the new limit | anyone in the section |
 | A buggy or misused client | any cloud history in the sections it's in: index rows, snapshots, blobs | any person's device or browser session (agents can't reach these routes) |
 | *Delete everything…* (wipe) | the whole bucket | the superadmin |
 | Losing the Cloudflare account | the whole bucket | — |

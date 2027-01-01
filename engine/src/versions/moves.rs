@@ -7,8 +7,9 @@
 //! under its old name, in its old folder. So the store keeps a log of moves
 //! beside its snapshots: each says the newest snapshot when it was made
 //! (`after`) — that one and every older one hold what moved under its old
-//! name, every newer one under its new — and *Recently deleted* reads a
-//! snapshot's paths through the moves made after it.
+//! name, every newer one under its new. *Recently deleted* reads a
+//! snapshot's paths through the moves made after it (`now_of`), and a file's
+//! own history is read back through them (`was_at`).
 //!
 //! Three things write it, all through the versioner: the app, for each
 //! rename or move it makes (`Core::moved`, on the Mac and the iPhone); the
@@ -52,6 +53,30 @@ pub fn now_of(moves: &[Move], ts: u64, path: &str) -> Option<String> {
         path = format!("{to}{rest}");
     }
     Some(path)
+}
+
+/// The same the other way: where the file at `path` in a snapshot taken at
+/// `newer` was in the one taken at `ts` — back through every move made
+/// between the two, the last one first. None when it was nowhere: what was
+/// at `path` then is what moved away from it, and this is a file made since.
+pub fn was_at(moves: &[Move], ts: u64, newer: u64, path: &str) -> Option<String> {
+    let mut path = path.to_string();
+    for m in moves.iter().rev().filter(|m| m.after >= ts && m.after < newer) {
+        if let Some(rest) = m.to.as_deref().and_then(|to| under(&path, to)) {
+            path = format!("{}{rest}", m.from);
+        } else if under(&path, &m.from).is_some() {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// Every other name one of `moves` says the file at `path` had or got, the
+/// last move first.
+pub fn names_of(moves: &[Move], path: &str) -> Vec<String> {
+    let before = |m: &Move| m.to.as_deref().and_then(|to| under(path, to)).map(|rest| format!("{}{rest}", m.from));
+    let after = |m: &Move| under(path, &m.from).zip(m.to.as_deref()).map(|(rest, to)| format!("{to}{rest}"));
+    moves.iter().rev().flat_map(|m| [before(m), after(m)]).flatten().collect()
 }
 
 /// What is left of `path` past `at` when it is `at` or inside it: "" or
@@ -124,6 +149,17 @@ mod tests {
         assert_eq!(now_of(&moves, 20, "Workshop.md").as_deref(), Some("Workshop.md"), "and nothing that only starts like it");
         assert_eq!(now_of(&moves, 31, "roadmap.md").as_deref(), Some("roadmap.md"));
         assert_eq!(now_of(&[at(5, "Docs", None)], 5, "Docs/q1.md"), None, "left for another section");
+    }
+
+    #[test]
+    fn a_path_is_read_back_to_where_it_was() {
+        let moves = [at(10, "plan.md", Some("roadmap.md")), at(20, "Work", Some("Archive/Work")), at(30, "roadmap.md", Some("Work/roadmap.md"))];
+        assert_eq!(was_at(&moves, 10, u64::MAX, "Work/roadmap.md").as_deref(), Some("plan.md"), "every move since, the last first");
+        assert_eq!(was_at(&moves, 20, u64::MAX, "Work/roadmap.md").as_deref(), Some("roadmap.md"));
+        assert_eq!(was_at(&moves, 10, 30, "roadmap.md").as_deref(), Some("plan.md"), "a step back reads only the moves in it");
+        assert_eq!(was_at(&moves, 20, 30, "Archive/Work/a.md").as_deref(), Some("Work/a.md"), "a folder brings what is in it back");
+        assert_eq!(was_at(&moves, 10, u64::MAX, "plan.md"), None, "a file made where another moved away from");
+        assert_eq!(names_of(&moves, "roadmap.md"), ["Work/roadmap.md", "plan.md"]);
     }
 
     #[test]

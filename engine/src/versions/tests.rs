@@ -13,16 +13,18 @@ use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 use tokio::time::{Duration, Instant};
 
+use crate::cloud::kept::{KeptFrom, KeptVersion, NoteHistory};
 use crate::cloud::scan::{stat_pair, MAX_SYNC_ENTRIES};
 use crate::cloud::space::Reach;
 use crate::cloud::status::Events;
 use crate::cloud::versions::{snapshot_id, VersionsEntry};
 
 use super::capture::{capture, Cadence, Captured, CAPTURE_MIN_INTERVAL, SESSION_IDLE};
-use super::history::{self, FileVersion, MAX_DIFF_BYTES};
+use super::history::{self, FileVersion, VersionAt};
+use super::one_list::one_list;
 use super::retain::{retain, sweep, GC_GRACE, HOUR_MS};
 use super::settings::Settings;
-use super::status::{Phase, RestoreOutcome, EV_APPLIED};
+use super::status::{Phase, EV_APPLIED};
 use super::workspace::RestoreReport;
 use super::store::{
     digest_of, gunzip, gzip, hash_full, FileEntry, Index, Reason, Snapshot, SnapshotRow, Store, STORE_VERSION,
@@ -167,28 +169,34 @@ impl Fixture {
         gunzip(&std::fs::read(self.store().blob_path(hash)).unwrap()).unwrap()
     }
 
-    /// One document's versions, newest first, as the rail asks for them.
+    /// One document's versions, newest first, as the list shows them in a
+    /// folder that is connected to nothing.
     fn history(&mut self, rel: &str) -> Vec<FileVersion> {
         self.history_with(rel, &[])
     }
 
     /// The same, with what other devices mirrored folded into the walk.
     fn history_with(&mut self, rel: &str, cloud: &[VersionsEntry]) -> Vec<FileVersion> {
-        let current = history::hash_on_disk(&self.root.path().join(rel));
-        let v = &mut self.versioner;
-        let retained = history::retained_set(&v.index, cloud);
-        history::file_versions(&v.store, &retained, &mut v.cache, rel, current.as_deref())
+        let walk = self.versioner.history(rel, cloud);
+        one_list(walk, &NoteHistory::default(), rel, None, self.versioner.clock.now_ms())
+    }
+
+    /// The same, with what the domain keeps of it, for the person `me`.
+    fn history_on(&mut self, rel: &str, domain: &[KeptVersion], me: &str) -> Vec<FileVersion> {
+        let walk = self.versioner.history(rel, &[]);
+        let domain = NoteHistory { file: "f-note".into(), versions: domain.to_vec() };
+        one_list(walk, &domain, rel, Some(me), self.versioner.clock.now_ms())
     }
 
     /// A restore, with the write the app would do standing in for the one
-    /// the versioner asks its caller for.
-    fn restore(&mut self, rel: &str, ts: Option<u64>, hash: Option<String>) -> RestoreOutcome {
+    /// the versioner asks its caller for. Answers the version it replaced.
+    fn restore(&mut self, rel: &str, version: &VersionAt) -> Option<VersionAt> {
         let path = self.root.path().join(rel);
+        let then = history::then_of(&self.versioner.store, version).expect("read the version");
         self.versioner
-            .restore_file(&path, ts, hash, None, &|path, contents| {
-                write_later(path, contents).map_err(|e| e.to_string())
-            })
+            .restore_file(&path, then, &|path, contents| write_later(path, contents).map_err(|e| e.to_string()))
             .expect("restore")
+            .replaced
     }
 
     /// A workspace restore, with the app's write and its trash standing in
@@ -743,8 +751,7 @@ fn equal_hashes_collapse_to_one_entry() {
     let versions = f.history("a.md");
     assert_eq!(versions.len(), 1, "one content, one row");
     assert_eq!(versions[0].ts, T0, "dated where the content first appeared");
-    assert_eq!(versions[0].reason, "seed");
-    assert_eq!(versions[0].by, "Test Mac");
+    assert_eq!((versions[0].by.as_deref(), versions[0].device.as_deref()), (None, Some("Test Mac")), "a snapshot knows its device, and no person");
     assert!(versions[0].current, "and it is what is on disk");
 }
 
@@ -792,6 +799,131 @@ fn versions_follow_a_rename_backwards() {
     assert_eq!(versions[1].ts, T0);
 }
 
+/// Renamed and written in before the next capture: no snapshot has the new
+/// name with the old text, so the bytes say nothing. The moves the store was
+/// told of do, and a folder's move brings what is in it along.
+#[test]
+fn a_note_renamed_and_written_in_keeps_its_history() {
+    let mut f = fixture(T0);
+    f.write("plan.md", "alpha\n");
+    f.write("Work/q1.md", "quarter\n");
+    f.capture(Reason::Seed);
+    f.at(T0 + 60_000);
+    f.write("plan.md", "alpha, beta\n");
+    f.capture(Reason::Interval);
+
+    f.at(T0 + 120_000);
+    f.rename("plan.md", "roadmap.md");
+    f.write("roadmap.md", "all new words\n");
+    f.rename("Work", "Archive/Work");
+    f.write("Archive/Work/q1.md", "another quarter\n");
+    // Somebody else's note under the old name is another note.
+    f.write("plan.md", "a different plan\n");
+    let of = |f: &mut Fixture, rel: &str| f.history(rel).iter().map(|v| (v.path.clone(), v.ts)).collect::<Vec<_>>();
+    let before = of(&mut f, "roadmap.md");
+    assert_eq!(before[1..], [("plan.md".to_string(), T0 + 60_000), ("plan.md".to_string(), T0)], "before the next capture");
+
+    f.capture(Reason::Interval);
+    assert_eq!(
+        of(&mut f, "roadmap.md"),
+        [("roadmap.md".to_string(), T0 + 120_000), ("plan.md".to_string(), T0 + 60_000), ("plan.md".to_string(), T0)],
+        "and after it"
+    );
+    assert_eq!(of(&mut f, "Archive/Work/q1.md"), [("Archive/Work/q1.md".to_string(), T0 + 120_000), ("Work/q1.md".to_string(), T0)]);
+    assert_eq!(of(&mut f, "plan.md"), [("plan.md".to_string(), T0 + 120_000)], "the note at the old name has none of it");
+}
+
+/* ---------- One list with what the domain keeps ---------- */
+
+/// A version the domain keeps.
+fn kept(rev: u64, at: u64, by: &str, text: &str) -> KeptVersion {
+    KeptVersion { rev, at, by: by.into(), hash: crate::cloud::scan::hash16(text.as_bytes()), size: text.len() as u64, ..Default::default() }
+}
+
+/// What the list says of each row, to compare.
+fn said(rows: &[FileVersion]) -> Vec<(u64, &str, Option<&str>)> {
+    rows.iter().map(|v| (v.ts, v.source.as_str(), v.by.as_deref())).collect()
+}
+
+/// The domain's versions are the list, with who wrote each; this device's
+/// snapshots add what is from before the domain kept any, and what was
+/// written here while it could not be reached, and never a second row of
+/// one text.
+#[test]
+fn the_domains_versions_are_the_list_and_snapshots_fill_it_in() {
+    let hour = HOUR_MS;
+    let mut f = fixture(T0);
+    f.write("a.md", "one\n");
+    f.capture(Reason::Seed);
+    f.at(T0 + hour);
+    f.write("a.md", "two\n");
+    f.capture(Reason::Interval);
+    // From here on the domain keeps versions: "two" is its oldest.
+    f.at(T0 + 3 * hour);
+    f.write("a.md", "three\n");
+    f.capture(Reason::Interval);
+    f.at(T0 + 3 * hour + 5 * 60_000);
+    f.write("a.md", "three and a bit\n");
+    f.capture(Reason::Interval);
+    // Offline for a while: the domain never heard of this one.
+    f.at(T0 + 5 * hour);
+    f.write("a.md", "four, on a plane\n");
+    f.capture(Reason::Interval);
+    f.at(T0 + 6 * hour);
+    f.write("a.md", "five\n");
+    f.capture(Reason::Interval);
+    f.versioner.set_pinned(T0 + 3 * hour, true, Some("Before the flight".into())).unwrap();
+
+    let domain = [
+        KeptVersion { now: true, ..kept(7, T0 + 6 * hour - 60_000, "p-me", "five\n") },
+        KeptVersion { from: Some(KeptFrom { at: T0 }), ..kept(5, T0 + 3 * hour - 60_000, "a-scout", "three\n") },
+        KeptVersion { meta: Some("f-side/0011223344556677".into()), ..kept(3, T0 + hour - 60_000, "p-maya", "two\n") },
+    ];
+    let list = f.history_on("a.md", &domain, "p-me");
+    assert_eq!(
+        said(&list),
+        [
+            (T0 + 6 * hour - 60_000, "domain", Some("p-me")),
+            (T0 + 5 * hour, "local", None),
+            (T0 + 3 * hour - 60_000, "domain", Some("a-scout")),
+            (T0 + hour - 60_000, "domain", Some("p-maya")),
+            (T0, "local", None),
+        ],
+        "a snapshot minutes from a version the domain has says nothing new"
+    );
+    assert_eq!(list.iter().map(|v| v.current).collect::<Vec<_>>(), [true, false, false, false, false]);
+    assert_eq!(list[2].label.as_deref(), Some("Before the flight"), "what it was called here it is called still");
+    assert_eq!(list[2].restored_from, Some(T0));
+    let at = list[3].kept.as_ref().unwrap();
+    assert_eq!((at.file.as_str(), at.rev, at.meta.as_deref()), ("f-note", 3, Some("f-side/0011223344556677")));
+}
+
+/// What is on disk and not on the domain yet is the head of the list, this
+/// person's. What the domain says now stays a version when somebody else
+/// wrote it, or it stood a while; while one person types, the last thing
+/// that went up is no version.
+#[test]
+fn what_is_typed_and_not_up_yet_is_now() {
+    let mut f = fixture(T0);
+    f.write("a.md", "typing on\n");
+    let typed = stat_pair(&f.root.path().join("a.md")).1;
+    let up = |by: &str, ago: u64| [KeptVersion { now: true, ..kept(2, typed - ago, by, "typing\n") }, kept(1, typed - 9 * HOUR_MS, "p-maya", "first\n")];
+
+    let list = f.history_on("a.md", &up("p-me", 20_000), "p-me");
+    assert_eq!(said(&list), [(typed, "local", Some("p-me")), (typed - 9 * HOUR_MS, "domain", Some("p-maya"))]);
+    assert!(list[0].current);
+    let list = f.history_on("a.md", &up("a-scout", 20_000), "p-me");
+    assert_eq!(list.len(), 3, "somebody else's is a version");
+    let list = f.history_on("a.md", &up("p-me", 5 * 60_000), "p-me");
+    assert_eq!(list.len(), 3, "and so is one that stood");
+
+    // A newer version on its way down: the text on disk is an older one's.
+    let coming = [KeptVersion { now: true, ..kept(3, typed + 1_000, "a-scout", "scout's\n") }, kept(2, typed - 5_000, "p-me", "typing on\n")];
+    let list = f.history_on("a.md", &coming, "p-me");
+    assert_eq!(said(&list), [(typed + 1_000, "domain", Some("a-scout")), (typed - 5_000, "domain", Some("p-me"))]);
+    assert!(list[0].current);
+}
+
 #[test]
 fn a_recreated_path_starts_a_new_history() {
     let mut f = fixture(T0);
@@ -828,7 +960,6 @@ fn a_deleted_paths_history_is_still_reachable() {
     let versions = f.history("note.md");
     assert_eq!(versions.len(), 2, "the newest snapshots lost it; the older ones did not");
     assert!(!versions.iter().any(|v| v.current), "nothing on disk to be current");
-    assert!(history::hash_on_disk(&f.root.path().join("note.md")).is_none());
 }
 
 #[test]
@@ -845,47 +976,25 @@ fn current_marks_the_version_on_disk() {
     assert!(versions[0].current, "the newest is what is on disk");
     assert!(!versions[1].current);
 
-    // Typed since the last capture: no version is the document any more.
+    // Typed since the last capture: what the document says now is in no
+    // snapshot yet, and at the head of the list all the same.
     f.write("a.md", "three, three and three\n");
-    assert!(!f.history("a.md").iter().any(|v| v.current));
-}
-
-/* ---------- Reading and comparing ---------- */
-
-#[test]
-fn diff_is_unified_and_capped() {
-    let mut f = fixture(T0);
-    f.write("a.md", "one\n");
-    f.capture(Reason::Seed);
-    f.at(T0 + 60_000);
-    f.write("a.md", "two and two\n");
-    f.capture(Reason::Interval);
-
     let versions = f.history("a.md");
-    let (new, old) = (versions[0].hash.clone(), versions[1].hash.clone());
-
-    let text = |hash: &str| history::read_version(f.store(), hash).unwrap();
-    let patch = history::diff_texts(&text(&old), &text(&new)).unwrap();
-    assert!(patch.contains("--- original"), "a unified patch: {}", patch);
-    assert!(patch.contains("-one"), "{}", patch);
-    assert!(patch.contains("+two and two"), "{}", patch);
-
-    // The other side may be the file on disk — how the newest version is
-    // compared against now.
-    f.write("a.md", "three and three\n");
-    let path = f.root.path().join("a.md");
-    let against_now = history::diff_texts(&text(&new), &history::read_disk(&path, "Mac").unwrap()).unwrap();
-    assert!(against_now.contains("+three and three"), "{}", against_now);
-
-    let big = String::from_utf8(vec![b'a'; MAX_DIFF_BYTES + 1]).unwrap();
-    let refused = history::diff_texts(&text(&old), &big).unwrap_err();
-    assert!(refused.contains("too large to compare"), "{}", refused);
-
-    let gone = history::read_version(f.store(), "0".repeat(64).as_str()).unwrap_err();
-    assert!(gone.contains("no longer in this folder's history"), "{}", gone);
+    assert_eq!(versions.iter().map(|v| v.current).collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(versions[0].hash, hash_full(b"three, three and three\n"));
+    assert_eq!(versions[0].device.as_deref(), Some("Test Mac"));
 }
 
 /* ---------- Restore ---------- */
+
+/// A version as a surface hands it back.
+fn at(row: &FileVersion) -> VersionAt {
+    VersionAt { ts: row.ts, hash: row.hash.clone(), path: row.path.clone(), kept: row.kept.clone() }
+}
+
+fn version(ts: u64, path: &str, hash: String) -> VersionAt {
+    VersionAt { ts, hash, path: path.to_string(), kept: None }
+}
 
 /// One document with two captured versions and a third state on disk that
 /// no snapshot holds — what a restore actually finds in the wild.
@@ -905,7 +1014,7 @@ fn with_unsaved_work() -> Fixture {
 fn restore_captures_the_state_it_leaves_then_the_state_it_made() {
     let mut f = with_unsaved_work();
     let oldest = f.history("a.md").pop().unwrap();
-    let outcome = f.restore("a.md", Some(oldest.ts), Some(oldest.hash.clone()));
+    let left = f.restore("a.md", &at(&oldest));
 
     assert_eq!(std::fs::read_to_string(f.root.path().join("a.md")).unwrap(), "one\n");
     let rows: Vec<(u64, Reason)> = f.rows().iter().map(|r| (r.ts, r.reason)).collect();
@@ -919,14 +1028,12 @@ fn restore_captures_the_state_it_leaves_then_the_state_it_made() {
         ],
     );
 
-    let left = f.store().read_snapshot(T0 + 120_000).unwrap();
-    assert_eq!(f.blob(&left.files["a.md"].h), b"three, three and three\n", "the typing is kept");
+    let before = f.store().read_snapshot(T0 + 120_000).unwrap();
+    assert_eq!(f.blob(&before.files["a.md"].h), b"three, three and three\n", "the typing is kept");
     let made = f.store().read_snapshot(T0 + 120_001).unwrap();
     assert_eq!(f.blob(&made.files["a.md"].h), b"one\n");
 
-    assert_eq!(outcome.pre_restore_ts, Some(T0 + 120_000));
-    assert_eq!(outcome.pre_restore_hash, Some(hash_full(b"three, three and three\n")));
-    assert_eq!(outcome.ts, Some(T0 + 120_001));
+    assert_eq!(left, Some(version(T0 + 120_000, "a.md", hash_full(b"three, three and three\n"))), "what it replaced, to put back");
 
     let applied = f.events.last(EV_APPLIED).expect("a restore tells the app what to reload");
     assert_eq!(applied["root"], f.root.path().to_string_lossy().to_string());
@@ -951,7 +1058,7 @@ fn restoring_a_note_brings_back_its_sidecar_records_from_then() {
     f.at(T0 + 120_000);
 
     let oldest = f.history("a.md").pop().unwrap();
-    f.restore("a.md", Some(oldest.ts), Some(oldest.hash.clone()));
+    f.restore("a.md", &at(&oldest));
     assert_eq!(std::fs::read_to_string(f.root.path().join("a.md")).unwrap(), "one {==x==}{>>#t1<<}\n");
     assert_eq!(
         std::fs::read_to_string(f.root.path().join("a.meta.jsonl")).unwrap(),
@@ -985,7 +1092,7 @@ fn restoring_a_note_brings_back_its_view_from_then() {
 
     let history = f.history("a.md");
     let two = history.iter().find(|row| row.ts == T0 + 60_000).unwrap().clone();
-    f.restore("a.md", Some(two.ts), Some(two.hash.clone()));
+    f.restore("a.md", &at(&two));
     assert_eq!(std::fs::read_to_string(f.root.path().join("a.md")).unwrap(), "two\n");
     assert_eq!(std::fs::read_to_string(f.root.path().join("a.view")).unwrap(), "<view v=\"1\"><style>.note{color:red}</style></view>\n");
     let applied = f.events.last(EV_APPLIED).expect("applied");
@@ -993,7 +1100,7 @@ fn restoring_a_note_brings_back_its_view_from_then() {
 
     f.at(T0 + 240_000);
     let one = f.history("a.md").into_iter().find(|row| row.ts == T0).unwrap();
-    f.restore("a.md", Some(one.ts), Some(one.hash.clone()));
+    f.restore("a.md", &at(&one));
     assert_eq!(std::fs::read_to_string(f.root.path().join("a.md")).unwrap(), "one\n");
     assert_eq!(
         std::fs::read_to_string(f.root.path().join("a.view")).unwrap(),
@@ -1006,7 +1113,7 @@ fn restoring_a_note_brings_back_its_view_from_then() {
 fn restore_names_its_source() {
     let mut f = with_unsaved_work();
     let oldest = f.history("a.md").pop().unwrap();
-    f.restore("a.md", Some(oldest.ts), Some(oldest.hash.clone()));
+    f.restore("a.md", &at(&oldest));
 
     let newest = f.rows().last().unwrap();
     assert_eq!(newest.reason, Reason::Restore);
@@ -1024,7 +1131,7 @@ fn restore_with_nothing_unsaved_dedupes_the_pre_restore_capture() {
     f.capture(Reason::Interval);
 
     let oldest = f.history("a.md").pop().unwrap();
-    let outcome = f.restore("a.md", Some(oldest.ts), Some(oldest.hash.clone()));
+    let left = f.restore("a.md", &at(&oldest));
 
     let rows: Vec<(u64, Reason)> = f.rows().iter().map(|r| (r.ts, r.reason)).collect();
     assert_eq!(
@@ -1032,27 +1139,30 @@ fn restore_with_nothing_unsaved_dedupes_the_pre_restore_capture() {
         vec![(T0, Reason::Seed), (T0 + 60_000, Reason::Interval), (T0 + 60_001, Reason::Restore)],
         "nothing had changed, so nothing was written twice",
     );
-    assert_eq!(outcome.pre_restore_ts, Some(T0 + 60_000), "the state it left is the snapshot already there");
-    assert_eq!(outcome.pre_restore_hash, Some(hash_full(b"two and two\n")));
+    assert_eq!(
+        left,
+        Some(version(T0 + 60_000, "a.md", hash_full(b"two and two\n"))),
+        "the state it left is the snapshot already there"
+    );
 }
 
 #[test]
-fn undo_of_a_restore_is_a_restore_of_the_pre_restore_hash() {
+fn undo_of_a_restore_is_a_restore_of_what_it_replaced() {
     let mut f = with_unsaved_work();
     let oldest = f.history("a.md").pop().unwrap();
-    let outcome = f.restore("a.md", Some(oldest.ts), Some(oldest.hash.clone()));
+    let left = f.restore("a.md", &at(&oldest)).unwrap();
     assert_eq!(std::fs::read_to_string(f.root.path().join("a.md")).unwrap(), "one\n");
 
     // The toast's Undo: the same command, pointed at what the restore left.
-    let undone = f.restore("a.md", outcome.pre_restore_ts, outcome.pre_restore_hash.clone());
+    let undone = f.restore("a.md", &left);
     assert_eq!(
         std::fs::read_to_string(f.root.path().join("a.md")).unwrap(),
         "three, three and three\n",
         "the typing is back",
     );
     assert_eq!(f.rows().last().unwrap().reason, Reason::Restore);
-    assert_eq!(f.rows().last().unwrap().restored_from, outcome.pre_restore_ts);
-    assert_eq!(undone.pre_restore_hash, Some(hash_full(b"one\n")), "and the undo is itself undoable");
+    assert_eq!(f.rows().last().unwrap().restored_from, Some(left.ts));
+    assert_eq!(undone.map(|v| v.hash), Some(hash_full(b"one\n")), "and the undo is itself undoable");
 }
 
 #[test]
@@ -1060,8 +1170,8 @@ fn restore_never_removes_a_snapshot() {
     let mut f = with_unsaved_work();
     let before: Vec<u64> = f.rows().iter().map(|r| r.ts).collect();
     let oldest = f.history("a.md").pop().unwrap();
-    f.restore("a.md", Some(oldest.ts), Some(oldest.hash.clone()));
-    f.restore("a.md", Some(T0 + 60_000), Some(hash_full(b"two and two\n")));
+    f.restore("a.md", &at(&oldest));
+    f.restore("a.md", &version(T0 + 60_000, "a.md", hash_full(b"two and two\n")));
 
     let after: Vec<u64> = f.rows().iter().map(|r| r.ts).collect();
     for ts in &before {
@@ -1094,8 +1204,7 @@ fn read_through_lists_cloud_only_versions() {
         vec![(T0 + 120_000, "local"), (T0 + 60_000, "cloud"), (T0, "cloud")],
         "newest first, whichever store holds it"
     );
-    assert_eq!(versions[1].by, "Sherin's MacBook", "a mirrored version says which Mac made it");
-    assert_eq!(versions[1].reason, "interval", "and why — the other Mac recorded that too");
+    assert_eq!(versions[1].device.as_deref(), Some("Sherin's MacBook"), "a mirrored version says which Mac made it");
     assert!(versions[0].current, "the newest is what is on disk");
     assert_eq!(versions[2].hash, hash_full(b"one\n"));
 
@@ -1176,9 +1285,9 @@ fn restore_snapshot_captures_first_then_writes_and_trashes() {
     );
     // Undo has everything it needs: the moment before is a snapshot like
     // any other, blobs and all.
-    let left = f.store().read_snapshot(T0 + 120_000).unwrap();
-    assert_eq!(f.blob(&left.files["a.md"].h), b"one changed\n");
-    assert_eq!(f.blob(&left.files["new.md"].h), b"made since\n", "even the file that was trashed");
+    let before = f.store().read_snapshot(T0 + 120_000).unwrap();
+    assert_eq!(f.blob(&before.files["a.md"].h), b"one changed\n");
+    assert_eq!(f.blob(&before.files["new.md"].h), b"made since\n", "even the file that was trashed");
     let made = f.store().read_snapshot(T0 + 120_001).unwrap();
     assert_eq!(made.restored_from, Some(T0), "and the new state says where it came from");
 
@@ -1270,7 +1379,7 @@ fn a_shared_documents_history_reads_on_into_the_section_it_came_from() {
     mine.at(T0 + 60_000);
     mine.write("Work/Plan.md", "two\n");
     mine.capture(Reason::Interval);
-    let earlier = history::FileHistory { root: "mine".into(), current_hash: Some(hash_full(b"two\n")), versions: mine.history("Work/Plan.md") };
+    let earlier = mine.versioner.history("Work/Plan.md", &[]);
     assert_eq!(earlier.versions.len(), 2);
 
     let mut share = fixture(T0 + 120_000);
@@ -1279,22 +1388,26 @@ fn a_shared_documents_history_reads_on_into_the_section_it_came_from() {
     share.at(T0 + 180_000);
     share.write("Plan.md", "three\n");
     share.capture(Reason::Interval);
-    let mut history = history::FileHistory { root: "share".into(), current_hash: Some(hash_full(b"three\n")), versions: share.history("Plan.md") };
-    history::carry_on(&mut history, earlier);
-
-    let rows: Vec<(u64, String)> = history.versions.iter().map(|v| (v.ts, v.hash.clone())).collect();
+    let mut walk = share.versioner.history("Plan.md", &[]);
+    history::carry_on(&mut walk, earlier.clone());
+    let listed = |walk: history::Walk| -> Vec<(u64, String, bool)> {
+        let list = one_list(walk, &NoteHistory::default(), "Plan.md", None, T0 + 180_000);
+        list.into_iter().map(|v| (v.ts, v.hash, v.current)).collect()
+    };
     assert_eq!(
-        rows,
-        [(T0 + 180_000, hash_full(b"three\n")), (T0 + 120_000, hash_full(b"two\n")), (T0, hash_full(b"one\n"))],
+        listed(walk),
+        [
+            (T0 + 180_000, hash_full(b"three\n"), true),
+            (T0 + 120_000, hash_full(b"two\n"), false),
+            (T0, hash_full(b"one\n"), false)
+        ],
         "newest first, and what it was when it was shared is listed once"
     );
-    assert_eq!(history.versions.iter().filter(|v| v.current).map(|v| v.ts).collect::<Vec<_>>(), [T0 + 180_000]);
 
     // With no version of its own yet, what is on disk is found in what came before.
-    let mut fresh = history::FileHistory { root: "share".into(), current_hash: Some(hash_full(b"two\n")), versions: Vec::new() };
-    let earlier = history::FileHistory { root: "mine".into(), current_hash: None, versions: mine.history("Work/Plan.md") };
+    let mut fresh = history::Walk { versions: Vec::new(), ..earlier.clone() };
     history::carry_on(&mut fresh, earlier);
-    assert_eq!(fresh.versions.iter().map(|v| (v.ts, v.current)).collect::<Vec<_>>(), [(T0 + 60_000, true), (T0, false)]);
+    assert_eq!(listed(fresh), [(T0 + 60_000, hash_full(b"two\n"), true), (T0, hash_full(b"one\n"), false)]);
 }
 
 #[test]
@@ -1319,7 +1432,7 @@ fn deleted_lists_what_no_longer_exists() {
     assert_eq!(gone[0].size, 8);
 
     // And it comes back to the path it had, with its history intact.
-    f.restore("notes/b.md", Some(T0 + 60_000), Some(gone[0].hash.clone()));
+    f.restore("notes/b.md", &version(T0 + 60_000, "notes/b.md", gone[0].hash.clone()));
     assert_eq!(f.on_disk("notes/b.md").as_deref(), Some("bee two\n"));
     assert!(f.versioner.deleted().unwrap().is_empty(), "and the row is gone");
     // Its history came back with it: the walk steps over the moments the
@@ -1389,7 +1502,7 @@ fn a_note_renamed_then_deleted_comes_back_under_its_new_name() {
     assert_eq!(rows, [("Notes/roadmap.md", T0), ("Notes/roadmap.meta.jsonl", T0)], "under its new name only");
 
     for file in gone.iter().rev() {
-        f.restore(&file.path, Some(file.last_seen_ms), Some(file.hash.clone()));
+        f.restore(&file.path, &version(file.last_seen_ms, &file.path, file.hash.clone()));
     }
     assert_eq!(f.on_disk("Notes/roadmap.md").as_deref(), Some("alpha\n"));
     assert_eq!(f.on_disk("Notes/roadmap.meta.jsonl").as_deref(), Some("{\"comments\":[]}\n"));
@@ -1477,7 +1590,7 @@ fn restore_file_recreates_directories() {
 
     let gone = f.versioner.deleted().expect("read the deleted files");
     assert_eq!(gone.len(), 1);
-    f.restore("notes/deep/b.md", Some(T0), Some(gone[0].hash.clone()));
+    f.restore("notes/deep/b.md", &version(T0, "notes/deep/b.md", gone[0].hash.clone()));
     assert_eq!(f.on_disk("notes/deep/b.md").as_deref(), Some("bee\n"), "both folders came back");
 }
 

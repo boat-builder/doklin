@@ -1,13 +1,14 @@
 // The history screens, driven in a simulator against the harness worker
-// (`node verify-harness/drive-ios.mjs --app`): a note's versions — read one,
-// compare it, restore it, undo — the workspace's moments — restore one, undo
-// — and a note removed and brought back from Recently deleted.
+// (`node verify-harness/drive-ios.mjs --app`): a note's versions — opened
+// from the line under its title, one named, one read with what putting it
+// back would change, restored, undone — the workspace's moments — restore
+// one, undo — and a note removed and brought back from Recently deleted.
 
 import XCTest
 
 final class HistoryUITests: UITestCase {
-    /// Anything on screen whose words hold `words`: a row of a list, a line
-    /// of a comparison, as well as a text.
+    /// Anything on screen whose words hold `words`: a row of a list as well
+    /// as a text.
     private func anything(containing words: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
     }
@@ -34,35 +35,44 @@ final class HistoryUITests: UITestCase {
         marked("done").tap()
         expect(app.staticTexts["A line for history."], "the line, saved")
 
-        // Its history: the newest is the note now, the one before it is from
+        // The line under the title says who edited it last, and leads to its
+        // versions: the newest is the note now, the one before it is from
         // before the edit.
-        app.buttons["More"].tap()
-        expect(app.buttons["Version history"], "Version history in the menu").tap()
+        let last = expect(marked("last-edit"), "the line under the title")
+        XCTAssertTrue(last.label.contains("You"), last.label)
+        record("who edited it last")
+        last.tap()
         let versions = app.buttons.matching(identifier: "version-row")
         expect(versions.element(boundBy: 1), "a second version")
-        XCTAssertGreaterThanOrEqual(versions.count, 2)
-        XCTAssertTrue(versions.element(boundBy: 0).label.contains("current"), versions.element(boundBy: 0).label)
-        expect(text(containing: "Every change since"), "the trust line")
+        XCTAssertTrue(versions.element(boundBy: 0).label.contains("Now"), versions.element(boundBy: 0).label)
+        expect(text(containing: "Restoring never removes a version"), "the list's promise")
         record("a note's versions")
 
-        // The older one, read as the note reads.
-        versions.element(boundBy: 1).tap()
-        expect(text(containing: "Viewing the version from"), "the version's banner")
-        expect(app.staticTexts["Not public."], "what the note said then")
-        XCTAssertFalse(app.staticTexts["A line for history."].exists, "the old version shows the new line")
-        record("an old version")
+        // Named, it is kept for good, and its name leads its row.
+        swipe(versions.element(boundBy: 1), for: app.buttons["Name"], "Name, under the swipe").tap()
+        expect(app.alerts.textFields.firstMatch, "the name's field").typeText("Before the line")
+        app.alerts.buttons["Save"].tap()
+        expect(anything(containing: "Before the line"), "the name, on its row")
+        record("a version, named")
 
-        // What changed from it to the note now: the line, marked as added.
-        marked("show-changes").tap()
-        expect(anything(containing: "Added: A line for history."), "the added line, marked")
-        expect(text(containing: "the note as it is now"), "what it is compared with: the next version, which is the note now")
-        record("the changes")
+        // The older one, read as the note reads, with the line a restore
+        // would take away marked in it.
+        versions.element(boundBy: 1).tap()
+        expect(text(containing: "“Before the line”"), "the version's banner")
+        expect(app.staticTexts["Not public."], "what the note said then")
+        expect(marked("version-legend"), "what the marks mean")
+        expect(app.staticTexts["A line for history."], "the line, marked as going away")
+        record("an old version, with what changed")
+        app.buttons["More"].tap()
+        expect(app.buttons["Hide changes"], "Hide changes in the menu").tap()
+        expectGone(app.staticTexts["A line for history."], "the line, with the changes hidden")
+        record("an old version, as it was")
 
         // Restoring it: back on the note, which says what it said then.
         marked("restore-version").tap()
         expect(app.staticTexts["Not public."], "the note after the restore")
         expectGone(app.staticTexts["A line for history."], "the line, after the restore")
-        expect(text(containing: "Restored the version from"), "the restore's toast")
+        expect(text(containing: "is still in the history."), "the restore's toast")
         record("restored")
 
         // Undo puts back what it said before.

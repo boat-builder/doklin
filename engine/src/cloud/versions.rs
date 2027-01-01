@@ -309,12 +309,12 @@ fn report(local: &Index, index: &VersionsIndex, device_id: &str) -> MirrorReport
 /// another device moving the index in the same moment — re-read and try
 /// again, because there is nothing here to merge and someone is waiting on
 /// the answer.
-pub async fn set_horizon<R: Remote>(remote: &R, days: Option<u32>) -> RemoteResult<VersionsIndex> {
+pub async fn set_horizon<R: Remote>(remote: &R, days: Option<u32>) -> RemoteResult<()> {
     for attempt in 0..CAS_ATTEMPTS {
         let mut held = load(remote).await?;
         held.index.horizon_days = days;
         match remote.put_versions_index(&held.etag, &held.index).await {
-            Ok(_) => return Ok(held.index),
+            Ok(_) => return Ok(()),
             Err(RemoteError::Conflict) if attempt + 1 < CAS_ATTEMPTS => continue,
             Err(e) => return Err(e),
         }

@@ -97,7 +97,7 @@ const runAt = (hour, minute) => ({ cron: CRON, scheduledTime: Date.UTC(2026, 0, 
 const SWEEP_RUN = runAt(3, 15);
 
 /** What a fully migrated database reports, and the tables it then holds. */
-const D1_SCHEMA = 29;
+const D1_SCHEMA = 30;
 const D1_TABLES = [
   "agent_codes",
   "agent_tokens",
@@ -127,6 +127,7 @@ const D1_TABLES = [
   "meta",
   "mounts",
   "moves",
+  "note_versions",
   "notifications",
   "pages",
   "presence",
@@ -244,7 +245,9 @@ async function call(path, { method = "GET", token, device = DEVICE, body, header
 
 let passed = 0;
 const failures = [];
+const ONLY = process.env.ONLY && new RegExp(process.env.ONLY);
 async function test(name, fn) {
+  if (ONLY && !ONLY.test(name)) return;
   try {
     await fn();
     passed += 1;
@@ -2652,6 +2655,7 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
   );
   assert.equal(put.status, 200, put.text);
   assert.equal((await call("/q3-plan", { device: null })).status, 200, "its page answers");
+  assert.equal((await call("/api/history/name", { method: "PUT", token: MEMBER, body: { space: PLANS.id, file: "f-plan0001", rev: 1, name: "The first" } })).status, 200);
   const others = () => [...fake.store.keys()].filter((k) => !k.startsWith(`spaces/${PLANS.id}/`)).sort();
   const before = others();
   const stored = () => [...fake.store.keys()].filter((k) => k.startsWith(`spaces/${PLANS.id}/`)).sort();
@@ -2716,11 +2720,13 @@ await test("spaces: a deleted share is kept — nobody opens it or what sat in i
   db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE deleted_at IS NOT NULL", 29 * DAY);
   await sweep();
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id IN (?, ?)", PLANS.id, early.id), 2, "a day short, it is all still there");
+  assert.equal(db.value("SELECT COUNT(*) FROM note_versions WHERE space_id = ?", PLANS.id), 1);
   db.run("UPDATE spaces SET deleted_at = deleted_at - ? WHERE deleted_at IS NOT NULL", 2 * DAY);
   await sweep();
   assert.equal(db.value("SELECT COUNT(*) FROM spaces WHERE id IN (?, ?)", PLANS.id, early.id), 0);
   assert.equal(db.value("SELECT COUNT(*) FROM space_members WHERE space_id = ?", PLANS.id), 0);
   assert.equal(db.value("SELECT COUNT(*) FROM pages WHERE space_id = ?", PLANS.id), 0);
+  assert.equal(db.value("SELECT COUNT(*) FROM note_versions WHERE space_id = ?", PLANS.id), 0);
   assert.deepEqual([...fake.store.keys()].filter((k) => k.startsWith(`spaces/${PLANS.id}/`) || k.startsWith(`spaces/${early.id}/`)), []);
   assert.deepEqual((await polledSpaces(MEMBER)).filter((x) => x.deletedAt !== undefined), []);
   assert.ok(sectionExists(FINANCE.id), "the folder it sat in is as it was");
@@ -7343,7 +7349,7 @@ await test("sections: a move between sections writes where it goes first and lea
   assert.ok(pathsOf(shared).includes("Shared/idea.md") && pathsOf(shared).includes("Shared/idea.meta.jsonl"), "the note and its comments");
   const [newFid, landed] = entryAt(shared, "Shared/idea.md");
   assert.equal(newFid, oldFid, "the id it had, so every link to it still finds it");
-  assert.equal(landed.rev, 1);
+  assert.equal(landed.rev, spaceManifest(mine).tombstones[oldFid].rev, "its revisions go on from there, so none means two things");
   assert.equal(landed.by, PAT_BOT.id);
   assert.ok(textAt("Shared/idea.md").includes("{==quiet cove==}"), "the same bytes");
   assert.equal((await pat(commentsUrl("Library/Shared/idea"))).json.threads.length, 1, "its thread came with it");
@@ -9115,7 +9121,7 @@ await test("cost: at 4,900 files no request walks the file list — every statem
 
   /** The statements that walk a whole table, or every file of a section:
    *  a SCAN of one of the big tables, or a SEARCH of files by section alone. */
-  const BIG_TABLES = new Set(["files", "f", "links", "tags", "search_text", "pages", "p"]);
+  const BIG_TABLES = new Set(["files", "f", "links", "tags", "search_text", "pages", "p", "note_versions", "k", "v"]);
   const walked = (ran) =>
     db.plans(ran).flatMap(({ sql, plan }) =>
       plan
@@ -9139,6 +9145,7 @@ await test("cost: at 4,900 files no request walks the file list — every statem
     // each section it opens — Library, and the person's My files — in the database.
     search: [() => api(`/api/agent/search?q=${encodeURIComponent("note 4321")}`), 2, 0],
     write: [() => api(`/api/agent/doc?path=${encodeURIComponent(at(8))}&force=1`, { method: "PUT", body: `# Note 8\n\nNew words ${(flip += 1)}.\n` }), 0, 0],
+    versions: [() => api(`/api/agent/versions?path=${encodeURIComponent(at(8))}`), 0, 0],
     "dry move": [() => api("/api/agent/move", { method: "POST", body: { from: at(9), to: "Library/Bulk/f9/note nine", dryRun: true } }), 0, 0],
     move: [() => api("/api/agent/move", { method: "POST", body: (flip += 1) % 2 ? { from: at(10), to: "Library/Bulk/f10/ten" } : { from: "Library/Bulk/f10/ten", to: at(10) } }), 0, 0],
     "folder move": [() => api("/api/agent/move", { method: "POST", body: (flip += 1) % 2 ? { from: "Library/Bulk/f11", to: "Library/Bulk/eleven" } : { from: "Library/Bulk/eleven", to: "Library/Bulk/f11" } }), 0, 0],
@@ -14277,7 +14284,7 @@ await test("sweep: a run at its worst makes at most 50 queries to D1, documents'
     db.trips = null;
     assert.equal(db.billed - billed, trips.length);
     const from = trips.findIndex((t) => t.some((sql) => sql.includes("WITH own(space_id, id)")));
-    const lists = trips.findIndex((t, i) => i > from && t.some((sql) => sql.startsWith("SELECT 1 FROM sections")));
+    const lists = trips.findIndex((t, i) => i > from && t.some((sql) => sql.startsWith("UPDATE sections SET swept_to")));
     const drive = from < 0 ? 0 : (lists < 0 ? trips.length : lists) - from;
     return { all: trips.length, documents: trips.length - drive, drive, logged };
   };
@@ -16227,7 +16234,7 @@ await test("wipe: the superadmin's, confirmed, empties the bucket and frees the 
   assert.equal((await as(doomed)("/api/admin/wipe", { method: "POST", body: { confirm: "wipe" } })).status, 403, "never an agent's to do");
   assert.ok(db.value("SELECT COUNT(*) FROM removed_tokens") > 0, "credentials were taken away along the way");
   // Every space is the domain's too: a folder nobody is left in, people's Privates, their lists and pages.
-  for (const table of ["spaces", "space_members", "sections", "files", "pages"]) {
+  for (const table of ["spaces", "space_members", "sections", "files", "pages", "note_versions"]) {
     assert.ok(db.value(`SELECT COUNT(*) FROM ${table}`) > 0, `${table} holds something to wipe`);
   }
   assert.ok([...fake.store.keys()].some((k) => k.startsWith("spaces/")), "and what they stored is in the bucket");
@@ -16548,10 +16555,9 @@ await test("drive links: a note's link to a Drive file is in the links index as 
   // In rounds: as many notes as a request's calls allow, then `next`.
   for (let i = 0; i < 16; i += 1) await write(`Library/Uses/Many/n${String(i).padStart(2, "0")}`, `# N${i}\n\n[brand.svg](${link})\n`);
   await owner(`/files/${logo.id}`);
-  db.ran = [];
+  const billed = db.billed;
   const { res: first, calls: renameCalls } = await countingBucketCalls(() => owner(`/files/${logo.id}`, { method: "PATCH", body: { name: "Brand Mark.svg" } }));
-  const renameQueries = db.ran.length;
-  db.ran = null;
+  const renameQueries = db.billed - billed;
   assert.equal(first.status, 200);
   assert.ok(renameQueries <= 50, `the rename and its first round: ${renameQueries} queries`);
   assert.ok(renameCalls <= 50, `the rename and its first round: ${renameCalls} calls to the bucket`);
@@ -18629,6 +18635,370 @@ await test("webhooks: an agent says itself which folders it is called about, and
     // Bo leaves, and everything of it goes with them.
     assert.equal((await ask(`/api/auth/members/${bo.member.id}`, ada.token, { method: "DELETE" })).status, 204);
     for (const table of ["webhooks", "webhook_folders", "webhook_files", "webhook_calls"]) assert.equal(base.value(`SELECT COUNT(*) FROM ${table}`), 0, table);
+  });
+});
+
+/* ---------- A note's versions (noteVersions.ts, versionKeeping.ts) ---------- */
+
+/** A domain with a clock (`withBot`), and a note's versions there as a
+ *  person's app reads them, each "who rev: words", newest first. */
+async function withVersions(tag, fn) {
+  await withBot(`versions-${tag}`, async (d) => {
+    const { ask, ada, bindings, db: base } = d;
+    const names = new Map([[ada.member.id, "ada"]]);
+    const person = async (name) => {
+      const one = await d.join(name);
+      names.set(one.member.id, name.toLowerCase());
+      return one;
+    };
+    const agent = async (token, name, scopes, more) => {
+      const one = await d.newAgent(token, name, scopes, more);
+      names.set(one.id, name.toLowerCase());
+      return one;
+    };
+    const history = async (token, path, space = "") => {
+      const file = d.fidOfPath(path, space);
+      const res = await ask(`/api/history?space=${space}&file=${file}`, token);
+      assert.equal(res.status, 200, res.text);
+      assert.deepEqual([res.json.space, res.json.file], [space, file]);
+      return res.json.versions;
+    };
+    const textOf = async (token, file, v) => {
+      const res = await ask(`/api${v.space ? `/spaces/${v.space}` : ""}/blobs/${file}/${v.hash}`, token);
+      assert.equal(res.status, 200, res.text);
+      return res.text;
+    };
+    const told = async (token, path, space = "") => {
+      const out = [];
+      for (const v of await history(token, path, space)) {
+        const words = (await textOf(token, d.fidOfPath(path, space), v)).trim();
+        out.push(`${v.now ? "now " : ""}${names.get(v.by) ?? v.by}: ${words}${v.name ? ` “${v.name}”` : ""}${v.from ? ` = ${v.from.rev}` : ""}`);
+      }
+      return out;
+    };
+    /** What a person's browser asks, signed in with a code of theirs. */
+    const browserOf = async (token) => {
+      const typed = `VERS${String(names.size).padStart(6, "0")}${sha256(token).slice(0, 10).toUpperCase().replace(/[ILOU]/g, "Z")}`;
+      const made = await ask("/api/auth/devices/code", token, { method: "POST", body: { codeHash: sha256(typed), expiresAt: Date.now() + DAY } });
+      assert.equal(made.status, 201, made.text);
+      const signed = await ask("/api/web/session", null, { method: "POST", body: { code: code(typed), deviceId: "d-web", deviceName: "Chrome" }, headers: OWN_SCRIPT });
+      assert.equal(signed.status, 201, signed.text);
+      const cookie = `__Host-doklin=${cookieOf(signed)}`;
+      return (path, body) => ask(path, null, { method: "POST", body, headers: { ...OWN_SCRIPT, cookie } });
+    };
+    const write = (token, path, text, rev, more = "") =>
+      ask(`/api/agent/doc?path=${encodeURIComponent(path)}${more}`, token, { method: "PUT", body: text, headers: rev === undefined ? {} : { "if-rev": String(rev) } });
+    await fn({ ...d, person, agent, browserOf, history, told, write, bucket: bindings.DATA, kept: () => base.value("SELECT COUNT(*) FROM note_versions") });
+  });
+}
+
+await test("versions: what a change writes over is kept when it is somebody else's, had stood a while, the last one is ten minutes old, or most of it goes — and a sitting's saves are not", async () => {
+  await withVersions("kept", async ({ ask, ada, mac, later, person, agent, told, history, write, fidOfPath, db: base }) => {
+    const bo = await person("Bo");
+    const scout = await agent(ada.token, "Scout", ["read", "edit"]);
+    // A person types: a save every few seconds.
+    for (const words of ["a", "ab", "abc"]) await mac(ada.token, { "plan.md": words });
+    assert.deepEqual(await told(ada.token, "plan.md"), ["now ada: abc"]);
+    // An agent writes over it at once, and nothing of what was typed is lost.
+    const rev = (await history(ada.token, "plan.md"))[0].rev;
+    assert.equal((await write(scout.token, "Library/plan", "scout's", rev)).status, 200);
+    assert.deepEqual(await told(ada.token, "plan.md"), ["now scout: scout's", "ada: abc"]);
+    await mac(bo.token, { "plan.md": "bo's" });
+    assert.deepEqual(await told(ada.token, "plan.md"), ["now bo: bo's", "scout: scout's", "ada: abc"]);
+    // Each goes by the revision it was, which is what a read says.
+    const versions = await history(ada.token, "plan.md");
+    assert.deepEqual(versions.map((v) => v.rev), [rev + 2, rev + 1, rev]);
+    assert.deepEqual(Object.keys(versions[1]).sort(), ["at", "by", "hash", "rev", "size", "space"]);
+
+    // Bo stops for two minutes: what Bo goes on from is a version.
+    await mac(bo.token, { "plan.md": "bo's, more" });
+    assert.equal((await history(ada.token, "plan.md")).length, 3, "typed on at once");
+    await later(2);
+    await mac(bo.token, { "plan.md": "bo's, more, later" });
+    assert.deepEqual((await told(ada.token, "plan.md")).slice(0, 2), ["now bo: bo's, more, later", "bo: bo's, more"]);
+    // And typing on for ten minutes makes one.
+    for (let i = 0; i < 11; i += 1) {
+      await later(1);
+      await mac(bo.token, { "plan.md": `bo types ${i}` });
+    }
+    assert.deepEqual((await told(ada.token, "plan.md")).slice(0, 3), ["now bo: bo types 10", "bo: bo types 8", "bo: bo's, more"]);
+
+    // A long note emptied by mistake, mid-sentence.
+    const long = "word ".repeat(200).trim();
+    await mac(bo.token, { "plan.md": long });
+    await mac(bo.token, { "plan.md": "w" });
+    await mac(bo.token, { "plan.md": "wo" });
+    assert.deepEqual((await told(ada.token, "plan.md")).slice(0, 2), ["now bo: wo", `bo: ${long}`]);
+
+    // A rename and a move write nothing over, and the note keeps its versions.
+    const before = await told(ada.token, "plan.md");
+    await mac(ada.token, { "plan.md": { to: "Plans/Plan B.md" } });
+    assert.deepEqual(await told(ada.token, "Plans/Plan B.md"), before);
+    // A sidecar, an html page and a view are no notes: nothing of them is kept.
+    const count = base.value("SELECT COUNT(DISTINCT fid) FROM note_versions");
+    for (const text of ["one", "two"]) await mac(text === "one" ? ada.token : bo.token, { "Plans/Plan B.meta.jsonl": `{"t":"link","id":"x","file":"${text}"}`, "Plans/old.html": text });
+    assert.equal(base.value("SELECT COUNT(DISTINCT fid) FROM note_versions"), count);
+    const html = fidOfPath("Plans/old.html");
+    assert.equal((await ask(`/api/history?space=&file=${html}`, ada.token)).status, 404);
+    assert.equal((await ask("/api/history?space=&file=f-nothere", ada.token)).status, 404);
+  });
+});
+
+await test("versions: a version put back is a change like any other — what it replaced is kept, it says which it is, its comments, links and view come back with it, and undoing it is putting another back", async () => {
+  await withVersions("restore", async ({ ask, ada, mac, person, browserOf, told, history, fidOfPath, textAt }) => {
+    const web = await browserOf(ada.token);
+    const bo = await person("Bo");
+    const thread = (id, body) => `{"t":"mthread","id":"${id}","comments":[{"author":"Ada","at":1782900000000,"body":"${body}"}]}\n`;
+    const head = `{"doklin":"meta","v":1}\n`;
+    await mac(ada.token, { "plan.md": "the {==first==}{>>#cone1<<} text", "plan.meta.jsonl": head + thread("cone1", "then"), "plan.view": "<p>then</p>" });
+    await mac(bo.token, { "plan.md": "bo's {==own==}{>>#ctwo2<<}", "plan.meta.jsonl": head + thread("ctwo2", "now"), "plan.view": "<p>now</p>" });
+    const [now, first] = await history(ada.token, "plan.md");
+    assert.deepEqual([first.meta?.split("/")[0], first.view?.split("/")[0]], [fidOfPath("plan.meta.jsonl"), fidOfPath("plan.view")], "with its comments and its view as they were");
+
+    const restore = (body) => web("/api/web/restore", body);
+    const back = { space: "", path: "plan.md", version: { space: "", rev: first.rev }, ifRev: now.rev };
+    for (const [body, status] of [
+      [{ ...back, ifRev: undefined }, 400],
+      [{ ...back, path: "gone.md" }, 404],
+      [{ ...back, version: { space: "", rev: 999 } }, 404],
+      [{ ...back, version: { space: "s-0000abcd", rev: first.rev } }, 404],
+    ]) assert.equal((await restore(body)).status, status, JSON.stringify(body));
+    const stale = await restore({ ...back, ifRev: now.rev - 1 });
+    assert.deepEqual([stale.status, stale.json.part, stale.json.rev], [409, "md", now.rev]);
+
+    const done = await restore(back);
+    assert.equal(done.status, 200, done.text);
+    assert.deepEqual([done.json.md.rev, done.json.md.path, done.json.md.by], [now.rev + 1, "plan.md", ada.member.id]);
+    assert.equal(done.json.md.hash, first.hash);
+    assert.equal(textAt("plan.md"), "the {==first==}{>>#cone1<<} text");
+    assert.equal(textAt("plan.meta.jsonl"), head + thread("cone1", "then") + thread("ctwo2", "now"), "beside the comments it has now");
+    assert.equal(textAt("plan.view"), "<p>then</p>");
+    assert.deepEqual(await told(bo.token, "plan.md"), [`now ada: the {==first==}{>>#cone1<<} text = ${first.rev}`, "bo: bo's {==own==}{>>#ctwo2<<}", "ada: the {==first==}{>>#cone1<<} text"]);
+
+    // Undone, and written on: each is still there, and says which it was.
+    const undo = await restore({ ...back, version: { space: "", rev: now.rev }, ifRev: done.json.md.rev });
+    assert.equal(undo.status, 200, undo.text);
+    await mac(ada.token, { "plan.md": "written on" });
+    assert.deepEqual(await told(ada.token, "plan.md"), [
+      "now ada: written on",
+      `ada: bo's {==own==}{>>#ctwo2<<} = ${now.rev}`,
+      `ada: the {==first==}{>>#cone1<<} text = ${first.rev}`,
+      "bo: bo's {==own==}{>>#ctwo2<<}",
+      "ada: the {==first==}{>>#cone1<<} text",
+    ]);
+    // The same again is nothing to store.
+    const seq = (await ask("/api/files?since=0", ada.token)).json.seq;
+    const [at] = await history(ada.token, "plan.md");
+    const same = await restore({ ...back, version: { space: "", rev: at.rev }, ifRev: at.rev });
+    assert.deepEqual([same.status, same.json.seq], [200, seq], same.text);
+  });
+});
+
+await test("versions: one is given a name, which keeps it and what the note says now — and they thin out as they age, but for those", async () => {
+  await withVersions("thin", async ({ ask, ada, mac, later, person, told, history, fidOfPath, kept, db: base }) => {
+    const bo = await person("Bo");
+    await mac(ada.token, { "plan.md": "one" });
+    const name = (rev, called, file = fidOfPath("plan.md")) => ask("/api/history/name", ada.token, { method: "PUT", body: { space: "", file, rev, name: called } });
+    const [one] = await history(ada.token, "plan.md");
+    assert.equal((await name(one.rev, "  Before the rewrite ")).status, 200);
+    assert.deepEqual(await told(ada.token, "plan.md"), ["now ada: one “Before the rewrite”"]);
+    await mac(ada.token, { "plan.md": "two" });
+    assert.deepEqual(await told(ada.token, "plan.md"), ["now ada: two", "ada: one “Before the rewrite”"], "typed over at once, and kept");
+    assert.equal((await name(one.rev, null)).status, 200);
+    assert.deepEqual(await told(ada.token, "plan.md"), ["now ada: two", "ada: one"]);
+    assert.equal((await name(one.rev, "First")).status, 200);
+    assert.deepEqual([(await name(99, "No such")).status, (await name(1, "x", "f-nothere")).status, (await name("1", "x")).status], [404, 404, 400]);
+
+    // Two people take turns, a minute apart, for an hour and a half.
+    for (let i = 0; i < 90; i += 1) {
+      await later(1);
+      await mac(i % 2 ? ada.token : bo.token, { "plan.md": `turn ${i}` });
+    }
+    const ages = async () => (await history(ada.token, "plan.md")).filter((v) => !v.now && !v.name).map((v) => Math.floor((Date.now() - v.at) / 60_000));
+    const inAnHour = (await ages()).filter((m) => m < 59).length;
+    assert.ok(inAnHour >= 57, `every one of the last hour: ${inAnHour}`);
+    const older = (await ages()).filter((m) => m >= 60).length;
+    assert.ok(older >= 4 && older <= 8, `the last of each, every ten minutes before that: ${older}`);
+    await later(24 * 60);
+    await mac(bo.token, { "plan.md": "a day later" });
+    assert.ok((await ages()).length <= 22, `a day later, the last of each every ten minutes: ${(await ages()).length}`);
+    await later(3 * 24 * 60);
+    await mac(bo.token, { "plan.md": "three days later" });
+    assert.ok((await ages()).length <= 8, `three days later, the last of each an hour: ${(await ages()).length}`);
+    await later(40 * 24 * 60);
+    await mac(bo.token, { "plan.md": "a month later" });
+    assert.ok((await ages()).length <= 6, `a month later, the last of each a day: ${(await ages()).length}`);
+    assert.ok((await told(ada.token, "plan.md")).at(-1).endsWith("“First”"), "one with a name stays");
+    assert.equal(kept(), (await history(ada.token, "plan.md")).length - 1);
+    // Nobody's business but the note's own: another note loses nothing by it.
+    assert.equal(base.value("SELECT COUNT(DISTINCT fid) FROM note_versions"), 1);
+  });
+});
+
+await test("versions: a note that moves to another section takes its history for whoever can open both, and starts it there for everybody else", async () => {
+  await withVersions("moved", async ({ ask, ada, mac, later, person, agent, browserOf, told, history, fidOfPath }) => {
+    const bo = await person("Bo");
+    const [adas, bos] = [await browserOf(ada.token), await browserOf(bo.token)];
+    const mine = (await ask("/api/spaces/private", ada.token, { method: "PUT" })).json.space.id;
+    await mac(ada.token, { "draft.md": "private words" }, { space: mine });
+    await later(5);
+    await mac(ada.token, { "draft.md": "ready" }, { space: mine });
+    const file = fidOfPath("draft.md", mine);
+    const [was] = await history(ada.token, "draft.md", mine);
+    const moved = await adas("/api/web/move", { from: { space: mine, path: "draft.md" }, to: { space: "", path: "draft.md" }, kind: "document" });
+    assert.equal(moved.status, 200, moved.text);
+    assert.equal(fidOfPath("draft.md"), file);
+    assert.ok((await history(ada.token, "draft.md"))[0].rev > was.rev, "its revisions go on");
+    await later(5);
+    await mac(bo.token, { "draft.md": "bo's" });
+    assert.deepEqual(await told(ada.token, "draft.md"), ["now bo: bo's", "ada: ready", "ada: private words"]);
+    assert.deepEqual(await told(bo.token, "draft.md"), ["now bo: bo's", "ada: ready"], "not what it said where only Ada was");
+    const first = (await history(ada.token, "draft.md")).at(-1);
+    assert.equal(first.space, mine);
+    assert.equal((await ask(`/api/spaces/${mine}/blobs/${file}/${first.hash}`, bo.token)).status, 404);
+    // Put back from where it was kept.
+    const [now] = await history(ada.token, "draft.md");
+    const body = { space: "", path: "draft.md", version: { space: mine, rev: first.rev }, ifRev: now.rev };
+    assert.equal((await bos("/api/web/restore", body)).status, 404);
+    assert.equal((await adas("/api/web/restore", body)).status, 200);
+    assert.deepEqual((await told(bo.token, "draft.md")).slice(0, 2), ["now ada: private words", "bo: bo's"]);
+    // An agent sees what its person does.
+    const list = async (bot) => (await ask(`/api/agent/versions?path=Library/draft`, bot.token)).json.versions.length;
+    assert.deepEqual([await list(await agent(ada.token, "Hers", ["read"])), await list(await agent(bo.token, "His", ["read"]))], [4, 3]);
+  });
+});
+
+await test("versions: an agent lists a note's versions, reads one and puts one back, by the revisions it knows already — over the one it read, and never a comment lost without a word", async () => {
+  await withVersions("agent", async ({ ask, ada, mac, later, agent, told, write, textAt, db: base }) => {
+    const scout = await agent(ada.token, "Scout", ["read", "edit"]);
+    const reader = await agent(ada.token, "Reader", ["read"]);
+    const head = `{"doklin":"meta","v":1}\n`;
+    await mac(ada.token, { "Goals.md": "# Goals", "notes/plan.md": "See [Goals](../Goals.md)." });
+    const goals = base.value("SELECT fid FROM files WHERE path = 'Goals.md'");
+    await mac(ada.token, { "notes/plan.md": "See [Goals](../Goals.md), now.", "notes/plan.meta.jsonl": `${head}{"t":"link","id":"../Goals.md","file":"${goals}"}\n` });
+    await later(3);
+    await mac(ada.token, {
+      "notes/plan.md": "Nothing to {==see==}{>>#cone1<<}.",
+      "notes/plan.meta.jsonl": `${head}{"t":"mthread","id":"cone1","comments":[{"author":"Ada","at":1,"body":"Really?"}]}\n`,
+    });
+    await mac(ada.token, { "Goals.md": { to: "Aims.md" } });
+
+    const at = (more = "") => `/api/agent/versions?path=${encodeURIComponent("Library/notes/plan")}${more}`;
+    const listed = await ask(at(), scout.token);
+    assert.equal(listed.status, 200, listed.text);
+    const [now, then] = listed.json.versions;
+    assert.equal(listed.json.path, "Library/notes/plan");
+    assert.deepEqual([now.now, now.byName, then.now, then.byName, then.agent], [true, "Ada", undefined, "Ada", undefined]);
+    const read = await ask(`/api/agent/doc?path=${encodeURIComponent("Library/notes/plan")}`, scout.token);
+    assert.equal(read.headers.get("x-doklin-rev"), String(now.rev), "a read's number");
+
+    // As a read shows it: its links as they are now.
+    const old = await ask(at(`&rev=${then.rev}`), scout.token);
+    assert.equal(old.status, 200, old.text);
+    assert.equal(old.text, "See [Aims](../Aims.md), now.");
+    assert.deepEqual([old.headers.get("x-doklin-rev"), old.headers.get("x-doklin-now"), old.headers.get("x-doklin-kind")], [String(then.rev), String(now.rev), "document"]);
+    assert.deepEqual([(await ask(at("&rev=999"), scout.token)).status, (await ask(at("&rev=x"), scout.token)).status], [404, 400]);
+    assert.equal((await ask(at(`&rev=${now.rev}&clean=1`), scout.token)).text, "Nothing to see.");
+
+    const revert = (to, rev, { token = scout.token, ...more } = {}) =>
+      ask("/api/agent/versions", token, { method: "POST", body: { path: "Library/notes/plan", to, ...more }, headers: rev === undefined ? {} : { "if-rev": String(rev) } });
+    assert.equal((await revert(then.rev, now.rev, { token: reader.token })).status, 403);
+    const blind = await revert(then.rev);
+    assert.deepEqual([blind.status, blind.json.code, blind.json.rev], [409, "needs_rev", now.rev]);
+    assert.equal((await revert(then.rev, now.rev - 1)).status, 409);
+    assert.equal((await revert(999, now.rev)).json.code, "no_version");
+    const dry = await revert(then.rev, now.rev, { dryRun: true });
+    assert.deepEqual([dry.status, dry.json.written, dry.json.rev], [200, false, now.rev + 1]);
+    assert.equal(textAt("notes/plan.md"), "Nothing to {==see==}{>>#cone1<<}.");
+
+    const done = await revert(then.rev, now.rev);
+    assert.equal(done.status, 200, done.text);
+    assert.deepEqual(done.json, {
+      kind: "document",
+      path: "Library/notes/plan",
+      rev: now.rev + 1,
+      size: 30,
+      to: then.rev,
+      was: now.rev,
+      notes: [`A comment made since version ${then.rev} is on words it does not have: it is still in version ${now.rev}.`],
+    });
+    assert.equal(textAt("notes/plan.md"), "See [Goals](../Goals.md), now.", "as it was written");
+    assert.ok(textAt("notes/plan.meta.jsonl").includes(goals) && textAt("notes/plan.meta.jsonl").includes("Really?"), "with the record its link goes by");
+    assert.deepEqual(await told(ada.token, "notes/plan.md"), [
+      `now scout: See [Goals](../Goals.md), now. = ${then.rev}`,
+      "ada: Nothing to {==see==}{>>#cone1<<}.",
+      "ada: See [Goals](../Goals.md), now.",
+    ]);
+    const [mine] = (await ask(at(), scout.token)).json.versions;
+    assert.deepEqual([mine.byName, mine.agent, mine.from], ["Scout", true, then.rev]);
+    const again = await revert(then.rev, now.rev + 1);
+    assert.deepEqual([again.status, again.json.unchanged, again.json.written], [200, true, false]);
+    // A page from before custom views has none.
+    await mac(ada.token, { "page.html": "<p>x</p>" });
+    assert.equal((await ask("/api/agent/versions?path=Library/page", scout.token)).status, 400);
+    assert.equal((await ask("/api/agent/versions?path=Library/none", scout.token)).status, 404);
+  });
+});
+
+await test("versions: the sweep leaves every copy a version names, takes those of one thinned out, past the time its section keeps them, or of a file no list holds, and a section too long for a run is gone through over the next ones", async () => {
+  await withVersions("sweep", async ({ ask, ada, mac, later, person, told, fidOfPath, kept, isolate, bindings, bucket, db: base }) => {
+    const bo = await person("Bo");
+    const copies = () => [...bucket.store.keys()].filter((k) => k.startsWith("blobs/")).length;
+    const sweep = async () => {
+      // Every copy is as old as the test's clock has it.
+      for (const [key, rec] of bucket.store) rec.uploaded = new Date(Date.now() - (key.endsWith("new") ? 0 : 2 * DAY));
+      const log = console.log;
+      console.log = () => {};
+      try {
+        await isolate.scheduled(SWEEP_RUN, bindings, { waitUntil() {} });
+      } finally {
+        console.log = log;
+      }
+    };
+    const head = `{"doklin":"meta","v":1}\n`;
+    await mac(ada.token, { "plan.md": "one", "plan.meta.jsonl": head, "plan.view": "v1" });
+    await mac(bo.token, { "plan.md": "two", "plan.meta.jsonl": `${head}{"t":"link","id":"a","file":"b"}\n`, "plan.view": "v2" });
+    await mac(bo.token, { "plan.md": "two, typed on" });
+    await mac(bo.token, { "plan.md": "two, typed on and on" });
+    assert.equal(copies(), 8);
+    await sweep();
+    assert.equal(copies(), 6, "two saves that were no version went");
+    assert.deepEqual(await told(ada.token, "plan.md"), ["now bo: two, typed on and on", "ada: one"]);
+
+    // How long the section's people keep versions, as every device writes it.
+    const index = { version: 1, horizonDays: 30, snapshots: [] };
+    assert.equal((await ask("/api/versions/index", ada.token, { method: "PUT", body: index, headers: { "x-base-etag": "*" } })).status, 200);
+    await later(31 * 24 * 60);
+    await sweep();
+    assert.deepEqual([kept(), copies()], [0, 3], "past its time");
+
+    // A file deleted keeps its versions while its removal is told, and no longer.
+    await mac(ada.token, { "plan.md": "three" });
+    await mac(ada.token, { "plan.md": null });
+    await sweep();
+    assert.equal(kept(), 1);
+    await later(31 * 24 * 60);
+    await mac(ada.token, { "other.md": "x" });
+    await ask("/api/versions/index", ada.token); // the section reads as ever
+    await sweep();
+    assert.equal(kept(), 0);
+
+    // A section of more copies than a run lists, and in one place more that
+    // nothing names than it deletes.
+    for (let i = 0; i < 40_000; i += 1) {
+      const over = i < 2_500 || i % 1000 === 0;
+      bucket.store.set(`blobs/f-${String(i).padStart(6, "0")}/${over ? "old" : "new"}`, { bytes: Buffer.from("x"), etag: "e", httpMetadata: {}, customMetadata: {} });
+    }
+    const left = () => [...bucket.store.keys()].filter((k) => k.endsWith("old")).length;
+    const runs = [];
+    while (left() > 0 && runs.length < 8) {
+      await later(24 * 60);
+      await sweep();
+      runs.push(left());
+    }
+    assert.equal(left(), 0, `gone through over the days: ${runs}`);
+    assert.ok(runs.length > 1 && base.value("SELECT swept_to FROM sections WHERE space_id = ''") === null);
+    assert.ok(bucket.store.has(`blobs/${fidOfPath("other.md")}/${blobHash("x")}`), "and what the list names is there");
   });
 });
 

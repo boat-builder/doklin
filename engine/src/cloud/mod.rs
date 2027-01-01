@@ -53,6 +53,7 @@ pub mod hand;
 pub use flows::Wiped;
 mod integrations;
 pub mod invite;
+pub(crate) mod kept;
 pub mod layout;
 pub mod link;
 mod list;
@@ -208,6 +209,8 @@ struct EngineHandle {
     notices: Arc<notices::List<HttpRemote>>,
     /// The workspace's tags of agents, said and read the same way.
     tags: Arc<agent_tags::Desk<HttpRemote>>,
+    /// Where the workspace's notes' histories are asked for, the same way.
+    history: Arc<kept::Desk<HttpRemote>>,
     // Held so the recursive watcher lives exactly as long as the engine.
     // None when the watcher couldn't start, or the app asked for none
     // (`Setup::watch`): the bus and the poll still carry the engine.
@@ -411,6 +414,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     let notices = Arc::new(engine.notices_list(Some(cmd_tx.clone())));
     let tags = Arc::new(engine.tag_desk(Some(cmd_tx.clone())));
     core.runtime.spawn(tags.clone().run());
+    let history = Arc::new(engine.history_desk(Some(cmd_tx.clone())));
     // The one way an engine ends by itself: the domain said this Mac's access
     // was taken away. The engine stops there and touches nothing; taking the
     // workspace off this Mac is the manager's, because the manager is what
@@ -423,7 +427,7 @@ fn spawn_engine(core: &Arc<Core>, inner: &mut ManagerInner, ws: &WorkspaceEntry)
     });
 
     core.edit_bus.register(root.clone(), cmd_tx.clone(), engine_hand);
-    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, tags, _watcher: watcher });
+    inner.engines.insert(ws.root.clone(), EngineHandle { tx: cmd_tx, root, stopped, located, drive, notices, tags, history, _watcher: watcher });
 }
 
 /// A section appeared on this Mac, moved or left it (`EngineConfig::
@@ -1844,6 +1848,16 @@ pub async fn cloud_facts(core: &Arc<Core>, root: String) -> Result<BTreeMap<Stri
     ask(tx, |reply| EngineCmd::Facts { reply }).await
 }
 
+/// `cloud_facts` of the one document at `path` (absolute) in the folder open
+/// at `root`: what a note's tags row, its Info and the line that says who
+/// edited it last read. None for a folder that doesn't sync, and for a path
+/// with no document at it.
+pub async fn cloud_facts_of(core: &Arc<Core>, root: String, path: String) -> Result<Option<tags::DocFacts>, String> {
+    let Ok(tx) = engine_of(core, &root) else { return Ok(None) };
+    let Some(rel) = rel_path(Path::new(&root), Path::new(&path)) else { return Ok(None) };
+    ask(tx, |reply| EngineCmd::FactsOf { rel, reply }).await
+}
+
 /// Every document of the workspace at `root` on this device, in every
 /// section, with its file id where a list carries one: what links to
 /// documents are resolved against. Read off the synced state and the
@@ -2175,17 +2189,26 @@ pub async fn cloud_page_take_down(core: &Arc<Core>, root: String, slug: String) 
     Ok(())
 }
 
-/// The cloud version store's index for the workspace holding `path` — what
-/// the history rail merges with this Mac's own snapshots. `Ok(None)` when
-/// the bucket holds none for it yet.
-pub(crate) async fn versions_index_for(
-    core: &Arc<Core>,
-    path: &str,
-) -> Result<Option<crate::cloud::versions::VersionsIndex>, String> {
-    let (tx, rel) = with_inner(core, |inner| {
-        route(inner, path).ok_or_else(|| "that folder isn't a connected workspace".to_string())
-    })?;
-    ask(tx, |reply| EngineCmd::VersionsIndex { rel, reply }).await
+/// Where the history of the file at `path` (absolute) is asked for, when it
+/// is in a connected workspace: the workspace's desk, the path as the
+/// workspace names it, and whom this device signs its work with there.
+pub(crate) fn history_of(core: &Arc<Core>, path: &str) -> Option<HistoryAt> {
+    with_inner(core, |inner| {
+        let found = route_from(inner, path).and_then(|(root, _, rel)| {
+            let desk = inner.engines.get(&root)?.history.clone();
+            let me = inner.statuses.lock().ok().and_then(|table| table.get(&root).and_then(|status| status.me_id.clone()));
+            Some(HistoryAt { desk, rel, me })
+        });
+        Ok(found)
+    })
+    .ok()
+    .flatten()
+}
+
+pub(crate) struct HistoryAt {
+    pub desk: Arc<kept::Desk<HttpRemote>>,
+    pub rel: String,
+    pub me: Option<String>,
 }
 
 /// How far back the bucket keeps for the folder at `root` — a workspace, or
@@ -2197,29 +2220,6 @@ pub(crate) async fn set_cloud_horizon(core: &Arc<Core>, root: &str, days: Option
     let (tx, rel) =
         with_inner(core, |inner| route(inner, root).ok_or_else(|| "That folder isn't connected.".to_string()))?;
     ask(tx, |reply| EngineCmd::SetCloudHorizon { rel, days, reply }).await
-}
-
-/// One mirrored snapshot, downloaded and cached if this Mac hasn't seen it.
-pub(crate) async fn version_snapshot(
-    core: &Arc<Core>,
-    path: &str,
-    id: &str,
-) -> Result<crate::versions::store::Snapshot, String> {
-    let (tx, rel) = with_inner(core, |inner| {
-        route(inner, path).ok_or_else(|| "that folder isn't a connected workspace".to_string())
-    })?;
-    let id = id.to_string();
-    ask(tx, move |reply| EngineCmd::VersionSnapshot { rel, id, reply }).await
-}
-
-/// One mirrored version's content, for a document whose blob this Mac's
-/// store no longer holds (or never did).
-pub(crate) async fn version_blob(core: &Arc<Core>, path: &str, hash: &str) -> Result<Vec<u8>, String> {
-    let (tx, rel) = with_inner(core, |inner| {
-        route(inner, path).ok_or_else(|| "that folder isn't a connected workspace".to_string())
-    })?;
-    let hash = hash.to_string();
-    ask(tx, move |reply| EngineCmd::VersionBlob { rel, hash, reply }).await
 }
 
 /// Erase everything on the workspace's domain (owner only) — the step that

@@ -164,6 +164,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_recent" => json(cloud::cloud_recent(core, a.get("root")?, a.get("limit")?).await?),
         "cloud_documents" => json(cloud::cloud_documents(core, a.get("root")?).await?),
         "cloud_facts" => json(cloud::cloud_facts(core, a.get("root")?).await?),
+        "cloud_facts_of" => json(cloud::cloud_facts_of(core, a.get("root")?, a.get("path")?).await?),
         "cloud_linkers" => json(cloud::cloud_linkers(core, a.get("root")?, a.get("path")?).await?),
         "cloud_links_moved" => json(cloud::cloud_links_moved(core, a.get("root")?, a.get("moves")?).await?),
         "cloud_directory" => json(cloud::cloud_directory(core, a.get("root")?, a.get("fresh")?).await?),
@@ -233,19 +234,17 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
 
         "versions_status" => json(versions::versions_status(core)?),
         "versions_snapshots" => json(versions::versions_snapshots(core, a.get("root")?).await?),
-        "versions_capture_now" => {
-            json(versions::versions_capture_now(core, a.get("root")?, a.get("reason")?, a.get("label")?).await?)
-        }
         "versions_set_pinned" => json(
             versions::versions_set_pinned(core, a.get("root")?, a.get("ts")?, a.get("pinned")?, a.get("label")?)
                 .await?,
         ),
         "versions_set_enabled" => json(versions::versions_set_enabled(core, a.get("enabled")?)?),
-        "versions_history" => json(versions::versions_history(core, a.get("path")?).await?),
-        "versions_read" => json(versions::versions_read(core, a.get("root")?, a.get("hash")?).await?),
-        "versions_diff" => {
-            json(versions::versions_diff(core, a.get("root")?, a.get("path")?, a.get("from")?, a.get("to")?).await?)
-        }
+        "versions_history" => json(versions::versions_history(core, a.get("path")?, a.or("here", false)?).await?),
+        "versions_read" => json(versions::versions_read(core, a.get("root")?, a.get("version")?).await?),
+        "versions_name" => json(
+            versions::versions_name(core, a.get("root")?, a.get("version")?, a.or("current", false)?, a.get("name")?)
+                .await?,
+        ),
         "versions_snapshot_diff" => json(versions::versions_snapshot_diff(core, a.get("root")?, a.get("ts")?).await?),
         "versions_deleted" => json(versions::versions_deleted(core, a.get("root")?).await?),
         "versions_restore_snapshot" => {
@@ -258,17 +257,9 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "versions_stores" => json(versions::versions_stores(core).await?),
         "versions_forget" => json(versions::versions_forget(core, a.get("key")?).await?),
         "versions_export" => json(versions::versions_export(core, a.get("root")?, a.get("dest")?).await?),
-        "versions_restore_file" => json(
-            versions::versions_restore_file(
-                core,
-                a.get("root")?,
-                a.get("path")?,
-                a.get("ts")?,
-                a.get("hash")?,
-                a.get("text")?,
-            )
-            .await?,
-        ),
+        "versions_restore_file" => {
+            json(versions::versions_restore_file(core, a.get("root")?, a.get("path")?, a.get("version")?).await?)
+        }
 
         // What the Mac does without a command of the engine's: its own write
         // path rings the edit bus, its window registry says which folders

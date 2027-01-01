@@ -274,19 +274,17 @@ export function serializeEntityMeta(meta: EntityMeta): string {
 
 /* ---------- add before, drop after ---------- */
 
-// What the sidecar holds while a save writes the text: every record of the
-// sidecar it is becoming (`next`), and every record of the one on disk that
-// `next` drops. Whichever text is on disk when a write fails or the app
-// stops, the one there before or the new one, every record it uses is
-// there. The save writes `next` itself once the text is down, which is when
-// a record goes. `next` when it drops nothing.
-export function sidecarWhileWriting(onDisk: string | null, next: string): string {
-  if (onDisk === null) return next;
-  const a = parseEntityMeta(next);
-  const b = parseEntityMeta(onDisk);
-  const missing = <T extends { id: string }>(mine: T[], theirs: T[]): T[] => {
-    const have = new Set(mine.map((x) => x.id));
-    return theirs.filter((x) => !have.has(x.id));
+// A sidecar (`mine`) with every record of another (`other`) it does not
+// hold; of a record both have, its own. `mine` as it is when it lacks none.
+// What a restored version is put beside: the old text finds every record it
+// uses, and nothing the sidecar holds now is lost. Mirrored by the engine
+// (`with_records_of`, engine/src/sidecar.rs): change both.
+export function withRecordsOf(mine: string, other: string): string {
+  const a = parseEntityMeta(mine);
+  const b = parseEntityMeta(other);
+  const missing = <T extends { id: string }>(have: T[], theirs: T[]): T[] => {
+    const ids = new Set(have.map((x) => x.id));
+    return theirs.filter((x) => !ids.has(x.id));
   };
   const foreignKey = (f: ForeignRecord) => `${f.t} ${f.sortId}`;
   const haveForeign = new Set(a.foreign.map(foreignKey));
@@ -298,7 +296,7 @@ export function sidecarWhileWriting(onDisk: string | null, next: string): string
     people: missing(a.people, b.people),
     foreign: b.foreign.filter((f) => !haveForeign.has(foreignKey(f))),
   };
-  if (metaIsEmpty(extra)) return next;
+  if (metaIsEmpty(extra)) return mine;
   return serializeEntityMeta({
     mthreads: [...a.mthreads, ...extra.mthreads],
     hthreads: [...a.hthreads, ...extra.hthreads],
@@ -308,6 +306,14 @@ export function sidecarWhileWriting(onDisk: string | null, next: string): string
     foreign: [...a.foreign, ...extra.foreign],
   });
 }
+
+// What the sidecar holds while a save writes the text: every record of the
+// sidecar it is becoming (`next`), and every record of the one on disk that
+// `next` drops. Whichever text is on disk when a write fails or the app
+// stops, the one there before or the new one, every record it uses is
+// there. The save writes `next` itself once the text is down, which is when
+// a record goes.
+export const sidecarWhileWriting = (onDisk: string | null, next: string): string => (onDisk === null ? next : withRecordsOf(next, onDisk));
 
 // Does this meta carry anything worth a file on disk?
 export const metaIsEmpty = (meta: EntityMeta): boolean =>

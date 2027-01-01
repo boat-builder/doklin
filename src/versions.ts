@@ -1,8 +1,8 @@
-// The frontend's half of the versioning contract: the types the versioner's
-// status event and commands carry, and what the UI reads out of them. The
-// commands and events themselves are `Versions` in src/backend.ts. Mirrored by
-// engine/src/versions/status.rs and the iPhone's Payloads.swift — change all
-// three.
+// The frontend's half of the versioning contract: a document's history, and
+// the types the versioner's status event and commands carry. The asks
+// themselves are `History` and `Versions` in src/backend.ts; how a history
+// reads is src/historyWords.ts. Mirrored by engine/src/versions/status.rs
+// and the iPhone's Payloads.swift — change all three.
 
 export type VersionsPhase = "idle" | "capturing" | "too-large" | "disabled" | "error";
 
@@ -29,47 +29,59 @@ export type VersionsStatus = {
   horizonDays: number | null;
 };
 
-/** One version of one document, as the history rail lists it. Mirrored by
- *  engine/src/versions/history.rs and the iPhone's Payloads.swift — change
- *  all three. */
-export type FileVersion = {
+/** Where the domain keeps one version. Handed back as it came. Mirrored by
+ *  `Kept` in engine/src/cloud/kept.rs and the iPhone's Payloads.swift —
+ *  change all three. */
+export type Kept = {
+  space: string;
+  file: string;
+  rev: number;
+  /** The hashes of the note's sidecar and its view then, where it had them. */
+  meta: string | null;
+  view: string | null;
+};
+
+/** A version as it is named back to whoever listed it: a row of the list,
+ *  or what a restore answered to undo it with (`VersionAt`,
+ *  engine/src/versions/history.rs — change both). */
+export type VersionAt = {
   ts: number;
-  /** The full sha256, whichever store the version came out of. */
   hash: string;
-  size: number;
-  /** The device that took the snapshot. */
-  by: string;
-  /** The capture's reason. Empty only on a row the app synthesises — the
-   *  last state of a deleted file, which no capture produced. */
-  reason: VersionReason | "";
-  label: string | null;
-  pinned: boolean;
-  restoredFrom: number | null;
   /** The path as of that version — different from today's after a rename. */
   path: string;
-  /** Where the bytes come from: `local` (a blob on this Mac) or `cloud`
-   *  (one another Mac mirrored, read through the engine). */
-  source: "local" | "cloud";
-  /** This version is byte-for-byte the file on disk right now. */
+  kept: Kept | null;
+};
+
+/** One version of one document, as its history lists it. Mirrored by
+ *  engine/src/versions/history.rs and the iPhone's Payloads.swift — change
+ *  all three. */
+export type FileVersion = VersionAt & {
+  size: number;
+  /** Who made it, as the domain says: a person's or an agent's id. */
+  by: string | null;
+  /** For a snapshot, which says no more: the device that took it. */
+  device: string | null;
+  /** What somebody called it. A named version is never thinned out. */
+  label: string | null;
+  pinned: boolean;
+  /** When the version it was restored from was made. */
+  restoredFrom: number | null;
+  /** Where it is: a snapshot on this Mac, one another device mirrored, or
+   *  the domain's own (`kept`). */
+  source: "local" | "cloud" | "domain";
+  /** The document as it is now: the first of the list, and no other. */
   current: boolean;
 };
 
-/** What `versionsHistory` answers. */
+/** A document's history, newest first. */
 export type FileHistory = {
-  /** The store's display root — what every other version command is keyed
-   *  by, so a caller never has to work out which folder a document is in. */
+  /** What every other ask about these versions is keyed by: the version
+   *  store's folder on a Mac, the workspace in a browser. */
   root: string;
-  /** sha256 of the file on disk now; null when it is gone. */
-  currentHash: string | null;
   versions: FileVersion[];
-};
-
-/** What a restore leaves behind, so *Undo* can put it back. */
-export type RestoreOutcome = {
-  preRestoreTs: number | null;
-  preRestoreHash: string | null;
-  /** The snapshot the restore itself made. */
-  ts: number | null;
+  /** The domain did not answer: versions made by other people and on other
+   *  devices may be missing. */
+  partial: boolean;
 };
 
 /** One file a retained snapshot and the folder disagree about. Mirrored by
@@ -160,26 +172,12 @@ export type SnapshotMeta = {
   delta: SnapshotDelta | null;
 };
 
-/* ---------- Derivations ---------- */
+/* ---------- In words ---------- */
 
-/** The store for the workspace opened at `root`, if it has one. */
-export function versionsForWorkspace(statuses: VersionsStatus[], root: string | null): VersionsStatus | null {
-  if (!root) return null;
-  return statuses.find((s) => s.root === root) ?? null;
-}
-
-/** Whether this store is keeping history right now. */
-export const versionsRunning = (s: VersionsStatus | null): boolean =>
-  s != null && s.phase !== "disabled" && s.phase !== "too-large" && s.phase !== "error";
-
-/** The small word a row wears, so a list of times reads as a list of
- *  moments. Kept beside the contract because the reasons are the contract.
- *  The iPhone says the same (`HistoryWords.reason`) — change both. */
-export function versionReasonWord(v: Pick<FileVersion, "reason" | "source">): string {
-  // A mirrored version carries the reason the device that took it recorded,
-  // and `by` already says which Mac that was — so the word is the same on
-  // both sides of the walk.
-  switch (v.reason) {
+/** The small word a snapshot wears, so a list of times reads as a list of
+ *  moments. The iPhone says the same (`HistoryWords.reason`) — change both. */
+export function snapshotReasonWord(reason: VersionReason): string {
+  switch (reason) {
     case "interval":
       return "while editing";
     case "closing":
@@ -192,7 +190,5 @@ export function versionReasonWord(v: Pick<FileVersion, "reason" | "source">): st
       return "restored";
     case "manual":
       return "marked";
-    default:
-      return "";
   }
 }

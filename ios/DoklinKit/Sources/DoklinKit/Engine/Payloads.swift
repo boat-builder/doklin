@@ -1268,32 +1268,100 @@ public struct VersionsStatus: Decodable, Equatable, Sendable, Identifiable {
     public var id: String { key }
 }
 
-/// `versions_history`: every version of one document, newest first.
-public struct FileHistory: Decodable, Equatable, Sendable {
-    /// The store the document is in: what reading, comparing and restoring
-    /// one of these names.
-    public let root: String
-    public let currentHash: String?
-    public let versions: [FileVersion]
+/// Where the domain keeps one version. Handed back as it came. Mirrored by
+/// `Kept` in engine/src/cloud/kept.rs and src/versions.ts: change all three.
+public struct Kept: Codable, Hashable, Sendable {
+    public let space: String
+    public let file: String
+    public let rev: Int
+    /// The hashes of the note's sidecar and its view then, where it had them.
+    public let meta: String?
+    public let view: String?
+
+    public init(space: String, file: String, rev: Int, meta: String? = nil, view: String? = nil) {
+        self.space = space
+        self.file = file
+        self.rev = rev
+        self.meta = meta
+        self.view = view
+    }
 }
 
-public struct FileVersion: Decodable, Equatable, Sendable, Identifiable {
+/// A version as it is named back to the engine: a row of the list, or what
+/// a restore answered to undo it with (`VersionAt`,
+/// engine/src/versions/history.rs: change both).
+public struct VersionAt: Codable, Hashable, Sendable {
+    public let ts: Int
+    public let hash: String
+    /// Store-relative, as it was called then.
+    public let path: String
+    public let kept: Kept?
+
+    public init(ts: Int, hash: String, path: String, kept: Kept? = nil) {
+        self.ts = ts
+        self.hash = hash
+        self.path = path
+        self.kept = kept
+    }
+
+    var json: JSONValue {
+        .object([
+            "ts": .int(ts), "hash": .string(hash), "path": .string(path),
+            "kept": kept.map {
+                .object([
+                    "space": .string($0.space), "file": .string($0.file), "rev": .int($0.rev), "meta": .optional($0.meta),
+                    "view": .optional($0.view),
+                ])
+            } ?? .null,
+        ])
+    }
+}
+
+/// `versions_history`: every version of one document, newest first.
+public struct FileHistory: Decodable, Equatable, Sendable {
+    /// The store the document is in: what reading, naming and restoring one
+    /// of these names.
+    public let root: String
+    public let versions: [FileVersion]
+    /// The domain did not answer: versions made by other people and on
+    /// other devices may be missing.
+    public let partial: Bool
+}
+
+/// One version of a document, as its history lists it. Mirrored by
+/// engine/src/versions/history.rs and src/versions.ts: change all three.
+public struct FileVersion: Decodable, Hashable, Sendable, Identifiable {
+    public enum Source: String, Decodable, Sendable {
+        /// A snapshot on this device.
+        case local
+        /// One another device mirrored.
+        case cloud
+        /// The domain's own (`kept`).
+        case domain
+    }
+
     public let ts: Int
     public let hash: String
     public let size: Int
-    /// The device that kept it.
-    public let by: String
-    public let reason: String
+    /// Who made it, as the domain says: a person's or an agent's id.
+    public let by: String?
+    /// For a snapshot, which says no more: the device that took it.
+    public let device: String?
+    /// What somebody called it. A named version is never thinned out.
     public let label: String?
     public let pinned: Bool
+    /// When the version it was restored from was made.
     public let restoredFrom: Int?
     /// Store-relative, as it was called then.
     public let path: String
-    /// `local` (this device's store) or `cloud` (another device's, mirrored).
-    public let source: String
+    public let source: Source
+    public let kept: Kept?
+    /// The document as it is now: the first of the list, and no other.
     public let current: Bool
 
-    public var id: String { "\(ts)-\(hash)" }
+    public var id: String { "\(ts)-\(hash)-\(kept.map { String($0.rev) } ?? "")" }
+    /// What names it back to the engine.
+    public var at: VersionAt { VersionAt(ts: ts, hash: hash, path: path, kept: kept) }
 }
 
 /// `versions_snapshots`: one moment of the whole folder.
@@ -1343,13 +1411,15 @@ public struct DeletedFile: Decodable, Equatable, Sendable, Identifiable {
     public let size: Int
 
     public var id: String { path }
+    /// Its content then, as a version: what reads it and brings it back.
+    var at: VersionAt { VersionAt(ts: lastSeenMs, hash: hash, path: path) }
 }
 
 /// `versions_restore_file`: how to undo the restore just made.
 public struct RestoreOutcome: Decodable, Equatable, Sendable {
-    public let preRestoreTs: Int?
-    public let preRestoreHash: String?
-    public let ts: Int?
+    /// The document as it was a moment ago; nil when there was none: one
+    /// that was deleted.
+    public let replaced: VersionAt?
 }
 
 /// `versions_restore_snapshot`.

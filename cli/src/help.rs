@@ -34,7 +34,8 @@ Getting in
 Reading
   ls [folder] [--deep]         what a folder holds            [--where tag=value] [--sort tag]
   info <doc>                   a document's file, view, tags, comments, link and public addresses
-  read <doc>                   a document's text              [--view] [--clean] [-o file]
+  read <doc>                   a document's text              [--version n] [--view] [--clean] [-o file]
+  versions <doc>               what it said before: who wrote each version, and when
   search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
                                [--where tag=value] [--docs | --drive] [--kind k] [--type ext]
   links <doc>                  what it links to, and what links to it   [--from|--to]
@@ -46,6 +47,7 @@ Reading
 Changing
   write <doc>                  create or replace a document   [--view] [--if-rev n|--force] [--from file|--empty]
   edit <doc>                   change part of a document      --find "…" --replace "…" [--all] [--view]
+  revert <doc> --to <n>        make it say what an earlier version said   --if-rev <current>
   tag <doc> <tag>=<value>…     set a document's tags; <tag>= removes one
   mv <from> <to>               move or rename a document or a folder
   rm <doc>                     remove a document, or its view [--view]
@@ -86,7 +88,7 @@ Everywhere
   --dry-run       say what a change would do, without doing it
 
 More
-  doklin help documents        what a document is: its name, its revisions, mentions
+  doklin help documents        what a document is: its name, its versions, mentions
   doklin help comments         how a comment attaches to text
   doklin help tags             tags: the list, a document's values, finding by them
   doklin help publishing       what public means
@@ -122,6 +124,13 @@ Replacing needs the revision you read. `read` shows a document's revision; hand 
 back with `write --if-rev <n>`. If somebody changed the document in between, the
 write is refused and nothing is lost — read it again. `edit` does this for you.
 --force replaces whatever is there.
+
+What a document said before is kept, whoever replaced it. `versions` lists it, each
+version by the revision the document was at then, with who wrote it; `read --version
+<n>` prints one, and `revert --to <n> --if-rev <current>` puts one back. A revert is a
+change like any other: what it replaced stays in the history, and reverting to that
+undoes it. Saves seconds apart are one version, and older ones thin out with time; one
+a person has named, in the app, stays.
 
 To mention somebody, write @ and their name as people here see it: @Maya Chen, in
 any case. They are told once, if they can open the document: when a write leaves
@@ -1079,6 +1088,10 @@ Read before you write
                                your change on the new text.
   doklin edit <doc> --find "<old>" --replace "<new>"
                                for a small change. It handles the revision itself.
+  doklin versions <doc>        what it said before, and who wrote it. If your change
+                               was a mistake, doklin revert puts the one before it
+                               back. Undo your own work this way, never a person's
+                               unless they ask (doklin help documents).
 
 What matters here
   · A designed look is a note's custom view (doklin help views). A document
@@ -1166,7 +1179,7 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         return Ok(());
     };
     let words = match topic {
-        "documents" | "document" | "versions" => DOCUMENTS,
+        "documents" | "document" => DOCUMENTS,
         "comments" => COMMENTS,
         "tags" => TAGS,
         "publishing" => PUBLISHING,
@@ -1207,10 +1220,13 @@ pub fn command(command: &Command) {
 fn options_of(command: &str) -> &'static str {
     match command {
         "read" => {
-            "  --view         the note's custom view instead (doklin help views)\n  --html         its html version from before views, where it has one (doklin help html)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
+            "  --version <n>  what the note said at an earlier version (doklin versions lists them)\n  --view         the note's custom view instead (doklin help views)\n  --html         its html version from before views, where it has one (doklin help html)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
         }
         "write" => {
             "  --view         the note's custom view instead (doklin help views)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --empty        an empty note: without it, a write with no text is refused\n  --dry-run      say what would happen"
+        }
+        "revert" => {
+            "  --to <n>       the version to put back\n  --if-rev <n>   the version that is there now — refused if the document has moved on\n  --dry-run      say what would happen"
         }
         "edit" => {
             "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --view         the note's custom view instead\n  --md           the note, where the name alone would not say so\n  --dry-run      say what would happen"

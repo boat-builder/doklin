@@ -366,8 +366,8 @@ async function macTags(tags) {
 /* ---------- Running the binary ---------- */
 
 const COMMANDS = [
-  "login", "logout", "whoami", "ls", "info", "read", "search", "links", "comments", "comment", "reply",
-  "tags", "write", "edit", "tag", "mv", "rm", "publish", "unpublish", "published", "open",
+  "login", "logout", "whoami", "ls", "info", "read", "versions", "search", "links", "comments", "comment", "reply",
+  "tags", "write", "edit", "revert", "tag", "mv", "rm", "publish", "unpublish", "published", "open",
 ];
 
 /** A machine: its own HOME and config directory, and so its own credentials file. */
@@ -636,7 +636,7 @@ await check("not logged in: every command that needs the workspace exits 6 and s
   const from = calls.length;
   const facts = {};
   const all = [
-    ["whoami"], ["ls"], ["info", "Library/Home"], ["read", "Library/Home"], ["search", "x"], ["links", "Library/Home"], ["comments", "Library/Home"], ["published"],
+    ["whoami"], ["ls"], ["info", "Library/Home"], ["read", "Library/Home"], ["versions", "Library/Home"], ["revert", "Library/Home", "--to", "1", "--if-rev", "2"], ["search", "x"], ["links", "Library/Home"], ["comments", "Library/Home"], ["published"],
     ["write", "Library/Home"], ["edit", "Library/Home", "--find", "a", "--replace", "b"], ["mv", "Library/Home", "Library/Away"], ["rm", "Library/Home"],
     ["comment", "Library/Home", "--on", "a", "-m", "b"], ["reply", "Library/Home", "t", "-m", "b"], ["comment", "rm", "Library/Home", "t"],
     ["publish", "Library/Home"], ["unpublish", "Library/Home"], ["logout"],
@@ -958,7 +958,7 @@ await check("a path with no section is refused by every command that names one �
   const said = /^Projects\/plan is in no section\. Say which: Library\/Projects\/plan \(everyone\), "My files\/Projects\/plan" \(only your person\) or "Shared with me\/<name>\/…" \(something shared with them\)\.$/;
   const facts = {};
   for (const args of [
-    ["read", "Projects/plan"], ["info", "Projects/plan"], ["comments", "Projects/plan"],
+    ["read", "Projects/plan"], ["versions", "Projects/plan"], ["revert", "Projects/plan", "--to", "1", "--if-rev", "1"], ["info", "Projects/plan"], ["comments", "Projects/plan"],
     ["write", "Projects/plan", "--force"], ["edit", "Projects/plan", "--find", "June", "--replace", "July"],
     ["comment", "Projects/plan", "--on", "June", "-m", "When?"], ["rm", "Projects/plan"],
     ["mv", "Projects/plan", "Library/Projects/plan-2"], ["mv", "Library/Projects/plan", "Projects/plan"],
@@ -1148,6 +1148,46 @@ await check("a change made on a Mac between the read and the write: the write is
     "reading again, then writing, works": redo.code === 0 && redo.json.rev === before.meta.rev + 2,
     "an edit that the Mac overtook is a conflict too": meanwhile === null && refused(raced, 5, /changed after you read it/),
     "…and the Mac's text stands": settled.out === "# Scratch\n\nTyped on the Mac again.\n",
+  };
+});
+
+await check("versions, read --version, revert: what a document said before, whoever replaced it — listed by its revisions with who wrote each, one printed, one put back over the version that is there and no newer one; in words, columns", async () => {
+  const doc = "Library/Kept/Launch plan";
+  const first = "# Before\n\nThe beta opens on {==Tuesday==}{>>#when99<<} for everyone on the list.\n";
+  const meta = '{"doklin":"meta","v":1}\n{"t":"mthread","id":"when99","comments":[{"author":"Sherin","at":1782900000000,"body":"Really?"}]}\n';
+  await macWrites({ "Kept/Launch plan.md": first, "Kept/Launch plan.meta.jsonl": meta });
+  const only = await doklin(editorBox, ["versions", doc], { words: true });
+  await macWrites({ "Kept/Launch plan.md": "# After\n\nNo beta.\n" });
+  const wrote = await doklin(editorBox, ["write", doc, "--if-rev", "2"], { input: "The bot's own.\n" });
+  const listed = await doklin(editorBox, ["versions", doc]);
+  const words = await doklin(editorBox, ["versions", doc], { words: true });
+  const old = await doklin(editorBox, ["read", doc, "--version", "2"]);
+  const oldWords = await doklin(editorBox, ["read", doc, "--version", "2"], { words: true });
+  const none = await doklin(editorBox, ["read", doc, "--version", "77"]);
+  const to = (n, rev, more = [], how = {}) => doklin(editorBox, ["revert", doc, "--to", n, ...(rev ? ["--if-rev", rev] : []), ...more], how);
+  const noRev = await to("2");
+  const dry = await to("2", "3", ["--dry-run"]);
+  await macWrites({ "Kept/Launch plan.md": "Typed on a Mac meanwhile.\n" });
+  const stale = await to("2", "3");
+  const done = await to("2", "4", [], { words: true });
+  const again = await to("2", "5");
+  const after = await doklin(editorBox, ["read", doc]);
+  const undone = await to("4", "5");
+  const noted = await doklin(editorBox, ["versions", doc], { words: true });
+  return {
+    "a document written once says so": /^1  now  Sherin  today \d\d:\d\d\nNo earlier version of Library\/Kept\/Launch plan is kept yet\.\n$/.test(only.out),
+    "what a write replaced is a version, with who wrote it": wrote.code === 0 && same(listed.json.versions.map((v) => [v.rev, v.now === true, v.byName, v.agent === true]), [[3, true, "Editor bot", true], [2, false, "Sherin", false]]),
+    "in words, in columns": /^3  now  Editor bot \(agent\)  today \d\d:\d\d\n2       Sherin              today \d\d:\d\d\n$/.test(words.out),
+    "read --version prints it, and says on stderr what it is": old.code === 0 && old.out === "# After\n\nNo beta.\n" && old.meta.rev === 2 && old.meta.now === 3 && oldWords.err === "Library/Kept/Launch plan · version 2 · it is at version 3 now\n",
+    "one that is not kept is exit 3": refused(none, 3, /^no version of Library\/Kept\/Launch plan is kept at revision 77/),
+    "revert without --if-rev: exit 2, with the number, who and when": refused(noRev, 2, /^Say which version is there as you see it: --if-rev 3 \(Editor bot \(agent\), today \d\d:\d\d\)\. Then nothing newer is replaced without you knowing\.$/),
+    "a dry run says what it would make, and makes none": dry.code === 0 && dry.json.written === false && dry.json.rev === 4,
+    "over a newer one than was seen: exit 5": refused(stale, 5, /^Library\/Kept\/Launch plan moved on: it is at version 4 now\./) && stale.problem.rev === 4,
+    "reverted, in words": done.out === "Library/Kept/Launch plan now says what version 2 said. This is version 5.\nVersion 4 is still in its history.\n",
+    "the same again writes nothing": again.code === 0 && again.json.unchanged === true,
+    "it says what it said then": after.out === "# After\n\nNo beta.\n" && after.meta.rev === 5,
+    "a revert is undone by another": undone.code === 0 && undone.json.rev === 6,
+    "and the list says so": /^6  now  Editor bot \(agent\)  today \d\d:\d\d  \(says what version 4 said\)\n5       Editor bot \(agent\)  today \d\d:\d\d  \(says what version 2 said\)\n4       Sherin /.test(noted.out),
   };
 });
 
@@ -1786,13 +1826,14 @@ await check("tags: a person's list, and tags add adds a tag or a value to it; ta
 
 await check("permissions: an agent that may only read reads everything and changes nothing — each refusal is exit 4 and names the permission it lacks", async () => {
   const facts = {};
-  for (const args of [["whoami"], ["ls"], ["info", "Library/Home"], ["read", "Library/Home"], ["links", "Library/Home"], ["comments", "Library/Review"], ["published"], ["search", "halyard"]]) {
+  for (const args of [["whoami"], ["ls"], ["info", "Library/Home"], ["read", "Library/Home"], ["versions", "Library/Home"], ["read", "Library/Home", "--version", "1"], ["links", "Library/Home"], ["comments", "Library/Review"], ["published"], ["search", "halyard"]]) {
     facts[`may ${args.join(" ")}`] = (await doklin(readerBox, args)).code === 0;
   }
   const denied = {
     edit: [
       ["write", "Library/Drive/denied"], ["write", "Library/Home", "--force"], ["write", "Library/Drive/denied", "--dry-run"],
       ["edit", "Library/Home", "--find", "Welcome", "--replace", "Hello"], ["mv", "Library/Home", "Library/Away"], ["rm", "Library/Home"], ["rm", "Library/Home", "--dry-run"],
+      ["revert", "Library/Home", "--to", "1", "--if-rev", "1"],
     ],
     comment: [["comment", "Library/Home", "--on", "Welcome", "-m", "hi"], ["reply", "Library/Review", "k3m9x2", "-m", "hi"], ["comment", "rm", "Library/Review", "k3m9x2"]],
     publish: [["publish", "Library/Scratch"], ["publish", "Library/Scratch", "--dry-run"], ["unpublish", "Library/Home"]],
@@ -2718,6 +2759,9 @@ await check("a worker that is behind: a route it does not know, or a method, is 
   const ls = await doklin(behindBox, ["ls"]);
   const read = await doklin(behindBox, ["read", "Library/Home"]);
   const tags = await doklin(behindBox, ["tags"]);
+  const versions = await doklin(behindBox, ["versions", "Library/Home"]);
+  const earlier = await doklin(behindBox, ["read", "Library/Home", "--version", "1"]);
+  const revert = await doklin(behindBox, ["revert", "Library/Home", "--to", "1", "--if-rev", "2"]);
   const drive = await doklin(behindBox, ["drive", "ls", "Library"]);
   const fromView = behind.asked.length;
   const view = await doklin(behindBox, ["write", "Library/Home", "--view", "--force"], { input: '<view v="1">\n</view>\n' });
@@ -2729,6 +2773,7 @@ await check("a worker that is behind: a route it does not know, or a method, is 
     "ls too": refused(ls, 7, /too old/),
     "a method it does not know": refused(read, 7, /too old/),
     "tags too": refused(tags, 7, /too old/),
+    "a worker from before versions: the list, one read and a revert": [versions, earlier, revert].every((r) => refused(r, 7, /too old/)),
     "a worker without the Drive: drive is exit 7 too": refused(drive, 7, /too old/),
     "a worker from before views: --view is exit 7, and never a write of the note": refused(view, 7, /too old/) && same(viewAsked, ["PUT view"]),
   };

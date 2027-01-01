@@ -52,6 +52,7 @@ import {
   type Rev,
   type Saved,
 } from "../backend";
+import type { VersionAt } from "../versions";
 import { MD_EXT_RE, htmlSiblingOf, metaFileOf, parseEntityMeta, viewFileOf } from "../metaFile";
 import { KEEPALIVE_BYTES, Refused, Unreachable, ask, askJson, send } from "./http";
 import { conflictCopyNames, mergeMeta, mergeText } from "./merge";
@@ -376,6 +377,46 @@ export class Saving {
     const place = this.placed(path);
     await ask("DELETE", `/api/web/view?space=${encodeURIComponent(place.space)}&path=${encodeURIComponent(place.path)}`, { again: true });
     await this.ws.reread([place.space]);
+  }
+
+  /** Put an earlier version of a note back (`POST /api/web/restore`): what
+   *  waits goes first, so that it is a version too. Resolves to the version
+   *  it replaced. */
+  async restore(path: string, version: { space: string; rev: number }): Promise<VersionAt> {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+      await this.flush(path);
+      const place = this.placed(path);
+      const was = this.ws.stored(path);
+      if (!was) throw new Error(`There is no document at ${this.ws.rel(path) ?? path}.`);
+      const beside = (file: string) => {
+        const at = this.ws.stored(file);
+        return at && `${at.fid}/${at.file.hash}`;
+      };
+      const replaced: VersionAt = {
+        ts: was.file.mtime ?? Date.now(),
+        hash: was.file.hash,
+        path: was.file.path,
+        kept: { space: was.space, file: was.fid, rev: was.file.rev, meta: beside(metaFileOf(path)), view: beside(viewFileOf(path)) },
+      };
+      try {
+        const body = { space: place.space, path: place.path, version: { space: version.space, rev: version.rev }, ifRev: was.file.rev };
+        await ask("POST", "/api/web/restore", { body, again: true });
+      } catch (e) {
+        if (!(e instanceof Refused && e.status === 409)) throw e;
+        // It moved on, and the list held here does not say so yet.
+        await this.ws.reread([place.space]);
+        continue;
+      }
+      await this.ws.reread([place.space]);
+      return replaced;
+    }
+    throw new Error("It kept changing somewhere else.");
+  }
+
+  /** When a text that still waits to be sent was last handed over; null when
+   *  none waits. */
+  typedAt(path: string): number | null {
+    return this.held.get(path)?.out != null ? (this.docs.get(path)?.savedAt ?? null) : null;
   }
 
   exists(path: string): boolean {

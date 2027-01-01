@@ -37,6 +37,7 @@
 //              GET    /api/agent/links?path=[&from=1][&to=1][&after=]
 //              GET    /api/agent/pages[?after=]
 //              GET    /api/agent/tags
+//              GET    /api/agent/versions?path=[&rev=][&clean=1]  a note's versions, or what one said
 //   edit       PUT    /api/agent/doc?path=&v=[&force=1][&dry=1]      if-rev: <n> | *
 //              DELETE /api/agent/doc?path=&v=[&dry=1]
 //              PUT    /api/agent/view?path=[&force=1][&dry=1]     if-rev: <n> | *
@@ -45,6 +46,7 @@
 //                                                   index of links is read up first, nothing moved (linkRewrite.ts)
 //              POST   /api/agent/links              {from, to, kind, after?}: the links around a move
 //                                                   that was made, from where its answer left off
+//              POST   /api/agent/versions           {path, to, dryRun?}: put a version back   if-rev: <n>
 //              POST   /api/agent/tag                {path, set: {<tag>: value | null}, dryRun?}
 //              POST   /api/agent/tags               {name, values, dryRun?}: a tag, or values, added
 //   comment    POST   /api/agent/comments           {path, on, body, v?, dryRun?} | {path, thread, body, dryRun?}
@@ -86,6 +88,7 @@ import { getLinks, postLinks } from "./agentLinks";
 import { deletePage, getPages, putPage } from "./agentPages";
 import { getTags, postTag, postTags } from "./agentTags";
 import { Places } from "./agentPlace";
+import { getVersions, postVersions } from "./agentVersions";
 import {
   AGENT_TOKEN_ID_RE,
   MAX_AGENT_CODE_TTL_MS,
@@ -191,6 +194,7 @@ const ROUTES: Record<string, Partial<Record<string, [Scope, Handler, PathIn]>>> 
   pages: { GET: ["read", getPages, "self"], PUT: ["publish", putPage, "body"], DELETE: ["publish", deletePage, "self"] },
   tags: { GET: ["read", getTags, "self"], POST: ["edit", postTags, "self"] },
   tag: { POST: ["edit", postTag, "body"] },
+  versions: { GET: ["read", getVersions, "query"], POST: ["edit", postVersions, "body"] },
   calls: { GET: ["read", handleCalls, "self"], PUT: ["read", handleCalls, "self"], DELETE: ["read", handleCalls, "self"] },
 };
 

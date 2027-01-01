@@ -170,6 +170,7 @@ const folderName = (name: string): string =>
     .replace(/^\.+|\.+$/g, "") || "Workspace";
 
 const join = (dir: string, rel: string): string => (dir === "" ? rel : rel === "" ? dir : `${dir}/${rel}`);
+const DOCUMENT_EXT_RE = /\.(md|markdown|mdown|mkd|html)$/i;
 const nameIn = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 const dirIn = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const byName = <T extends { name: string }>(a: T, b: T): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -602,29 +603,15 @@ export class Workspace {
     return null;
   }
 
-  /** Each document's automatic tags as the lists held here say them
-   *  (`factsOf`, src/tags.ts), under the path of every file it is made of:
-   *  a note's markdown and its html are one document (`facts_by_file`,
-   *  engine/src/cloud/status.rs — change both). A page's writes are sent as
-   *  they are made, so nothing here is unsynced. */
-  facts(): Map<string, DocFacts> {
-    const documents = new Map<string, { path: string; file: ManifestFile }[]>();
-    for (const section of this.sections.values()) {
-      if (!section.placed) continue;
-      for (const { file } of section.files.values()) {
-        const path = `${this.root}/${shownPath(section.at, file.path)}`;
-        const ext = /\.(md|markdown|mdown|mkd|html)$/i.exec(path);
-        if (!ext) continue;
-        const key = path.slice(0, ext.index).toLowerCase();
-        documents.set(key, [...(documents.get(key) ?? []), { path, file }]);
-      }
-    }
-    const out = new Map<string, DocFacts>();
-    for (const files of documents.values()) {
-      const facts = factsOf(files.map((f) => f.file));
-      for (const f of files) out.set(f.path, facts);
-    }
-    return out;
+  /** The automatic tags of the document at `abs` as the list held here says
+   *  them (`factsOf`, src/tags.ts): a note's markdown and its html are one
+   *  document (`facts_by_file`, engine/src/cloud/status.rs — change both). */
+  facts(abs: string): DocFacts | null {
+    const found = this.fileAt(abs);
+    if (!found) return null;
+    const stem = (path: string) => path.replace(DOCUMENT_EXT_RE, "").toLowerCase();
+    const files = [...found.section.files.values()].map((entry) => entry.file);
+    return factsOf(files.filter((f) => DOCUMENT_EXT_RE.test(f.path) && stem(f.path) === stem(found.entry.file.path)));
   }
 
   /* ---------- Reading ---------- */

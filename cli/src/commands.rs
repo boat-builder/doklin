@@ -804,6 +804,10 @@ fn read_meta(reply: &Reply) -> Value {
     if let Some(service) = reply.header("x-doklin-from") {
         meta["from"] = json!(service);
     }
+    // An earlier version, and the one the document is at.
+    if let Some(now) = reply.header("x-doklin-now").and_then(|r| r.parse::<u64>().ok()) {
+        meta["now"] = json!(now);
+    }
     meta
 }
 
@@ -812,8 +816,16 @@ pub fn read(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     args.at_most(1)?;
     let version = version_flag(args)?;
     let view = view_flag(args)?;
+    let earlier = args.count("version", "a version's number")?.map(|n| n.to_string());
+    if earlier.is_some() && (view || version == Some("html")) {
+        return Err(Failure::usage("--version is an earlier text of the note, so it goes with neither --view nor --html"));
+    }
     let s = session(ctx)?;
-    let part = if view { Part::View } else { Part::Version(version) };
+    let part = match &earlier {
+        Some(rev) => Part::Earlier(rev),
+        None if view => Part::View,
+        None => Part::Version(version),
+    };
     let mut query = vec![("path", path)];
     query.extend(part.query());
     if args.has("clean") {
@@ -845,6 +857,10 @@ fn read_words(meta: &Value) -> String {
     if text(meta, "kind") == "view" {
         return format!("{} · its custom view · revision {}", text(meta, "path"), meta["rev"]);
     }
+    if let Some(now) = meta.get("now") {
+        let at = if *now == meta["rev"] { "what it says now".to_string() } else { format!("it is at version {} now", now) };
+        return format!("{} · version {} · {}", text(meta, "path"), meta["rev"], at);
+    }
     let what = match meta.get("version").and_then(Value::as_str) {
         Some("html") => format!("{} · html, from before custom views (doklin help html)", text(meta, "path")),
         Some(v) => format!("{} · {}", text(meta, "path"), version_word(v)),
@@ -857,6 +873,104 @@ fn read_words(meta: &Value) -> String {
         None => String::new(),
     };
     format!("{} · revision {}{}{}{}", what, meta["rev"], behind, view, from)
+}
+
+/* ---------- versions, revert ---------- */
+
+/// Who wrote a version: "Maya Chen", "Scout (agent)".
+fn author_of(version: &Value) -> String {
+    let name = version.get("byName").and_then(Value::as_str).unwrap_or("somebody");
+    if version.get("agent").is_some() { format!("{} (agent)", name) } else { name.to_string() }
+}
+
+pub fn versions(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let path = args.need(0, "which document — doklin versions <doc>")?;
+    args.at_most(1)?;
+    let s = session(ctx)?;
+    let v = s.client.send("GET", "versions", &[("path", path)], &[], None)?.json()?;
+    ctx.answer(&v, || versions_words(&v));
+    Ok(())
+}
+
+/// A line a version, newest first, in columns: its number, whether it is
+/// what the document says now, who wrote it and when, then its name or the
+/// version it put back.
+fn versions_words(v: &Value) -> String {
+    let rows: Vec<&Value> = v["versions"].as_array().into_iter().flatten().collect();
+    let number = |row: &Value| row["rev"].as_u64().unwrap_or(0).to_string();
+    let wide = |words: &mut dyn Iterator<Item = String>| words.map(|w| w.chars().count()).max().unwrap_or(0);
+    let (numbers, names) = (wide(&mut rows.iter().map(|r| number(r))), wide(&mut rows.iter().map(|r| author_of(r))));
+    let mut lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let mut line = format!(
+                "{:<numbers$}  {:<3}  {:<names$}  {}",
+                number(row),
+                if row.get("now").is_some() { "now" } else { "" },
+                author_of(row),
+                when(row["at"].as_u64().unwrap_or(0))
+            );
+            if let Some(name) = row.get("name").and_then(Value::as_str) {
+                line.push_str(&format!("  “{}”", name));
+            }
+            if let Some(from) = row.get("from") {
+                line.push_str(&format!("  (says what version {} said)", from));
+            }
+            line
+        })
+        .collect();
+    if rows.len() < 2 {
+        lines.push(format!("No earlier version of {} is kept yet.", text(v, "path")));
+    }
+    lines.join("\n")
+}
+
+pub fn revert(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let path = args.need(0, "which document — doklin revert <doc> --to <n> --if-rev <current>")?;
+    args.at_most(1)?;
+    let to = args.count("to", "a version's number")?.ok_or_else(|| Failure::usage("say which version to put back: --to <n> (doklin versions lists them)"))?;
+    let if_rev = args.count("if-rev", "the number of the version that is there now")?;
+    let s = session(ctx)?;
+    let Some(if_rev) = if_rev else {
+        let listed = s.client.send("GET", "versions", &[("path", path)], &[], None)?.json()?;
+        let now = &listed["versions"][0];
+        return Err(Failure::usage(format!(
+            "Say which version is there as you see it: --if-rev {} ({}, {}). Then nothing newer is replaced without you knowing.",
+            now["rev"],
+            author_of(now),
+            when(now["at"].as_u64().unwrap_or(0))
+        )));
+    };
+    let mut body = json!({ "path": path, "to": to });
+    if ctx.dry_run {
+        body["dryRun"] = json!(true);
+    }
+    let v = s.client.send("POST", "versions", &[], &[("if-rev", &if_rev.to_string())], Some(Body::Json(&body)))?.json()?;
+    ctx.answer(&v, || reverted_words(&v, ctx.dry_run));
+    Ok(())
+}
+
+/// The sentences for what a revert did, from the worker's answer.
+fn reverted_words(v: &Value, dry: bool) -> String {
+    let path = text(v, "path");
+    if v.get("unchanged").is_some() {
+        return format!("{} already says what version {} said — nothing was written.", path, v["to"]);
+    }
+    let mut out = if dry {
+        format!("{} would say what version {} said, as version {}.\nVersion {} would stay in its history.", path, v["to"], v["rev"], v["was"])
+    } else {
+        format!("{} now says what version {} said. This is version {}.\nVersion {} is still in its history.", path, v["to"], v["rev"], v["was"])
+    };
+    if let Some(view) = v.get("view") {
+        let (fits, misfits) = if dry {
+            ("Its custom view would fit it.", "Its custom view would not fit it:")
+        } else {
+            ("Its custom view fits it.", "Its custom view does not fit it:")
+        };
+        out.push_str(&fit_words(view, fits, misfits));
+    }
+    out.push_str(&note_words(v));
+    out
 }
 
 /* ---------- write, edit, mv, rm ---------- */
@@ -1010,16 +1124,19 @@ fn capitalize(s: &str) -> String {
 enum Part<'a> {
     Version(Option<&'a str>),
     View,
+    /// What the note said at an earlier version, by its number.
+    Earlier(&'a str),
 }
 
 impl<'a> Part<'a> {
-    /// The route that answers it: a view has its own, so a worker from
-    /// before views says it is too old (exit 7) rather than taking the view
-    /// for the note's text.
+    /// The route that answers it: a view has its own, and so have earlier
+    /// versions, so a worker from before them says it is too old (exit 7)
+    /// rather than taking either for the note's text.
     fn route(self) -> &'static str {
         match self {
             Part::Version(_) => "doc",
             Part::View => "view",
+            Part::Earlier(_) => "versions",
         }
     }
 
@@ -1028,6 +1145,7 @@ impl<'a> Part<'a> {
         match self {
             Part::Version(Some(v)) => Some(("v", v)),
             Part::Version(None) | Part::View => None,
+            Part::Earlier(rev) => Some(("rev", rev)),
         }
     }
 }

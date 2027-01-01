@@ -53,6 +53,7 @@ use super::remote::{
 use super::scan::{hash16, now_ms, read_file_checked, read_json, rel_path, write_json};
 use super::layout;
 use super::located::Located;
+use super::kept;
 use super::notices::{self, Notices};
 use super::space::{self, split_name, DocName, Reach, SpaceMarker, LIBRARY, LIBRARY_DIR, MY_FILES_DIR, SHARED_DIR};
 use super::status::{
@@ -62,9 +63,8 @@ use super::status::{
     EV_SPACE_MOVED,
 };
 use super::tags::{DocFacts, TagOp};
-use super::unit::{lock, Ctx, FileState, MovedOut, PendingPublic, PublicOp, Survey, Unit, UnitConfig};
-use super::versions::{VersionsIndex, MIRROR_EVERY};
-use crate::versions::store::Snapshot as VersionSnapshot;
+use super::unit::{lock, Arrival, Ctx, FileState, MovedOut, PendingPublic, PublicOp, Survey, Unit, UnitConfig};
+use super::versions::MIRROR_EVERY;
 
 /* ---------- Tunables ---------- */
 
@@ -210,28 +210,12 @@ pub enum EngineCmd {
         op: TagOp,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// The cloud version store, for the history rail's read-through: what
-    /// the bucket holds, one mirrored snapshot, one mirrored version's bytes.
-    /// `rel` is a workspace-relative path in the section whose store is
-    /// meant — every section has its own.
-    VersionsIndex {
-        rel: String,
-        reply: oneshot::Sender<Result<Option<VersionsIndex>, String>>,
-    },
-    VersionSnapshot {
-        rel: String,
-        id: String,
-        reply: oneshot::Sender<Result<VersionSnapshot, String>>,
-    },
+    /// How far back the bucket keeps the version store of a section: the one
+    /// the workspace-relative path `rel` is in.
     SetCloudHorizon {
         rel: String,
         days: Option<u32>,
         reply: oneshot::Sender<Result<(), String>>,
-    },
-    VersionBlob {
-        rel: String,
-        hash: String,
-        reply: oneshot::Sender<Result<Vec<u8>, String>>,
     },
     /// Share the folder or the document at `path` (absolute) with `members`
     /// (member ids). It stays where it is. Something shared already gets
@@ -308,6 +292,13 @@ pub enum EngineCmd {
     /// files' workspace-relative paths.
     Facts {
         reply: oneshot::Sender<Result<BTreeMap<String, DocFacts>, String>>,
+    },
+    /// `cloud_facts_of`: those of the one document at `rel`
+    /// (workspace-relative). None for a path in no section, or with no
+    /// document at it.
+    FactsOf {
+        rel: String,
+        reply: oneshot::Sender<Result<Option<DocFacts>, String>>,
     },
     /// `cloud_linkers`: what says which notes link to the document at `rel`
     /// (workspace-relative) reads. None for a path in no section.
@@ -1116,6 +1107,13 @@ impl<R: Remote> Engine<R> {
         facts_by_file(self.units.values().flat_map(|unit| unit.recent(me)))
     }
 
+    /// `cloud_facts_of`: the same, of the one document at `ws_rel`.
+    pub(crate) fn facts_at(&self, ws_rel: &str) -> Option<DocFacts> {
+        let (section, rel) = self.place(ws_rel)?;
+        let me = self.me.as_deref().unwrap_or("");
+        facts_by_file(self.units.get(&section)?.recent_of(&rel, me)).into_values().next()
+    }
+
     /// `cloud_linkers`: where every section is on this device, and the
     /// document at `ws_rel` with the ids of its files — what the walk that
     /// says which notes link to it reads (`links::linkers`). The walk is not
@@ -1262,6 +1260,12 @@ impl<R: Remote> Engine<R> {
             root: self.root_key(),
             task,
         }
+    }
+
+    /// Where a note's history is asked for, beside the task
+    /// (`versions_history`).
+    pub(crate) fn history_desk(&self, task: Option<mpsc::UnboundedSender<EngineCmd>>) -> kept::Desk<R> {
+        kept::Desk::new(self.remote.clone(), self.located.clone(), self.cfg.domain.clone(), task)
     }
 
     /// Ask for the directory again when one of `rows` is from somebody this
@@ -2186,8 +2190,14 @@ impl<R: Remote> Engine<R> {
                 (m.fid.clone(), MovedOut { to: m.to.clone(), landed })
             })
             .collect();
-        let moved_in: HashMap<String, String> =
-            moves.iter().filter(|m| m.to == unit.id).map(|m| (m.path.clone(), m.fid.clone())).collect();
+        let moved_in: HashMap<String, Arrival> = moves
+            .iter()
+            .filter(|m| m.to == unit.id)
+            .map(|m| {
+                let rev = self.units.get(&m.from).map_or(0, |from| from.state.manifest.rev_of(&m.fid));
+                (m.path.clone(), Arrival { file_id: m.fid.clone(), rev })
+            })
+            .collect();
         let elsewhere: HashSet<String> = self.units.values().flat_map(|other| other.state.manifest.files.keys().cloned()).collect();
         let ws_root = self.root_key();
         let own_edits: HashSet<String> =
@@ -4315,31 +4325,8 @@ impl<R: Remote> Engine<R> {
                         let _ = reply.send(self.queue_tag(op));
                         cycle_now = true;
                     }
-                    Some(EngineCmd::VersionsIndex { rel, reply }) => {
-                        let unit = self.place(&rel).map(|(id, _)| id);
-                        let found = match unit.and_then(|id| self.units.get_mut(&id)) {
-                            Some(unit) => unit.versions_index().await,
-                            None => None,
-                        };
-                        let _ = reply.send(Ok(found));
-                    }
-                    Some(EngineCmd::VersionSnapshot { rel, id, reply }) => {
-                        let found = match self.place(&rel).and_then(|(unit, _)| self.units.get(&unit)) {
-                            Some(unit) => unit.version_snapshot(&id).await,
-                            None => None,
-                        };
-                        let _ = reply
-                            .send(found.ok_or_else(|| "that version isn't reachable right now".to_string()));
-                    }
                     Some(EngineCmd::SetCloudHorizon { rel, days, reply }) => {
                         let _ = reply.send(self.set_cloud_horizon(&rel, days).await);
-                    }
-                    Some(EngineCmd::VersionBlob { rel, hash, reply }) => {
-                        let got = match self.place(&rel).and_then(|(unit, _)| self.units.get(&unit)) {
-                            Some(unit) => unit.version_blob(&hash).await.map_err(|e| e.to_string()),
-                            None => Err("that version isn't reachable right now".to_string()),
-                        };
-                        let _ = reply.send(got);
                     }
                     Some(EngineCmd::Share { path, members, reply }) => {
                         let made = self.share(Path::new(&path), &members).await;
@@ -4397,6 +4384,9 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::Facts { reply }) => {
                         let _ = reply.send(Ok(self.facts()));
+                    }
+                    Some(EngineCmd::FactsOf { rel, reply }) => {
+                        let _ = reply.send(Ok(self.facts_at(&rel)));
                     }
                     Some(EngineCmd::Linkers { rel, reply }) => {
                         let _ = reply.send(Ok(self.linkers_ask(&rel)));

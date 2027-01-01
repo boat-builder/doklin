@@ -14,6 +14,7 @@ use serde_json::json;
 use super::manifest::{Beat, Change, ListPage, PollResponse, SpaceEntry, SpaceKind, Stored};
 use super::pace::{Limits, Usage};
 use super::push::SignUp;
+use super::kept::NoteHistory;
 use super::versions::VersionsIndex;
 
 /* ---------- What the worker knows ---------- */
@@ -845,6 +846,20 @@ pub trait Remote: Send + Sync + 'static {
 
     /// `GET /api/auth/agents/tags`: this person's tags on one note.
     fn agent_tags(&self, space: &str, file: &str) -> impl std::future::Future<Output = RemoteResult<Vec<AgentTag>>> + Send;
+
+    /// `GET /api/history`: the versions the domain keeps of a note, newest
+    /// first, in every section this person can open. `NotFound` for a file
+    /// that is no note there, and from a worker from before this.
+    fn note_history(&self, space: &str, file: &str) -> impl std::future::Future<Output = RemoteResult<NoteHistory>> + Send;
+
+    /// `PUT /api/history/name`: call a version something, or nothing again.
+    fn name_version(
+        &self,
+        space: &str,
+        file: &str,
+        rev: u64,
+        name: Option<&str>,
+    ) -> impl std::future::Future<Output = RemoteResult<()>> + Send;
 
     /// `PUT /api/push`: this device signs up to be told while its app is
     /// closed — where Apple reaches it, and the key what it is sent is
@@ -1876,6 +1891,28 @@ impl Remote for HttpRemote {
             let res = status_of(request.send().await.map_err(transport_err)?).await?;
             res.json::<Answer>().await.map(|answer| answer.tags).map_err(transport_err)
         }
+    }
+
+    fn note_history(&self, space: &str, file: &str) -> impl std::future::Future<Output = RemoteResult<NoteHistory>> + Send {
+        let request = self.request(reqwest::Method::GET, "history").query(&[("space", space), ("file", file)]);
+        async move {
+            let res = status_of(request.send().await.map_err(transport_err)?).await?;
+            res.json::<NoteHistory>().await.map_err(transport_err)
+        }
+    }
+
+    fn name_version(
+        &self,
+        space: &str,
+        file: &str,
+        rev: u64,
+        name: Option<&str>,
+    ) -> impl std::future::Future<Output = RemoteResult<()>> + Send {
+        let request = self
+            .request(reqwest::Method::PUT, "history/name")
+            .header("content-type", "application/json")
+            .body(json!({ "space": space, "file": file, "rev": rev, "name": name }).to_string());
+        async move { status_of(request.send().await.map_err(transport_err)?).await.map(|_| ()) }
     }
 
     fn push_sign_up(&self, sign_up: &SignUp) -> impl std::future::Future<Output = RemoteResult<()>> + Send {

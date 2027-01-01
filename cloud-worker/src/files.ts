@@ -14,6 +14,9 @@
 //   pages      every public address on the domain, one section's each
 //   mounts     where each share sits in the section it is in
 //
+// What a change writes over a note is kept in the same batch, when it is a
+// version of it (noteVersions.ts).
+//
 // A change says, for each row it writes, the row it was made over: its
 // revision and whether it was gone, or that there was none. The batch
 // checks each before it writes anything, and a row that moved on fails it
@@ -28,6 +31,7 @@
 
 import { BLOB_HASH_RE, MAX_MANIFEST_FILES, MAX_TOMBSTONES, isDocument } from "./layout";
 import type { ManifestFile, Mount, PublicEntry, Tombstone } from "./manifest";
+import { keepStatements } from "./versionKeeping";
 import { webhookStatements, type Teller } from "./webhookFiles";
 import type { WireRow } from "./wire";
 import type { TagDef } from "../../src/tags";
@@ -644,7 +648,8 @@ const foldersOf = (key: string): string[] => {
  *     past them — but for the change's own, which it reads as they are;
  *  3. the section's number goes up, and its counts move by what the change
  *     did, its rows stamped with the new number;
- *  4. each row is as the writer read it, else `stale`;
+ *  4. each row is as the writer read it, else `stale` — and what the notes
+ *     among them say is kept before it is written over (noteVersions.ts);
  *  5. rows whose path changes let go of their old one first, so two files
  *     trading places never meet in the unique index;
  *  6. the rows, written;
@@ -734,6 +739,8 @@ export function changeStatements(db: D1Database, head: Head, set: ChangeSet, now
         .bind(space, JSON.stringify(guards)),
     );
   }
+  statements.push(...keepStatements(db, space, set.rows, now));
+
   // 5. Paths let go of, where a row's path changes.
   const moved = set.rows.filter((r) => r.base !== null).map((r) => r.fid);
   if (moved.length > 0) {

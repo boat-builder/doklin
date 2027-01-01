@@ -430,10 +430,11 @@ function land(
       const routed = await route(index, lifted.picked, ask.to, into);
       if (routed instanceof Refusal) return routed;
       const ids = new Map<string, string>();
+      const revs = new Map(moving.map((e) => [e.fid, e.file.rev]));
       for (const step of routed.plan) {
         const fid = keep && !here.has(step.fid) ? step.fid : newFileId();
         ids.set(step.fid, fid);
-        await tx.write(fid, step.to, lifted.contents.get(step.fid)!, contentTypeOf(step.to));
+        await tx.write(fid, step.to, lifted.contents.get(step.fid)!, contentTypeOf(step.to), fid === step.fid ? revs.get(step.fid) : 0);
       }
       return { label: routed.label, ids: [...ids] };
     },
