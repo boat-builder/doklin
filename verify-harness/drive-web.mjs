@@ -16,7 +16,10 @@
 //     origin on the same site;
 //   - signing out takes the cookie and what the page kept;
 //   - a stored copy is kept by the browser and not asked for twice, and
-//     after signing out it is asked of the worker again, and refused.
+//     after signing out it is asked of the worker again, and refused;
+//   - a Drive file that was opened (a picture, a page, a PDF, a sound) opens again,
+//     after a reload and in another tab too, without one request for its
+//     bytes or for a link to them, and signing out forgets both.
 //
 // And the browser version itself, as the web directory serves it at /app
 // (app.html, src/web/) — the page a release ships, not a development build:
@@ -348,6 +351,50 @@ async function deviceCode() {
   });
   if (made.status !== 201) throw new Error(`could not mint a device code: ${made.status}`);
   return `dkln-${body.slice(0, 5)}-${body.slice(5, 10)}-${body.slice(10, 15)}-${body.slice(15)}`;
+}
+/** A file of the owner's in Library's Drive: its row. */
+async function driveFile(name, bytes) {
+  const { upload } = await (await owner("/api/drive/uploads", { method: "POST", json: { folder: "", name, size: bytes.length } })).json();
+  await owner(`/api/drive/uploads/${upload.id}/parts/1`, { method: "PUT", body: bytes, headers: { "content-length": String(bytes.length) } });
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  return (await (await owner(`/api/drive/uploads/${upload.id}/commit`, { method: "POST", json: { sha256 } })).json()).file;
+}
+/** A PDF of one empty page, with `room` bytes in it that nothing draws, so
+ *  that it is read in pieces. */
+function pdfOf(room) {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
+    `<< /Length ${room} >>\nstream\n${"x".repeat(room)}\nendstream`,
+  ];
+  let out = "%PDF-1.4\n";
+  const at = objects.map((body, i) => {
+    const offset = out.length;
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return offset;
+  });
+  const table = out.length;
+  const rows = at.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  return Buffer.from(`${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${rows}trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`);
+}
+/** A sound of `seconds` of silence. */
+function wavOf(seconds) {
+  const bytes = 8000 * seconds;
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + bytes, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(8000, 24);
+  head.writeUInt32LE(8000, 28);
+  head.writeUInt16LE(1, 32);
+  head.writeUInt16LE(8, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(bytes, 40);
+  return Buffer.concat([head, Buffer.alloc(bytes, 128)]);
 }
 /** A page of the domain to stand on. */
 const HOME = `${ORIGIN}/robots.txt`;
@@ -718,10 +765,8 @@ async function driveApp(name) {
   /* 5b — an HTML file of the Drive: its page, in the viewer */
   stage = "an HTML file of the Drive";
   const pageBytes = Buffer.from(`<!doctype html><meta charset="utf-8"><title>Tracker</title><h1>Launch tracker, ${name}</h1><p id="ran">no</p><script>document.getElementById("ran").textContent = "yes";</script>`);
-  const started = await (await owner("/api/drive/uploads", { method: "POST", json: { folder: "", name: `tracker ${name}.html`, size: pageBytes.length } })).json();
-  await owner(`/api/drive/uploads/${started.upload.id}/parts/1`, { method: "PUT", body: pageBytes, headers: { "content-length": String(pageBytes.length) } });
-  const committed = await (await owner(`/api/drive/uploads/${started.upload.id}/commit`, { method: "POST", json: { sha256: createHash("sha256").update(pageBytes).digest("hex") } })).json();
-  await page.evaluate((hash) => (location.hash = hash), `w=${wsId}&f=${committed.file.id}`);
+  const tracker = await driveFile(`tracker ${name}.html`, pageBytes);
+  await page.evaluate((hash) => (location.hash = hash), `w=${wsId}&f=${tracker.id}`);
   const drivePage = page.frameLocator('[data-testid="dv-html"]');
   const heading = await drivePage.locator("h1").innerText({ timeout: 30_000 }).catch((e) => `nothing: ${String(e).split("\n")[0]}`);
   const frameSrc = (await page.getAttribute('[data-testid="dv-html"]', "src").catch(() => null)) ?? "";
@@ -3268,8 +3313,50 @@ async function driveCache() {
     signed.status === 201 && first.status === 200 && second.text === first.text && reached(blob) === before + 1,
     `${reached(blob) - before} request(s) for two reads`,
   );
+
+  // The Drive's files, opened in the app: each once, and then again.
+  const { id: wsId } = (await (await owner("/api/meta")).json()).workspace;
+  const files = [
+    { file: await driveFile("kept.svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="teal"/></svg>')), shown: '.dv-layer[alt="kept.svg"]:not(.is-waiting)' },
+    { file: await driveFile("kept.html", Buffer.from("<!doctype html><title>Kept</title><h1>Kept</h1>")), shown: '[data-testid="dv-html"]', within: "h1" },
+    { file: await driveFile("kept.pdf", pdfOf(3_000_000)), shown: ".dv canvas" },
+    { file: await driveFile("kept.wav", wavOf(60)), shown: ".dv audio", plays: true },
+  ];
+  /** What a file's opening asked of the worker: links made to it, and its bytes. */
+  const askedFor = (file, from) =>
+    answered.slice(from).filter((a) => (a.method === "POST" && a.path.endsWith(`/files/${file.id}/links`)) || (a.path.startsWith("/api/drive/open/") && a.path.includes(`/${file.name}`)) || a.path.includes(`/files/${file.id}/bytes`));
+  /** Open `one` by its link in a page of its own, as a tab or a reload does. */
+  const openIn = async (tab, one) => {
+    const from = answered.length;
+    await tab.goto("about:blank");
+    await tab.goto(`${PLAIN}/app#w=${wsId}&f=${one.file.id}`);
+    await tab.locator(one.shown).first().waitFor({ state: one.plays ? "attached" : "visible", timeout: 60_000 });
+    if (one.plays) await tab.waitForFunction((sel) => (document.querySelector(sel)?.readyState ?? 0) >= 4, one.shown, { timeout: 30_000 });
+    if (one.within) await tab.frameLocator(one.shown).locator(one.within).waitFor({ timeout: 30_000 });
+    await tab.waitForTimeout(500);
+    return askedFor(one.file, from);
+  };
+  const linksHeld = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("doklin:web:view-links") ?? "{}")).map((held) => held.url));
+  for (const one of files) {
+    const opened = await openIn(page, one);
+    const again = await openIn(page, one);
+    const tab = await context.newPage();
+    const elsewhere = await openIn(tab, one);
+    await tab.close();
+    say(
+      `${one.file.name} is downloaded when it is opened, and not when it is opened again, here or in another tab`,
+      opened.length > 0 && again.length === 0 && elsewhere.length === 0,
+      `${opened.length}, then ${again.length}, then ${elsewhere.length} request(s)`,
+    );
+  }
+  const [link] = await linksHeld();
+  const askedOf = reached(new URL(link).pathname);
+
+  await page.goto(`${PLAIN}/robots.txt`);
   const out = await ask("/api/auth/session", { method: "DELETE" });
   await page.waitForTimeout(300);
+  await ask(new URL(link).pathname);
+  say("signing out forgets the links to them, and what was kept of them", (await linksHeld()).length === 0 && reached(new URL(link).pathname) === askedOf + 1, `${(await linksHeld()).length} link(s), ${reached(new URL(link).pathname) - askedOf} request(s)`);
   const after = await ask(blob);
   say(
     "after signing out the copy is asked of the worker again, and refused",
