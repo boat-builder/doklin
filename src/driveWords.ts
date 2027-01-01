@@ -539,6 +539,10 @@ export const cantPreview = (name: string, mac: boolean): string =>
 
 export const COPY_LINK = "Copy link";
 export const NOTE_LINK_COPIED = "Link copied. Paste it into a note.";
+/** What an agent's `doklin drive` takes: "drive:Library/Brand/logo.svg". */
+export const COPY_PATH = "Copy path";
+/** The path whole, as it was copied. */
+export const notePathCopied = (path: string): string => `Path copied: ${path}`;
 /** A version's own link, in Details and the Versions menu: "Copy a link to version 4". */
 export const copyVersionLink = (version: number): string => `Copy a link to version ${version}`;
 export const USED_IN = "Used in";

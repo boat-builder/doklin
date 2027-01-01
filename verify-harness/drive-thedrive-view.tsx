@@ -167,6 +167,11 @@ file(GROWTH, "", "q3-numbers.xlsx", "sheet", "none", 420_000, 3, ARJUN, now - 2 
 const kit = "s-partner0";
 shares.set(kit, { id: kit, kind: "folder", name: "Partner kit", by: ME, owner: ME, people: [MAYA, ARJUN], parent: MINE, folder: "" });
 file(kit, "", "one-pager.pdf", "pdf", "pdf", 640_000, 2, ME, now - 6 * DAY);
+// A share inside a folder of a share.
+const print = folder(kit, "", "Print");
+const posters = "s-posters0";
+shares.set(posters, { id: posters, kind: "folder", name: "Posters", by: ME, owner: ME, people: [MAYA], parent: kit, folder: print });
+file(posters, "", "spring.pdf", "pdf", "pdf", 900_000, 1, ME, now - 3 * DAY);
 const pricingShare = "s-pricing0";
 const pricing = file(pricingShare, "", "pricing.pdf", "pdf", "pdf", 640_000, 3, ME, now - 5 * 3600_000);
 shares.set(pricingShare, { id: pricingShare, kind: "file", name: "pricing.pdf", by: ME, owner: ME, people: [MAYA], parent: MINE, folder: "" });
@@ -228,6 +233,8 @@ const trailOf = (folderId: string) => {
   for (let at = folders.get(folderId); at; at = folders.get(at.parent)) trail.unshift({ id: at.id, name: at.name });
   return trail;
 };
+/** `?paths=0`: a worker from before the places said their paths. */
+const pathed = <T extends { path?: string }>(place: T): T => (params.get("paths") === "0" ? { ...place, path: undefined } : place);
 const shareOut = ({ parent: _p, folder: _f, withMe: _m, ...s }: DriveShare & { parent: string; folder: string; withMe?: boolean }): DriveShare => {
   const f = s.kind === "file" ? [...files.values()].find((r) => r.space === s.id) : undefined;
   return { ...s, file: f ? plain(f) : undefined };
@@ -410,13 +417,14 @@ const drive: DriveBackend = {
   resolveThread: comments.resolveThread,
   removeThread: comments.removeThread,
   state: async () => (params.get("old") === "1" ? { state: "needs-worker" } : { state: "ready", limits: { maxFileBytes: 10e9, capBytes: 100e9, partBytes: 50e6 } }),
+  // A second library of one name has a number in its path, as the worker gives it.
   places: async () => ({
     sections: [
-      { space: "", kind: "library", name: "Library", people: [] },
-      { space: MINE, kind: "private", name: "My files", people: [ME] },
-      { space: GROWTH, kind: "team", name: "Growth team", people: [ME, MAYA, ARJUN] },
-    ],
-    shared: [...shares.values()].filter((s) => s.withMe).map(shareOut),
+      { space: "", kind: "library" as const, name: "Library", people: [], path: "drive:Library" },
+      { space: MINE, kind: "private" as const, name: "My files", people: [ME], path: "drive:My files" },
+      { space: GROWTH, kind: "team" as const, name: "Growth team", people: [ME, MAYA, ARJUN], path: "drive:Growth team 2" },
+    ].map(pathed),
+    shared: [...shares.values()].filter((s) => s.withMe).map((s) => pathed({ ...shareOut(s), path: `drive:Shared with me/${s.name}` })),
   }),
   folders: async (_r, space) => [...folders.values()].filter((f) => f.space === space && liveFolder(f)).map(({ space: _s, deletedWith: _w, ...f }) => f),
   list: async (_r, space, inFolder, after) => {
@@ -800,7 +808,7 @@ function Frame() {
           focusToken={focusToken}
           tagList={tags}
           people={people.filter((p) => p.person === null).map((p) => ({ id: p.id, name: p.name, gone: false }))}
-          agents={[{ id: AGENT, name: "Claude", gone: false }]}
+          bots={[{ id: AGENT, name: "Claude", gone: false }]}
           me={{ id: ME, name: "Sherin", gone: false }}
           drive={{
             side: mode,

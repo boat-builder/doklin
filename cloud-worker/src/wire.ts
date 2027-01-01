@@ -753,12 +753,16 @@ export type DriveShare = {
   deletedAt?: number;
 };
 
-/** A section with a Drive, as the Drive lists its places. */
-export type DrivePlace = { space: string; kind: "library" | "private" | "team"; name: string; people: string[] };
+/** A section with a Drive, as the Drive lists its places. `path` is what
+ *  *Copy path* starts with for what is in it: where it is as an agent's
+ *  `doklin drive` names it, after `drive:` (`drive:Library`). Absent from a
+ *  worker before 76. */
+export type DrivePlace = { space: string; kind: "library" | "private" | "team"; name: string; people: string[]; path?: string };
 
 /** `GET /api/drive/places`: the sections with a Drive the caller can open,
- *  and what others shared with them that they open through no section. */
-export type DrivePlaces = { sections: DrivePlace[]; shared: DriveShare[] };
+ *  and what others shared with them that they open through no section, each
+ *  with its `path` as a section has its own. */
+export type DrivePlaces = { sections: DrivePlace[]; shared: (DriveShare & { path?: string })[] };
 
 /** One version of a Drive file: `version` is the number people see, `id`
  *  what the bucket and the caches are keyed by, `madeFrom` the number Make

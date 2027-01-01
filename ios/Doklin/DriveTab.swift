@@ -181,6 +181,7 @@ struct DriveSharedScreen: View {
                         DriveItemMenu(
                             item: item, workspace: workspace, acting: acting,
                             share: DriveShareTarget.of(item, here: nil, workspace: workspace, desk: desk),
+                            path: desk.path(of: item, way: [], in: workspace.drive),
                             open: { open(item) }
                         )
                     }
