@@ -13775,14 +13775,23 @@ await test("drive: a link for another tool — an address that hands one version
   // A `view` link is an app's own player's: shorter, and listed nowhere.
   const view = (await links({ kind: "view", hours: 72 }, alice)).json.link;
   assert.deepEqual([view.kind, view.version, view.until - view.at, view.by], ["view", 3, 6 * HOUR, ALICE.id]);
-  assert.equal((await open(view)).status, 200);
+  // A browser keeps what it shows until the link's time is up, and no longer; what it saves, never.
+  const keptFor = async (query) => (await open(view, { query })).headers.get("cache-control");
+  const seconds = Number(/^private, max-age=(\d+), immutable, no-transform$/.exec(await keptFor(""))?.[1]);
+  assert.ok(seconds > 6 * 3600 - 60 && seconds <= 6 * 3600, `kept ${seconds} s`);
+  db.run("UPDATE drive_links SET until = ? WHERE id = ?", Date.now() + 90_500, view.id);
+  assert.match(await keptFor(""), /^private, max-age=(90|89), immutable, no-transform$/);
+  assert.equal(await keptFor("?dl=1"), "private, no-store, no-transform");
+  // Sent again, or made on another device of theirs: the one they have goes on working.
+  const other = (await links({ kind: "view" }, alice, sentAgainHeader)).json.link;
+  assert.deepEqual([(await open(view)).status, (await open(other)).status], [200, 200]);
   // An HTML file's is the page a browser's viewer frames: served as its page, under the sandbox, and saved with ?dl=1.
   const page = await putFile(owner, BRAND.id, "launch tracker.html", "<!doctype html><script>document.title = 'ran'</script>");
   const pageLink = (await owner(`/files/${page.id}/links`, { method: "POST", body: { kind: "view" } })).json.link;
   const framed = await open(pageLink);
   assert.deepEqual(
-    [framed.status, framed.headers.get("content-type"), framed.headers.get("content-security-policy"), framed.headers.get("x-content-type-options"), framed.headers.get("cache-control")],
-    [200, "text/html; charset=utf-8", PAGE_POLICY, "nosniff", "private, no-store, no-transform"],
+    [framed.status, framed.headers.get("content-type"), framed.headers.get("content-security-policy"), framed.headers.get("x-content-type-options")],
+    [200, "text/html; charset=utf-8", PAGE_POLICY, "nosniff"],
   );
   assert.match(framed.headers.get("content-disposition"), /^inline; filename="launch tracker.html"/);
   const saved = await open(pageLink, { query: "?dl=1" });

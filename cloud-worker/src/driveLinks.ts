@@ -11,6 +11,8 @@
 // deleted, and its maker can still open the section the file is in:
 // otherwise 404, the same for every reason. A `view` link is the same thing
 // for an app's own player: shorter, listed nowhere, never handed to anyone.
+// What it answers is the browser's to keep while the link lasts, so a file
+// opened again is not downloaded again: a version never changes.
 
 import { AGAIN_MS } from "./changes";
 import { Refusal } from "./commit";
@@ -71,8 +73,10 @@ export type LinkAsk = { kind: unknown; version?: unknown; hours?: unknown };
 /**
  * Make a link to one version of a file, the current one unless said. The
  * answer is the only time its address is told. `again`: the request is one
- * sent again, so the link its caller made for that version a moment ago,
- * whose address nobody was told, is revoked in the same batch.
+ * sent again, so the download link its caller made for that version a moment
+ * ago, whose address nobody was told, is revoked in the same batch. A `view`
+ * link is left to run out: it is on no list, and another device of its
+ * maker's may be showing the version by it.
  */
 export async function makeLink(
   db: D1Database,
@@ -115,7 +119,7 @@ export async function makeLink(
            SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM drive_files WHERE space_id = ?1 AND id = ?2 AND deleted_at IS NULL)`,
         )
         .bind(section.space, fileId),
-      ...(again
+      ...(again && kind === "download"
         ? [
             db
               .prepare(
@@ -173,7 +177,9 @@ export async function revokeLink(
 /**
  * `GET` or `HEAD /api/drive/open/<secret>/<name>`, with no bearer: the
  * link's version, with ranges. `?dl=1` asks a browser to save it. Whatever
- * keeps a link from being served is one 404.
+ * keeps a link from being served is one 404. A browser keeps what a `view`
+ * link shows until the link's time is up, and nothing else: what is saved
+ * has a place of its own, and a download link can be revoked.
  */
 export async function openLink(request: Request, env: Env, url: URL, secret: string, now = Date.now()): Promise<Response> {
   const none = (): Response => json({ error: "not found" }, 404);
@@ -189,5 +195,7 @@ export async function openLink(request: Request, env: Env, url: URL, secret: str
   if (!file || file.deleted_at !== null) return none();
   const version = await versionOf(db, section, link.file, link.n);
   if (!version || !(await canOpen(db, link.by_id, link.space_id))) return none();
-  return serveBytes(env, request, file, version, false, { "cache-control": asStored("private, no-store") }, url.searchParams.get("dl") === "1");
+  const saved = url.searchParams.get("dl") === "1";
+  const keep = link.kind === "view" && !saved ? `private, max-age=${Math.floor((link.until - now) / 1000)}, immutable` : "private, no-store";
+  return serveBytes(env, request, file, version, false, { "cache-control": asStored(keep) }, saved);
 }

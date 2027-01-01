@@ -858,6 +858,13 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   domain) and evicts the least recently opened, never the file opened last.
   A half download is kept 2 days and resumed by `Range`, which is why the
   bytes keep `x-doklin-sha256` and, on a `206`, `Content-Range`.
+- **A browser keeps what it opened by its address**, so a version's address
+  stays the same while it can: its `view` link is used again for 5 hours, by
+  every tab and after a reload (`viewLink`, `src/web/drive.ts`; kept in
+  `localStorage`), and a PDF's ranges name the version (`v`). A new version
+  is a new address. Signing out takes both the links and the copies
+  (`Clear-Site-Data`); a person who can no longer open the section keeps what
+  their browser holds until its link would have run out.
 - **A served type comes from the Worker's table by extension, never from the
   uploader** (*File types*): an extension outside it is
   `application/octet-stream`. Every Drive response with file bytes carries
@@ -909,8 +916,12 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
 - `kind: "view"` is the same link for an app's own player: a browser's
   viewer and downloads, the iPhone's video and its WebM web view. It lasts
   `DRIVE_VIEW_LINK_MS` (6 hours) whatever `hours` says, is listed nowhere and
-  is never handed to anyone. An agent makes `download` links only. "Share" means sharing with
-  people; this is a download link, and the CLI calls it a download address.
+  is never handed to anyone. What it shows may be kept until its time is up
+  (`private, max-age=<what is left>, immutable`; `?dl=1` stays `no-store`),
+  and making one sent again revokes none: another device of its maker's may
+  be showing the version by it. An agent makes `download` links only. "Share"
+  means sharing with people; this is a download link, and the CLI calls it a
+  download address.
 - Trap: a player asks for a video in many ranges, each a request of the
   account's day. Clients ask for ranges of ≥ 4 MB where the player lets them.
 
