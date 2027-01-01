@@ -253,13 +253,7 @@ impl DriveWire for FakeWire {
         if from as usize > bytes.len() {
             return Err(DriveError::NoSuchRange);
         }
-        let n = path.rsplit("v=").next().unwrap_or_default();
-        let head = Head {
-            start: from,
-            total: Some(bytes.len() as u64),
-            version_id: Some(format!("v-{:016x}", n.parse::<u64>().unwrap_or(0))),
-            sha256: Some(said),
-        };
+        let head = Head { start: from, total: Some(bytes.len() as u64), sha256: Some(said) };
         sink.begin(&head).map_err(|m| DriveError::Remote(RemoteError::Other(m)))?;
         let mut sent = from as usize;
         for chunk in bytes[sent..].chunks(3) {
@@ -496,7 +490,7 @@ async fn a_version_is_downloaded_once_resumed_where_it_stopped_and_checked() {
     let Bench { drive, heard, .. } = bench(dir.path(), &wire);
     let Told::Done(opened) = drive.open("", "d-1", Some(1), Some("logo.svg".into())).await.unwrap() else { panic!("refused") };
     assert_eq!(std::fs::read(&opened.path).unwrap(), bytes);
-    assert!(opened.path.ends_with("cache/v-0000000000000001/logo.svg"), "{}", opened.path);
+    assert!(opened.path.ends_with("cache/d-1-1/logo.svg"), "{}", opened.path);
     let asked: Vec<String> = wire.with(|fake| fake.log.clone());
     assert_eq!(asked, vec!["GET drive/files/d-1/bytes?v=1 from 0", "GET drive/files/d-1/bytes?v=1 from 9"]);
     let told = heard.last(EV_DRIVE_LOADING).unwrap();
@@ -504,7 +498,7 @@ async fn a_version_is_downloaded_once_resumed_where_it_stopped_and_checked() {
 
     // Held: the same version costs no request, whatever it is called now.
     let Told::Done(again) = drive.open("", "d-1", Some(1), Some("mark.svg".into())).await.unwrap() else { panic!("refused") };
-    assert!(again.path.ends_with("v-0000000000000001/mark.svg"));
+    assert!(again.path.ends_with("cache/d-1-1/mark.svg"));
     assert_eq!(wire.with(|fake| fake.log.len()), 2);
 
     // Damaged on the way: nothing is kept, and the next try starts clean.
@@ -521,6 +515,50 @@ async fn a_version_is_downloaded_once_resumed_where_it_stopped_and_checked() {
     drive.save("", "d-1", Some(1), Some("mark.svg".into()), dest.clone()).await.unwrap();
     assert!(!std::fs::metadata(&dest).unwrap().permissions().readonly());
     assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+}
+
+/// A domain whose every answer is `body` under `headers`, in pieces and with
+/// no length given: an HTML file as Cloudflare hands it on, which takes the
+/// worker's `ETag` and `Content-Length` off it.
+fn domain_answering(headers: String, body: Vec<u8>) -> HttpRemote {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let _ = stream.read(&mut [0u8; 8192]);
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\n{}transfer-encoding: chunked\r\nconnection: close\r\n\r\n", headers);
+            for piece in body.chunks(10) {
+                let _ = write!(stream, "{:x}\r\n", piece.len());
+                let _ = stream.write_all(piece);
+                let _ = write!(stream, "\r\n");
+            }
+            let _ = write!(stream, "0\r\n\r\n");
+        }
+    });
+    HttpRemote::new(&endpoint, "a-sign-in", "d-mac", "test")
+}
+
+#[tokio::test]
+async fn an_html_file_opens_without_the_headers_cloudflare_takes_off_it() {
+    let page = b"<!doctype html><title>Letterhead</title><p>hello@example.com</p>".to_vec();
+    let html = "content-type: text/html; charset=utf-8\r\naccept-ranges: bytes\r\nx-doklin-version: 2\r\n";
+    let drive_on = |dir: &Path, wire: HttpRemote| {
+        let pacer = Arc::new(Mutex::new(Pacer::new(Usage::default())));
+        Drive::new(wire, "/ws", "doklin.example", dir.join("drive"), pacer, Arc::new(Heard::default()), Box::new(|| {}))
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let wire = domain_answering(format!("{}x-doklin-sha256: {}\r\n", html, sha(&page)), page.clone());
+    let opened = drive_on(dir.path(), wire).open("", "d-1", Some(2), Some("letterhead.html".into())).await.unwrap().done();
+    assert!(opened.path.ends_with("cache/d-1-2/letterhead.html"), "{}", opened.path);
+    assert_eq!(std::fs::read(&opened.path).unwrap(), page);
+
+    // With nothing to check the bytes by, it is no answer of a worker's.
+    let dir = tempfile::tempdir().unwrap();
+    let unsaid = drive_on(dir.path(), domain_answering(html.to_string(), page)).open("", "d-1", Some(2), Some("letterhead.html".into())).await;
+    assert_eq!(unsaid.unwrap_err(), "doklin.example answered something a Doklin worker does not send. Try again.");
 }
 
 #[tokio::test(start_paused = true)]

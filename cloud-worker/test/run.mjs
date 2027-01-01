@@ -12957,7 +12957,7 @@ await test("drive: bytes are served with ranges, by the worker's own type for th
     "content-security-policy": "sandbox; default-src 'none'",
     "accept-ranges": "bytes",
     etag: `"${version2}"`,
-    "cache-control": "private, no-cache",
+    "cache-control": "private, no-cache, no-transform",
     vary: "Cookie, Authorization",
     "x-doklin-version": "2",
     "x-doklin-sha256": hashOf(two),
@@ -12967,7 +12967,7 @@ await test("drive: bytes are served with ranges, by the worker's own type for th
   // A named version never changes, so its answer may be kept.
   const old = await bytesAt(svg, {}, "?v=1");
   assert.ok(sameBytes(old.bytes, one));
-  assert.deepEqual([old.headers.get("cache-control"), old.headers.get("x-doklin-version"), old.headers.get("x-doklin-sha256")], ["private, max-age=31536000, immutable", "1", hashOf(one)]);
+  assert.deepEqual([old.headers.get("cache-control"), old.headers.get("x-doklin-version"), old.headers.get("x-doklin-sha256")], ["private, max-age=31536000, immutable, no-transform", "1", hashOf(one)]);
   for (const v of ["?v=3", "?v=0", "?v=x"]) assert.equal((await bytesAt(svg, {}, v)).status, 404, v);
 
   // One range: from-to, from-, the last n, and an end past the end.
@@ -13741,7 +13741,7 @@ await test("drive: a link for another tool — an address that hands one version
   const got = await open(link);
   assert.equal(got.status, 200);
   assert.ok(sameBytes(got.bytes, bytesOf("kit, second")));
-  assert.deepEqual([got.headers.get("cache-control"), got.headers.get("accept-ranges"), got.headers.get("x-content-type-options")], ["private, no-store", "bytes", "nosniff"]);
+  assert.deepEqual([got.headers.get("cache-control"), got.headers.get("accept-ranges"), got.headers.get("x-content-type-options")], ["private, no-store, no-transform", "bytes", "nosniff"]);
   assert.match(got.headers.get("content-disposition"), /^inline; /);
   assert.match((await open(link, { query: "?dl=1" })).headers.get("content-disposition"), /^attachment; /);
   const head = await open(link, { method: "HEAD" });
@@ -13782,7 +13782,7 @@ await test("drive: a link for another tool — an address that hands one version
   const framed = await open(pageLink);
   assert.deepEqual(
     [framed.status, framed.headers.get("content-type"), framed.headers.get("content-security-policy"), framed.headers.get("x-content-type-options"), framed.headers.get("cache-control")],
-    [200, "text/html; charset=utf-8", PAGE_POLICY, "nosniff", "private, no-store"],
+    [200, "text/html; charset=utf-8", PAGE_POLICY, "nosniff", "private, no-store, no-transform"],
   );
   assert.match(framed.headers.get("content-disposition"), /^inline; filename="launch tracker.html"/);
   const saved = await open(pageLink, { query: "?dl=1" });
@@ -16604,7 +16604,7 @@ await test("drive pages: a published page shows the Drive files its note names, 
   const got = await pub(`/shown-files/f/${pic.id}/2/pic.png`);
   assert.equal(got.status, 200, got.text);
   assert.equal(got.text, "png two");
-  assert.equal(got.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(got.headers.get("cache-control"), "public, max-age=31536000, immutable, no-transform");
   assert.equal(got.headers.get("content-security-policy"), "sandbox; default-src 'none'", "the Drive's own sandbox, not the page's policy");
   const framed = await pub(`/shown-files/f/${tracker.id}/1/tracker.html`);
   assert.deepEqual([framed.status, framed.headers.get("content-type"), framed.headers.get("content-security-policy")], [200, "text/html; charset=utf-8", PAGE_POLICY], "a page, under the Drive's page sandbox");

@@ -743,7 +743,7 @@ public struct DriveAt: Equatable, Hashable, Sendable {
 }
 
 /// A version on this device: where its cached copy is. Read-only: it is
-/// the engine's (`<version id>/<name>`, drive_cache.rs).
+/// the engine's (`<file id>-<n>/<name>`, drive_cache.rs).
 public struct DriveOpened: Decodable, Equatable, Sendable {
     public let path: String
     public let version: Int

@@ -4,6 +4,11 @@
 // uploader's, and every response says a browser may run nothing in it as
 // this origin. An HTML file is served as its page, under a sandbox that
 // lets its scripts run under an origin that is nobody's (src/drivePage.ts).
+//
+// They reach whoever asked as they are stored: every `Cache-Control` here
+// says `no-transform`, or Cloudflare may write into an HTML file on its way
+// out (hide its e-mail addresses, turn its links to https) and re-encode a
+// picture, and the bytes no longer have the SHA-256 they are checked by.
 
 import { DRIVE_PAGE_SANDBOX } from "../../src/drivePage";
 import type { FileRow, VersionRow } from "./driveFiles";
@@ -34,6 +39,10 @@ function rangeOf(header: string | null, size: number): { offset: number; length:
   return offset < size && end >= offset ? { offset, length: end - offset + 1 } : null;
 }
 
+/** How long a version's bytes may be kept, by `keep`, a `Cache-Control`; and
+ *  that nothing on the way changes them. */
+export const asStored = (keep: string): string => `${keep}, no-transform`;
+
 /** What a browser may do with a version's bytes. Nothing in a stored file
  *  runs as this origin: a page runs sandboxed, loading what it likes from
  *  the web; a PDF's own viewer does not draw in a sandbox, so a PDF runs
@@ -56,8 +65,9 @@ function disposition(how: "inline" | "attachment", name: string): string {
  * One version of a file, or the range of it the request asks for. `pinned`:
  * the request named the version, which never changes, so its answer may be
  * kept; the current version's is asked for again. `more` are a caller's own
- * headers; `attachment` has a browser save it whatever its type. A `HEAD`
- * is answered the headers of the whole version, and no byte.
+ * headers (a `cache-control` is `asStored`); `attachment` has a browser save
+ * it whatever its type. A `HEAD` is answered the headers of the whole
+ * version, and no byte.
  */
 export async function serveBytes(
   env: Env,
@@ -75,7 +85,7 @@ export async function serveBytes(
     "content-security-policy": policyOf(type.view),
     "accept-ranges": "bytes",
     etag: `"${version.id}"`,
-    "cache-control": pinned ? "private, max-age=31536000, immutable" : "private, no-cache",
+    "cache-control": asStored(pinned ? "private, max-age=31536000, immutable" : "private, no-cache"),
     vary: "Cookie, Authorization",
     "x-doklin-version": String(version.n),
     "x-doklin-sha256": version.sha256,

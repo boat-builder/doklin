@@ -21,7 +21,7 @@
 // were, so a new version, a rename or a delete reaches the page at once.
 
 import type { DriveKind, DriveView } from "./wire";
-import { serveBytes } from "./driveBytes";
+import { asStored, serveBytes } from "./driveBytes";
 import { FILE_READ, VERSION_READ, versionOf, type FileRow, type VersionRow } from "./driveFiles";
 import { servePreview, thumbOf } from "./driveThumbs";
 import { typeOf } from "./driveTypes";
@@ -269,7 +269,7 @@ export function fileRequestOf(rest: readonly string[], url: URL): PageFileReques
 type CacheLike = { match(key: string | Request): Promise<Response | undefined>; put(key: string, response: Response): Promise<void> };
 
 const PUBLIC_FILE_HEADERS = {
-  "cache-control": "public, max-age=31536000, immutable",
+  "cache-control": asStored("public, max-age=31536000, immutable"),
   "x-robots-tag": "noindex",
   vary: "",
 };

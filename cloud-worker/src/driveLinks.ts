@@ -15,7 +15,7 @@
 import { AGAIN_MS } from "./changes";
 import { Refusal } from "./commit";
 import { randomHex, sha256Hex } from "./crypto";
-import { serveBytes } from "./driveBytes";
+import { asStored, serveBytes } from "./driveBytes";
 import { NOBODY, driveFailed, fileById, notFound, versionOf, type DriveCaller, type DriveSection } from "./driveFiles";
 import type { Env } from "./env";
 import { json } from "./http";
@@ -189,5 +189,5 @@ export async function openLink(request: Request, env: Env, url: URL, secret: str
   if (!file || file.deleted_at !== null) return none();
   const version = await versionOf(db, section, link.file, link.n);
   if (!version || !(await canOpen(db, link.by_id, link.space_id))) return none();
-  return serveBytes(env, request, file, version, false, { "cache-control": "private, no-store" }, url.searchParams.get("dl") === "1");
+  return serveBytes(env, request, file, version, false, { "cache-control": asStored("private, no-store") }, url.searchParams.get("dl") === "1");
 }
