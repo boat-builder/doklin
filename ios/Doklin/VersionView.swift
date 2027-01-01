@@ -189,8 +189,11 @@ struct VersionView: View {
             .accessibilityLabel(fate)
     }
 
+    /// The version, woven with what would go away while that is marked.
+    private var shown: MarkdownDocument? { marked?.changes?.document ?? reader.document }
+
     @ViewBuilder private var version: some View {
-        if let document = marked?.changes?.document ?? reader.document {
+        if let document = shown {
             ScrollViewReader { proxy in
                 ReaderScroll {
                     MarkdownView(
@@ -246,7 +249,7 @@ struct VersionView: View {
             }
         case .heading(let fragment):
             let wanted = DocLinks.slug(fragment)
-            if let heading = reader.document?.headings.first(where: { DocLinks.slug($0.title) == wanted }) {
+            if let heading = shown?.headings.first(where: { DocLinks.slug($0.title) == wanted }) {
                 scrollTarget = heading.id
             }
         case .external(let address):
