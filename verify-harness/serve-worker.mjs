@@ -252,4 +252,4 @@ const server = createServer(async (req, res) => {
 // read ("error sending request"). A POST is not sent twice, so the app says
 // the domain couldn't be reached, in a journey whose step fell on that gap.
 server.keepAliveTimeout = 0;
-server.listen(PORT, () => console.log(`cloud worker on http://localhost:${PORT}`));
+server.listen(PORT, process.env.HARNESS_HOST, () => console.log(`cloud worker on http://localhost:${PORT}`));

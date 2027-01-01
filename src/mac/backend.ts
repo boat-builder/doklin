@@ -1099,8 +1099,6 @@ export const macBackend: Backend = {
   authorName: () => invoke<string>("device_name"),
   setTitle: (title) => void getCurrentWindow().setTitle(title),
   device: "Mac",
-  // public/island.html, in the window's own files.
-  islandPage: "/island.html",
   // `paste_at_selection` in lib.rs: the web view's own Paste.
   paste: () => invoke<void>("paste_at_selection"),
   setup,

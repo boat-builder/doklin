@@ -7,10 +7,10 @@
 // render.ts draws the structure from the same Markdown, and finds what
 // this says by order: the n-th section, table or list of the outline is
 // the n-th the renderer draws, since both walk the note's blocks as they
-// are written. Islands stay off on public pages: the block an island
-// would draw from is drawn as it is.
+// are written. Templates use the same outline and the page renderer’s inline tokens.
 
-import { readView, viewCss } from "../../src/viewFile";
+import { layoutsOf, TemplateError } from "../../src/viewTemplate";
+import { readView, viewCss, type View } from "../../src/viewFile";
 import { noteOutline } from "../../src/viewFit";
 import { selectAll, type ViewNode } from "../../src/viewSelector";
 
@@ -20,6 +20,7 @@ export const NOTE_ID = "dk-note";
 const ANIMATIONS = "dk-note-";
 
 export type PageView = {
+  templates: View['templates'];
   /** The view's stylesheet, scoped to the note's box (`viewCss`). */
   css: string;
   /** What drawing sets on a section (`data-tabs`, `data-active`,
@@ -39,7 +40,16 @@ export type PageView = {
 export function pageView(viewText: string, file: string, title: string): PageView | null {
   const read = readView(viewText);
   if (!read.ok) return null;
-  const { root } = noteOutline(file, title);
+  const { root, problems } = noteOutline(file, title);
+  if (read.view.templates.size) {
+    if (problems.length) return null;
+    try {
+      layoutsOf(root, read.view.templates);
+    } catch (e) {
+      if (e instanceof TemplateError) return null;
+      throw e;
+    }
+  }
 
   // Each section, table and list of the outline, by its place among its kind.
   const place = new Map<ViewNode, number>();
@@ -86,6 +96,7 @@ export function pageView(viewText: string, file: string, title: string): PageVie
   }
 
   return {
+    templates: read.view.templates,
     css: viewCss(read.view, { selector: `#${NOTE_ID}`, animations: ANIMATIONS }),
     sections: new Map([...sections].map(([at, attrs]) => [at, [...attrs]])),
     tables,

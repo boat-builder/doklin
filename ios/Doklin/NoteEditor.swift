@@ -599,23 +599,6 @@ private final class EditorFiles: NSObject, WKURLSchemeHandler {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
-        // The page a custom view's islands are drawn in (src/viewIslands.ts)
-        // is sealed as a browser's /app/island is (cloud-worker/web/_headers):
-        // a sandbox of its own, wherever it is opened.
-        if path == "/island.html",
-            let response = HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                headerFields: [
-                    "Content-Type": "text/html; charset=utf-8", "Content-Length": String(data.count),
-                    "Content-Security-Policy": "sandbox allow-scripts", "Referrer-Policy": "no-referrer",
-                ]
-            )
-        {
-            task.didReceive(response)
-            task.didReceive(data)
-            task.didFinish()
-            return
-        }
         task.didReceive(URLResponse(url: url, mimeType: Self.type(of: path), expectedContentLength: data.count, textEncodingName: nil))
         task.didReceive(data)
         task.didFinish()

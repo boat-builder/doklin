@@ -93,9 +93,47 @@ for (const c of fx.fit) {
   });
 }
 
+// The starter, inspector, publisher and both editors share this grammar.
+const rich = readFileSync(path.join(harness, "rich.view"), "utf8");
+const note = readFileSync(path.join(harness, "rich.md"), "utf8");
+for (const [name, body] of [
+  ["raw prose", "<article>hardcoded title</article>"],
+  ["raw link", '<a href="javascript:bad()">{{content}}</a>'],
+  ["active attribute", '<div onclick="bad()">{{content}}</div>'],
+  ["unknown slot", "{{raw}}"],
+  ["broken nesting", "<article>{{content}}</aside>"],
+  ["script", "<script>bad()</script>"],
+  ["invalid loop", "{{#each a}}{{content}}{{/each}}"],
+  ["reserved class", '<div class="comment-card">{{content}}</div>'],
+]) check("refuses " + name, () => {
+  const result = views.readView('<view><template for="products">' + body + '</template></view>');
+  assert.equal(result.ok, false);
+});
+check("old and invalid views fail closed", () => {
+  assert.equal(views.readView('<view v="1"><style></style></view>').ok, false);
+  assert.equal(views.readView('<view><template for="x">{{content}}</template><template for="x">{{content}}</template></view>').ok, false);
+});
+check("new items and rows require no layout change", () => {
+  assert.deepEqual(views.fitOf(rich, note.replace("- Early access", "- Another\n- Early access").replace("| Second", "| New | New site |\n| Second"), "Directory"), []);
+});
+check("reusable layouts, column bindings and invalidation", () => {
+  const shared = '<view><template for="a b"><nav>{{content}}</nav></template></view>';
+  assert.deepEqual(views.fitOf(shared, "<!-- part: a -->\nFirst\n\n<!-- part: b -->\nLast", ""), []);
+  assert.match(views.fitOf(shared, "<!-- part: a -->\nFirst", "").join(" "), /part: b/);
+  const cells = rich.replace("{{#each cells}}<td>{{content}}</td>{{/each}}", "<td>{{cell 2}}</td><td>{{cell 1}}</td>");
+  assert.deepEqual(views.fitOf(cells, note, ""), []);
+  assert.match(views.fitOf(cells.replace("{{cell 1}}", ""), note, "").join(" "), /Missing/);
+  assert.match(views.fitOf(cells.replace("{{cell 1}}", "{{cell 3}}"), note, "").join(" "), /column/);
+  assert.match(views.fitOf(rich.replace("#each rows", "#each items"), note, "").join(" "), /Cannot iterate/);
+});
+check("simple cards keep the parent heading and introduction", () => {
+  const cards = '<view><template for="products"><div class="grid">{{#each sections}}<article class="card"><h3>{{heading}}</h3>{{content}}</article>{{/each}}</div></template></view>';
+  assert.deepEqual(views.fitOf(cards, note, ""), []);
+});
+
 // A view one byte over the limit is refused before it is read.
 check("read: a view over the size limit", () => {
-  const filler = `<view v="1">\n<style>\n/* ${"x".repeat(views.VIEW_MAX_BYTES)} */\n</style>\n</view>\n`;
+  const filler = `<view>\n<style>\n/* ${"x".repeat(views.VIEW_MAX_BYTES)} */\n</style>\n</view>\n`;
   const r = views.readView(filler);
   assert.equal(r.ok, false);
   assert.match(r.problem, /KB/);

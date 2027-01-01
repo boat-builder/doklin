@@ -8,7 +8,7 @@
 // which block is at the top of the screen; that Edit and Done turn the same
 // page editable and back, in place; that the markdown is the note's, drawn
 // or plain; that the app can ask whether a view reads and fits with no note
-// loaded; and that an island is drawn from the page beside this one.
+// loaded; and that rich text fields switch between read and edit.
 //
 //   (cd verify-harness && npm install)   # once
 //   pnpm exec vite --port 1420 --strictPort
@@ -28,29 +28,7 @@ const NOTE = here("./views-note.md").replace(
   "- **9 weeks** to launch\n\nSee [the home note](Home.md) before the launch.\n\nAnd {==keep the tour short==}{>>#tour1<<}.\n",
 );
 const META = '{"doklin":"meta","v":1}\n{"t":"mthread","id":"tour1","comments":[{"author":"Ada","at":1757000000000,"body":"Three steps at most."}]}\n';
-// The harness view, with an island under the weekly table that draws its
-// rows and says what it was fed.
-const ISLAND = `
-<island for=".weekly" place="below">
-<style>
-.bars { display: grid; gap: 4px; font: 12px var(--font-ui); color: var(--text-1); }
-</style>
-<div class="bars"></div>
-<script>
-doklin.ready(({ data }) => {
-  const bars = document.querySelector(".bars");
-  bars.textContent = "";
-  for (const row of data.rows) {
-    const line = document.createElement("div");
-    line.textContent = row[0] + ": " + row[1];
-    bars.append(line);
-  }
-  document.body.dataset.rows = String(data.rows.length);
-});
-</script>
-</island>
-`;
-const VIEW = here("./views-note.view").replace("</view>", `${ISLAND}</view>`);
+const VIEW = here("./views-note.view");
 const TAGS = [{ name: "Stage", values: ["Draft", "Done"] }];
 const WITH_TAGS = `---\nStage: Draft\n---\n${NOTE}`;
 
@@ -320,22 +298,23 @@ check("a part gone: it reads, and says what no longer fits", misfit.reads === tr
 const broken = await page.evaluate(() => window.doklin.fit("<view v='1'><stylee></stylee></view>", "# A\n", "A"));
 check("a view that doesn't read: why, in a sentence", broken.reads === false && broken.problems.length === 1 && /\.$/.test(broken.problems[0]), JSON.stringify(broken));
 
-/* ---------- An island ---------- */
-
-await load({ markdown: WITH_TAGS, view: VIEW, reading: true });
-const frame = page.locator(".dk-island iframe");
-await frame.first().scrollIntoViewIfNeeded();
-const src = await frame.first().getAttribute("src");
-check("an island is framed from the page beside this one", src === "/island.html", String(src));
-const islandFrame = page.frames().find((f) => f.url().endsWith("/island.html"));
-const rows = islandFrame
-  ? await islandFrame.waitForFunction(() => document.body.dataset.rows, null, { timeout: 8000 }).then(
-      (h) => h.jsonValue(),
-      () => null,
-    )
-  : null;
-check("and draws the rows of its table", rows === "4", String(rows));
-check("nothing in it failed", await page.evaluate(() => !document.querySelector(".dk-island[data-failed]")));
+/* ---------- A template in the shared iPhone editor ---------- */
+await load({ markdown: here("./rich.md"), view: here("./rich.view"), reading: true });
+const rich = page.locator("small.badge [data-dk-field]");
+check("the badge starts read-only", await rich.getAttribute("contenteditable") === "false" && await rich.getAttribute("role") === "document");
+check("at 390px the cards stack", await page.locator(".grid").evaluate(g => g.children[0].offsetTop < g.children[1].offsetTop));
+await page.evaluate(() => window.doklin.edit(true));
+await rich.click();
+await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+await page.keyboard.type("Phone title");
+check("the repeated heading and Markdown change together", await page.locator("[data-dk-layout] h2").innerText() === "Phone title" && (await markdown()).includes("## Phone title"));
+await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+await page.evaluate(() => window.doklin.command("bold"));
+check("the native formatting command keeps focus in the field", await rich.evaluate(el => el === document.activeElement) && (await markdown()).includes("**Phone title**"));
+await page.evaluate(() => window.doklin.command("undo"));
+check("native undo restores the plain heading", (await markdown()).includes("## Phone title"));
+await page.evaluate(() => window.doklin.read());
+check("Done turns the rich field read-only", await rich.getAttribute("contenteditable") === "false");
 
 check("no errors in the page", errors.length === 0, errors.join("\n"));
 

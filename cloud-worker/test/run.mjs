@@ -3426,7 +3426,7 @@ async function webDirectory(fonts) {
   }
 }
 
-await test(`the browser version: ${bundlePath ? "its page, scripts, frame page and island page from the web directory, each under its own policy" : "nothing at /app from a source compile, and no page of the workspace's either"}`, async () => {
+await test(`the browser version: ${bundlePath ? "its page, scripts and HTML frame page from the web directory, each under its own policy" : "nothing at /app from a source compile, and no page of the workspace's either"}`, async () => {
   if (!webDir) {
     // No web directory: /app is nobody's. It is a reserved address, so the
     // worker does not take it for a page's either.
@@ -3478,18 +3478,8 @@ await test(`the browser version: ${bundlePath ? "its page, scripts, frame page a
   assert.equal(frame.headers.get("cache-control"), "no-cache");
   assert.ok(frame.text.includes("frame-html") && frame.text.includes("frame-ready"), "it asks for the markup and becomes it");
 
-  // The page a view's island is drawn in: sandboxed with scripts alone, and
-  // its own policy in the page (the Mac's copy has no headers) refusing
-  // everything that loads or sends, and code made from text.
-  const island = await pub("/app/island");
-  assert.equal(island.status, 200);
-  assert.equal(island.headers.get("content-security-policy"), "sandbox allow-scripts; frame-ancestors 'self'");
-  assert.equal(island.headers.get("cache-control"), "no-cache");
-  assert.ok(island.text === readFileSync(path.join(workerDir, "..", "public", "island.html"), "utf8"), "the page the Mac app has");
-  const own = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(island.text)?.[1] ?? "";
-  for (const said of ["require-trusted-types-for 'script'", "trusted-types doklin-island", "default-src 'none'", "connect-src 'none'", "frame-src 'none'", "child-src 'none'", "worker-src 'none'", "form-action 'none'", "base-uri 'none'"]) {
-    assert.ok(own.split("; ").includes(said), said);
-  }
+  // Template Views ship no author-script runtime. The legacy HTML frame above remains separate.
+  assert.equal((await pub("/app/island")).status, 404);
 });
 
 await test(`public: the landing page; robots, icons, the OG image, fonts and the page's modules (${bundlePath ? "from the web directory" : "404s: a source compile has no web directory"}); anything else a 404 page`, async () => {
@@ -11236,7 +11226,7 @@ await test("web: a document or a folder is moved to exactly where the browser sa
 });
 
 await test("views: a note's view syncs as one of its files — never an agent's document or a row; moved and carried to another section with its note, removed with it; a browser takes it away alone", async () => {
-  const VIEW = '<view v="1">\n<style>.note { color: red }</style>\n</view>\n';
+  const VIEW = '<view>\n<style>.note { color: red }</style>\n</view>\n';
   await macWrite((m, put) => {
     put("views/Plan.md", "# Plan\n");
     put("views/Plan.view", VIEW);
@@ -11297,13 +11287,25 @@ await test("views: an agent reads, writes and removes a note's view by the note'
   const NOTE = "# Plan\n\n## Weekly\n\n- one\n- two\n";
   await freshWorkspace({ "Views/Plan.md": NOTE, "Views/Bare.md": "Bare.\n", "Views/Page.html": "<p>page</p>" });
   const api = as(await addAgent("Designer", ["read", "edit"]));
-  const FITS = '<view v="1">\n<style>.note h2 { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
-  const DRIFTS = '<view v="1">\n<style>.faq { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
+  const FITS = '<view>\n<style>.note h2 { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
+  const DRIFTS = '<view>\n<style>.faq { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
   const view = (p, method = "GET", more = "", init = {}) => api(`/api/agent/view?path=${encodeURIComponent(p)}${more}`, { method, ...init });
 
   const none = await view("Library/Views/Plan");
   assert.deepEqual([none.status, none.json.code], [404, "no_view"]);
   assert.match(none.json.error, /^Library\/Views\/Plan has no custom view/);
+
+  const reader = as(await addAgent("Viewer", ["read"]));
+  const preview = (action, body) => reader("/api/agent/view?path=Library/Views/Plan&action=" + action + (body === undefined ? "" : "&proposed=1"), { method: "POST", body });
+  const inspected = await preview("inspect");
+  assert.deepEqual(inspected.json.parts, []);
+  assert.equal(inspected.json.installed, false);
+  const starter = await preview("scaffold");
+  assert.match(starter.json.view, /^<view>/);
+  assert.deepEqual((await preview("validate", starter.json.view)).json, { fits: true, problems: [] });
+  assert.equal((await preview("validate", '<view><template for="unknown">{{content}}</template></view>')).json.fits, false);
+  assert.equal((await preview("validate")).status, 404);
+  assert.equal((await view("Library/Views/Plan")).status, 404, "read helpers never create a sidecar");
 
   // Refused only when Doklin cannot read it, with the reader's own sentence.
   const unread = await view("Library/Views/Plan", "PUT", "", { body: '<view v="2"></view>' });
@@ -11317,6 +11319,7 @@ await test("views: an agent reads, writes and removes a note's view by the note'
     [made.json.kind, made.json.path, made.json.file, made.json.rev, made.json.created, made.json.fits, made.json.problems],
     ["view", "Library/Views/Plan", "Plan.view", 1, true, true, []],
   );
+  assert.equal((await preview("validate")).json.fits, true);
   const [viewFid] = fileAt(await sharedManifest(), "Views/Plan.view");
   assert.ok(viewFid);
   const replace = await view("Library/Views/Plan", "PUT", "", { body: DRIFTS });
@@ -11357,7 +11360,7 @@ await test("views: an agent reads, writes and removes a note's view by the note'
   assert.deepEqual([row().view.file, row().view.fits, listed.fitBehind], ["Plan.view", false, undefined], "an agent's own writes are read into the index straight away");
   assert.equal(listed.documents.find((d) => d.path === "Library/Views/Bare").view, undefined);
   assert.equal(db.value("SELECT misfit FROM search_text WHERE fid = ?", fileAt(await sharedManifest(), "Views/Plan.md")[0]), 1);
-  const fixed = await view("Library/Views/Plan", "PUT", "", { body: '<view v="1">\n<style>.note { color: red }</style>\n</view>\n', headers: { "if-rev": "2" } });
+  const fixed = await view("Library/Views/Plan", "PUT", "", { body: '<view>\n<style>.note { color: red }</style>\n</view>\n', headers: { "if-rev": "2" } });
   assert.deepEqual([fixed.status, fixed.json.fits], [200, true]);
   listed = await fitOf();
   assert.deepEqual([row().view.fits, listed.fitBehind], [true, undefined]);
@@ -11432,12 +11435,29 @@ function structureOf(html) {
   return tree(root.children[0]);
 }
 
-await test("views: a published note with a custom view is drawn in the structure every app draws (views-fixture.json), the view's stylesheet scoped to it, its tabs, toggles and values as they start, and no island; with a view Doklin cannot read, or none, a plain page", async () => {
+await test("views: templates bind Markdown on public pages with no script or literal HTML", async () => {
+  const rich = ext => readFileSync(path.join(workerDir, "..", "verify-harness", "rich." + ext), "utf8");
+  const note = rich("md").replace("beginners.", "beginners. <script>bad()</script> [unsafe](javascript:alert%281%29)");
+  await freshWorkspace({ "Rich.md": note, "Rich.view": rich("view") });
+  const api = as(await addAgent("Views", ["read", "publish"]));
+  const inspected = await api("/api/agent/view?path=Library/Rich&action=inspect", { method: "POST" });
+  assert.equal(inspected.json.parts.find(p => p.name === "products").each.sections, 2);
+  const publish = await api("/api/agent/pages", { method: "PUT", body: { path: "Library/Rich", slug: "directory" } });
+  assert.equal(publish.status, 201, publish.text);
+  const { text } = await pub("/directory");
+  assert.ok(text.includes('<article class="card"><h3>North</h3>'), text.slice(-2000));
+  assert.ok(text.includes('<small class="badge">Product directory</small><h2>Product directory</h2>'));
+  assert.ok(text.includes('href="#schedule"') && text.includes('id="schedule"'));
+  assert.ok(text.includes("<strong>new</strong>") && text.includes("<td>Hilltop</td>"));
+  assert.ok(!text.includes("<script>bad()") && !text.includes('href="javascript:'));
+});
+
+await test("views: a published note with a custom view is drawn in the structure every app draws (views-fixture.json), the view's stylesheet scoped to it, its tabs, toggles and values as they start, and no embedded frame; with a view Doklin cannot read, or none, a plain page", async () => {
   const fx = JSON.parse(readFileSync(path.join(workerDir, "..", "verify-harness", "views-fixture.json"), "utf8"));
   const files = { ...VIEW_SEED_FILES };
   fx.outline.forEach((c, i) => {
     files[`Outline/case ${i}.md`] = c.note;
-    files[`Outline/case ${i}.view`] = '<view v="1">\n</view>\n';
+    files[`Outline/case ${i}.view`] = '<view>\n</view>\n';
   });
   await freshWorkspace(files);
   const api = as(await addAgent("Publisher", ["edit", "publish"]));
@@ -11471,23 +11491,22 @@ await test("views: a published note with a custom view is drawn in the structure
   assert.ok(t.includes("#dk-note .plan h3 { color: rgb(200, 0, 0); }"), t.match(/<style>#dk-note[\s\S]*?<\/style>/)?.[0]);
   assert.ok(t.includes("@keyframes dk-note-rise {") && t.includes("animation: dk-note-rise 0.2s;"));
   // Tabs: the plan's sections, the first one shown.
-  assert.ok(t.includes('<section class="level-2 plan" data-tabs>\n<h2>Plan</h2>'));
+  assert.ok(t.includes('<section class="level-2 plan" data-tabs id="plan">\n<h2>Plan</h2>'));
   assert.ok(t.includes('<section class="level-3" data-active>\n<h3>Build</h3>') && t.includes('<section class="level-3">\n<h3>Test</h3>'));
   // Toggles: the questions, closed as the view starts them.
   assert.equal(t.match(/<section [^>]*data-toggle>/g)?.length, 2);
   assert.ok(t.includes('<section class="level-3" data-toggle>\n<h3>Who decides the launch date?</h3>'));
   assert.ok(!/<section [^>]*data-open/.test(t));
   // Values: each cell of the table's body and each item of the list, with its column's or list's span.
-  assert.ok(t.includes('<div class="dk-table-block table weekly">'));
+  assert.ok(t.includes('<div id="weekly" class="dk-table-block table weekly">'));
   assert.ok(t.includes('<td style="--n:120;--max:1240;--min:120;--sum:1360" data-value="120">120</td>'), t.match(/<tbody>[\s\S]*?<\/tbody>/)?.[0]);
   assert.ok(t.includes('<td style="--n:1240;--max:1240;--min:120;--sum:1360" data-value="1,240">1,240</td>'));
   assert.ok(t.includes('<td data-value="n/a">n/a</td>') && t.includes('<td data-value="One">One</td>'), "words, no number");
   assert.ok(t.includes("<th>Sign-ups</th>"), "the header row is read for no value");
-  assert.ok(t.includes('<ul class="stats">\n<li style="--n:42;--max:60;--min:42;--sum:102" data-value="42%"><p>42%</p>'), t.match(/<ul class="stats">[\s\S]*?<\/ul>/)?.[0]);
+  assert.ok(t.includes('<ul id="stats" class="stats">\n<li style="--n:42;--max:60;--min:42;--sum:102" data-value="42%"><p>42%</p>'), t.match(/<ul id="stats" class="stats">[\s\S]*?<\/ul>/)?.[0]);
   assert.ok(t.includes('<li style="--n:60;--max:60;--min:42;--sum:102" data-value="60%"><p>60%</p>\n<ul>\n<li><p>the target</p>'), "an item's words are its first block's");
   assert.ok(t.includes("<li><p>nine weeks to launch, counted from the first of December</p>"), "words past 32 characters are no value");
-  // No island on a page: the block it would draw from is drawn as it is.
-  assert.ok(!t.includes("an island ran") && !t.includes("<iframe"));
+  assert.ok(!t.includes("<iframe"));
   // The module that lets a reader pick a tab and open a section, and the note read whole with scripts off.
   assert.ok(t.includes(`<script type="module" src="/__web/${webTag}/views.js"></script>`));
   assert.ok(t.includes("<noscript><style>"));
@@ -11507,7 +11526,7 @@ await test("views: a published note with a custom view is drawn in the structure
 
   // A view changed on a Mac is the page's at once (a new list number, a new cache key); one removed leaves a plain page.
   await macWrite((m, put) => {
-    put("Launch plan.view", '<view v="1">\n<style>.note .stats li { color: rgb(0, 0, 200); }</style>\n</view>\n');
+    put("Launch plan.view", '<view>\n<style>.note .stats li { color: rgb(0, 0, 200); }</style>\n</view>\n');
   });
   const changed = await pub("/plan");
   assert.ok(changed.text.includes("#dk-note .stats li { color: rgb(0, 0, 200); }") && !changed.text.includes("rgb(200, 0, 0)"));

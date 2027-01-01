@@ -50,7 +50,7 @@ public enum ViewWords {
     public static func prompt(_ kind: Prompt, name: String, path: String, problems: [String] = []) -> String {
         let doc = "\"\(path)\""
         let read = "doklin read \(doc)"
-        let rules = "First run `doklin help views` and keep to it."
+        let rules = "Keep Markdown as the default. Create Views only for requested designs, appearance changes or HTML presentations. Run `doklin help views` and `doklin view inspect \(doc)`. Use `doklin view scaffold \(doc)` for starter CSS if helpful. Bind templates to Markdown parts and keep all prose in Markdown. Run `doklin view validate \(doc) --from design.view` on the proposed file before writing."
         let fits = "Every write says whether the view fits the note: it must."
         switch kind {
         case .make:
@@ -85,7 +85,7 @@ public enum ViewWords {
             return [
                 "In my Doklin workspace, the page “\(name)” (\(path)) is an html version from before custom views. Move it to a custom view of its note.",
                 "",
-                "First run `doklin help html` and `doklin help views` and keep to them: the note says everything the page says, in plain Markdown, and the view gives it the page's look. Write the view with `doklin write \(doc) --view` until the write says it fits the note. Keep the html version until I have seen the note in its view and said it can go, then remove it with `doklin rm \(doc) --html`.",
+                "First run `doklin help html` and `doklin help views` and keep to them: the note says everything the page says, in plain Markdown, and the view gives it the page's look. Inspect the parts and validate the proposed templates first. Write the view with `doklin write \(doc) --view` until the write says it fits the note. Keep the html version until I have seen the note in its view and said it can go, then remove it with `doklin rm \(doc) --html`.",
                 "",
                 "If the page is no note's look (an app, a game, a file to hand out), say so before you change anything: it can be a file in the Drive instead.",
                 "",

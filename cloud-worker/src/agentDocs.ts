@@ -155,8 +155,9 @@ import {
   type TagFilter,
 } from "../../src/tags";
 import { integrationBy } from "../../src/integrations";
-import { readView } from "../../src/viewFile";
-import { fitOf, viewFit } from "../../src/viewFit";
+import { readView, VIEW_MAX_BYTES } from "../../src/viewFile";
+import { inspectParts } from "../../src/viewTemplate";
+import { fitOf, viewFit, noteOutline } from "../../src/viewFit";
 
 /** A header value that survives the wire: paths are not always ASCII. */
 const headerText = (s: string): string => encodeURIComponent(s);
@@ -663,6 +664,54 @@ export async function getView(c: Call): Promise<Response> {
   if (note instanceof Refusal) return refuse(note);
   if (!at.doc.view) return refuse(new Refusal(404, `${at.doc.stem} has no custom view — writing one with --view makes it`, { code: "no_view" }));
   return content(c.env, at.doc.view, { kind: "view", path: at.doc.stem }, false, null);
+}
+
+// Read-only helpers. They share the normal view read's path/permission
+// checks, including the agent's folder scope. Never enter a write transaction.
+export async function previewView(c: Call): Promise<Response> {
+  const path = c.url.searchParams.get("path") ?? "";
+  const action = c.url.searchParams.get("action");
+  const ws = await openTree(c);
+  if (!ws) return notBound();
+  const at = await locate(ws.index, path, null);
+  if (at instanceof Refusal) return refuse(at);
+  const note = await viewedNote(ws.index, at, path);
+  if (note instanceof Refusal) return refuse(note);
+  const file = await blobText(c.env, note);
+  if (file === null) return json({ error: "The note has not finished syncing." }, 503);
+  const title = documentName(note.file.path);
+  if (action === "inspect") {
+    const { root, problems } = noteOutline(file, title);
+    const parts = inspectParts(root);
+    return json({
+      parts, problems, installed: !!at.doc.view,
+      structure: root.children.filter(n => !n.classes.includes("title") && !n.classes.includes("tags"))
+        .map(n => ({ kind: n.tag, classes: n.classes, blocks: n.tag === "section" ? n.children[1].children.length : n.children.length })),
+      hint: parts.length ? "Use {{#each sections}}, {{#each items}} or {{#each rows}} with {{#each cells}} where available. Include headers." :
+        "CSS alone needs no markers. To target a template, put <!-- part: products --> above a block or heading.",
+    });
+  }
+  if (action === "scaffold") {
+    const view = [
+      "<view>", "<style>",
+      "  .note { color: var(--text-1); background: var(--canvas); }",
+      "  .note h2 { border-bottom: 1px solid var(--border); padding-bottom: .4em; }",
+      "  .note blockquote { border-left: 3px solid var(--link); padding-left: 1em; }",
+      "  @media (max-width: 480px) { .note h2 { font-size: 1.25em; } }",
+      "</style>", "</view>",
+    ].join("\n");
+    const problems = fitOf(view, file, title);
+    if (problems.length) return json({ error: problems.join("\n"), problems }, 400);
+    return json({ view });
+  }
+  if (action !== "validate") return json({ error: "Use inspect, scaffold or validate." }, 400);
+  const proposed = c.url.searchParams.get("proposed") === "1";
+  if (!proposed && !at.doc.view) return json({ error: "No installed view. Provide a proposed view with --from <file> or --stdin." }, 404);
+  if (proposed && Number(c.request.headers.get("content-length")) > VIEW_MAX_BYTES)
+    return json({ error: "A view file holds at most 256 KB." }, 413);
+  const view = proposed ? await c.request.text() : await blobText(c.env, at.doc.view!);
+  if (view === null) return json({ error: "The view has not finished syncing." }, 503);
+  return json(fitAnswer(fitOf(view, file, title)));
 }
 
 /** What a read answers besides the bytes: a version of a document — and

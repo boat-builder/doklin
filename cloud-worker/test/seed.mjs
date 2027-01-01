@@ -237,7 +237,7 @@ The product lead.
 We keep today's flow.
 `;
 
-export const VIEW_FILE = `<view v="1">
+export const VIEW_FILE = `<view>
 <!-- The plan's steps as tabs, the questions closed until opened, the numbers as bars. -->
 <style>
 .note .stats li { font-weight: 600; }
@@ -250,11 +250,12 @@ export const VIEW_FILE = `<view v="1">
 <toggle for="section.faq section" start="closed"/>
 <values for=".weekly"/>
 <values for=".stats"/>
-<island for=".weekly" place="below"><script>document.title = "an island ran";</script></island>
 </view>
 `;
 
 export const VIEW_SEED_FILES = {
+  "Directory.md": readFileSync(new URL("../../verify-harness/rich.md", import.meta.url), "utf8"),
+  "Directory.view": readFileSync(new URL("../../verify-harness/rich.view", import.meta.url), "utf8"),
   "Launch plan.md": VIEW_NOTE,
   "Launch plan.view": VIEW_FILE,
   "Unread view.md": "Words of a note whose view Doklin cannot read.\n",
@@ -263,6 +264,7 @@ export const VIEW_SEED_FILES = {
 };
 
 export const VIEW_SEED_PUBLIC = {
+  directory: { file: fidOf("Directory.md"), by: SEED_BY, at: 1757000004000 },
   plan: { file: fidOf("Launch plan.md"), by: SEED_BY, at: 1757000004000 },
   unread: { file: fidOf("Unread view.md"), by: SEED_BY, at: 1757000004000 },
   plain: { file: fidOf("Plain.md"), by: SEED_BY, at: 1757000004000 },

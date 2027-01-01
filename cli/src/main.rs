@@ -86,7 +86,7 @@ const VERSION_FLAGS: &[&str] = &["md", "html"];
 
 /// The commands whose words name documents. Each also takes a link to a page
 /// there, and runs in the workspace the link is to (`commands::follow_links`).
-const TAKE_LINKS: &[&str] = &["info", "read", "versions", "revert", "links", "comments", "comment", "reply", "write", "edit", "tag", "mv", "rm", "publish", "unpublish"];
+const TAKE_LINKS: &[&str] = &["info", "read", "view", "versions", "revert", "links", "comments", "comment", "reply", "write", "edit", "tag", "mv", "rm", "publish", "unpublish"];
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -123,6 +123,13 @@ pub const COMMANDS: &[Command] = &[
         about: "A document's versions — revision, size, who changed it and when — its custom view and whether it still fits, its comment threads, its link and its public addresses.",
         accepts: Accepts { values: &[], switches: &[] },
         run: commands::info,
+    },
+    Command {
+        name: "view",
+        usage: "doklin view inspect|scaffold|validate <doc> [--from <file> | --stdin]",
+        about: "Only for requested design, appearance, HTML or Views. Inspect Markdown structure and bindings, print a starter view to stdout, or validate the installed view or a proposal supplied with --from or --stdin. All three are read-only. See doklin help views.",
+        accepts: Accepts { values: &["from"], switches: &["stdin"] },
+        run: commands::view,
     },
     Command {
         name: "read",
@@ -183,7 +190,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "write",
         usage: "doklin write <doc> [--view] [--if-rev <n> | --force] [--from <file> | --empty]",
-        about: "Create a document, or replace its text, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. With no text to write it is refused, so that a script that failed never empties a note; --empty is for one that is meant to be. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
+        about: "Create a document, or replace its text, with what is piped in (or --from a file). Replacing needs --if-rev with the revision you read, or --force. Use Markdown by default. Create a View only for a requested design, appearance, HTML presentation or View. With no text to write it is refused, so that a script that failed never empties a note; --empty is for one that is meant to be. When the note has a custom view, the answer says whether it still fits. --view creates or replaces the note's custom view instead: refused if Doklin cannot read it, and answered with whether it fits the note (doklin help views).",
         accepts: Accepts { values: &["if-rev", "from"], switches: &["md", "html", "view", "force", "empty"] },
         run: commands::write,
     },

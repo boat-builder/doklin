@@ -513,7 +513,7 @@ Freeze the build.
 
 Ship it.
 `;
-const VIEWED_VIEW = `<view v="1">
+const VIEWED_VIEW = `<view>
 <style>
 section.days { padding: 12px 14px; border-radius: 12px; background: var(--raised); }
 </style>

@@ -1428,7 +1428,7 @@ client holds one icon per `kind` and one viewer per `view`.
   link with no target moves the frame itself on the Mac and the web, and
   only to the page's own kind of address: the window's `frame-src`
   (`index.html`'s policy on the Mac, `_headers` on the web) refuses another
-  site there, as it does to a custom view's island. Trap:
+  site there. Trap:
   a page that keeps its state in `localStorage` or cookies finds none there
   and may stop; a page in several files finds only itself.
 - **`audio`**: the kind's tile, the name, and a player under it: play and

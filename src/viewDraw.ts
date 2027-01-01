@@ -5,7 +5,7 @@
 // stylesheet, scoped to this editor and written for its DOM
 // (src/viewEditorCss.ts), and attributes on the nodes its rules pick (tabs,
 // toggles, values), on named blocks (their part's class), on figures and on
-// tasks; its islands are frames beside their blocks (src/viewIslands.ts).
+// tasks. Template widgets project the original textblocks (viewFields.ts).
 // The note's sections are the fold's (src/viewSections.ts): a view is
 // drawn only while the note is folded.
 //
@@ -21,7 +21,7 @@
 
 import type { Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
-import { AddMarkStep, RemoveMarkStep, ReplaceStep, type Step } from "@milkdown/kit/prose/transform";
+import { AttrStep, ReplaceAroundStep, AddMarkStep, RemoveMarkStep, ReplaceStep, type Step } from "@milkdown/kit/prose/transform";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { getThread } from "./criticMark";
@@ -29,8 +29,8 @@ import { criticActiveKey } from "./criticPlugin";
 import { getSearchState, searchKey } from "./searchPlugin";
 import { FIGURE_CLASS, editorSelector } from "./viewEditorCss";
 import { viewCss, type View } from "./viewFile";
-import { islandStands } from "./viewFit";
-import { ISLAND_SOURCE, dropIslands, followIslands, islandWidget, type IslandRule } from "./viewIslands";
+import { projectParts, refreshFields } from "./viewFields";
+import { TemplateError } from "./viewTemplate";
 import { BODY, LEAD, PART, SECTION, blockKindOf, isFolded, setFolded } from "./viewSections";
 import { selectAll, type ViewNode } from "./viewSelector";
 import { valueSpan, viewValue, type ViewValue } from "./viewValues";
@@ -40,9 +40,8 @@ type Matches = {
   tabs: (Found & { kids: number[] })[];
   toggles: (Found & { closed: boolean })[];
   values: Found[];
-  islands: (Found & { rule: IslandRule })[];
 };
-const NONE: Matches = { tabs: [], toggles: [], values: [], islands: [] };
+const NONE: Matches = { tabs: [], toggles: [], values: [] };
 
 type DrawState = {
   /** The view drawn, or null: none, or the note shown plain. */
@@ -52,9 +51,6 @@ type DrawState = {
   tabs: Record<string, number>;
   /** Each toggled section, open or closed, by its key; as `start` if none. */
   toggles: Record<string, boolean>;
-  /** The blocks islands stand in for that are shown, by the island's key:
-   *  one the caret, a find hit or a comment landed in. */
-  sources: Record<string, boolean>;
   decos: DecorationSet;
 };
 
@@ -129,9 +125,9 @@ export function outlineOf(doc: ProseNode): ViewNode {
 
 function matchesOf(doc: ProseNode, view: View): Matches {
   const rules = view.rules.filter((r) => r.kind !== "expect");
-  if (!rules.length) return NONE;
+  if (!rules.length) return { ...NONE };
   const root = outlineOf(doc);
-  const m: Matches = { tabs: [], toggles: [], values: [], islands: [] };
+  const m: Matches = { tabs: [], toggles: [], values: [] };
   view.rules.forEach((rule, r) => {
     if (rule.kind === "expect") return;
     selectAll(root, rule.selectors).forEach((picked, k) => {
@@ -151,9 +147,6 @@ function matchesOf(doc: ProseNode, view: View): Matches {
         if (tabs.length && !taken(m.tabs)) m.tabs.push({ key, pos, kids: tabs });
       } else if (rule.kind === "toggle" && name === SECTION && !taken(m.toggles)) m.toggles.push({ key, pos, closed: rule.start === "closed" });
       else if (rule.kind === "values" && (name === "table" || name === "bullet_list" || name === "ordered_list") && !taken(m.values)) m.values.push({ key, pos });
-      // Islands, one for each rule that picks a block (the fit check says
-      // where one cannot stand).
-      else if (rule.kind === "island" && islandStands(picked)) m.islands.push({ key, pos, rule });
     });
   });
   return m;
@@ -168,9 +161,8 @@ const holds = (doc: ProseNode, pos: number, at: number) => {
 const isOpen = (st: DrawState, t: Matches["toggles"][number]) => st.toggles[t.key] ?? !t.closed;
 
 /** Nothing a place in `at` is in stays hidden: the tab it is in is shown,
- *  a closed section it is under is opened, a block an island stands in for
- *  is shown, until the caret (`moved`: it is in `at`) leaves it. */
-function follow(st: DrawState, doc: ProseNode, at: number[], moved: boolean): DrawState {
+ *  and a closed section it is under is opened. */
+function follow(st: DrawState, doc: ProseNode, at: number[]): DrawState {
   let next = st;
   for (const t of st.matches.tabs) {
     for (const pos of at) {
@@ -184,22 +176,14 @@ function follow(st: DrawState, doc: ProseNode, at: number[], moved: boolean): Dr
     const bodyAt = t.pos + 1 + node.child(0).nodeSize;
     if (at.some((pos) => pos > bodyAt && holds(doc, t.pos, pos))) next = { ...next, toggles: { ...next.toggles, [t.key]: true } };
   }
-  for (const i of st.matches.islands) {
-    if (i.rule.place !== "instead") continue;
-    const was = next.sources[i.key] === true;
-    const shown = at.some((pos) => holds(doc, i.pos, pos)) || (was && !moved);
-    if (shown !== was) next = { ...next, sources: { ...next.sources, [i.key]: shown } };
-  }
   return next;
 }
 
 /* ---------- The decorations ---------- */
 
-/** Names, figures and tasks, wherever they stand, the tabs and toggles,
- *  and the islands (drawn in `islandPage`): read again whenever a block
- *  changes (a table's insides are not walked). */
-function decorate(st: DrawState, doc: ProseNode, islandPage: () => string | undefined): DecorationSet {
-  const decos: Decoration[] = [];
+/** Rebuild structural decorations and template plans only after block changes. */
+function decorate(st: DrawState, doc: ProseNode, moved: () => void): DecorationSet {
+  const decos: Decoration[] = projectParts(doc, outlineOf(doc), st.view!, moved);
   const node = (pos: number, attrs: Record<string, string>) => {
     const n = doc.nodeAt(pos);
     if (n) decos.push(Decoration.node(pos, pos + n.nodeSize, attrs));
@@ -226,17 +210,6 @@ function decorate(st: DrawState, doc: ProseNode, islandPage: () => string | unde
     decos.push(Decoration.widget(t.pos + holder.nodeSize - 2, (view) => addTabButton(view, t.key), { side: 1, key: `add:${t.key}`, ignoreSelection: true }));
   }
   for (const t of st.matches.toggles) node(t.pos, isOpen(st, t) ? { "data-toggle": "", "data-open": "" } : { "data-toggle": "" });
-  for (const i of st.matches.islands) {
-    const n = doc.nodeAt(i.pos);
-    if (!n) continue;
-    // Beside the block, outside its part's box where it is named; above
-    // keeps to what follows it, below to what is before it.
-    const boxed = doc.resolve(i.pos).parent.type.name === PART;
-    const below = i.rule.place === "below";
-    const at = below ? i.pos + n.nodeSize + (boxed ? 1 : 0) : i.pos - (boxed ? 1 : 0);
-    decos.push(islandWidget(at, below ? -1 : 1, i.key, i.rule, islandPage));
-    if (i.rule.place === "instead" && !st.sources[i.key]) node(i.pos, { [ISLAND_SOURCE]: "" });
-  }
   return DecorationSet.create(doc, decos);
 }
 
@@ -285,7 +258,19 @@ function isTyping(step: Step, doc: ProseNode): boolean {
 }
 
 /** Whether a transaction changed more than the words of textblocks. */
-const changesBlocks = (tr: Transaction) => tr.steps.some((step, i) => !isMarkStep(step) && !isTyping(step, tr.docs[i]));
+const changesBlocks = (tr: Transaction) => tr.steps.some((step, i) => {
+  if (isMarkStep(step) || isTyping(step, tr.docs[i])) return false;
+  // Milkdown maintains a heading's slug as its text changes. Remounting
+  // the widget for that attribute change would destroy the live caret.
+  if (step instanceof AttrStep || step instanceof ReplaceAroundStep) {
+    const pos = step instanceof AttrStep ? step.pos : step.from;
+    const before = tr.docs[i].nodeAt(pos);
+    const after = (tr.docs[i + 1] ?? tr.doc).nodeAt(pos);
+    if (before?.type.name === "heading" && after?.type === before.type &&
+        before.attrs.level === after.attrs.level && before.content.eq(after.content)) return false;
+  }
+  return true;
+});
 
 /** Whether a transaction typed in a code block, which may become a figure
  *  or stop being one. */
@@ -298,17 +283,13 @@ type Meta = { view?: View | null; tabs?: Record<string, number>; toggles?: Recor
 
 let editors = 0;
 
-/** The drawing, with `onMoved` told whenever what shows changes with no
- *  edit (a tab shown, a section opened or closed, a block an island stands
- *  in for shown or hidden, the view on or off), so what lines up with the
- *  note (the comments' cards) follows. Islands are drawn in the page
- *  `islandPage` gives (`Backend.islandPage`); none: they say they can't be. */
-export const viewDrawPlugin = (onMoved: () => void, islandPage: () => string | undefined) => $prose(() => {
+/** The native comment rail follows changes in the visible layout. */
+export const viewDrawPlugin = (onMoved: () => void) => $prose(() => {
   const id = `dk-view-${++editors}`;
   return new Plugin<DrawState>({
     key: drawKey,
     state: {
-      init: () => ({ view: null, matches: NONE, tabs: {}, toggles: {}, sources: {}, decos: DecorationSet.empty }),
+      init: () => ({ view: null, matches: NONE, tabs: {}, toggles: {}, decos: DecorationSet.empty }),
       apply(tr, st, _old, state) {
         const meta = tr.getMeta(drawKey) as Meta | undefined;
         let next: DrawState = meta ? { ...st, ...meta } : st;
@@ -327,7 +308,6 @@ export const viewDrawPlugin = (onMoved: () => void, islandPage: () => string | u
               tabs: next.matches.tabs.map((t) => ({ ...map(t), kids: t.kids.map((k) => tr.mapping.map(k)) })),
               toggles: next.matches.toggles.map(map),
               values: next.matches.values.map(map),
-              islands: next.matches.islands.map(map),
             },
           };
         }
@@ -343,13 +323,18 @@ export const viewDrawPlugin = (onMoved: () => void, islandPage: () => string | u
         const words = active ? getThread(state, active)?.ranges[0] : undefined;
         if (words) at.push(words.from);
         if (at.length) {
-          const followed = follow(next, state.doc, at, moved);
+          const followed = follow(next, state.doc, at);
           if (followed !== next) {
             next = followed;
             redraw = true;
           }
         }
-        return { ...next, decos: redraw ? decorate(next, state.doc, islandPage) : next.decos.map(tr.mapping, tr.doc) };
+        try {
+          return { ...next, decos: redraw ? decorate(next, state.doc, onMoved) : next.decos.map(tr.mapping, tr.doc) };
+        } catch (e) {
+          if (!(e instanceof TemplateError)) throw e;
+          return { ...next, view: null, matches: NONE, decos: DecorationSet.empty };
+        }
       },
     },
     props: {
@@ -400,16 +385,15 @@ export const viewDrawPlugin = (onMoved: () => void, islandPage: () => string | u
       paint();
       return {
         update: (_, prev) => {
+          refreshFields(editor);
           paint();
           const was = drawKey.getState(prev);
           const now = drawKey.getState(editor.state);
-          followIslands(editor, now?.matches.islands ?? []);
-          if (now?.view !== was?.view || now?.tabs !== was?.tabs || now?.toggles !== was?.toggles || now?.sources !== was?.sources) onMoved();
+          if (now?.view !== was?.view || now?.tabs !== was?.tabs || now?.toggles !== was?.toggles) onMoved();
         },
         destroy: () => {
           style.remove();
           editor.dom.parentElement?.classList.remove("dk-drawn");
-          dropIslands(editor);
         },
       };
     },

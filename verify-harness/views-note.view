@@ -1,4 +1,4 @@
-<view v="1">
+<view>
 
 <style>
 /* Launch plan: a summary band, then cards.

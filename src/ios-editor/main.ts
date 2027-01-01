@@ -27,8 +27,7 @@
 // note in this page (`reading`), and Edit makes the same page editable, in
 // place. While it is read, the note takes no keys, its links are followed
 // by the app, a tap on a comment's words opens its thread, and a double tap
-// asks for Edit there. Its islands are drawn in island.html, which the app
-// serves beside this page.
+// asks for Edit there.
 //
 // The bridge (change both sides with NoteEditor.swift):
 //   native → page   window.doklin.load({markdown, meta, note, name, documents,
@@ -187,6 +186,7 @@ import { firstBlockPlugin } from "../blockClasses";
 import { configureSections, eachNoteBlock, viewSections } from "../viewSections";
 import { readView, type View } from "../viewFile";
 import { viewFit } from "../viewFit";
+import { fieldAt, fieldHit } from "../viewFields";
 import { showView, viewDrawPlugin, viewValuesPlugin } from "../viewDraw";
 import { noteHeadPlugin, noteHeadSlots, showHead } from "../noteHead";
 import { linkOpenPlugin, type LinkOpener } from "../linkOpen";
@@ -331,10 +331,6 @@ let reading = false;
 /** Where a double tap asked for Edit while the note was read: the caret
  *  goes there, a place in the note or its title. */
 let editAt: number | "title" | null = null;
-
-/** The sealed page a view's islands are drawn in (src/viewIslands.ts): the
- *  app serves it beside this one (vite.ios-editor.config.ts). */
-const ISLAND_PAGE = "/island.html";
 
 /** The view to draw: one Doklin can read, while the app shows it. */
 function drawnOf(text: string | null, shown: boolean): View | null {
@@ -524,7 +520,7 @@ async function load(input: Load): Promise<void> {
     // src/noteHead.ts).
     editor.editor.use(viewSections).config(configureSections);
     editor.editor
-      .use(viewDrawPlugin(() => {}, () => ISLAND_PAGE))
+      .use(viewDrawPlugin(() => {}))
       .use(viewValuesPlugin)
       .use(noteHeadPlugin);
     editor.editor.use(copyPlugin);
@@ -670,7 +666,7 @@ function readingTaps(v: EditorView) {
     if (!twice) return;
     // On the title: Edit with the caret in it, as the reader's title asks.
     const target = e.target instanceof Node ? e.target : null;
-    editAt = target && slots.title.contains(target) ? "title" : (v.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? null);
+    editAt = target && slots.title.contains(target) ? "title" : (fieldHit(e)?.pos ?? v.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? null);
     post({ kind: "edit" });
   });
   v.dom.addEventListener("click", (e) => {
@@ -742,7 +738,13 @@ function edit(editable: boolean) {
     const doc = v.state.doc;
     v.dispatch(v.state.tr.setSelection(TextSelection.near(doc.resolve(Math.min(at, doc.content.size)))));
   }
-  if (editable) v.focus();
+  if (editable) {
+    const field = fieldAt(v, v.state.selection.head);
+    if (field) {
+      field.view.dispatch(field.view.state.tr.setSelection(TextSelection.create(field.view.state.doc, field.offset)));
+      field.view.focus();
+    } else v.focus();
+  }
   report();
 }
 
@@ -853,6 +855,8 @@ function command(name: string) {
   const v = view();
   // A note that is another device's to change takes no key of the bar.
   if (!v?.editable) return;
+  // Only inline changes have a mapping from a template field to Markdown.
+  if (fieldAt(v, v.state.selection.head) && !["bold", "italic", "strike", "code", "undo", "redo"].includes(name)) return;
   if (name.startsWith("table")) {
     // More asks for the panel, which is up in the keyboard's place. Every
     // other key of a table is one of the keyboard's: with a panel up, it is
@@ -918,7 +922,7 @@ function command(name: string) {
   }
   // A panel up keeps the keyboard's place: Undo there undoes what the
   // panel did, and the panel stays.
-  if (!panel?.up) view()?.focus();
+  if (!panel?.up) (fieldAt(v, v.state.selection.head)?.view ?? v).focus();
   report();
 }
 

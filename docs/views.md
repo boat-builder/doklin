@@ -1,19 +1,49 @@
 # Custom views
 
-A custom view says how a note's own structure looks and behaves: a
-stylesheet, a few rules, and islands. It is a file beside the note,
-`<stem>.view`; the note stays plain Markdown and is the only text. The format
-is read in one place, shared by every app and the worker:
+Markdown is the default for people and agents. Create a View only when a
+person asks for design, improved appearance, an HTML presentation or a View.
+Ordinary notes and publishing need no markers or sidecar. The existing
+switch shows the plain note at any time.
+
+A `<stem>.view` holds scoped CSS and optional templates. The Markdown owns
+all text, links, tables and comments. Existing HTML renditions remain
+available separately, including their comments and public pages. There is
+no automatic migration. Old versioned Views fall back to Markdown.
+
+## Starting a requested design
+
+```sh
+doklin read "Library/Directory"
+doklin view inspect "Library/Directory"
+doklin view scaffold "Library/Directory" > directory.view
+doklin view validate "Library/Directory" --from directory.view
+doklin write "Library/Directory" --view --from directory.view
+```
+
+Inspect reports structure, bindings and counts. Scaffold writes to stdout.
+Validate checks the installed design or accepts a proposal via `--from` or
+`--stdin`. These three helpers require only read access and never write.
+Use `read --view` and `write --view --if-rev <n>` for replacements,
+`edit --view` for small changes, and `rm --view` to remove a design.
+
+CSS-only Views need no part markers.
+
+```html
+<view><style>.note h2 { color: var(--link); }</style></view>
+```
+
+## Shared implementation
 
 | Module | What it holds |
 |---|---|
 | `src/viewFile.ts` | `readView`: the strict reader. `viewCss`: the stylesheet as a page puts it on |
 | `src/viewSelector.ts` | The selector grammar of rules and stylesheet, its checks, its scoped rewriting, matching against an outline |
 | `src/viewFit.ts` | `noteOutline`: the structure a view sees, read from the Markdown. `viewFit`/`fitOf`: whether a view fits its note |
+| `src/viewTemplate.ts` | Layout grammar, typed bindings, inspection and coverage checks |
 | `src/viewValues.ts` | `viewValue`/`valueSpan`: what a `values` rule reads from a cell or an item |
 | `src/viewTokens.ts` | `VIEW_TOKENS`: the names a view colours and types itself with |
 
-All five are pure (no DOM), so the worker runs them as the apps do.
+These modules are pure (no DOM), so the worker runs them as the apps do.
 `verify-harness/views-fixture.json` holds the shared cases
 (`verify-harness/views.test.mjs` runs them in CI): every sentence the reader
 and the fit check say, the scoped stylesheet, and the outline of whole
@@ -66,14 +96,13 @@ fixture writes it as `tag.class(children)`.
 | Table | `div.table`, then `table`, `tr`, `th` (the first row), `td` |
 | Rule | `hr` |
 | Inside a block | `strong`, `em`, `del`, `code`, `a`, `img`, `br` |
-| An island (the view's, not the note's) | `div.island`, beside its block (see *Islands*) |
 
 The title and the tags are in every note, viewed or plain: a plain note is
 drawn with Doklin's own look, and a view restyles what is there. Which tags
 a note shows is each app's (the workspace's tags, the device's settings),
 so `noteOutline` leaves `div.tags` empty, as public pages draw it.
 Structure classes are `note`, `title`, `tags`, `tag`, `body`, `table`,
-`task`, `callout`, `callout-<kind>`, `callout-body`, `island` and `level-1`
+`task`, `callout`, `callout-<kind>`, `callout-body` and `level-1`
 to `level-6`; the attributes are `data-checked` (from the Markdown) and
 `data-active`, `data-open`, `data-value` (set as a view is drawn, see
 *Drawing a view*).
@@ -89,27 +118,23 @@ refused.
 ## The file
 
 ```
-<view v="1">
+<view>
 <style> … </style>
 <tabs for="section.plan"/>
 <toggle for="section.faq section" start="closed"/>
 <values for=".weekly"/>
 <expect for=".stats li" max-words="5" max-items="4"/>
-<island for=".weekly" place="below"><style>…</style> markup <script>…</script></island>
+<template for="products"><article>{{content}}</article></template>
 </view>
 ```
 
 - At most 256 KB (`VIEW_MAX_BYTES`). Comments (`<!-- -->`) anywhere between
   elements, and around `<view>`; nothing else outside it.
-- `v="1"` is the only version. Another is refused with its own sentence.
 - Attributes are `name="value"` in double quotes; `&quot; &amp; &lt; &gt;
   &apos; &#39;` are read in a value, so a selector can hold a quote.
-- `<style>` and `<island>` are raw text up to their closing tag, as in a
-  page: `</style>` inside a CSS string ends the stylesheet.
-- One `<style>`. Rules stand alone (`<tabs …/>`). A script only in an
-  island; an island holds one `<script>` and at most one `<style>`, neither
-  with attributes.
-- Every refusal is one sentence, the one the CLI and the apps show.
+- The root is `<view>` with no attributes. One optional `<style>` holds CSS.
+  Templates target named parts. Rules like `<tabs …/>` stand alone.
+- Scripts and executable islands are refused.
 
 | Element | Takes | Picks |
 |---|---|---|
@@ -117,7 +142,79 @@ refused.
 | `toggle` | `for`, `start` (`open`, `closed`; default `open`) | sections that open and close |
 | `values` | `for` | tables or lists whose numbers become `--n`, with the column's `--max`, `--min`, `--sum`, and short text `data-value` |
 | `expect` | `for`, `max-words`, `max-items` (one or both, whole numbers from 1) | what the layout holds |
-| `island` | `for`, `place` (`above`, `below`, `instead`; default `above`) | a block or section a sealed frame draws from |
+| `template` | `for` | one or more part names separated by spaces |
+
+## Binding templates
+
+Put a marker immediately above the heading or block it names.
+
+```md
+<!-- part: products -->
+## Products
+
+### North
+
+A kit for **beginners**.
+
+### South
+
+A kit for experienced users.
+```
+
+```html
+<view>
+<style>
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.card { padding: 1rem; background: var(--raised); border-radius: var(--r-md); }
+@media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+<template for="products">
+  <div class="grid">
+    {{#each sections}}
+      <article class="card"><h3>{{heading}}</h3>{{content}}</article>
+    {{/each}}
+  </div>
+</template>
+</view>
+```
+
+The parent heading and introduction stay above the cards unless explicitly
+bound. Untargeted blocks render normally. Use `for="products services"` to
+reuse a template on separate parts. Part names are stable destinations.
+Put `[Products](#products)` in a Markdown paragraph and use
+`<nav>{{content}}</nav>` on that paragraph for navigation.
+
+| Context | Available bindings |
+|---|---|
+| Section | `{{heading}}` gives the heading text. `{{content}}` renders the body. Iterate `sections` for immediate subsections or `blocks` for other direct blocks. |
+| Paragraph or cell | `{{content}}` gives the inline Markdown with formatting and links. |
+| List | Iterate `items`. Each item's `{{content}}` includes nested lists. Use `blocks` to access its blocks individually. |
+| Table | Iterate `headers` for heading cells and `rows` for body rows. Inside a row use `cells` or a one-based column like `{{cell 1}}`. |
+
+```html
+<template for="benefits">
+  {{#each items}}<aside class="badge">{{content}}</aside>{{/each}}
+</template>
+<template for="schedule">
+  <table>
+    <thead><tr>{{#each headers}}<th>{{content}}</th>{{/each}}</tr></thead>
+    <tbody>{{#each rows}}<tr>{{#each cells}}<td>{{content}}</td>{{/each}}</tr>{{/each}}</tbody>
+  </table>
+</template>
+```
+
+Repeat a binding to show one editable source in several places. Include
+every field. Keep templates disjoint and part names unique. Use paired
+`div section article header footer nav aside main span small strong em h1
+h2 h3 h4 h5 h6 p blockquote ul ol li table thead tbody tr th td` tags with
+optional double-quoted `class` names. Use lower-case letters, digits and
+hyphens starting with a letter. Use valid HTML nesting. Keep prose and
+links in Markdown. Do not add scripts, event handlers or comment markup.
+
+Nesting is limited to 24 levels. The renderer also limits layout expansion
+and projected fields (1,500). Keep large tables, tasks, callouts, drawings
+and code in standard rendering. Use tabs, toggles and values on ordinary
+blocks outside templates.
 
 ## Selectors
 
@@ -129,9 +226,9 @@ classes, the attributes above, `:not() :is() :where()`, the structural and
   `html`, `body`, any tag the structure does not have, escapes, non-ASCII.
 - Inside lists, tables and the tags the apps draw wrappers of their own: a
   step that touches `li`, `tr`, `th`, `td`, `table` or `.tag` is a space,
-  never `>`, `+`, `~`; `li`, `tr`, `table` and `.tag` never ask where they
+  never `>`, `+`, `~`. `li`, `table` and `.tag` never ask where they
   stand (`:first-child`, `:nth-child()`…). `td` and `th` may: their
-  position is the column.
+  position is the column. CSS also supports `tr:nth-child(2)`.
 - `:first-of-type` and the other `-of-type` pseudo-classes need a tag
   before them (`p:first-of-type`): a block's kind is its tag.
 - `.note` only starts a selector, takes nothing but pointer pseudo-classes
@@ -189,69 +286,29 @@ are Doklin's own, for the look it gives tabs and toggles.
   a decimal part, `%`.
 - What hides a tab or a closed section stays hidden over the view's
   stylesheet; a caret, a find hit or a comment that lands in one opens it.
-- A public page draws a note in its view on the worker, with no islands,
+- A public page draws a note in its view on the worker, with
   no tags and no switch to the plain note
   ([cloud-publishing.md](cloud-publishing.md) *Rendering*).
 
-## Islands
+## Editing a template
 
-An `<island>` is the one place a view's script runs: a frame beside the
-block or section its `for` picks (`islandStands`, `src/viewFit.ts`: never
-the title, the header, a body, an item, a row or a cell), above it, below
-it, or instead of it. Islands are drawn in the editor
-(`src/viewIslands.ts`), not on public pages.
+`src/viewFields.ts` maps inline ProseMirror steps and selections to source
+positions in the main editor. The document owns history and saving. The
+existing selection toolbar, comment marks, metadata and rail use the same
+positions. The app supplies all comment UI outside the View. Published
+pages use the normal inline renderer and contain no private threads.
 
-- **The page.** `public/island.html`, the same on every app: the Mac's
-  window has it at `/island.html`, the browser at `/app/island`
-  (`Backend.islandPage`, `scripts/bundle-worker.mjs`), the iPhone's editor
-  page at `/island.html` of its own scheme (`vite.ios-editor.config.ts`,
-  answered by `EditorFiles` with the browser's headers). Never `srcdoc`: a
-  `srcdoc` frame is held to the page's own policy, which lets no script
-  written into it run in the browser. Framed with `sandbox="allow-scripts"`
-  alone, so it runs under an origin that is nobody's, with no storage and
-  no sign-in. Its own meta policy loads and sends nothing, and requires Trusted Types with one policy, `doklin-island`, that its loader
-  keeps to itself: no WebRTC (no policy covers it, so the loader takes its
-  constructors away first), and no code or HTML made from text, so an
-  island cannot write a frame of its own where WebRTC would be whole
-  again. Trusted Types need Safari 26, iOS 26, Chrome 83, Firefox 148;
-  where they are missing the island says so and does not start. The
-  browser's `/app/island` adds `sandbox allow-scripts; frame-ancestors
-  'self'` in its headers (`cloud-worker/web/_headers`).
-- **Navigation.** Where a frame may go is the policy of the page around
-  it, `frame-src`: `'self'` on `/app` and in the iPhone's editor page,
-  `'self' drive-page:` in the Mac's `index.html` (the window's only
-  policy). So an island cannot navigate
-  itself to another site with its data.
-- **What it is told** (`postMessage`, `{ doklin: "island", type }`):
-  `start` once, with the island's `style`, `markup` and `script` (markup
-  through an inert template, frames, objects, scripts, links, metas and
-  bases taken out; the reader refuses them already); then `data` with the
-  block's data, the values of `VIEW_TOKENS` and the editor's
-  `color-scheme`, whenever the block or the theme changes. A block is read
-  again only when its node changed (ProseMirror keeps an untouched node),
-  at most every 100 ms.
-- **The data** (`islandData`): a table `{ kind: "table", columns, rows }`,
-  a list `{ kind: "list", ordered, items, checked }`, a section `{ kind:
-  "section", heading, text }`, a code block `{ kind: "code", language,
-  text }`, anything else `{ kind: "text", text }`. A cell or an item is a
-  number where `viewValue` reads one, else its words.
-- **The script's API**, `window.doklin` (frozen): `ready(fn)` calls `fn({
-  data, width })` with the data now and on every change of it or of the
-  frame's width; `select({ row, column } | { item } | nothing)` asks for
-  the caret in the block.
-- **What it says back:** `ready`, `unsupported`, `height` (the frame is
-  that tall, at most 2,000 px) and `select`, taken only while the frame
-  has the focus and the page's user activation is fresh: a click or key in
-  the frame activates the page around it, and no script can. (A driver's
-  `evaluate` counts as a gesture in Chromium for 5 seconds.)
-- **In the editor:** the island's box is a widget (`div.dk-island`,
-  `.island` to a view's stylesheet, counted among no blocks), outside its
-  block's part box, made again only when the island's own text changes or
-  ProseMirror moves it to another parent; it starts at the height it last
-  had. A block an island stands in for is hidden until the caret, a find
-  hit or a comment made active lands in it, and hidden again when the caret
-  leaves it. An island that is not ready in 4 seconds says it could not
-  start.
+Edit and select within one field at a time. Paste a single line of plain
+text. Use plain mode for new blocks, multi-block selections and comments,
+list structure, rows and moving sections. Failed projections leave the
+Markdown available. Inspect and validate again after structural changes.
+
+The example [rich.md](../verify-harness/rich.md) and
+[rich.view](../verify-harness/rich.view) runs in the app and shared
+iPhone editor. Open `/verify-harness/tags.html?rich` on the Vite server
+to try it against a synthetic disk. Reload reopens that tab’s saved
+Markdown and metadata. A new isolated browser context starts fresh.
+Run `node verify-harness/drive-rich.mjs` for the automated workflow.
 
 ## The fit check
 
@@ -267,8 +324,8 @@ one sentence each, never twice:
 - A part's comment that is wrong (see Parts).
 - A part the view names that no block has.
 - A rule that matches nothing, or the wrong kind of block (tabs and toggles
-  take sections; values a table or list; an island a block or section,
-  never the title, a body, header, item, row or cell).
+  take sections and values takes a table or list).
+- A template with unavailable collections, missing fields or ambiguous parts.
 - An `expect` passed: more items than `max-items`, or the first block over
   `max-words` with its words (and how many more are over).
 

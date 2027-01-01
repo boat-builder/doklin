@@ -5,7 +5,7 @@
 //
 // Only what Doklin draws the same way in every app is allowed. Inside a list
 // or a table the apps draw wrappers of their own, so there a selector steps
-// with a space only, and never asks where an item or a row stands.
+// with a space only, and never asks where an item stands. A stylesheet may target a table row by position.
 
 /** A node of the structure a view sees: the canonical tree every app draws
  *  (docs/views.md), as the fit check builds it from the Markdown. */
@@ -18,6 +18,8 @@ export type ViewNode = {
   /** A leaf's words as written in the Markdown, for `expect`; a
    *  container's are its children's. */
   text: string;
+  /** On public pages, the inline tokens already lexed by the page renderer. */
+  inline?: import("marked").Token[];
 };
 
 export type Nth = { a: number; b: number };
@@ -40,7 +42,7 @@ export type SelectorUse = "rule" | "style";
 
 /** Elements a note is drawn with. */
 export const VIEW_TAGS = new Set([
-  "header", "section", "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "blockquote", "pre", "code",
+  "div", "article", "aside", "nav", "footer", "main", "span", "small", "thead", "tbody", "header", "section", "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "blockquote", "pre", "code",
   "figure", "hr", "table", "tr", "th", "td", "strong", "em", "del", "a", "img", "br",
 ]);
 /** Words and marks inside a block: a stylesheet may dress them, a rule
@@ -49,7 +51,7 @@ const INLINE_TAGS = new Set(["code", "strong", "em", "del", "a", "img", "br"]);
 /** Inside a list or a table: reached with a space only. */
 const INNER_TAGS = new Set(["li", "tr", "th", "td", "table"]);
 /** Classes that are the note's own structure, never a part's name. */
-export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|island|level-[1-6])$/;
+export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;
 /** A part's name, as `<!-- part: name -->` gives it. */
 export const PART_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 /** `<!-- part: name -->` alone on its line, whatever the name. */
@@ -284,7 +286,7 @@ function checkComplex(c: Complex, text: string, use: SelectorUse): void {
 const inner = (c: Compound): boolean => (c.tag !== null && INNER_TAGS.has(c.tag)) || c.classes.includes("tag");
 
 function checkCompound(c: Compound, use: SelectorUse, first: boolean, text: string): void {
-  if (c.tag && c.tag !== "*" && !VIEW_TAGS.has(c.tag)) {
+  if (c.tag && c.tag !== "*" && (!VIEW_TAGS.has(c.tag) || (use === "rule" && /^(div|article|aside|nav|footer|main|span|small|thead|tbody)$/.test(c.tag)))) {
     if (c.tag === "html" || c.tag === "body") throw new Refused(`A view styles only its note, so it cannot name <${c.tag}>.`);
     throw new Refused(`Doklin draws no <${c.tag}> in a note: the structure names are in doklin help views.`);
   }
@@ -292,10 +294,6 @@ function checkCompound(c: Compound, use: SelectorUse, first: boolean, text: stri
     throw new Refused(`A rule's for="…" picks blocks of the note, so it cannot name <${c.tag}>, which stands inside a block.`);
   if (use === "rule" && (c.classes.includes("tags") || c.classes.includes("tag")))
     throw new Refused(`A rule's for="…" picks blocks of the note, and the tags are not one: each app shows them as its settings say.`);
-  if (use === "rule" && c.classes.includes("island"))
-    throw new Refused(`A rule's for="…" picks blocks of the note, and an island is not one: the view draws it beside its block.`);
-  if (c.classes.includes("island") && c.pseudos.some((p) => STRUCTURAL.has(p.name) || NTH.has(p.name)))
-    throw new Refused(`A view cannot ask where an island stands: it is drawn beside its block and counts among no blocks.`);
   for (const name of c.classes) {
     if (name === "note") {
       if (!first || c.tag) throw new Refused(`.note is the note itself, so it can only start a selector, as in ".note > header".`);
@@ -303,7 +301,7 @@ function checkCompound(c: Compound, use: SelectorUse, first: boolean, text: stri
       throw new Refused(`".${name}" is not a part's name: a part is named in lower-case letters, digits and hyphens, as in .launch-stats.`);
   }
   for (const p of c.pseudos) {
-    if (inner(c) && (STRUCTURAL.has(p.name) || NTH.has(p.name)) && c.tag !== "td" && c.tag !== "th") {
+    if ((c.tag !== "tr" || use === "rule") && inner(c) && (STRUCTURAL.has(p.name) || NTH.has(p.name)) && c.tag !== "td" && c.tag !== "th") {
       if (c.classes.includes("tag"))
         throw new Refused(`A view cannot ask where a tag stands (:${p.name}): Doklin's apps draw the tags with wrappers of their own.`);
       throw new Refused(

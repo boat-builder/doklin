@@ -1,0 +1,40 @@
+<view>
+<style>
+.note { background: #fcfbf6; color: #162c3c; padding: 36px; }
+.title, .tags, h2, h3, strong, th, td, footer { color: #162c3c; }
+.note h2 { margin: 32px 0 14px; }
+header { position: sticky; top: 0; background: #fcfbf6; z-index: 2; padding: 8px 0; }
+.menu a { color: #196152; }
+.products h2 { margin: 20px 0 12px; font-size: 36px; line-height: 1.15; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.card { border: 1px solid #b5d6c8; padding: 18px; border-radius: 12px; background: white; }
+.card h3 { margin: 0 0 10px; }
+.card p { margin: 8px 0; }
+footer { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; padding: 0; text-align: left; font-size: 14px; }
+.badge p { margin: 0; }
+.badge { display: inline-block; border-radius: 40px; background: #d8f3ec; padding: 4px 10px; }
+.schedule table { width: 100%; border-collapse: collapse; }
+.schedule th, .schedule td { text-align: left; padding: 8px 12px; border: 1px solid #c7dbd4; }
+.schedule th { background: #eef1ea; }
+.schedule tr:nth-child(2) { background: #d8f3ec; }
+@media (max-width: 680px) { .grid { grid-template-columns: 1fr; } .note { padding: 14px; } }
+</style>
+<template for="menu"><nav>{{content}}</nav></template>
+<template for="products">
+  <small class="badge">{{heading}}</small>
+  <h2>{{heading}}</h2>
+  {{#each blocks}}<p>{{content}}</p>{{/each}}
+  <div class="grid">
+    {{#each sections}}<article class="card"><h3>{{heading}}</h3>{{content}}</article>{{/each}}
+  </div>
+</template>
+<template for="schedule">
+  <table>
+    <thead><tr>{{#each headers}}<th>{{content}}</th>{{/each}}</tr></thead>
+    <tbody>{{#each rows}}<tr>{{#each cells}}<td>{{content}}</td>{{/each}}</tr>{{/each}}</tbody>
+  </table>
+</template>
+<template for="highlights">
+  <footer>{{#each items}}<aside class="badge">{{content}}</aside>{{/each}}</footer>
+</template>
+</view>

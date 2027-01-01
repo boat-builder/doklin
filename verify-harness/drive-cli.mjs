@@ -366,7 +366,7 @@ async function macTags(tags) {
 /* ---------- Running the binary ---------- */
 
 const COMMANDS = [
-  "login", "logout", "whoami", "ls", "info", "read", "versions", "search", "links", "comments", "comment", "reply",
+  "login", "logout", "whoami", "ls", "info", "read", "view", "versions", "search", "links", "comments", "comment", "reply",
   "tags", "write", "edit", "revert", "tag", "mv", "rm", "publish", "unpublish", "published", "open",
 ];
 
@@ -428,7 +428,8 @@ function doklin(box, given, { input = "", words = false, tty = false } = {}) {
       const r = {
         code: signal ? `killed by ${signal}` : code,
         bytes,
-        out: tty ? bytes.toString("utf8").replaceAll("\r\n", "\n") : bytes.toString("utf8"),
+        // macOS script(1) may echo its synthetic EOF and erase it before the first line.
+        out: tty ? bytes.toString("utf8").replace(/^\^D\x08\x08/, "").replaceAll("\r\n", "\n") : bytes.toString("utf8"),
         err: Buffer.concat(err).toString("utf8"),
         /** stdout, as the JSON it is with `--json`. */
         get json() {
@@ -1248,10 +1249,19 @@ await check("html is behind: changing the markdown of a document that has an htm
 
 await check("a custom view: written, read, edited and removed by the note's name with --view; refused only when Doklin cannot read it; every write of the note says whether it still fits, and so do ls and info", async () => {
   const NOTE = "Plan.\n\n## Weekly\n\n- one\n- two\n";
-  const VIEW = '<view v="1">\n<style>.note h2 { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
+  const VIEW = '<view>\n<style>.note h2 { color: red }</style>\n<toggle for="section.level-2"/>\n</view>\n';
   const note = await doklin(editorBox, ["write", "Library/Views/Plan"], { input: NOTE });
+  const inspect = await doklin(editorBox, ["view", "inspect", "Library/Views/Plan"]);
+  const scaffold = await doklin(editorBox, ["view", "scaffold", "Library/Views/Plan"], { words: true });
+  const validated = await doklin(editorBox, ["view", "validate", "Library/Views/Plan", "--stdin"], { input: scaffold.out });
+  const fromFile = join(SCRATCH, "scaffold.view");
+  writeFileSync(fromFile, scaffold.out);
+  const checkedFile = await doklin(editorBox, ["view", "validate", "Library/Views/Plan", "--from", fromFile]);
+  const invalid = await doklin(editorBox, ["view", "validate", "Library/Views/Plan", "--stdin"], { input: '<view><script>bad()</script></view>' });
+  const absent = await doklin(editorBox, ["read", "Library/Views/Plan", "--view"]);
   const unread = await doklin(editorBox, ["write", "Library/Views/Plan", "--view"], { input: '<view v="2"></view>' });
   const made = await doklin(editorBox, ["write", "Library/Views/Plan", "--view"], { input: VIEW });
+  const installed = await doklin(editorBox, ["view", "validate", "Library/Views/Plan"]);
   const read = await doklin(editorBox, ["read", "Library/Views/Plan", "--view"]);
   const readNote = await doklin(editorBox, ["read", "Library/Views/Plan"]);
   const both = await doklin(editorBox, ["read", "Library/Views/Plan", "--view", "--md"]);
@@ -1264,6 +1274,10 @@ await check("a custom view: written, read, edited and removed by the note's name
   const after = await doklin(editorBox, ["read", "Library/Views/Plan", "--view"]);
   return {
     "the note": note.code === 0,
+    "inspect needs no .view": inspect.code === 0 && inspect.json.installed === false && inspect.json.parts.length === 0,
+    "scaffold prints a valid sidecar and never creates it": scaffold.out.startsWith("<view>") && validated.json.fits && absent.code === 3,
+    "installed and proposed files validate": checkedFile.code === 0 && checkedFile.json.fits && installed.code === 0 && installed.json.fits,
+    "an unsafe proposal fails": invalid.code !== 0 && /scripts/.test(invalid.err),
     "a view Doklin cannot read is refused, with the reader's sentence": refused(unread, 2),
     "written beside its note, and said to fit": made.code === 0 && made.json.kind === "view" && made.json.created === true && made.json.fits === true,
     "read by the note's name": read.code === 0 && read.out === VIEW && read.meta.kind === "view" && read.meta.rev === 1,
@@ -2764,7 +2778,7 @@ await check("a worker that is behind: a route it does not know, or a method, is 
   const revert = await doklin(behindBox, ["revert", "Library/Home", "--to", "1", "--if-rev", "2"]);
   const drive = await doklin(behindBox, ["drive", "ls", "Library"]);
   const fromView = behind.asked.length;
-  const view = await doklin(behindBox, ["write", "Library/Home", "--view", "--force"], { input: '<view v="1">\n</view>\n' });
+  const view = await doklin(behindBox, ["write", "Library/Home", "--view", "--force"], { input: '<view>\n</view>\n' });
   const viewAsked = behind.asked.slice(fromView);
   return {
     "login and whoami work": login.code === 0 && whoami.code === 0 && whoami.json.agent.name === "Old bot",

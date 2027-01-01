@@ -18,7 +18,7 @@ import {
 } from "@milkdown/kit/preset/commonmark";
 import { codeBlockConfig, CodeMirrorBlock } from "@milkdown/kit/component/code-block";
 import { blockConfig } from "@milkdown/kit/plugin/block";
-import { Selection, TextSelection } from "@milkdown/kit/prose/state";
+import { Selection, TextSelection, type PluginSpec } from "@milkdown/kit/prose/state";
 import { CellSelection } from "@milkdown/kit/prose/tables";
 import type { Ctx } from "@milkdown/kit/ctx";
 import type { EditorView } from "@milkdown/kit/prose/view";
@@ -73,6 +73,7 @@ import { mentionPlugin } from "./mentionMenu";
 import { firstBlockPlugin, markHeadings } from "./blockClasses";
 import { configureSections, viewSections } from "./viewSections";
 import { readView, type View } from "./viewFile";
+import { fieldAt, fieldHit } from "./viewFields";
 import { showView, viewDrawPlugin, viewValuesPlugin } from "./viewDraw";
 import { noteHeadPlugin, showHead, type NoteHead } from "./noteHead";
 import { showChanges, versionChangesPlugin, type Changes } from "./versionChanges";
@@ -335,9 +336,6 @@ type Props = {
   // containers (viewSections.ts) and the view is drawn over them
   // (viewDraw.ts).
   view?: { text: string; shown: boolean } | null;
-  // The sealed page a view's islands are drawn in (`Backend.islandPage`).
-  // Omit where there is none: an island then says it can't be shown.
-  islandPage?: string;
   // Where the host draws the note's title and its tags (noteHead.ts): put
   // first in the note, as every note has them. Omit where the note is shown
   // with neither.
@@ -406,6 +404,8 @@ function infoOf(view: EditorView): SearchInfo {
 // hides them (a tab not shown, a closed section), of the nearest thing
 // holding them that shows, so the card sits by the tabs or the heading.
 function anchorTop(view: EditorView, pos: number): number {
+  const field = fieldAt(view, pos);
+  if (field) return field.view.coordsAtPos(field.offset).top;
   const { node } = view.domAtPos(pos);
   let el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
   if (!el || el.getClientRects().length > 0) return view.coordsAtPos(pos).top;
@@ -418,7 +418,8 @@ function anchorTop(view: EditorView, pos: number): number {
 // position can't be mapped mid-edit.
 function scrollPosIntoView(view: EditorView, pos: number) {
   try {
-    const dom = view.domAtPos(pos);
+    const field = fieldAt(view, pos);
+    const dom = field ? field.view.domAtPos(field.offset) : view.domAtPos(pos);
     const el =
       dom.node.nodeType === Node.TEXT_NODE
         ? dom.node.parentElement
@@ -522,7 +523,6 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     changes,
     paste,
     view: customView,
-    islandPage,
     head,
   },
   ref,
@@ -627,8 +627,6 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   }, [viewText, viewOn]);
   const drawnRef = useRef(drawn);
   drawnRef.current = drawn;
-  const islandPageRef = useRef(islandPage);
-  islandPageRef.current = islandPage;
   const headRef = useRef(head ?? null);
   headRef.current = head ?? null;
   const onOpenLinkRef = useRef(onOpenLink);
@@ -918,6 +916,26 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // flowchartBlock.ts (lay out and draw; a big flowchart answers after a
     // pause) and drawing.ts (sanitize and show).
     crepe.editor.config((ctx) => {
+      // Crepe's existing toolbar stays next to the document. Position it
+      // from the focused inline view after that view applies the transaction.
+      // All toolbar actions still target the original editorViewCtx.
+      const toolbar = "CREPE_TOOLBAR_TOOLTIP_SPEC";
+      if (ctx.isInjected(toolbar)) ctx.update<PluginSpec<unknown>, string>(toolbar, (spec) => ({
+        ...spec,
+        view(outer) {
+          const native = spec.view!(outer);
+          return {
+            update(view, prev) {
+              const inner = fieldAt(view, view.state.selection.head)?.view;
+              if (!inner?.hasFocus()) return native.update?.(view, prev);
+              queueMicrotask(() => {
+                if (!view.isDestroyed && !inner.isDestroyed && inner.hasFocus()) native.update?.(inner, prev);
+              });
+            },
+            destroy: () => native.destroy?.(),
+          };
+        },
+      }));
       ctx.update(codeBlockConfig.key, (prev) => ({
         ...prev,
         languages: [...prev.languages, mermaidLanguage, drawingLanguage(prev.languages)],
@@ -972,7 +990,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     // callout, an embed) and the records line is taken off first.
     crepe.editor.use(viewSections).config(configureSections);
     crepe.editor
-      .use(viewDrawPlugin(() => recompute(), () => islandPageRef.current))
+      .use(viewDrawPlugin(() => recompute()))
       .use(viewValuesPlugin)
       .use(noteHeadPlugin)
       .use(versionChangesPlugin);
@@ -1064,7 +1082,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         view.dom.addEventListener("click", (e) => {
           const v = viewRef.current;
           if (!v || !visibleRef.current) return;
-          const at = v.posAtCoords({ left: e.clientX, top: e.clientY });
+          const at = fieldHit(e) ?? v.posAtCoords({ left: e.clientX, top: e.clientY });
           if (!at) return;
           const hit = collectThreads(v.state.doc).find((t) =>
             t.ranges.some((r) => at.pos >= r.from && at.pos < r.to),

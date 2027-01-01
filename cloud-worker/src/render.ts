@@ -35,6 +35,8 @@ import {
 import { isDrawingLanguage, sanitizeDrawing } from "../../src/drawingSvg";
 import { CALLOUTS, calloutIconSvg, parseCalloutMarker, type CalloutKind } from "../../src/calloutTypes";
 import { isFlowchart, isMermaidLanguage } from "../../src/flowchart/kind";
+import { layoutsOf, TemplateError, type Layout, type Layouts } from "../../src/viewTemplate";
+import { noteOutline } from "../../src/viewFit";
 import { PART_COMMENT, partOfComment } from "../../src/viewSelector";
 import { valueSpan, viewValue, type ViewValue } from "../../src/viewValues";
 import { FONT_PRELOAD, KIND_COLOURS, PAGE_THEME } from "./theme";
@@ -141,6 +143,14 @@ function tinted(table: Tokens.Table): void {
       cell.striped = striped(colours, r);
     }),
   );
+}
+
+// Reject encoded scheme delimiters as well as unknown protocols. Normal
+// relative paths, fragments and Doklin links still use the page resolver.
+function safeViewUrl(href: string) {
+  const compact = href.replace(/[\u0000-\u0020]/g, "");
+  const head = compact.split(/[/?#]/, 1)[0];
+  return !head.includes("&") && (!head.includes(":") || /^(https?|mailto|tel|doklin):/i.test(head));
 }
 
 /** Mirror of src/tableWidths.ts `tableSignature` — byte-compatible; the worker test asserts it. */
@@ -275,6 +285,12 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
     breaks: false,
     async: false,
     renderer: {
+      html(token: Tokens.HTML | Tokens.Tag) {
+        if (!view) return base.html(token);
+        // Only the template grammar creates layout markup. Never reinsert
+        // active HTML from Markdown into a designed document.
+        return token.raw.startsWith("<!--") ? "" : escapeHtml(token.raw);
+      },
       table(this: Renderer, token: Tokens.Table): string {
         borrow(this);
         // In a block of its own (TABLE_BLOCK), inside the box that scrolls it
@@ -321,6 +337,8 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
       link(this: Renderer, token: Tokens.Link): string {
         borrow(this);
         const words = decodeEntities(this.parser.parseInline(token.tokens, this.parser.textRenderer));
+        if (view && !safeViewUrl(token.href))
+          return this.parser.parseInline(token.tokens);
         const drive = inputs.drive?.(token.href) ?? null;
         if (drive === "words") return this.parser.parseInline(token.tokens);
         if (drive) return drive.chip(words);
@@ -350,6 +368,7 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
         return base.paragraph(token);
       },
       image(this: Renderer, token: Tokens.Image): string {
+        if (view && !safeViewUrl(token.href)) return escapeHtml(token.text);
         borrow(this);
         const drive = inputs.drive?.(token.href) ?? null;
         if (drive === "words") return escapeHtml(token.text);
@@ -392,6 +411,7 @@ export async function markdownHtml(md: string, inputs: MarkdownInputs): Promise<
 
 /** A header or a section, holding the blocks drawn in it. */
 type Box = {
+  layout?: Layout;
   type: "dkBox";
   raw: "";
   /** A section's heading; none for the header. */
@@ -404,11 +424,26 @@ type Box = {
 };
 
 /** A block a part comment names. */
-type Named = { type: "dkPart"; raw: ""; part: string; block: Token };
+type Named = { layout?: Layout; anchor: string; type: "dkPart"; raw: ""; part: string; block: Token };
 
 /** The tokens of a note's top level, as the structure holds them. */
 function inStructure(tokens: Token[], view: PageView): Token[] {
   const out: Token[] = [];
+  let layouts: Layouts = new Map();
+  if (view.templates.size) {
+    try {
+      layouts = layoutsOf(noteOutline("", "", tokens).root, view.templates);
+    } catch (e) {
+      if (!(e instanceof TemplateError)) throw e;
+      return tokens;
+    }
+  }
+  const anchors = new Set<string>();
+  const anchor = (name: string) => {
+    if (anchors.has(name)) return "";
+    anchors.add(name);
+    return ' id="' + name + '"';
+  };
   const open: { level: number; box: Box }[] = [];
   let header: Box | null = null;
   let part: string | null = null;
@@ -440,7 +475,8 @@ function inStructure(tokens: Token[], view: PageView): Token[] {
         raw: "",
         heading: token,
         classes: [`level-${level}`, ...(part ? [part] : [])],
-        attrs: view.sections.get(sections++) ?? [],
+        attrs: [...(view.sections.get(sections++) ?? []), ...(part ? [anchor(part).trim()] : [])],
+        layout: part ? layouts.get(part)?.layout : undefined,
         blocks: [],
       };
       into.push(box);
@@ -448,27 +484,47 @@ function inStructure(tokens: Token[], view: PageView): Token[] {
       part = null;
       continue;
     }
-    holder().push(part ? ({ type: "dkPart", raw: "", part, block: token } satisfies Named) : token);
+    holder().push(part ? ({ type: "dkPart", raw: "", part, block: token, anchor: anchor(part), layout: layouts.get(part)?.layout } satisfies Named) : token);
     part = null;
   }
   return out;
 }
 
+type PageParser = { parse(tokens: Token[]): string; parseInline(tokens: Token[]): string };
+
+// Only the grammar supplies element/attribute names. Links, images, escaping,
+// references and formatting all go through the page's normal inline renderer.
+function layoutHtml(layout: Layout, parser: PageParser): string {
+  const ids = new Set<string>();
+  function emit(n: Layout): string {
+    if (n.field) return parser.parseInline(n.field.inline ?? [{ type: "text", raw: n.field.text, text: n.field.text, escaped: false }]);
+    const cls = n.classes.length ? ' class="' + n.classes.join(" ") + '"' : "";
+    const id = n.anchor && !ids.has(n.anchor) ? ' id="' + n.anchor + '"' : "";
+    if (n.anchor) ids.add(n.anchor);
+    const open = "<" + n.tag + cls + id + ">";
+    return n.tag === "hr" ? open : open + n.children.map(emit).join("") + "</" + n.tag + ">";
+  }
+  return emit(layout) + "\n";
+}
+
 const boxExtension = {
   name: "dkBox",
-  renderer(this: { parser: { parse(tokens: Token[]): string } }, token: Tokens.Generic): string {
+  renderer(this: { parser: PageParser }, token: Tokens.Generic): string {
     const box = token as unknown as Box;
     if (!box.heading) return `<header>\n${this.parser.parse(box.blocks)}</header>\n`;
     const attrs = box.attrs.map((a) => ` ${a}`).join("");
-    return `<section class="${box.classes.join(" ")}"${attrs}>\n${this.parser.parse([box.heading])}<div class="body">\n${this.parser.parse(box.blocks)}</div>\n</section>\n`;
+    // Visit the original blocks in document order for table widths and values.
+    const standard = `<section class="${box.classes.join(" ")}"${attrs}>\n${this.parser.parse([box.heading])}<div class="body">\n${this.parser.parse(box.blocks)}</div>\n</section>\n`;
+    return box.layout ? layoutHtml(box.layout, this.parser) : standard;
   },
 };
 
 const partExtension = {
   name: "dkPart",
-  renderer(this: { parser: { parse(tokens: Token[]): string } }, token: Tokens.Generic): string {
+  renderer(this: { parser: PageParser }, token: Tokens.Generic): string {
     const named = token as unknown as Named;
-    return withClass(this.parser.parse([named.block]), named.part);
+    const standard = withClass(this.parser.parse([named.block]), named.part);
+    return named.layout ? layoutHtml(named.layout, this.parser) : standard.replace(/^<([a-z][a-z0-9]*)/i, "$&" + named.anchor);
   },
 };
 

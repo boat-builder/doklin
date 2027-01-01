@@ -35,6 +35,7 @@ Reading
   ls [folder] [--deep]         what a folder holds            [--where tag=value] [--sort tag]
   info <doc>                   a document's file, view, tags, comments, link and public addresses
   read <doc>                   a document's text              [--version n] [--view] [--clean] [-o file]
+  view inspect|scaffold|validate <doc>    read-only design tools (doklin help views)
   versions <doc>               what it said before: who wrote each version, and when
   search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
                                [--where tag=value] [--docs | --drive] [--kind k] [--type ext]
@@ -160,8 +161,9 @@ doklin cannot bring back what `rm` removed. A person can, in the Doklin app
 
 const HTML: &str = r#"HTML
 
-A designed page (layout, columns, colour, tabs) is a note's custom view: the
-note's own words, dressed, and still edited in place (doklin help views).
+Markdown is the default. When asked for design, an appearance change, HTML
+presentation or a View, use a custom View (doklin help views). Existing HTML
+remains available. Keep it and its comments unless asked to change it.
 
 Before custom views a designed page was a second version of its document, written
 in html. Doklin still shows the ones that exist, and no longer writes them:
@@ -171,7 +173,7 @@ in html. Doklin still shows the ones that exist, and no longer writes them:
   Library/Projects/plan  [md · html]       a note, and an html version beside it
   Library/Projects/poster  [html]          an html page with no note
 
-What is left to do with an html version is to read it and to move it out.
+You can read, share and comment on an existing HTML version.
 
   doklin read Library/Projects/plan --html     the page as it was written
   doklin comments Library/Projects/plan        its threads, the page's among them
@@ -195,7 +197,7 @@ changes what they and their visitors see.
   3. Give the note its look: read `doklin help views`, then
        doklin write <doc> --view
      until the answer says the view fits the note.
-  4. Remove the html:
+  4. Only with explicit permission to remove the original HTML:
        doklin rm <doc> --html --dry-run        says what goes with it
        doklin rm <doc> --html
      Comment threads on the page go with it. Where one still matters, say it
@@ -508,8 +510,8 @@ Tables
 
 Pictures and pages
   · A diagram is a ```svg drawing: doklin help drawings.
-  · A designed look (layout, tabs, columns, colour) is the note's custom view,
-    beside its text: doklin help views."#;
+  · Default to Markdown. Only create a View when the person asks for design,
+    appearance, an HTML presentation or a View. See doklin help views."#;
 
 const DRAWINGS: &str = r##"DRAWINGS
 
@@ -842,7 +844,17 @@ const VIEWS: &str = r##"VIEWS
 A note can have one custom view: how its own structure looks and behaves, beside
 it. The note stays plain markdown and is the only text; the view only dresses it.
 Everyone sees the note in its view, and can switch to the plain note in one tap.
-Make one only when asked.
+Markdown is the default for people and agents. Make a View only when the person
+asks for a design, improved appearance, an HTML presentation or a View.
+Ordinary notes and publishing need no sidecar or part markers.
+
+  doklin view inspect <doc>           structure, parts, bindings and counts
+  doklin view scaffold <doc> > v.view print a working CSS starter
+  doklin view validate <doc>          check the installed sidecar
+  doklin view validate <doc> --from v.view   check a proposal (or --stdin)
+
+These three helpers are read-only. Validate before writing. A failed check exits
+nonzero with the problems. Use the existing revision for replacements.
 
   doklin read <doc> --view            the view
   doklin write <doc> --view < v.view  create or replace it (--if-rev n, as a note)
@@ -871,7 +883,6 @@ A view sees the note as Doklin draws it, from its markdown:
   drawing or diagram                figure
   table                             .table, then table, tr, th (first row), td
   inside a block                    strong, em, del, code, a, img, br
-  an island the view draws          .island, beside its block (see ISLANDS)
 
 Every note has its title and tags there, viewed or plain: a view restyles them as
 it does the rest. A public page shows no tags. The only thing a view adds to
@@ -885,13 +896,13 @@ block, .stats; above a heading it names the whole section.
 
 THE FILE
 
-  <view v="1">
+  <view>
   <style> .note section.level-2 { … } </style>
   <tabs for="section.plan"/>
   <toggle for="section.faq section" start="closed"/>
   <values for=".weekly"/>
   <expect for=".stats li" max-words="5" max-items="4"/>
-  <island for=".weekly" place="below"><style>…</style> markup <script>…</script></island>
+  <template for="products"><article>{{content}}</article></template>
   </view>
 
   <style>   plain CSS for the note. One, at most.
@@ -900,8 +911,7 @@ THE FILE
   values    a table's or a list's numbers become --n, with --max, --min and --sum
             of its column, so CSS can draw bars
   expect    what the layout holds: max-words for a block, max-items for a list
-  island    a sealed frame that draws the block or section from its data, with
-            a script: above it, below it, or instead of it
+  template  optional HTML layout for a named part. Other blocks render normally.
 
 At most 256 KB. Comments may go between elements; nothing else outside them.
 
@@ -910,7 +920,7 @@ names, data-checked, data-active, data-open and data-value (set as a view is
 drawn), :not() :is() :where(), the structural pseudo-classes and combinators.
 Not: ids, :has(), html, body, :root, escapes. In a list, a table and the tags
 Doklin draws wrappers of its own, so reach li, tr, th, td, table and .tag with a
-space, never >, + or ~, and never ask where an li, tr, table or .tag stands; a td
+space, never >, + or ~, and never ask where an li, table or .tag stands. CSS may style tr:nth-child(2). A td
 or th may (its position is its column). An -of-type pseudo-class needs a tag
 before it (p:first-of-type). .note only starts a selector. A rule never picks the
 tags; only expect may pick the title.
@@ -920,60 +930,41 @@ nesting, no < anywhere, no at-rule but @media, @container, @supports and
 @keyframes, and nothing that loads: url() holds only data: or a #fragment. Doklin
 scopes every selector to the note, and the note's box clips what is drawn.
 
-ISLANDS
+TEMPLATES
 
-An island draws what CSS cannot, such as a chart, from the data of the block or
-section it stands beside. Its script runs in a sealed frame that reaches nothing:
-not the note, the reader, storage or the network. Doklin hands it the data, and
-hands it again whenever the block changes; it asks for nothing.
+For styling alone, start with <view><style>.note h2 { color: var(--link); }</style></view>.
+For cards put <!-- part: products --> above a heading with subheadings, then use
 
-  <island for=".weekly" place="above">
-  <style> svg { display: block; width: 100%; } </style>
-  <svg id="chart" height="120"></svg>
-  <script>
-  doklin.ready(({ data, width }) => {
-    const svg = document.getElementById("chart");
-    svg.replaceChildren();
-    const most = Math.max(...data.rows.map((row) => Number(row[1]) || 0), 1);
-    data.rows.forEach((row, i) => {
-      const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      const w = width / data.rows.length;
-      bar.setAttribute("x", i * w + 2);
-      bar.setAttribute("width", w - 4);
-      bar.setAttribute("height", ((Number(row[1]) || 0) / most) * 110);
-      bar.setAttribute("y", 120 - ((Number(row[1]) || 0) / most) * 110);
-      bar.style.fill = "var(--dg-cat-1)";
-      bar.addEventListener("click", () => doklin.select({ row: i, column: 1 }));
-      svg.append(bar);
-    });
-  });
-  </script>
-  </island>
+  <view>
+  <style>
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .card { padding: 1rem; background: var(--raised); }
+    @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+  <template for="products">
+    <div class="grid">{{#each sections}}
+      <article class="card"><h3>{{heading}}</h3>{{content}}</article>
+    {{/each}}</div>
+  </template>
+  </view>
 
-  doklin.ready(fn)       calls fn({ data, width }) now, and again when the data
-                         or the frame's width changes
-  doklin.select(place)   after a click or key in the drawing, puts the reader's
-                         caret in the block: { row, column } in a table (rows
-                         counted from 0 under the header), { item } in a list,
-                         nothing for the block's start
+A section's heading and introductory blocks stay above the cards unless bound.
+{{heading}} may be repeated. {{content}} draws the section body, an item's
+blocks including nested lists, or a paragraph or cell's inline Markdown.
+{{#each blocks}} iterates the direct non-section blocks. On a list use
+{{#each items}}<article>{{content}}</article>{{/each}}. On a table use
 
-The data, by what the island stands beside (a cell or an item is a number where
-it holds only one, as values reads it):
+  <table>
+    <thead><tr>{{#each headers}}<th>{{content}}</th>{{/each}}</tr></thead>
+    <tbody>{{#each rows}}<tr>{{#each cells}}<td>{{content}}</td>{{/each}}</tr>{{/each}}</tbody>
+  </table>
 
-  a table        { kind: "table", columns: ["Week", …], rows: [["W1", 120], …] }
-  a list         { kind: "list", ordered, items: ["Ship", 3, …],
-                   checked: [true, false, null, …] }  (null: not a task)
-  a section      { kind: "section", heading, text }
-  a code block   { kind: "code", language, text }
-  anything else  { kind: "text", text }
-
-Draw with DOM calls (createElement, createElementNS, textContent, setAttribute):
-setting innerHTML, eval and any code made from text are refused there, and the
-markup may hold no frame, object or script but the one. Colour with the names
-below, as the stylesheet does: the island is handed their values. The frame is
-.island in the view's stylesheet, so a layout can place it; place="instead"
-hides the block until the caret, a find or a comment is in it. An island is at
-most 2,000 px tall, and is not drawn on public pages.
+Inside rows {{cell 1}} selects column one. Bind every field. Reuse a layout
+with for="products services" on separate named parts. Use a unique part name
+for a stable link in Markdown, e.g. [Products](#products). Wrap a paragraph of
+links in <nav>{{content}}</nav>. Use layout tags and class="lower-case" only.
+No literal prose, links, scripts, attributes other than class, or raw HTML
+injections. Edit text and comment in place. Use plain mode to change structure.
 
 COLOUR AND TYPE
 
@@ -1001,7 +992,7 @@ HOW A VIEW READS WELL
   · Keep the reading order the note's order.
   · Never hide the note's words. Use tabs or a toggle.
   · Colour and type with Doklin's names, never colours of your own.
-  · A script only for what CSS cannot draw, and only in an island.
+  · Keep all text, links and table data in the note. Doklin handles comments.
   · Say what the layout can hold with expect.
   · Make it work at 390 px wide."##;
 
@@ -1094,9 +1085,10 @@ Read before you write
                                unless they ask (doklin help documents).
 
 What matters here
-  · A designed look is a note's custom view (doklin help views). A document
-    that `ls` shows with html still has a page from before views, which Doklin
-    shows and no longer writes: move it to a view (doklin help html).
+  · Use Markdown by default. Create a View only when the person requests a
+    design, appearance change, HTML presentation or View. Inspect the parts
+    and validate the proposal first (doklin help views). Keep existing HTML
+    and its comments in place unless explicitly asked (doklin help html).
   · Text like {==these words==}{>>#c7k2x9<<} marks a comment. Keep it exactly as
     it is, or the write is refused (doklin help comments).
   · A comment in a table's cell like <!-- row: red --> or <!-- freeze: header -->
@@ -1190,7 +1182,7 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         "drawings" | "drawing" | "diagrams" | "diagram" => DRAWINGS,
         "writing" | "callouts" | "callout" => WRITING,
         "tables" | "table" | "colours" | "colors" | "colour" | "color" => TABLES,
-        "views" | "view" => VIEWS,
+        "views" => VIEWS,
         "html" => HTML,
         name => {
             let Some(found) = COMMANDS.iter().find(|c| c.name == name) else {
@@ -1219,6 +1211,7 @@ pub fn command(command: &Command) {
 /// What each option of a command means — the ones worth a line of their own.
 fn options_of(command: &str) -> &'static str {
     match command {
+        "view" => "  inspect        show the note’s parts and available bindings\n  scaffold       print starter CSS inside <view> without writing\n  validate       check the installed View, or supply --from <file> or --stdin",
         "read" => {
             "  --version <n>  what the note said at an earlier version (doklin versions lists them)\n  --view         the note's custom view instead (doklin help views)\n  --html         its html version from before views, where it has one (doklin help html)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
         }
@@ -1322,11 +1315,11 @@ mod tests {
             assert!(VIEWS.contains(&format!(".{}", class)), "the views topic names .{}", class);
         }
         let selector = include_str!("../../src/viewSelector.ts");
-        assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|island|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
+        assert!(selector.contains("export const STRUCTURE_CLASS = /^(note|title|tags|tag|body|table|task|callout|callout-(note|tip|important|warning|caution)|callout-body|level-[1-6])$/;"), "the structure classes changed: say them in the views topic");
     }
 
     /// The views topic offers for colour and type exactly the names an
-    /// island is handed (src/viewTokens.ts), and each is defined for every
+    /// editor exposes (src/viewTokens.ts), and each is defined for every
     /// theme (src/styles/tokens.css): in its theme-independent `:root`, or
     /// in each of the light, paper and dark blocks.
     #[test]
@@ -1348,7 +1341,7 @@ mod tests {
             .collect();
         assert!(section.contains("--dg-cat-1 to --dg-cat-8"));
         names.extend((2..8).map(|i| format!("--dg-cat-{}", i)));
-        // The list an island is handed (src/viewTokens.ts): the same names.
+        // The list an editor exposes (src/viewTokens.ts): the same names.
         let listed = include_str!("../../src/viewTokens.ts");
         let mut tokens: Vec<String> = listed
             .lines()

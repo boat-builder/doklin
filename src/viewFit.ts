@@ -14,14 +14,15 @@ import { isDrawingLanguage } from "./drawingSvg";
 import { isFlowchart, isMermaidLanguage } from "./flowchart/kind";
 import { splitFrontmatter } from "./frontmatter";
 import { readView, type View, type ViewRule } from "./viewFile";
+import { layoutsOf, TemplateError } from "./viewTemplate";
 import { PART_COMMENT, PART_NAME, STRUCTURE_CLASS, selectAll, type ViewNode } from "./viewSelector";
 
 /** The note's outline, and what its part comments get wrong. `title` is
  *  the document's name. The tags are there with none in them: each app
  *  shows a note's tags as its settings say, so nothing reads them here. */
-export function noteOutline(file: string, title: string): { root: ViewNode; problems: string[] } {
+export function noteOutline(file: string, title: string, parsed?: Token[]): { root: ViewNode; problems: string[] } {
   const md = stripComments(splitFrontmatter(file).body).replace(/\r\n?/g, "\n");
-  const tokens = blocksOf(md);
+  const tokens = parsed ?? blocksOf(md);
   const problems: string[] = [];
   const root = node("div", ["note"], null);
   leaf("div", root, title).classes.push("title");
@@ -53,7 +54,7 @@ export function noteOutline(file: string, title: string): { root: ViewNode; prob
       while (open.length && levelOf(open[open.length - 1]) >= level) open.pop();
       const holder = open.length ? bodyOf(open[open.length - 1]) : root;
       const section = node("section", [`level-${level}`, ...(part ? [part] : [])], holder);
-      leaf(`h${level}`, section, (token as Tokens.Heading).text);
+      leaf(`h${level}`, section, (token as Tokens.Heading).text, (token as Tokens.Heading).tokens);
       node("div", ["body"], section);
       open.push(section);
       marked = part = null;
@@ -88,9 +89,10 @@ function node(tag: string, classes: string[], parent: ViewNode | null): ViewNode
   return n;
 }
 
-function leaf(tag: string, parent: ViewNode, text: string): ViewNode {
+function leaf(tag: string, parent: ViewNode, text: string, inline?: Token[]): ViewNode {
   const n = node(tag, [], parent);
   n.text = text;
+  if (inline) n.inline = inline;
   return n;
 }
 
@@ -102,7 +104,7 @@ function block(token: Token, parent: ViewNode): ViewNode | null {
   switch (token.type) {
     case "paragraph":
     case "text":
-      return leaf("p", parent, (token as Tokens.Paragraph | Tokens.Text).text);
+      return leaf("p", parent, (token as Tokens.Paragraph | Tokens.Text).text, (token as Tokens.Paragraph | Tokens.Text).tokens);
     case "list": {
       const list = token as Tokens.List;
       const n = node(list.ordered ? "ol" : "ul", [], parent);
@@ -141,10 +143,10 @@ function block(token: Token, parent: ViewNode): ViewNode | null {
       const n = node("div", ["table"], parent);
       const t = node("table", [], n);
       const head = node("tr", [], t);
-      for (const cell of table.header) leaf("th", head, cell.text);
+      for (const cell of table.header) leaf("th", head, cell.text, cell.tokens);
       for (const row of table.rows) {
         const tr = node("tr", [], t);
-        for (const cell of row) leaf("td", tr, cell.text);
+        for (const cell of row) leaf("td", tr, cell.text, cell.tokens);
       }
       return n;
     }
@@ -188,6 +190,12 @@ export function viewFit(view: View, file: string, title: string): string[] {
     n.children.forEach(walk);
   };
   walk(root);
+  try {
+    layoutsOf(root, view.templates);
+  } catch (e) {
+    if (!(e instanceof TemplateError)) throw e;
+    problems.push(e.message);
+  }
   for (const part of view.parts)
     if (!named.has(part)) problems.push(`The view styles "${part}", but no block is named ${part}. Put <!-- part: ${part} --> on the line above the block it belongs to.`);
   for (const rule of view.rules) problems.push(...ruleProblems(rule, root));
@@ -211,15 +219,6 @@ const what = (n: ViewNode): string => {
   return `a <${n.tag}>`;
 };
 
-/** Whether an island may stand beside `n`: a block or a section, never
- *  the note, the title, the header, a body, or an item, a row or a cell or
- *  what is in one. What the fit check says and what the editor draws. */
-export function islandStands(n: ViewNode): boolean {
-  const p = n.parent;
-  if (!p || n.classes.includes("title") || n.tag === "header" || n.classes.includes("body")) return false;
-  return p.tag !== "li" && p.tag !== "tr" && !["li", "tr", "td", "th"].includes(n.tag);
-}
-
 function ruleProblems(rule: ViewRule, root: ViewNode): string[] {
   const named = `<${rule.kind} for="${rule.for}">`;
   const picked = selectAll(root, rule.selectors);
@@ -238,10 +237,6 @@ function ruleProblems(rule: ViewRule, root: ViewNode): string[] {
     case "values": {
       const wrong = picked.find((n) => !n.classes.includes("table") && n.tag !== "ul" && n.tag !== "ol");
       return wrong ? [`${named} matches ${what(wrong)}: it reads the numbers of a table or a list.`] : [];
-    }
-    case "island": {
-      const wrong = picked.find((n) => !islandStands(n));
-      return wrong ? [`${named} matches ${what(wrong)}: an island stands beside a block or a section.`] : [];
     }
     case "expect": {
       const out: string[] = [];
