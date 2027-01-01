@@ -803,20 +803,28 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
   `ETag` (the version id), `Cache-Control: private, max-age=31536000,
   immutable` when `v` named the version and `private, no-cache` otherwise,
   `Vary: Cookie, Authorization`.
+- **A file's bytes reach whoever asked as they are stored**: every
+  `Cache-Control` they go out under, a link's and a published page's too,
+  ends in `no-transform` (`asStored`, `driveBytes.ts`). Trap: without it
+  Cloudflare may hide an HTML file's e-mail addresses, turn its links to
+  https or re-encode a picture, and the bytes fail the check below.
+- **What a client needs of an answer is in the worker's own headers**
+  (`x-doklin-…`), never only in `ETag` or `Content-Length`: Cloudflare takes
+  both off an HTML file it may change. A download with no length is whole
+  when its SHA-256 is right.
 - **Whoever downloads a whole version checks its SHA-256** before using it:
   the engine before a file enters its cache, the CLI before it writes the
   file. A mismatch keeps nothing and says "<name> arrived damaged, so it was
   not saved. Try again." A range and a browser's own download are not
   checked.
 - **Version numbers, not hashes, say whether a cached copy is current.** The
-  engine's cache holds a version at `<version id>/<name>`, read-only, and
+  engine's cache holds a version at `<file id>-<n>/<name>`, read-only, and
   never asks the Worker about one it holds; the larger thumbnail sits at
   `p-<file id>-<n>/preview.webp`. It is capped at 2 GB (`DRIVE_CACHE_BYTES`,
   `engine/src/cloud/drive_cache.rs`: the client's, not a limit of the
   domain) and evicts the least recently opened, never the file opened last.
   A half download is kept 2 days and resumed by `Range`, which is why the
-  bytes keep `ETag` (the version id), `x-doklin-sha256` and, on a `206`,
-  `Content-Range`.
+  bytes keep `x-doklin-sha256` and, on a `206`, `Content-Range`.
 - **A served type comes from the Worker's table by extension, never from the
   uploader** (*File types*): an extension outside it is
   `application/octet-stream`. Every Drive response with file bytes carries
@@ -863,8 +871,8 @@ DELETE D/uploads/<id>  204: dropped, its parts with it
 - It is served while it is unexpired and unrevoked, its file is not deleted,
   and **its maker can still open the section**; otherwise `404`, the same for
   every reason. `GET` and `HEAD` only, with ranges, the headers of
-  *Downloads* and `Cache-Control: private, no-store`; `?dl=1` asks for
-  `attachment`.
+  *Downloads* and `Cache-Control: private, no-store, no-transform`;
+  `?dl=1` asks for `attachment`.
 - `kind: "view"` is the same link for an app's own player: a browser's
   viewer and downloads, the iPhone's video and its WebM web view. It lasts
   `DRIVE_VIEW_LINK_MS` (6 hours) whatever `hours` says, is listed nowhere and
@@ -1818,7 +1826,7 @@ note shows them in the app, drawn by the worker with no script of its own
   `/<slug>/p/<file id>/<n>` (the larger thumbnail); `/f/…` and `/p/…` under
   the root page. Any `n` but the one the page shows is a 404, so an address
   is bytes that never change: `Cache-Control: public, max-age=31536000,
-  immutable`, kept in Cloudflare's cache under the version's id (whole
+  immutable, no-transform`, kept in Cloudflare's cache under the version's id (whole
   versions up to 100 MB) once the page and the file are checked. Ranges,
   `?download` (`attachment`), `noindex`, no cookie read, the Drive's own
   policy by its `view` (`policyOf`) and `nosniff`.
