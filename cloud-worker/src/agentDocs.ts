@@ -775,7 +775,7 @@ export function precondition(request: Request, force: boolean): Precondition | R
 
 /** Rule 4: no silent overwrite. Creating needs nothing; replacing needs the
  *  revision that was read, or an explicit force. */
-export function checkRevision(pre: Precondition, force: boolean, current: Entry | null, label: string): Refusal | null {
+function checkRevision(pre: Precondition, force: boolean, current: Entry | null, label: string): Refusal | null {
   if (pre === "new") {
     return current ? new Refusal(409, `${label} already exists, at revision ${current.file.rev}`, { rev: current.file.rev }) : null;
   }

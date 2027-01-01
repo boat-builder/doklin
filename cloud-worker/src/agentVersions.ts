@@ -24,7 +24,7 @@
 // are in the version it replaced, and the answer says so.
 
 import { change, openTree, refuse, type Call } from "./agentCall";
-import { checkRevision, content, fitAnswer, precondition } from "./agentDocs";
+import { content, fitAnswer, precondition } from "./agentDocs";
 import { PersonDocs, shownNote } from "./agentLinks";
 import { Refusal, type Tx } from "./commit";
 import { docExists, locate, noDocument, type Doc, type Entry, type Index } from "./documents";
@@ -150,8 +150,14 @@ export async function postVersions(c: Call): Promise<Response> {
     async (tx: Tx) => {
       const now = await noteAt(tx.index, path);
       if (now instanceof Refusal) return now;
-      const stale = checkRevision(pre, false, now.md, now.stem);
-      if (stale) return stale;
+      const { rev } = now.md.file;
+      if (pre !== rev) {
+        const said =
+          pre === null
+            ? `say which version ${now.stem} is at, as you see it: --if-rev ${rev}. Then nothing newer is replaced without you knowing`
+            : `${now.stem} moved on: it is at version ${rev} now. Look at it, then revert with --if-rev ${rev}`;
+        return new Refusal(409, said, { rev, ...(pre === null ? { code: "needs_rev" } : {}) });
+      }
       const said = (await tx.readText(now.md.fid)) ?? "";
       const kept = threadsIn(text);
       const left = [...threadsIn(said)].filter((id) => !kept.has(id)).length;
