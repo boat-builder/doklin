@@ -172,17 +172,7 @@ export type SnapshotMeta = {
   delta: SnapshotDelta | null;
 };
 
-/* ---------- Derivations ---------- */
-
-/** The store for the workspace opened at `root`, if it has one. */
-export function versionsForWorkspace(statuses: VersionsStatus[], root: string | null): VersionsStatus | null {
-  if (!root) return null;
-  return statuses.find((s) => s.root === root) ?? null;
-}
-
-/** Whether this store is keeping history right now. */
-export const versionsRunning = (s: VersionsStatus | null): boolean =>
-  s != null && s.phase !== "disabled" && s.phase !== "too-large" && s.phase !== "error";
+/* ---------- In words ---------- */
 
 /** The small word a snapshot wears, so a list of times reads as a list of
  *  moments. The iPhone says the same (`HistoryWords.reason`) — change both. */

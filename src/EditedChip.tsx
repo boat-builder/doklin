@@ -18,7 +18,7 @@ export function lastEdit(at: number | null, by: Maker | null, now = Date.now()):
   return by === null ? `Edited ${when}` : `${by.me ? "You" : by.name} edited ${when}`;
 }
 
-export function ClockIcon({ size = 14 }: { size?: number }) {
+function ClockIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.3" />

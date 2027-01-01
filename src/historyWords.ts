@@ -25,7 +25,7 @@ const near = (ms: number, now: number) => daysAgo(ms, now) < 180;
 
 /** "Today" / "Yesterday" / "Tue, Dec 29" / "Dec 29, 2025": the heading a
  *  day's versions sit under. */
-export function dayLabel(ms: number, now = Date.now()): string {
+function dayLabel(ms: number, now = Date.now()): string {
   const days = daysAgo(ms, now);
   if (days <= 0) return "Today";
   if (days === 1) return "Yesterday";
