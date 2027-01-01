@@ -600,7 +600,7 @@ async function viewedNote(index: Index, at: Named, typed: string): Promise<Entry
 }
 
 /** Whether a view fits its note, as an answer says it. */
-const fitAnswer = (problems: string[]): { fits: boolean; problems: string[] } => ({ fits: problems.length === 0, problems });
+export const fitAnswer = (problems: string[]): { fits: boolean; problems: string[] } => ({ fits: problems.length === 0, problems });
 
 export async function getDoc(c: Call): Promise<Response> {
   const { env, url } = c;
@@ -667,7 +667,7 @@ type Read = { kind: "document"; path: string; version: Version; htmlBehind: bool
 
 /** A version's bytes, or a view's, with what the caller needs to know about
  *  them in headers — or its text, shown as `show` says. */
-async function content(
+export async function content(
   env: Env,
   entry: Entry,
   what: Read,
@@ -762,9 +762,9 @@ async function fitOfNote(env: Env, doc: Doc, noteText: () => Promise<string | nu
 
 /* ---------- Writing ---------- */
 
-type Precondition = number | "new" | null;
+export type Precondition = number | "new" | null;
 
-function precondition(request: Request, force: boolean): Precondition | Refusal {
+export function precondition(request: Request, force: boolean): Precondition | Refusal {
   const raw = request.headers.get("if-rev")?.trim() ?? "";
   if (raw === "") return null;
   if (force) return new Refusal(400, "say which revision you read, or force — not both");
@@ -775,7 +775,7 @@ function precondition(request: Request, force: boolean): Precondition | Refusal 
 
 /** Rule 4: no silent overwrite. Creating needs nothing; replacing needs the
  *  revision that was read, or an explicit force. */
-function checkRevision(pre: Precondition, force: boolean, current: Entry | null, label: string): Refusal | null {
+export function checkRevision(pre: Precondition, force: boolean, current: Entry | null, label: string): Refusal | null {
   if (pre === "new") {
     return current ? new Refusal(409, `${label} already exists, at revision ${current.file.rev}`, { rev: current.file.rev }) : null;
   }

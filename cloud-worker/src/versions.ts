@@ -27,6 +27,8 @@ import {
   versionBlobKey,
   versionSnapshotKey,
 } from "./layout";
+import { withDb } from "./schema";
+import { spaceOf } from "./spaces";
 
 const JSON_OBJECT = { httpMetadata: { contentType: "application/json" } };
 const GZIP_OBJECT = { httpMetadata: { contentType: "application/gzip" } };
@@ -108,7 +110,16 @@ async function putIndex(request: Request, env: Env): Promise<Response> {
     const current = await env.DATA.head(VERSIONS_INDEX_KEY);
     return json({ error: "versions index changed", ...(current ? { etag: current.etag } : {}) }, 412);
   }
+  await keepFor(env, (data as VersionsIndex).horizonDays);
   return json({ etag: put.etag, snapshots: (data as VersionsIndex).snapshots.length });
+}
+
+/** How long the section's people chose to keep versions is how long the
+ *  domain keeps a note's too (noteVersions.ts): the sweep reads it off the
+ *  section's row. A database that can't take it now is told by the next
+ *  index, which every device writes as it mirrors. */
+async function keepFor(env: Env, days: number | null): Promise<void> {
+  await withDb(env, (db) => db.prepare("UPDATE sections SET versions_days = ?2 WHERE space_id = ?1 AND versions_days IS NOT ?2").bind(spaceOf(env), days).run());
 }
 
 /* ---------- Snapshots ---------- */
