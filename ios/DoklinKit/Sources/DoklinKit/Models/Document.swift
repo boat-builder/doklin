@@ -284,13 +284,14 @@ public final class DocumentModel {
     /* ---------- Its automatic tags ---------- */
 
     /// Ask the engine when it was made and last changed, and by whom
-    /// (`Workspace.facts`). What was said stays when the engine can't say.
+    /// (`Workspace.facts(of:)`). What was said stays when the engine can't
+    /// say.
     public func loadFacts() async {
         guard isNote || kind == .html else { return }
         factsAsked += 1
         let asked = factsAsked
-        let all = await workspace.facts()
-        guard asked == factsAsked, let found = all[path] else { return }
+        let found = await workspace.facts(of: path)
+        guard asked == factsAsked, let found else { return }
         if found != facts { facts = found }
     }
 
@@ -313,16 +314,12 @@ public final class DocumentModel {
 
     private func compare(with seen: String, now document: MarkdownDocument) async {
         do {
-            let history: FileHistory = try await Engine.shared.call(
-                "versions_history", ["path": .string(workspace.files.absolute(path))]
-            )
+            let history = try await workspace.versions(of: path)
             guard let version = history.versions.first(where: { $0.hash.hasPrefix(seen) }) else {
                 changedUnmarked = true
                 return
             }
-            let read: String = try await Engine.shared.call(
-                "versions_read", ["root": .string(history.root), "hash": .string(version.hash)]
-            )
+            let read = try await workspace.read(version.at, in: history.root)
             let marks = ChangeMarks.between(reading(read), document)
             sinceRead = marks.isEmpty ? nil : marks
             readAt = version.ts

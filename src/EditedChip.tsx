@@ -11,7 +11,7 @@ import { keys } from "./keys";
 /** How often the line is read again: what it says is at most so stale. */
 const TICK_MS = 20_000;
 
-/** `LastEdit.words`, ios/DoklinKit — change both. */
+/** What the line says, as far as the document's facts go. */
 export function lastEdit(at: number | null, by: Maker | null, now = Date.now()): string {
   if (at === null) return "Version history";
   const when = agoOrDay(at, now);

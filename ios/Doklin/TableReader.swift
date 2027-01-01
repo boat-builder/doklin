@@ -62,6 +62,10 @@ private enum Ink {
     static let codeInlineBg = UIColor(Theme.codeInlineBg)
     static let mark = UIColor(Theme.mark)
     static let warnInk = UIColor(Theme.warnInk)
+    static let errorInk = UIColor(Theme.errorInk)
+    static let backTint = UIColor(Theme.backTint)
+    static let backKey = UIColor(Theme.backKey)
+    static let goneTint = UIColor(Theme.goneTint)
 }
 
 /// How a table's cells are set: the face and the line of their text, and
@@ -204,6 +208,14 @@ enum TableText {
                 set[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                 set[.strikethroughColor] = Ink.text2
                 set[.foregroundColor] = Ink.text2
+            case .comesBack?:
+                set[.backgroundColor] = Ink.backKey
+            case .goesAway?, .struck?:
+                // All of a row that goes is on its tint already.
+                if marked.mark == .goesAway { set[.backgroundColor] = Ink.goneTint }
+                set[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                set[.strikethroughColor] = Ink.errorInk
+                set[.foregroundColor] = Ink.errorInk
             case nil:
                 break
             }
@@ -490,9 +502,10 @@ final class TableLayout {
     }
 }
 
-/// What a search found in one table's cells (`ReaderMarks.find`), by cell:
-/// asked for cell by cell as cells come into view. What changed since a
-/// note was read is marked on a table as a whole, by the bar beside it.
+/// What a search found in one table's cells (`ReaderMarks.find`), and what
+/// putting an old version back would change in them, by cell: asked for cell
+/// by cell as cells come into view. What changed since a note was read is
+/// marked on a table as a whole, by the bar beside it.
 /// `kinds` is what its Drive chips' icons are drawn from (`TableText`).
 struct TableMarks: Equatable {
     struct Mark: Equatable {
@@ -501,16 +514,26 @@ struct TableMarks: Equatable {
     }
 
     private var cells: [String: [Mark]] = [:]
+    /// The rows that would come back or go away whole.
+    private var rows: [Int: VersionChanges.Fate] = [:]
     var kinds: [String: DriveKind] = [:]
 
     init() {}
 
-    init(_ find: FindResult?, current: Int?, table: Int) {
-        guard let find else { return }
+    init(_ marks: ReaderMarks, table: Int) {
         let mine = "\(table)."
-        for (index, found) in find.occurrences.enumerated() where found.container.hasPrefix(mine) {
-            cells[found.container, default: []].append(Mark(range: found.range, mark: index == current ? .current : .found))
+        for (index, found) in (marks.find?.occurrences ?? []).enumerated() where found.container.hasPrefix(mine) {
+            cells[found.container, default: []].append(Mark(range: found.range, mark: index == marks.current ? .current : .found))
         }
+        for (container, words) in marks.version?.words ?? [:] where container.hasPrefix(mine) {
+            cells[container, default: []] += words.map { Mark(range: $0.range, mark: $0.mark) }
+        }
+        rows = marks.version?.rows[table] ?? [:]
+    }
+
+    /// What a row is tinted with for what becomes of it.
+    func tint(row: Int) -> UIColor? {
+        rows[row].map { $0 == .comesBack ? Ink.backTint : Ink.goneTint }
     }
 
     func marks(table: Int, row: Int, column: Int) -> [(range: Range<Int>, mark: RunMark)] {
@@ -526,7 +549,7 @@ final class TableDrawing {
     private var measure: TableMeasure?
     private var layout: TableLayout?
     private var fitted: (saved: [Double]?, most: CGFloat)?
-    private var marked: (find: FindResult?, current: Int?, marks: TableMarks)?
+    private var marked: (from: ReaderMarks, marks: TableMarks)?
     private var linked: (table: TableBlock, refs: [DriveDestination])?
 
     func layout(_ table: TableBlock, saved: [Double]?, look: TableLook, most: CGFloat) -> TableLayout {
@@ -564,10 +587,11 @@ final class TableDrawing {
     }
 
     func marks(_ marks: ReaderMarks, table: Int, kinds: [String: DriveKind]) -> TableMarks {
-        if let marked, marked.find == marks.find, marked.current == marks.current, marked.marks.kinds == kinds { return marked.marks }
-        var made = TableMarks(marks.find, current: marks.current, table: table)
+        if let marked, marked.from.find == marks.find, marked.from.current == marks.current, marked.from.version == marks.version,
+           marked.marks.kinds == kinds { return marked.marks }
+        var made = TableMarks(marks, table: table)
         made.kinds = kinds
-        marked = (marks.find, marks.current, made)
+        marked = (marks, made)
         return made
     }
 }
@@ -840,7 +864,7 @@ final class TableGrid: UIScrollView, UIScrollViewDelegate, UIContextMenuInteract
                     row: at.row, column: at.column, marks: marks.marks(table: block, row: at.row, column: at.column), kinds: marks.kinds
                 ),
                 in: layout.look.room(in: frame.size), row: at.row, column: at.column,
-                tint: layout.tint(row: at.row, column: at.column)
+                tint: marks.tint(row: at.row) ?? layout.tint(row: at.row, column: at.column)
             )
             host.addSubview(cell)
             live[key] = cell

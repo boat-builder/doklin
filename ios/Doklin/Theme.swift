@@ -47,9 +47,19 @@ enum Theme {
         case .file: Color("kind-file")
         }
     }
+    static let error = Color("error")
     static let errorInk = Color("error-ink")
     static let live = Color("live")
     static let liveInk = Color("live-ink")
+
+    /// In an old version, what a restore would bring back and what of the
+    /// note now it would take away: a whole block's panel, and a word or
+    /// the legend's key (`--back-tint` and the three under it, src/App.css:
+    /// change both).
+    static let backTint = live.opacity(0.12)
+    static let backKey = live.opacity(0.3)
+    static let goneTint = error.opacity(0.1)
+    static let goneKey = error.opacity(0.3)
 
     /// A figure's colour: the drawing palette (`--dg-*`), or the page it is drawn on.
     static func figure(_ paint: FlowchartScene.Paint) -> Color {

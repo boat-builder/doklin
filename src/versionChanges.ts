@@ -12,7 +12,8 @@
 // read-only, and a restore puts the version's own text back.
 //
 // The iPhone marks a version the same way, by its own blocks
-// (`ChangeMarks.version`, ios/DoklinKit/Sources/DoklinKit/Markdown/Marks.swift).
+// (ios/DoklinKit/Sources/DoklinKit/Markdown/VersionChanges.swift): change
+// both.
 
 import { parserCtx } from "@milkdown/kit/core";
 import type { Ctx } from "@milkdown/kit/ctx";
@@ -173,6 +174,11 @@ function weaveWords(then: ProseNode, now: ProseNode, at: number): Weaving | null
     if (last && a.slice(last.at + last.len, h.at).every(isSpace)) {
       last.len = h.at + h.len - last.at;
       last.put = h.from + h.put - last.from;
+      // One change made of two can take in what both sides end with.
+      while (last.len > 0 && last.put > 0 && keyOf(a[last.at + last.len - 1]) === keyOf(b[last.from + last.put - 1])) {
+        last.len -= 1;
+        last.put -= 1;
+      }
     } else hunks.push({ ...h });
   }
   const out = new Weaving(at, false);

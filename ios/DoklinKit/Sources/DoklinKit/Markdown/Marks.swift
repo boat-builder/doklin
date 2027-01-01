@@ -20,6 +20,12 @@ public enum RunMark: Equatable, Sendable {
     case added
     /// Gone since then: put back, struck through.
     case removed
+    /// Of an old version alone: a restore brings it back (`VersionChanges`).
+    case comesBack
+    /// Of the note now alone: a restore of the version takes it away.
+    case goesAway
+    /// The same, in a block, an item or a row that goes as a whole.
+    case struck
 }
 
 public struct MarkedRun: Equatable, Sendable {
@@ -249,7 +255,7 @@ public struct ChangeMarks: Equatable, Sendable {
                     out.append(Unit(top: node.id, item: item.line, shape: .item, key: "li " + mark + text, shown: text, container: container, runs: runs))
                 }
             default:
-                out.append(Unit(top: node.id, item: nil, shape: .other, key: "\(node.block)", shown: node.plainText, container: nil, runs: []))
+                out.append(Unit(top: node.id, item: nil, shape: .other, key: node.shows, shown: node.plainText, container: nil, runs: []))
             }
         }
         return out

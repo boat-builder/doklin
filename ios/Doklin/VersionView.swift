@@ -1,15 +1,17 @@
 import DoklinKit
 import SwiftUI
 
-/// One old version of a note, read-only: read as the note reads, or as what
-/// changed from it to the next. Restoring puts it back as the note — the
-/// note as it was before is kept as a version first, so the restore can be
-/// undone. For a deleted document this is what it last held, and restoring
+/// One old version of a note, read-only, as the note reads: with what
+/// putting it back would change marked in it, what comes back and what goes
+/// away. Restoring puts it back as the note, and keeps the note as it was
+/// before as a version, so nothing is asked first and the toast's Undo takes
+/// it back. For a deleted document this is what it last held, and restoring
 /// brings it back.
 struct VersionView: View {
     @Binding var route: [Route]
     @State private var reader: VersionReader
-    @State private var showingChanges = false
+    @State private var marking = true
+    @State private var naming: VersionAt?
     @State private var restoring = false
     @State private var copying = false
     @State private var failure: String?
@@ -35,14 +37,26 @@ struct VersionView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if mayChange { restoreBar(dates) }
+        }
         .background(Theme.sheet)
         .navigationTitle(DocLinks.stem(of: DocLinks.name(of: opened.path)))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar(dates) }
         .task { await reader.load() }
-        .task(id: showingChanges) {
-            if showingChanges { await reader.compare() }
+        .onChange(of: workspace.changes) {
+            // The note was written under this: what a restore changes is
+            // another thing now.
+            if workspace.lastChanged.contains(opened.path.lowercased()) { Task { await reader.compare() } }
         }
+        .modifier(VersionNaming(naming: $naming, called: reader.label) { _, name in
+            do {
+                try await reader.name(name)
+            } catch {
+                failure = HistoryWords.failed("That version could not be named", error)
+            }
+        })
         .alert("That did not work", isPresented: failureShown) {
             Button("OK", role: .cancel) { failure = nil }
         } message: {
@@ -57,45 +71,75 @@ struct VersionView: View {
 
     /* ---------- What is shown ---------- */
 
-    /// Which version this is, and what can be done with it: compared, or
-    /// restored — on the banner, as the Mac has them.
+    /// Which version this is, and what the marks in it mean.
     private func banner(_ dates: HistoryDates) -> some View {
         let then = DocLinks.name(of: opened.version.path)
-        let renamed = then != DocLinks.name(of: opened.path) ? Text(" · then called \(opened.version.path)") : Text("")
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: opened.deleted == nil ? "clock.arrow.circlepath" : "trash")
-                    .foregroundStyle(Theme.text3)
-                    .accessibilityHidden(true)
-                (Text("Viewing the version from ") + Text(dates.moment(opened.version.ts)).bold() + renamed)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("version-banner")
-            }
-            if opened.deleted == nil || mayChange {
-                HStack(spacing: 12) {
-                    if opened.deleted == nil {
-                        Button(showingChanges ? "Hide changes" : "Show changes") { showingChanges.toggle() }
-                            .buttonStyle(.bordered)
-                            .disabled(reader.text == nil)
-                            .accessibilityIdentifier("show-changes")
-                    }
-                    Spacer(minLength: 0)
-                    if mayChange {
-                        Button(restoreWords) { restore(dates) }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(reader.text == nil || restoring)
-                            .accessibilityIdentifier("restore-version")
+        let renamed = opened.deleted == nil && then != DocLinks.name(of: opened.path) ? Text(", then called \(then)") : Text("")
+        let called = opened.deleted == nil ? "\(HistoryWords.name(reader.label, opened.maker)) from " : "Deleted. Last seen "
+        return VStack(alignment: .leading, spacing: 8) {
+            (Text(called) + Text(dates.inWords(opened.version.ts)).bold() + renamed)
+                .font(.subheadline)
+                .foregroundStyle(Theme.text1)
+                .accessibilityIdentifier("version-banner")
+            legend
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Theme.accentWash)
+    }
+
+    @ViewBuilder private var legend: some View {
+        if let found = reader.comparison?.found, marking || found == .same {
+            Group {
+                switch found {
+                case .same: Text("The note says the same now.")
+                case .unseen: Text("Only things a note doesn’t show changed, such as its comments.")
+                case .tooMany: Text("Too much changed since to mark it.")
+                case .marked:
+                    HStack(spacing: 14) {
+                        key("comes back", Theme.backKey)
+                        key("goes away", Theme.goneKey)
                     }
                 }
-                .controlSize(.small)
-                .font(.footnote.weight(.semibold))
             }
+            .font(.footnote)
+            .foregroundStyle(Theme.text2)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("version-legend")
         }
+    }
+
+    private func key(_ words: String, _ colour: Color) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(colour)
+                .frame(width: 12, height: 12)
+            Text(words)
+        }
+    }
+
+    /// Putting it back, under the thumb.
+    private func restoreBar(_ dates: HistoryDates) -> some View {
+        Button {
+            restore(dates)
+        } label: {
+            Text(restoreWords)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .disabled(reader.text == nil || restoring || reader.comparison?.found == .same)
+        .accessibilityIdentifier("restore-version")
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Theme.sunken)
+        .background(Theme.sheet)
+        .overlay(alignment: .top) { Divider() }
     }
 
     @ViewBuilder private var content: some View {
@@ -103,38 +147,58 @@ struct VersionView: View {
         case .failed(let message):
             ContentUnavailableView("Could not open that version", systemImage: "exclamationmark.triangle", description: Text(message))
         case .loaded:
-            if showingChanges {
-                changes
-            } else {
-                version
-            }
+            version
         default:
             ProgressView("Opening that version…")
         }
     }
 
-    /// The version's tags, read with the list as it is now: shown, never
-    /// changed here.
-    private var versionTags: [NoteTag] {
-        reader.text.map { Tags.noteTags($0, list: workspace.tagList) } ?? []
-    }
+    /// What is marked in it, once that is known and while it is wanted.
+    private var marked: Comparison? { marking ? reader.comparison : nil }
 
     /// The rest of the version's block, when it holds more than its tags.
     private var frontmatterShown: Bool {
         reader.text.map { workspace.otherFrontmatter(of: $0, reader: reader.document?.frontmatter) != nil } ?? true
     }
 
+    /// Tags as a text of the note has them, read with the list as it is
+    /// now: shown, never changed here.
+    private func tags(_ text: String?) -> [NoteTag] {
+        text.map { Tags.noteTags($0, list: workspace.tagList) } ?? []
+    }
+
+    /// The version's tags; where the note's differ now, these would come
+    /// back and the note's would go.
+    private var head: AnyView? {
+        let then = tags(reader.text), now = tags(marked?.head)
+        guard marked?.head != nil, then != now else {
+            return then.isEmpty ? nil : AnyView(TagsRow(tags: then, list: workspace.tagList))
+        }
+        return AnyView(VStack(alignment: .leading, spacing: 8) {
+            if !then.isEmpty { headPanel(then, Theme.backTint, "Comes back") }
+            if !now.isEmpty { headPanel(now, Theme.goneTint, "Goes away") }
+        })
+    }
+
+    private func headPanel(_ tags: [NoteTag], _ tint: Color, _ fate: String) -> some View {
+        TagsRow(tags: tags, list: workspace.tagList)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+            .background { RoundedRectangle(cornerRadius: 8).fill(tint).padding(.horizontal, -14) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(fate)
+    }
+
     @ViewBuilder private var version: some View {
-        if let document = reader.document {
+        if let document = marked?.changes?.document ?? reader.document {
             ScrollViewReader { proxy in
                 ReaderScroll {
                     MarkdownView(
-                        document: document, file: opened.path, workspace: workspace,
-                        underTitle: versionTags.isEmpty ? nil : AnyView(TagsRow(tags: versionTags, list: workspace.tagList)),
-                        showsFrontmatter: frontmatterShown
+                        document: document, file: opened.path, workspace: workspace, underTitle: head, showsFrontmatter: frontmatterShown
                     )
                         .padding(.vertical, 16)
                         .environment(\.readerTitle, DocLinks.stem(of: DocLinks.name(of: opened.path)))
+                        .environment(\.readerMarks, ReaderMarks(version: marked?.changes?.marks))
                 }
                 .onChange(of: scrollTarget) { _, target in
                     guard let target else { return }
@@ -167,16 +231,6 @@ struct VersionView: View {
         }
     }
 
-    @ViewBuilder private var changes: some View {
-        if let problem = reader.changesProblem {
-            ContentUnavailableView("Could not compare", systemImage: "exclamationmark.triangle", description: Text(problem))
-        } else if let lines = reader.changes {
-            DiffView(lines: lines, changed: reader.changed, against: opened.newer)
-        } else {
-            ProgressView("Comparing…")
-        }
-    }
-
     /// Follow a link written in the version as the note follows one:
     /// another document opens as it is now, a heading of this version
     /// scrolls into view, the web opens in the system. A tap on words under
@@ -205,15 +259,31 @@ struct VersionView: View {
     /* ---------- What can be done ---------- */
 
     @ToolbarContentBuilder private func toolbar(_ dates: HistoryDates) -> some ToolbarContent {
-        if mayChange, opened.deleted == nil {
+        if opened.deleted == nil {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button {
-                        copy(dates)
-                    } label: {
-                        Label(copying ? "Copying…" : "Make a copy", systemImage: "doc.on.doc")
+                    if mayChange {
+                        Button {
+                            copy(dates)
+                        } label: {
+                            Label(copying ? "Copying…" : "Make a copy", systemImage: "doc.on.doc")
+                        }
+                        .disabled(reader.text == nil || copying)
+                        if opened.nameable {
+                            Button {
+                                naming = opened.version
+                            } label: {
+                                Label(reader.label == nil ? "Name this version…" : "Rename this version…", systemImage: "pin")
+                            }
+                        }
                     }
-                    .disabled(reader.text == nil || copying)
+                    if reader.kind == .markdown {
+                        Button {
+                            marking.toggle()
+                        } label: {
+                            Label(marking ? "Hide changes" : "Show changes", systemImage: marking ? "eye.slash" : "eye")
+                        }
+                    }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
@@ -245,37 +315,25 @@ struct VersionView: View {
                 return
             }
             do {
-                let outcome = try await reader.restore()
-                backToTheNote()
+                let (words, replaced) = try await reader.restore(dates)
+                route.backToTheNote(opened.path)
                 let opened = opened
                 let workspace = workspace
                 let toaster = toaster
-                toaster.show(
-                    "Restored the version from \(dates.moment(opened.version.ts)).",
-                    action: outcome.preRestoreHash == nil ? nil : Toaster.Action(label: "Undo") {
+                toaster.show(words, action: replaced.map { replaced in
+                    Toaster.Action(label: "Undo") {
                         Task {
                             do {
-                                try await VersionReader.undo(outcome, of: opened, in: workspace)
+                                try await VersionReader.undo(replaced, of: opened, in: workspace)
                             } catch {
                                 toaster.show(HistoryWords.failed("Couldn't undo that restore", error), tone: .error)
                             }
                         }
                     }
-                )
+                })
             } catch {
                 failure = HistoryWords.failed("Couldn't restore that version", error)
             }
-        }
-    }
-
-    /// After a restore: the note itself, which now says what this version did.
-    private func backToTheNote() {
-        let note = Route.document(opened.path)
-        if let index = route.lastIndex(of: note) {
-            route.removeSubrange((index + 1)...)
-        } else {
-            while case .history = route.last { route.removeLast() }
-            route.append(note)
         }
     }
 
@@ -289,102 +347,6 @@ struct VersionView: View {
             } catch {
                 failure = HistoryWords.failed("Couldn't make a copy", error)
             }
-        }
-    }
-}
-
-/// What changed from one version to the next, a line at a time: what was
-/// added marked with a plus on green, what was taken out with a minus on red.
-struct DiffView: View {
-    let lines: [DiffLine]
-    /// Whether anything differs at all.
-    let changed: Bool
-    /// The version it is compared with; nil for the note as it is now.
-    let against: FileVersion?
-
-    private var heading: String {
-        guard let against else { return "From this version to the note as it is now" }
-        return against.current ? "From this version to the next, which is the note as it is now" : "From this version to the next one"
-    }
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                Text(heading)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text3)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                if !changed {
-                    Text(against == nil ? "This version is what the note says now." : "Nothing changed between this version and the next.")
-                        .font(.body)
-                        .foregroundStyle(Theme.text2)
-                        .padding(.horizontal, 16)
-                }
-                ForEach(lines) { line in
-                    row(line)
-                }
-            }
-            .padding(.bottom, 16)
-        }
-        .accessibilityIdentifier("version-changes")
-    }
-
-    @ViewBuilder private func row(_ line: DiffLine) -> some View {
-        switch line.kind {
-        case .starts(let number):
-            Text("Line \(number)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.text3)
-                .padding(.horizontal, 16)
-                .padding(.top, line.id == 0 ? 0 : 14)
-                .padding(.bottom, 4)
-        case .added, .removed, .same:
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(mark(line.kind))
-                    .foregroundStyle(ink(line.kind))
-                    .frame(width: 12)
-                    .accessibilityHidden(true)
-                Text(line.text.isEmpty ? " " : line.text)
-                    .foregroundStyle(line.kind == .same ? Theme.text2 : Theme.text1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.docCode)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 2)
-            .background(wash(line.kind))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken(line))
-        }
-    }
-
-    private func mark(_ kind: DiffLine.Kind) -> String {
-        switch kind {
-        case .added: return "+"
-        case .removed: return "−"
-        default: return ""
-        }
-    }
-
-    private func ink(_ kind: DiffLine.Kind) -> Color {
-        kind == .removed ? Theme.errorInk : Theme.live
-    }
-
-    private func wash(_ kind: DiffLine.Kind) -> Color {
-        switch kind {
-        case .added: return Theme.live.opacity(0.18)
-        case .removed: return Theme.errorInk.opacity(0.14)
-        default: return .clear
-        }
-    }
-
-    private func spoken(_ line: DiffLine) -> String {
-        let text = line.text.isEmpty ? "an empty line" : line.text
-        switch line.kind {
-        case .added: return "Added: \(text)"
-        case .removed: return "Taken out: \(text)"
-        default: return text
         }
     }
 }

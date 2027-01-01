@@ -24,7 +24,7 @@ struct HistoryScreen: View {
     var body: some View {
         switch place {
         case .note(let path):
-            NoteHistoryView(workspace: workspace, path: path)
+            NoteHistoryView(workspace: workspace, path: path, route: $route)
         case .version(let opened):
             VersionView(workspace: workspace, opened: opened, route: $route)
         case .timeline:
@@ -70,6 +70,18 @@ struct DayHeader: View {
             Text("\(count)")
                 .foregroundStyle(Theme.text3)
             Spacer(minLength: 0)
+        }
+    }
+}
+
+extension Array where Element == Route {
+    /// From its history to the note itself, as it is now.
+    mutating func backToTheNote(_ path: String) {
+        if let index = lastIndex(of: .document(path)) {
+            removeSubrange((index + 1)...)
+        } else {
+            while case .history = last { removeLast() }
+            append(.document(path))
         }
     }
 }

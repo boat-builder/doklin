@@ -669,27 +669,11 @@ struct DocumentView: View {
         }
     }
 
-    /// Who made it or changed it last, and what changed since it was read
-    /// here.
+    /// Who made it or changed it last, which is the way into its version
+    /// history, and what changed since it was read here.
     @ViewBuilder private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let item = workspace.recentItem(model.path) {
-                HStack(spacing: 10) {
-                    WhoBadge(item: item, size: 34)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.who)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.text1)
-                        Text("\(item.created ? "Created" : "Edited") \(Date(timeIntervalSince1970: Double(item.changed) / 1000).formatted(.relative(presentation: .named)))")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.text2)
-                    }
-                    Spacer(minLength: 0)
-                    if model.newToYou { NewBadge() }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("provenance")
-            }
+            lastEdit
             if let changes = model.sinceRead {
                 Button {
                     if changesShown {
@@ -722,6 +706,57 @@ struct DocumentView: View {
                     .foregroundStyle(Theme.accent)
             }
         }
+    }
+
+    /// Who edited it last, and when: what a reader glances at to know
+    /// whether something changed, and the way to its versions when something
+    /// did. Where nobody knows, only the way there.
+    private var lastEdit: some View {
+        Button {
+            route.append(.history(.note(model.path)))
+        } label: {
+            HStack(spacing: 10) {
+                if let item = workspace.recentItem(model.path) {
+                    let agent = workspace.maker(item.by).flatMap { $0.agent ? $0 : nil }
+                    WhoBadge(item: item, size: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(agent?.name ?? item.who)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.text1)
+                                .lineLimit(1)
+                            if agent != nil { AgentBadge() }
+                        }
+                        Text("\(item.created ? "Created" : "Edited") \(Date(timeIntervalSince1970: Double(item.changed) / 1000).formatted(.relative(presentation: .named)))")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.text2)
+                    }
+                } else {
+                    Text(HistoryWords.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.text1)
+                        .padding(.vertical, 6)
+                }
+                Spacer(minLength: 0)
+                if model.newToYou { NewBadge() }
+                HStack(spacing: 4) {
+                    Image(systemName: "clock.arrow.circlepath")
+                    if workspace.recentItem(model.path) != nil { Text("History") }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.accent)
+                .fixedSize()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Theme.sunken, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens its version history")
+        .accessibilityIdentifier("last-edit")
     }
 
     private func changedWords(_ changes: ChangeMarks) -> String {
@@ -1165,7 +1200,7 @@ struct DocumentView: View {
             Button {
                 route.append(.history(.note(model.path)))
             } label: {
-                Label("Version history", systemImage: "clock.arrow.circlepath")
+                Label(HistoryWords.title, systemImage: "clock.arrow.circlepath")
             }
         }
         if model.isNote || model.kind == .html {

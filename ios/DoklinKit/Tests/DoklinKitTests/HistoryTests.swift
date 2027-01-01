@@ -1,7 +1,8 @@
 // How the history screens lay a history out and what they say: days and
 // times in a fixed language and time zone, the words for a version and a
-// moment, a comparison read line by line, and where a deleted document comes
-// back. No engine: what it answers is written out here as it would answer.
+// moment, and where a deleted document comes back. No engine: what it
+// answers is written out here as it would answer. What a restore would
+// change is VersionChangesTests'.
 
 import XCTest
 @testable import DoklinKit
@@ -24,25 +25,85 @@ final class HistoryTests: XCTestCase {
         HistoryDates(now: Date(timeIntervalSince1970: Double(ms(2025, 9, 3, 10)) / 1000), calendar: utc, locale: Locale(identifier: "en_GB"))
     }
 
-    private func version(_ ts: Int, reason: String = "interval", source: String = "local") -> FileVersion {
-        FileVersion(ts: ts, hash: "h\(ts)", size: 1, by: "Ada's iPhone", reason: reason, label: nil, pinned: false,
-                    restoredFrom: nil, path: "Scratch.md", source: source, current: false)
+    private func version(_ ts: Int, device: String? = "Ada's iPhone", restoredFrom: Int? = nil) -> FileVersion {
+        FileVersion(ts: ts, hash: "h\(ts)", size: 1, by: nil, device: device, label: nil, pinned: false, restoredFrom: restoredFrom,
+                    path: "Scratch.md", source: .local, kept: nil, current: false)
     }
+
+    private let ada = Maker(name: "Ada Park", agent: false, me: true)
+    private let maya = Maker(name: "Maya Chen", agent: false, me: false)
 
     func testDaysAndTimesReadAsTheMacWritesThem() {
         XCTAssertEqual(dates.day(ms(2025, 9, 3, 9)), "Today")
         XCTAssertEqual(dates.day(ms(2025, 9, 2, 23)), "Yesterday")
         XCTAssertEqual(dates.day(ms(2025, 9, 1)), "Mon 1 Sep")
-        XCTAssertEqual(dates.day(ms(2024, 12, 25)), "25 Dec 2024")
         XCTAssertEqual(dates.time(ms(2025, 9, 1, 14, 32)), "14:32")
         XCTAssertEqual(dates.moment(ms(2025, 9, 1, 14, 32)), "Mon 1 Sep, 14:32")
-        XCTAssertEqual(dates.since(ms(2025, 6, 3)), "3 Jun")
+        XCTAssertEqual(dates.moment(ms(2025, 9, 3, 9, 5)), "Today, 09:05")
+        XCTAssertEqual(dates.inWords(ms(2025, 9, 2, 23)), "yesterday, 23:00")
+
+        // A day less than half a year ago needs no year, whichever year it
+        // was in; an older one has it.
+        XCTAssertEqual(dates.day(ms(2025, 3, 8)), "Sat 8 Mar")
+        XCTAssertEqual(dates.day(ms(2025, 3, 7)), "7 Mar 2025")
+        let newYear = HistoryDates(
+            now: Date(timeIntervalSince1970: Double(ms(2027, 1, 1, 10)) / 1000), calendar: utc, locale: Locale(identifier: "en_US")
+        )
+        XCTAssertEqual(newYear.day(ms(2026, 12, 29)), "Tue, Dec 29")
+        XCTAssertEqual(newYear.goesBack(to: ms(2026, 12, 2)), "Versions go back to Dec 2")
+        XCTAssertEqual(newYear.goesBack(to: ms(2026, 3, 2)), "Versions go back to Mar 2, 2026")
 
         let now = ms(2025, 9, 3, 10)
         XCTAssertEqual(Clock.ago(now - 10_000, now: now), "just now")
         XCTAssertEqual(Clock.ago(now - 5 * 60_000, now: now), "5 min ago")
         XCTAssertEqual(Clock.ago(now - 3 * 3_600_000, now: now), "3 h ago")
         XCTAssertEqual(Clock.ago(now - 2 * 86_400_000, now: now), "2 d ago")
+    }
+
+    func testAVersionIsCalledByWhoMadeItAndWhatARestoreDidIsSaid() {
+        let noon = ms(2025, 9, 3, 9, 30)
+        XCTAssertEqual(HistoryWords.who(version(noon), ada), "You")
+        XCTAssertEqual(HistoryWords.who(version(noon), maya), "Maya Chen")
+        XCTAssertEqual(HistoryWords.who(version(noon), nil), "On Ada's iPhone")
+        XCTAssertEqual(HistoryWords.who(version(noon, device: nil), nil), "Someone")
+        XCTAssertEqual(HistoryWords.name(nil, ada), "Your version")
+        XCTAssertEqual(HistoryWords.name(nil, nil), "The version")
+        XCTAssertEqual(HistoryWords.name("Before the rewrite", maya), "“Before the rewrite”, Maya Chen’s version")
+        XCTAssertEqual([1, 3].map(HistoryWords.versions), ["1 version", "3 versions"])
+
+        // "Today" is the day of the version it says it of.
+        XCTAssertNil(HistoryWords.restoredFrom(version(noon), dates))
+        let yesterday = ms(2025, 9, 2, 16)
+        XCTAssertEqual(HistoryWords.restoredFrom(version(yesterday, restoredFrom: ms(2025, 9, 2, 9)), dates), "Restored from 09:00")
+        XCTAssertEqual(HistoryWords.restoredFrom(version(noon, restoredFrom: yesterday), dates), "Restored from yesterday, 16:00")
+
+        XCTAssertEqual(HistoryWords.restored(noon, by: ada, dates), "Restored your version from 09:30.")
+        XCTAssertEqual(HistoryWords.restored(yesterday, by: nil, dates), "Restored the version from yesterday, 16:00.")
+        XCTAssertEqual(HistoryWords.stillThere(maya), "Maya Chen’s version is still in the history.")
+        XCTAssertEqual(HistoryWords.stillThere(ada), "The version you had is still in the history.")
+        XCTAssertEqual(HistoryWords.stillThere(nil), "What it replaced is still in the history.")
+    }
+
+    /// The engine's list as it writes it, and a version handed back as it came.
+    func testAHistoryIsReadAndItsVersionsHandedBackAsTheyCame() throws {
+        let json = """
+        {"root":"/ws/Library","partial":true,"versions":[
+          {"ts":9,"hash":"aa","path":"Plan.md","kept":{"space":"s-1","file":"f-1","rev":4,"meta":"m","view":null},"size":3,
+           "by":"m-2","device":null,"label":"Before the rewrite","pinned":true,"restoredFrom":5,"source":"domain","current":true},
+          {"ts":5,"hash":"bb","path":"Old plan.md","kept":null,"size":2,
+           "by":null,"device":"Ada’s Mac","label":null,"pinned":false,"restoredFrom":null,"source":"cloud","current":false}]}
+        """
+        let history = try JSONDecoder().decode(FileHistory.self, from: Data(json.utf8))
+        XCTAssertTrue(history.partial)
+        XCTAssertEqual(history.versions.map(\.source), [.domain, .cloud])
+        XCTAssertEqual(history.versions[0].at, VersionAt(ts: 9, hash: "aa", path: "Plan.md", kept: Kept(space: "s-1", file: "f-1", rev: 4, meta: "m")))
+        XCTAssertEqual(
+            history.versions[0].at.json,
+            .object(["ts": 9, "hash": "aa", "path": "Plan.md",
+                     "kept": .object(["space": "s-1", "file": "f-1", "rev": 4, "meta": "m", "view": nil])])
+        )
+        XCTAssertEqual(history.versions[1].at.json, .object(["ts": 5, "hash": "bb", "path": "Old plan.md", "kept": nil]))
+        XCTAssertNotEqual(history.versions[0].id, history.versions[1].id)
     }
 
     func testAHistoryFallsIntoDaysAndOnlyTheLastTwoStayOpen() {
@@ -64,7 +125,7 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(dates.copyName(of: "README", ts: ts), "README (version 2 Sep 14.32)")
     }
 
-    func testTheWordsOfAVersionAndAMoment() {
+    func testTheWordsOfAMoment() {
         XCTAssertEqual(
             ["interval", "closing", "seed", "pre-restore", "restore", "manual", "", "from-elsewhere"].map(HistoryWords.reason),
             ["while editing", "end of session", "first seen", "before a restore", "restored", "marked", "", ""]
@@ -107,22 +168,6 @@ final class HistoryTests: XCTestCase {
             HistoryWords.failed("Couldn't restore that version", DoklinError("That version couldn't be read.")),
             "Couldn't restore that version. That version couldn't be read."
         )
-    }
-
-    func testAComparisonReadsLineByLine() {
-        // What versions_diff answers: diffy's unified patch, whose empty
-        // context lines carry no space.
-        let patch = "--- original\n+++ modified\n@@ -1,3 +1,5 @@\n # Scratch\n\n Not public.\n+\n+A line for history.\n"
-        let lines = DiffLine.read(patch)
-        XCTAssertEqual(lines.map(\.kind), [.starts(line: 1), .same, .same, .same, .added, .added])
-        XCTAssertEqual(lines.map(\.text), ["", "# Scratch", "", "Not public.", "", "A line for history."])
-
-        let removal = DiffLine.read("--- original\n+++ modified\n@@ -3 +3 @@\n-old line\n+new line\n\\ No newline at end of file\n")
-        XCTAssertEqual(removal.map(\.kind), [.starts(line: 3), .removed, .added])
-        XCTAssertEqual(removal.map(\.text), ["", "old line", "new line"])
-
-        // The same text both sides: the two file lines and nothing else.
-        XCTAssertEqual(DiffLine.read("--- original\n+++ modified\n"), [])
     }
 
     func testADeletedNoteComesBackWithItsPageCommentsAndView() {
@@ -175,8 +220,8 @@ final class HistoryTests: XCTestCase {
         let opened = deleted.open(row)
         XCTAssertEqual(opened.path, "My files/Mine/plan.md")
         XCTAssertEqual(opened.store, "/phone/Documents/Team/My files")
-        XCTAssertEqual(opened.version.hash, "p")
-        XCTAssertNil(opened.newer)
+        XCTAssertEqual(opened.version, VersionAt(ts: 5, hash: "p", path: "Mine/plan.md"))
+        XCTAssertEqual(opened.deleted, row)
 
         let top = DeletedDocument.group([DeletedFile(path: "Ideas.md", lastSeenMs: 5, hash: "i", size: 3)], store: workspace.libraryStore)[0]
         XCTAssertEqual(deleted.place(of: top), "Library")

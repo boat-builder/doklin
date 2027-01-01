@@ -15,14 +15,17 @@ struct MarkdownActions {
 }
 
 /// What is laid over a note as it is read: the words a search found, with
-/// the one the find bar is on, and what changed since it was last read.
+/// the one the find bar is on, and what changed since it was last read; or,
+/// over an old version, what putting it back would change.
 struct ReaderMarks {
     var find: FindResult?
     var current: Int?
     var changes: ChangeMarks?
+    var version: VersionChanges.Marks?
 
     func marks(_ container: String) -> [(range: Range<Int>, mark: RunMark)] {
         (find?.marks(in: container, current: current) ?? []) + (changes?.words[container]?.marks ?? [])
+            + (version?.words[container] ?? []).map { ($0.range, $0.mark) }
     }
 
     func removals(_ container: String) -> [Removal] {
@@ -146,6 +149,7 @@ struct MarkdownView: View {
                         ChangeBar(kind: kind)
                     }
                 }
+                .background { FatePanel(block: index, of: document.blocks, in: marks.version, gap: 16) }
         }
         .id(node.id)
         .contentShape(Rectangle())
@@ -211,6 +215,60 @@ private struct ChangeBar: View {
             .padding(.vertical, 2)
             .offset(x: -12)
             .accessibilityLabel(kind == .inserted ? "New since you read it" : "Changed since you read it")
+    }
+}
+
+/// Behind a part of an old version that a restore would bring back, or one
+/// of the note now that it would take away: a tint past the text's edges.
+/// Parts of one fate next to each other are one panel.
+private struct FatePanel: View {
+    private let fate: VersionChanges.Fate?
+    private let above: Bool
+    private let below: Bool
+    /// Between two of these parts, and how far past its own edges each is
+    /// tinted up and down.
+    private let gap: CGFloat
+    private let reach: CGFloat
+    /// What a part leaves empty at its top.
+    private let room: CGFloat
+
+    private init(_ fate: VersionChanges.Fate?, after: VersionChanges.Fate?, before: VersionChanges.Fate?, gap: CGFloat, reach: CGFloat, room: CGFloat = 0) {
+        self.fate = fate
+        above = fate == after
+        below = fate == before
+        self.gap = gap
+        self.reach = reach
+        self.room = room
+    }
+
+    init(block index: Int, of nodes: [BlockNode], in marks: VersionChanges.Marks?, gap: CGFloat) {
+        let fate = { (at: Int) in nodes.indices.contains(at) ? marks?.blocks[nodes[at].id] : nil }
+        self.init(
+            fate(index), after: fate(index - 1), before: fate(index + 1), gap: gap, reach: gap < 12 ? 3 : 6,
+            room: BlockView.room(over: nodes[index], first: index == 0)
+        )
+    }
+
+    init(item index: Int, of list: ListBlock, in marks: VersionChanges.Marks?, gap: CGFloat) {
+        let fate = { (at: Int) in list.items.indices.contains(at) ? marks?.items[list.items[at].line] : nil }
+        self.init(fate(index), after: fate(index - 1), before: fate(index + 1), gap: gap, reach: gap < 12 ? 2 : 4)
+    }
+
+    var body: some View {
+        if let fate {
+            UnevenRoundedRectangle(
+                topLeadingRadius: above ? 0 : 8, bottomLeadingRadius: below ? 0 : 8, bottomTrailingRadius: below ? 0 : 8,
+                topTrailingRadius: above ? 0 : 8
+            )
+            .fill(fate == .comesBack ? Theme.backTint : Theme.goneTint)
+            // Where two meet, each ends where the other starts: tinted twice
+            // would show.
+            .padding(.top, above ? reach - gap : max(0, room - reach) - reach)
+            .padding(.bottom, -reach)
+            .padding(.horizontal, -14)
+            .accessibilityElement()
+            .accessibilityLabel(fate == .comesBack ? "Comes back" : "Goes away")
+        }
     }
 }
 
@@ -291,30 +349,22 @@ struct BlockView: View {
         case .heading(let level, let content):
             InlineText(content, container: Find.container(node.id))
                 .font(.docHeading(level))
-                // Room above a heading, none over the note's first block —
-                // as the editor's sheet sets it (src/ios-editor/editor.css).
-                .padding(.top, node.id == 0 ? 0 : level <= 2 ? 18 : 10)
+                .padding(.top, BlockView.room(over: node, first: top == 0))
         case .paragraph(let content):
             InlineText(content, container: Find.container(node.id))
                 .font(.body)
                 .lineSpacing(3)
         case .blockquote(let blocks):
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(blocks) { inner in
-                    BlockView(node: inner, file: file, workspace: workspace, actions: actions)
+            InnerBlocks(nodes: blocks, file: file, workspace: workspace, actions: actions, gap: 10)
+                .padding(.leading, 15)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Theme.quoteBar)
+                        .frame(width: 3)
                 }
-            }
-            .padding(.leading, 15)
-            .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Theme.quoteBar)
-                    .frame(width: 3)
-            }
         case .callout(let kind, let blocks):
             CalloutView(kind: kind) {
-                ForEach(blocks) { inner in
-                    BlockView(node: inner, file: file, workspace: workspace, actions: actions)
-                }
+                InnerBlocks(nodes: blocks, file: file, workspace: workspace, actions: actions, gap: 10)
             }
         case .list(let list):
             ListView(list: list, file: file, workspace: workspace, actions: actions)
@@ -346,6 +396,33 @@ struct BlockView: View {
                 .padding(.vertical, 4)
         }
     }
+
+    /// Room above a heading, none over the note's first block: as the
+    /// editor's sheet sets it (src/ios-editor/editor.css).
+    static func room(over node: BlockNode, first: Bool) -> CGFloat {
+        guard !first, case .heading(let level, _) = node.block else { return 0 }
+        return level <= 2 ? 18 : 10
+    }
+}
+
+/// The blocks inside another: a quote's, a callout's, a list item's.
+private struct InnerBlocks: View {
+    let nodes: [BlockNode]
+    let file: String
+    let workspace: Workspace
+    let actions: MarkdownActions
+    let gap: CGFloat
+
+    @Environment(\.readerMarks) private var marks
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            ForEach(Array(nodes.enumerated()), id: \.element.id) { index, inner in
+                BlockView(node: inner, file: file, workspace: workspace, actions: actions)
+                    .background { FatePanel(block: index, of: nodes, in: marks.version, gap: gap) }
+            }
+        }
+    }
 }
 
 /// A callout (`> [!NOTE]`), as the Mac draws it: a tinted box with a hairline
@@ -366,9 +443,7 @@ private struct CalloutView<Content: View>: View {
             .foregroundStyle(Theme.calloutInk(kind))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 10) {
-                content
-            }
+            content
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
@@ -517,6 +592,13 @@ struct InlineText: View {
             case .removed?:
                 piece.strikethroughStyle = Text.LineStyle(pattern: .solid, color: Theme.text2)
                 piece.foregroundColor = Theme.text2
+            case .comesBack?:
+                piece.backgroundColor = Theme.backKey
+            case .goesAway?, .struck?:
+                // All of a part that goes is on its panel already.
+                if marked.mark == .goesAway { piece.backgroundColor = Theme.goneTint }
+                piece.strikethroughStyle = Text.LineStyle(pattern: .solid, color: Theme.errorInk)
+                piece.foregroundColor = Theme.errorInk
             case nil:
                 break
             }
@@ -544,22 +626,21 @@ private struct ListView: View {
 
     @Environment(\.readerMarks) private var marks
 
+    private var gap: CGFloat { list.tight ? 6 : 12 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: list.tight ? 6 : 12) {
+        VStack(alignment: .leading, spacing: gap) {
             ForEach(Array(list.items.enumerated()), id: \.element.id) { index, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     marker(item, index)
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(item.blocks) { inner in
-                            BlockView(node: inner, file: file, workspace: workspace, actions: actions)
-                        }
-                    }
+                    InnerBlocks(nodes: item.blocks, file: file, workspace: workspace, actions: actions, gap: 8)
                 }
                 .overlay(alignment: .leading) {
                     if let kind = marks.changes?.items[item.line] {
                         ChangeBar(kind: kind)
                     }
                 }
+                .background { FatePanel(item: index, of: list, in: marks.version, gap: gap) }
             }
         }
     }
