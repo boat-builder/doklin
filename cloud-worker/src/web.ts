@@ -35,6 +35,12 @@
 //                                      `mentions`: the member ids of the people the save newly
 //                                      mentions, who are told once it has landed
 //                                      (notifications.ts, `tellMentioned`)
+//   POST   /api/web/restore            {space, path, version: {space, rev}, ifRev} → {md, meta?,
+//                                      view?, seq}: put a version of a note back (noteVersions.ts),
+//                                      over the revision that was read, with the comments and links
+//                                      its text had, and its view. What the note said is a version
+//                                      from then on. 404 {code: "no_version"} when it is no longer
+//                                      kept; 409 {part, rev} as a save's
 //   DELETE /api/web/doc?space=&path=[&v=md|html]   the document, or one version of two
 //   DELETE /api/web/view?space=&path=              a note's custom view (docs/views.md): its
 //                                      file goes, the note stays. 404 when it has none
@@ -138,7 +144,7 @@ import { ID_RE, normalizeCode } from "./layout";
 import { redeemInvite } from "./members";
 import type { WebCall } from "./webCall";
 import { deleteBoard, getTags, putBoard } from "./webBoards";
-import { deleteDoc, deleteFolder, deleteView, getLinks, getSearch, postCopy, postLinks, postMove, putDoc, putMount } from "./webDocs";
+import { deleteDoc, deleteFolder, deleteView, getLinks, getSearch, postCopy, postLinks, postMove, postRestore, putDoc, putMount } from "./webDocs";
 import { deletePage, putHome, putPage } from "./webPages";
 import { deleteTags, putTags } from "./webTags";
 
@@ -198,6 +204,8 @@ const ALSO: readonly (readonly [method: string, path: RegExp])[] = [
   ["DELETE", /^spaces\/[^/]+\/members\/[^/]+$/],
   ["GET", /^notifications$/],
   ["POST", /^notifications\/read$/],
+  ["GET", /^history$/],
+  ["PUT", /^history\/name$/],
   ["GET", /^pages$/],
   ["DELETE", /^pages\/[^/]+$/],
   ["DELETE", /^auth\/session$/],
@@ -267,6 +275,7 @@ const ROUTES: Record<string, Partial<Record<string, Handler>>> = {
   folder: { DELETE: deleteFolder },
   move: { POST: postMove },
   copy: { POST: postCopy },
+  restore: { POST: postRestore },
   mount: { PUT: putMount },
   board: { PUT: putBoard, DELETE: deleteBoard },
   search: { GET: getSearch },

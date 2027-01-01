@@ -76,6 +76,7 @@ import { readView, type View } from "./viewFile";
 import { fieldAt, fieldHit } from "./viewFields";
 import { showView, viewDrawPlugin, viewValuesPlugin } from "./viewDraw";
 import { noteHeadPlugin, showHead, type NoteHead } from "./noteHead";
+import { showChanges, versionChangesPlugin, type Changes } from "./versionChanges";
 import "./styles/views.css";
 import { asWritten, configureAsWritten } from "./asWritten";
 import { leaveTopPlugin } from "./leaveTop";
@@ -322,6 +323,10 @@ type Props = {
   onLeaveTop?: () => void;
   // Something the editor could not do, as a sentence for the person.
   onNotice?: (text: string) => void;
+  // For an old version, read-only: the document's Markdown as it is now,
+  // whose differences are marked in the version (versionChanges.ts), and
+  // who is told what there was to mark. `now` null shows the version alone.
+  changes?: { now: string | null; onShown: (changes: Changes) => void };
   // The platform's own Paste, at the selection (`Backend.paste`), for a
   // Paste chosen from a menu. Omit where there is none.
   paste?: () => Promise<void>;
@@ -481,6 +486,13 @@ function scrollToCurrent(view: EditorView) {
   if (m && !goToCell(view, m.from)) scrollPosIntoView(view, m.from);
 }
 
+/** Show what differs from the document now in an old version of it. */
+function markChanges(ctx: Ctx, view: EditorView, changes: Props["changes"]) {
+  if (!changes) return;
+  const shown = showChanges(ctx, view, changes.now);
+  if (shown) changes.onShown(shown);
+}
+
 const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   {
     initialMarkdown,
@@ -508,6 +520,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     onRelinked,
     onLeaveTop,
     onNotice,
+    changes,
     paste,
     view: customView,
     head,
@@ -538,6 +551,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
   onSaidRef.current = onSaid;
   const onNoticeRef = useRef(onNotice);
   onNoticeRef.current = onNotice;
+  const changesRef = useRef(changes);
+  changesRef.current = changes;
   // The picker that puts a Drive file into the note, under the caret
   // (DriveEmbedPicker.tsx).
   const [filePick, setFilePick] = useState<{ view: EditorView; at: { left: number; top: number; bottom: number } } | null>(null);
@@ -977,7 +992,8 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     crepe.editor
       .use(viewDrawPlugin(() => recompute()))
       .use(viewValuesPlugin)
-      .use(noteHeadPlugin);
+      .use(noteHeadPlugin)
+      .use(versionChangesPlugin);
     crepe.editor.config((ctx) => {
       configureLinkMark(ctx);
       configureClipboard(ctx);
@@ -1051,6 +1067,7 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
         // host would mistake the first real edit (e.g. a paste into a fresh
         // untitled note) for the load-normalization baseline and never autosave it.
         tell(crepe);
+        markChanges(ctx, view, changesRef.current);
         // Host visibility into editor focus.
         view.dom.addEventListener("focus", () => onFocusChangeRef.current?.(true));
         view.dom.addEventListener("blur", () => onFocusChangeRef.current?.(false));
@@ -1180,6 +1197,14 @@ const MilkdownInner = forwardRef<EditorHandle, Props>(function MilkdownInner(
     const view = viewRef.current;
     if (view) showView(view, drawn);
   }, [drawn]);
+
+  // The document changed while an old version of it is read, or its
+  // differences are to be shown or not.
+  const changedNow = changes?.now;
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view && crepeRef.current) markChanges(crepeRef.current.editor.ctx, view, changesRef.current);
+  }, [changedNow]);
 
   // The host's title and tags came or went (a sheet shown in the note's
   // place has neither).

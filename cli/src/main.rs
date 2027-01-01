@@ -86,7 +86,7 @@ const VERSION_FLAGS: &[&str] = &["md", "html"];
 
 /// The commands whose words name documents. Each also takes a link to a page
 /// there, and runs in the workspace the link is to (`commands::follow_links`).
-const TAKE_LINKS: &[&str] = &["info", "read", "view", "links", "comments", "comment", "reply", "write", "edit", "tag", "mv", "rm", "publish", "unpublish"];
+const TAKE_LINKS: &[&str] = &["info", "read", "view", "versions", "revert", "links", "comments", "comment", "reply", "write", "edit", "tag", "mv", "rm", "publish", "unpublish"];
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -133,10 +133,17 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "read",
-        usage: "doklin read <doc> [--view] [--clean] [-o <file>]",
-        about: "Print a document's text. Its revision goes to stderr, for `write --if-rev`, and whether the note has a custom view. --clean leaves out comment markers. --view prints the note's custom view instead (doklin help views).",
-        accepts: Accepts { values: &["output"], switches: &["md", "html", "view", "clean"] },
+        usage: "doklin read <doc> [--version <n>] [--view] [--clean] [-o <file>]",
+        about: "Print a document's text. Its revision goes to stderr, for `write --if-rev`, and whether the note has a custom view. --version prints what it said at an earlier version, one that `doklin versions` lists. --clean leaves out comment markers. --view prints the note's custom view instead (doklin help views).",
+        accepts: Accepts { values: &["output", "version"], switches: &["md", "html", "view", "clean"] },
         run: commands::read,
+    },
+    Command {
+        name: "versions",
+        usage: "doklin versions <doc>",
+        about: "What a document said before: each version kept, newest first, with who wrote it and when, and its name where somebody gave it one. A version goes by the revision the document was at while it said that. `doklin read <doc> --version <n>` prints one, and `doklin revert` puts one back.",
+        accepts: Accepts { values: &[], switches: &[] },
+        run: commands::versions,
     },
     Command {
         name: "search",
@@ -193,6 +200,13 @@ pub const COMMANDS: &[Command] = &[
         about: "Change part of a document, or of a note's custom view with --view. --find must occur exactly once, unless --all. Refused if the document changed while this ran.",
         accepts: Accepts { values: &["find", "replace"], switches: &["md", "html", "view", "all"] },
         run: commands::edit,
+    },
+    Command {
+        name: "revert",
+        usage: "doklin revert <doc> --to <n> --if-rev <current>",
+        about: "Make a document say what an earlier version said, with the comments, the links and the custom view it had then beside what it has now. It is a change like any other: what the document says now stays in its history, and reverting to that undoes this. --if-rev is the version that is there now, so nothing newer is replaced without you knowing. `doklin versions` lists them.",
+        accepts: Accepts { values: &["to", "if-rev"], switches: &[] },
+        run: commands::revert,
     },
     Command {
         name: "tag",

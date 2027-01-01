@@ -1,7 +1,7 @@
 // What the Drive says of one file (docs/drive.md, *What the apps
 // show*): in the panel beside the folder — thumbnail, name, kind and size,
 // Open, Share…, delete — the dot's sentence, its versions newest first,
-// where it is, who can open it and its SHA-256. The viewer's Details panel
+// where it is (with Copy path), who can open it and its SHA-256. The viewer's Details panel
 // is this too, without the thumbnail and Open.
 //
 // With *Links*: Copy link (the file's, and one pinned to a version from a
@@ -28,7 +28,7 @@ import { DriveIcon, DriveThumb } from "./DriveIcons";
 import { useDriveNames } from "./drivePeople";
 import { driveLinks } from "./driveLinks";
 import { UsedDeleteQuestion } from "./DriveQuestions";
-import { DriveHostContext, driveStore, folderTrail, othersIn, readersOf, sectionOf, trailTo, useDriveStore } from "./driveStore";
+import { DriveHostContext, driveFilePath, driveStore, folderTrail, othersIn, readersOf, sectionOf, trailTo, useDriveStore } from "./driveStore";
 import { DriveShareDialog, type DriveShareTarget } from "./ShareDialog";
 import { TagsRow, type RowPeople } from "./TagsRow";
 import {
@@ -38,6 +38,7 @@ import {
   CANCEL,
   COPIED,
   COPY_LINK,
+  COPY_PATH,
   CREATED,
   CURRENT,
   DELETE,
@@ -339,6 +340,8 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
   // Where it is: its section, or where its share sits, then the folders.
   const steps = trailTo(held, file.space, section ? folderTrail(held, file.space, file.folder) : (within ?? []), SHARED_WITH_ME);
   const where = (sharedFile ? steps.slice(0, -1) : steps).map((s) => s.name).join(" / ");
+  // Its own trail is asked with the file: until it is there, no path is offered.
+  const path = within || sharedFile ? driveFilePath(held, file, within ?? []) : null;
   const access =
     section?.kind === "library"
       ? accessEveryone(held.workspace)
@@ -367,7 +370,7 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
     if (!drive || sharedFile) return driveStore.refreshPlaces();
     const listing = await drive.list(root, file.space, file.folder).catch(() => null);
     const made = listing?.shares.find((s) => s.file?.id === file.id);
-    if (listing) driveStore.sawShares(listing.shares, { space: file.space, folder: file.folder });
+    if (listing) driveStore.sawShares(file.space, listing);
     if (made?.file) onChanged(made.file);
   };
 
@@ -612,12 +615,19 @@ export default function DriveDetails({ root, file, meId, inGrid, showing, onView
       <hr className="drive-hr" />
       <dl className="drive-facts">
         <dt>{WHERE}</dt>
-        <dd data-testid="drive-details-where">{where}</dd>
+        <dd>
+          <span data-testid="drive-details-where">{where}</span>
+          {path !== null && (
+            <button type="button" className="drive-copy" title={path} data-testid="drive-details-copy-path" onClick={() => driveStore.copyPath(path)}>
+              {COPY_PATH}
+            </button>
+          )}
+        </dd>
         <dt>{ACCESS}</dt>
         <dd data-testid="drive-details-access">{access}</dd>
         <dt>{SHA256}</dt>
         <dd>
-          <button type="button" className="drive-sha" title={SHA_COPY} aria-label={SHA_COPY} onClick={copySha}>
+          <button type="button" className="drive-copy is-mono" title={SHA_COPY} aria-label={SHA_COPY} onClick={copySha}>
             {copied ? COPIED : shaShort(file.sha256)}
           </button>
         </dd>

@@ -5,7 +5,7 @@
 //! in.
 
 use doklin_engine::versions;
-use doklin_engine::versions::history::FileHistory;
+use doklin_engine::versions::history::{FileHistory, VersionAt};
 use doklin_engine::cloud::status::StatusList;
 use doklin_engine::versions::status::{RestoreOutcome, SnapshotMeta, VersionsStatus};
 use doklin_engine::versions::stores::{ExportReport, StoreInfo};
@@ -25,50 +25,29 @@ pub(crate) async fn versions_snapshots(app: AppHandle, root: String) -> Result<V
 }
 
 #[tauri::command]
-pub(crate) async fn versions_capture_now(
-    app: AppHandle,
-    root: String,
-    reason: Option<String>,
-    label: Option<String>,
-) -> Result<Option<SnapshotMeta>, String> {
-    versions::versions_capture_now(&core(&app)?, root, reason, label).await
-}
-
-#[tauri::command]
-pub(crate) async fn versions_set_pinned(
-    app: AppHandle,
-    root: String,
-    ts: u64,
-    pinned: bool,
-    label: Option<String>,
-) -> Result<(), String> {
-    versions::versions_set_pinned(&core(&app)?, root, ts, pinned, label).await
-}
-
-#[tauri::command]
 pub(crate) fn versions_set_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
     versions::versions_set_enabled(&core(&app)?, enabled)
 }
 
 #[tauri::command]
-pub(crate) async fn versions_history(app: AppHandle, path: String) -> Result<FileHistory, String> {
-    versions::versions_history(&core(&app)?, path).await
+pub(crate) async fn versions_history(app: AppHandle, path: String, here: bool) -> Result<FileHistory, String> {
+    versions::versions_history(&core(&app)?, path, here).await
 }
 
 #[tauri::command]
-pub(crate) async fn versions_read(app: AppHandle, root: String, hash: String) -> Result<String, String> {
-    versions::versions_read(&core(&app)?, root, hash).await
+pub(crate) async fn versions_read(app: AppHandle, root: String, version: VersionAt) -> Result<String, String> {
+    versions::versions_read(&core(&app)?, root, version).await
 }
 
 #[tauri::command]
-pub(crate) async fn versions_diff(
+pub(crate) async fn versions_name(
     app: AppHandle,
     root: String,
-    path: Option<String>,
-    from: Option<String>,
-    to: Option<String>,
-) -> Result<String, String> {
-    versions::versions_diff(&core(&app)?, root, path, from, to).await
+    version: VersionAt,
+    current: bool,
+    name: Option<String>,
+) -> Result<(), String> {
+    versions::versions_name(&core(&app)?, root, version, current, name).await
 }
 
 #[tauri::command]
@@ -125,9 +104,7 @@ pub(crate) async fn versions_restore_file(
     app: AppHandle,
     root: String,
     path: String,
-    ts: Option<u64>,
-    hash: Option<String>,
-    text: Option<String>,
+    version: VersionAt,
 ) -> Result<RestoreOutcome, String> {
-    versions::versions_restore_file(&core(&app)?, root, path, ts, hash, text).await
+    versions::versions_restore_file(&core(&app)?, root, path, version).await
 }

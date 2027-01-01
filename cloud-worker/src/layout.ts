@@ -281,6 +281,19 @@ export const RESERVED_TOPS: ReadonlySet<string> = new Set(
   [LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER, "Private", "Restricted"].map((name) => name.toLowerCase()),
 );
 
+/** What a path in the Drive starts with where it stands alone (*Copy path*):
+ *  `drive:Library/Brand/logo.svg`. Documents and the Drive have folders of
+ *  one name in the same sections, so the path by itself does not say which
+ *  is meant. No section's name holds a colon (`validItemName`), so no
+ *  document's path starts with it. A Drive command takes a path with it and
+ *  without (`inDrive`); every other answers that it is the Drive's. */
+export const DRIVE_PATH = "drive:";
+
+/** A path said to be the Drive's, without what says so: null for one that
+ *  does not say it. */
+export const inDrive = (path: string): string | null =>
+  path.slice(0, DRIVE_PATH.length).toLowerCase() === DRIVE_PATH ? path.slice(DRIVE_PATH.length).replace(/^\/+/, "") : null;
+
 /** A name a shared folder or document can carry on a disk: one path segment,
  *  trimmed and capped, not hidden. Null when it is not one. */
 export function validItemName(raw: unknown): string | null {

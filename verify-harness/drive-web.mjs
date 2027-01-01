@@ -16,7 +16,10 @@
 //     origin on the same site;
 //   - signing out takes the cookie and what the page kept;
 //   - a stored copy is kept by the browser and not asked for twice, and
-//     after signing out it is asked of the worker again, and refused.
+//     after signing out it is asked of the worker again, and refused;
+//   - a Drive file that was opened (a picture, a page, a PDF, a sound) opens again,
+//     after a reload and in another tab too, without one request for its
+//     bytes or for a link to them, and signing out forgets both.
 //
 // And the browser version itself, as the web directory serves it at /app
 // (app.html, src/web/) — the page a release ships, not a development build:
@@ -146,6 +149,18 @@
 //     nobody has typed in it for five minutes; what an agent writes and
 //     what somebody only opened never is.
 //
+// And a note's versions (the `history` group), as the domain keeps them:
+//
+//   - the line over the note says who edited it last, an agent too, and
+//     opens its versions, each with who made it;
+//   - an old version stands where the note is, marked with what putting it
+//     back would change, and the note is not touched;
+//   - a restore is a save like any other, what was typed and not yet sent
+//     kept first, and Undo puts back what it replaced;
+//   - a version is named, and keeps its name;
+//   - where the domain is out of reach, the list says so and nothing else of
+//     the note does.
+//
 // A real domain is https, and a Secure cookie needs it (WebKit keeps none
 // over http, localhost included), so the worker is driven through a TLS
 // front this file runs, with a certificate it makes for the run (`openssl`).
@@ -156,7 +171,7 @@
 //   (cd verify-harness && npm install && npx playwright install)   # once
 //   node verify-harness/drive-web.mjs                 # every engine installed
 //   ENGINES=chromium node verify-harness/drive-web.mjs
-//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, links, integrations, webhooks, cache
+//   PARTS=writing node verify-harness/drive-web.mjs   # files, cookie, app, writing, rest, access, sharing, tags, boards, links, integrations, webhooks, history, cache
 import { chromium, firefox, webkit } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
@@ -172,7 +187,7 @@ import { readList } from "../cloud-worker/test/seed.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ENGINES = { chromium, firefox, webkit };
 const wanted = (process.env.ENGINES ?? "chromium,firefox,webkit").split(",").map((s) => s.trim()).filter(Boolean);
-const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,links,integrations,webhooks,cache").split(",").map((s) => s.trim()));
+const parts = new Set((process.env.PARTS ?? "files,cookie,app,writing,rest,access,sharing,tags,boards,links,integrations,webhooks,history,cache").split(",").map((s) => s.trim()));
 
 const results = [];
 const step = (name, ok, detail = "") => {
@@ -348,6 +363,50 @@ async function deviceCode() {
   });
   if (made.status !== 201) throw new Error(`could not mint a device code: ${made.status}`);
   return `dkln-${body.slice(0, 5)}-${body.slice(5, 10)}-${body.slice(10, 15)}-${body.slice(15)}`;
+}
+/** A file of the owner's in Library's Drive: its row. */
+async function driveFile(name, bytes) {
+  const { upload } = await (await owner("/api/drive/uploads", { method: "POST", json: { folder: "", name, size: bytes.length } })).json();
+  await owner(`/api/drive/uploads/${upload.id}/parts/1`, { method: "PUT", body: bytes, headers: { "content-length": String(bytes.length) } });
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  return (await (await owner(`/api/drive/uploads/${upload.id}/commit`, { method: "POST", json: { sha256 } })).json()).file;
+}
+/** A PDF of one empty page, with `room` bytes in it that nothing draws, so
+ *  that it is read in pieces. */
+function pdfOf(room) {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
+    `<< /Length ${room} >>\nstream\n${"x".repeat(room)}\nendstream`,
+  ];
+  let out = "%PDF-1.4\n";
+  const at = objects.map((body, i) => {
+    const offset = out.length;
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return offset;
+  });
+  const table = out.length;
+  const rows = at.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  return Buffer.from(`${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${rows}trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`);
+}
+/** A sound of `seconds` of silence. */
+function wavOf(seconds) {
+  const bytes = 8000 * seconds;
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + bytes, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(8000, 24);
+  head.writeUInt32LE(8000, 28);
+  head.writeUInt16LE(1, 32);
+  head.writeUInt16LE(8, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(bytes, 40);
+  return Buffer.concat([head, Buffer.alloc(bytes, 128)]);
 }
 /** A page of the domain to stand on. */
 const HOME = `${ORIGIN}/robots.txt`;
@@ -718,10 +777,8 @@ async function driveApp(name) {
   /* 5b — an HTML file of the Drive: its page, in the viewer */
   stage = "an HTML file of the Drive";
   const pageBytes = Buffer.from(`<!doctype html><meta charset="utf-8"><title>Tracker</title><h1>Launch tracker, ${name}</h1><p id="ran">no</p><script>document.getElementById("ran").textContent = "yes";</script>`);
-  const started = await (await owner("/api/drive/uploads", { method: "POST", json: { folder: "", name: `tracker ${name}.html`, size: pageBytes.length } })).json();
-  await owner(`/api/drive/uploads/${started.upload.id}/parts/1`, { method: "PUT", body: pageBytes, headers: { "content-length": String(pageBytes.length) } });
-  const committed = await (await owner(`/api/drive/uploads/${started.upload.id}/commit`, { method: "POST", json: { sha256: createHash("sha256").update(pageBytes).digest("hex") } })).json();
-  await page.evaluate((hash) => (location.hash = hash), `w=${wsId}&f=${committed.file.id}`);
+  const tracker = await driveFile(`tracker ${name}.html`, pageBytes);
+  await page.evaluate((hash) => (location.hash = hash), `w=${wsId}&f=${tracker.id}`);
   const drivePage = page.frameLocator('[data-testid="dv-html"]');
   const heading = await drivePage.locator("h1").innerText({ timeout: 30_000 }).catch((e) => `nothing: ${String(e).split("\n")[0]}`);
   const frameSrc = (await page.getAttribute('[data-testid="dv-html"]', "src").catch(() => null)) ?? "";
@@ -1404,7 +1461,7 @@ async function driveRest(name) {
   const offered = await labels(ALPHA);
   say(
     "the tree offers nothing a browser cannot do",
-    offered.includes("Copy link") && offered.includes("Delete") && !offered.some((l) => /Finder|Restrict|Share with|history|Recently deleted/i.test(l)),
+    offered.includes("Copy link") && offered.includes("Delete") && offered.includes("Version history…") && !offered.some((l) => /Finder|Restrict|Share with|Recently deleted/i.test(l)),
     offered.join(" · "),
   );
   await page.locator(".settings-fab").click();
@@ -3268,8 +3325,50 @@ async function driveCache() {
     signed.status === 201 && first.status === 200 && second.text === first.text && reached(blob) === before + 1,
     `${reached(blob) - before} request(s) for two reads`,
   );
+
+  // The Drive's files, opened in the app: each once, and then again.
+  const { id: wsId } = (await (await owner("/api/meta")).json()).workspace;
+  const files = [
+    { file: await driveFile("kept.svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="teal"/></svg>')), shown: '.dv-layer[alt="kept.svg"]:not(.is-waiting)' },
+    { file: await driveFile("kept.html", Buffer.from("<!doctype html><title>Kept</title><h1>Kept</h1>")), shown: '[data-testid="dv-html"]', within: "h1" },
+    { file: await driveFile("kept.pdf", pdfOf(3_000_000)), shown: ".dv canvas" },
+    { file: await driveFile("kept.wav", wavOf(60)), shown: ".dv audio", plays: true },
+  ];
+  /** What a file's opening asked of the worker: links made to it, and its bytes. */
+  const askedFor = (file, from) =>
+    answered.slice(from).filter((a) => (a.method === "POST" && a.path.endsWith(`/files/${file.id}/links`)) || (a.path.startsWith("/api/drive/open/") && a.path.includes(`/${file.name}`)) || a.path.includes(`/files/${file.id}/bytes`));
+  /** Open `one` by its link in a page of its own, as a tab or a reload does. */
+  const openIn = async (tab, one) => {
+    const from = answered.length;
+    await tab.goto("about:blank");
+    await tab.goto(`${PLAIN}/app#w=${wsId}&f=${one.file.id}`);
+    await tab.locator(one.shown).first().waitFor({ state: one.plays ? "attached" : "visible", timeout: 60_000 });
+    if (one.plays) await tab.waitForFunction((sel) => (document.querySelector(sel)?.readyState ?? 0) >= 4, one.shown, { timeout: 30_000 });
+    if (one.within) await tab.frameLocator(one.shown).locator(one.within).waitFor({ timeout: 30_000 });
+    await tab.waitForTimeout(500);
+    return askedFor(one.file, from);
+  };
+  const linksHeld = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("doklin:web:view-links") ?? "{}")).map((held) => held.url));
+  for (const one of files) {
+    const opened = await openIn(page, one);
+    const again = await openIn(page, one);
+    const tab = await context.newPage();
+    const elsewhere = await openIn(tab, one);
+    await tab.close();
+    say(
+      `${one.file.name} is downloaded when it is opened, and not when it is opened again, here or in another tab`,
+      opened.length > 0 && again.length === 0 && elsewhere.length === 0,
+      `${opened.length}, then ${again.length}, then ${elsewhere.length} request(s)`,
+    );
+  }
+  const [link] = await linksHeld();
+  const askedOf = reached(new URL(link).pathname);
+
+  await page.goto(`${PLAIN}/robots.txt`);
   const out = await ask("/api/auth/session", { method: "DELETE" });
   await page.waitForTimeout(300);
+  await ask(new URL(link).pathname);
+  say("signing out forgets the links to them, and what was kept of them", (await linksHeld()).length === 0 && reached(new URL(link).pathname) === askedOf + 1, `${(await linksHeld()).length} link(s), ${reached(new URL(link).pathname) - askedOf} request(s)`);
   const after = await ask(blob);
   say(
     "after signing out the copy is asked of the worker again, and refused",
@@ -3794,6 +3893,131 @@ async function driveWebhooks(name) {
   await browser.close();
 }
 
+/** A note's versions, and going back to one. */
+async function driveHistory(name) {
+  const say = (what, ok, detail) => step(`${name}, history: ${what}`, Boolean(ok), detail);
+  const browser = await ENGINES[name].launch();
+  const trouble = [];
+  const her = await signedIn(browser, trouble)("the owner");
+  const { page, at, text } = her;
+
+  // A note the owner wrote, and an agent wrote over.
+  const DIR = `History in ${name}`;
+  const PLAN = `${DIR}/Plan.md`;
+  const AGENT = `Scout of ${name}`;
+  const code = Array.from({ length: 20 }, () => CROCKFORD[Math.floor(Math.random() * 32)]).join("");
+  const MINE = "We open on Monday with twelve teams.\n\nThe risks are small.\n";
+  const THEIRS = "We open on Friday with twelve teams.\n\nCall the press.\n";
+  const made = await (
+    await owner("/api/auth/agents", {
+      method: "POST",
+      json: { name: AGENT, scopes: ["read", "edit"], codeHash: createHash("sha256").update(code).digest("hex"), expiresAt: Date.now() + 3_600_000 },
+    })
+  ).json();
+  const login = await (
+    await fetch(`http://localhost:${WORKER_PORT}/api/agent/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: `dkla-${code.match(/.{5}/g).join("-")}`, host: "a box" }),
+    })
+  ).json();
+  const AT = `/api/agent/doc?path=${encodeURIComponent(`Library/${DIR}/Plan`)}`;
+  const write = (token, body, rev) =>
+    fetch(`http://localhost:${WORKER_PORT}${AT}`, {
+      method: "PUT",
+      body,
+      headers: { authorization: `Bearer ${token}`, "content-type": "text/markdown", "if-rev": String(rev) },
+    });
+
+  const other = await elsewhere(browser);
+  const first = await other.ask(`/api/web/doc?path=${encodeURIComponent(PLAN)}`, { method: "PUT", body: JSON.stringify({ md: { text: MINE, ifRev: null } }) });
+  const before = await storedAt(PLAN);
+  const over = await write(login.token, THEIRS, before?.rev);
+  say("a note one person wrote and an agent wrote over is there to go back on", first.status === 200 && made.agent && over.ok, `${first.status}, ${over.status}`);
+
+  await her.signIn(`doklin-invite ${ORIGIN} ${await deviceCode()}`);
+  const row = (path) => page.locator(`[data-tree-path="${LIBRARY}/${path}"]`);
+  await row(DIR).click();
+  await row(PLAN).click();
+  const live = page.locator(".editor-wrap > [data-milkdown-root] .ProseMirror");
+  await live.locator("p", { hasText: "Call the press." }).waitFor({ timeout: 30_000 });
+  const versions = at("history-version");
+  const rows = async () => (await versions.allInnerTexts()).map((t) => t.replace(/\s+/g, " "));
+  const pick = (nth) => versions.nth(nth).locator(".history-version-pick").click();
+
+  /* 1 — the line over the note, and the list it opens */
+  const chip = await until(async () => (await text("edited-chip")).startsWith(AGENT) && text("edited-chip"), 15_000);
+  await at("edited-chip").click();
+  await until(async () => (await versions.count()) === 2);
+  const listed = await rows();
+  say(
+    "the line over the note says the agent edited it last and opens its versions, with who made each",
+    chip && / edited (just now|\d+ min ago)$/.test(chip) && listed[0]?.startsWith(`${AGENT} Now Agent`) && / You \d/.test(listed[1] ?? ""),
+    `${chip}: ${listed.join(" | ")}`,
+  );
+
+  /* 2 — an old version where the note is */
+  await pick(1);
+  await page.locator(".version-preview .dk-back").first().waitFor({ timeout: 15_000 });
+  const comesBack = (await page.locator(".version-preview .dk-back").allInnerTexts()).join("|");
+  const goesAway = (await page.locator(".version-preview .dk-gone").allInnerTexts()).join("|");
+  const banner = await text("version-banner");
+  say(
+    "an old version is marked with what comes back and what goes away, and the note is as it was",
+    comesBack === "Monday|The risks are small." && goesAway === "Friday|Call the press." && banner.startsWith("Your version from") && (await storedAt(PLAN)).text === THEIRS,
+    `${comesBack} / ${goesAway} / ${banner}`,
+  );
+
+  /* 3 — typing that has not been sent yet is a version too */
+  await at("back-to-now").click();
+  await live.locator("p", { hasText: "Call the press." }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Today.");
+  const typing = await until(async () => (await text("edited-chip")) === "You edited just now", 2500, 50);
+  await pick(1);
+  await until(async () => at("restore-version").isEnabled());
+  await at("restore-version").click();
+  const toast = page.locator(".toast", { hasText: "Restored your version" });
+  const told = await toast.waitFor({ timeout: 20_000 }).then(() => toast.locator(".toast-text").innerText(), () => null);
+  const restored = await until(async () => (await storedAt(PLAN)).text === MINE);
+  const shows = await live.locator("p", { hasText: "The risks are small." }).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  await until(async () => (await versions.count()) >= 4);
+  const after = await rows();
+  say(
+    "a restore asks nothing, keeps what was typed first, and the note says what it said",
+    typing && told && restored && shows && /^\S+ You Now .*Restored from /.test(after[0]) && after.some((r) => r.startsWith(AGENT)),
+    `${typing ? "You edited just now" : "the line did not say so"}; ${told}; ${after.join(" | ")}`,
+  );
+  await toast.locator(".toast-btn", { hasText: "Undo" }).click();
+  const undone = await until(async () => (await storedAt(PLAN)).text.includes("Call the press. Today."));
+  say("Undo puts back what the restore replaced", undone && (await live.locator("p", { hasText: "Call the press. Today." }).waitFor({ timeout: 15_000 }).then(() => true, () => false)));
+
+  /* 4 — a name, which keeps a version for good */
+  await until(async () => (await rows())[0]?.includes("Restored from"));
+  const last = (await versions.count()) - 1;
+  await versions.nth(last).hover();
+  await versions.nth(last).locator('[data-testid="name-version"]').click();
+  await at("name-version-input").fill("The first plan");
+  await page.keyboard.press("Enter");
+  const label = await until(async () => (await rows()).at(-1)?.includes("The first plan"));
+  await page.reload();
+  await live.locator("p", { hasText: "Call the press. Today." }).waitFor({ timeout: 30_000 });
+  await at("edited-chip").click();
+  const kept = await until(async () => (await rows()).at(-1)?.includes("The first plan"));
+  say("a version is named in its row, and has its name after a reload", label && kept, (await rows()).at(-1));
+
+  /* 5 — out of reach */
+  refusing = (req) => (req.url.startsWith("/api/history") ? { status: 503, error: "The domain is busy." } : null);
+  await page.locator(".history-rail-close").click();
+  await at("edited-chip").click();
+  const refused = await at("history-error").innerText({ timeout: 15_000 }).catch(() => "");
+  refusing = null;
+  say("a list that can't be read says so, and the note is still there", refused.length > 0 && (await live.count()) === 1, refused);
+  say("nothing was refused by the page's policy, and nothing threw", trouble.length === 0, trouble.join(" | "));
+  await other.close();
+  await browser.close();
+}
+
 let driven = 0;
 if (parts.has("files")) await driveFiles();
 for (const name of wanted) {
@@ -3811,6 +4035,7 @@ for (const name of wanted) {
   if (parts.has("links")) await driveLinks(name);
   if (parts.has("integrations")) await driveIntegrations(name);
   if (parts.has("webhooks")) await driveWebhooks(name);
+  if (parts.has("history")) await driveHistory(name);
 }
 if (wanted.includes("chromium") && parts.has("cache")) await driveCache();
 

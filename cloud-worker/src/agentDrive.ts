@@ -124,7 +124,7 @@ import { thumbOf } from "./driveThumbs";
 import { commitUpload, dropUpload, pathIn, putPart, readUpload, sayTime, startUpload, unchangedSentence, uploadSpace, wouldUpload } from "./driveUploads";
 import { json, readJsonObject } from "./http";
 import { pushAfter } from "./push";
-import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE, LIBRARY_FOLDER, SHARED_FOLDER, SPACE_ID_RE } from "./layout";
+import { DRIVE_FILE_ID_RE, DRIVE_FOLDER_ID_RE, DRIVE_VERSION_ID_RE, LIBRARY_FOLDER, SHARED_FOLDER, SPACE_ID_RE, inDrive } from "./layout";
 import { openSpace, sharedEnv } from "./spaces";
 import type { DriveCommitted, DriveCurrent, DriveShare } from "./wire";
 import { dbOf } from "./workspace";
@@ -204,9 +204,16 @@ async function intoShares(db: D1Database, section: DriveSection, names: string[]
  *  section is at. */
 const driveOf = (place: Section): DriveSection => ({ space: place.space, name: place.mount });
 
+/** A path of the Drive as an agent types it, `drive:` before it or not
+ *  (*Copy path* puts it there), without the slashes around it. */
+const plain = (raw: string): string => {
+  const path = raw.replace(/^\/+|\/+$/g, "");
+  return inDrive(path) ?? path;
+};
+
 /** The section a path starts with, and what follows. */
 async function typed(c: Call, raw: unknown): Promise<Typed | Refusal> {
-  const path = typeof raw === "string" ? raw.replace(/^\/+|\/+$/g, "") : "";
+  const path = typeof raw === "string" ? plain(raw) : "";
   if (path === "") return new Refusal(400, `Name a file or a folder of the Drive, starting with its section: ${LIBRARY_FOLDER}/…`);
   const [top, ...rest] = path.split("/");
   const names: string[] = [];
@@ -406,7 +413,7 @@ const nameOfPath = (path: string): string => path.replace(/\/+$/, "").split("/")
 /* ---------- Reading ---------- */
 
 async function getLs(c: Call): Promise<Response | Refusal> {
-  const dir = (c.url.searchParams.get("dir") ?? "").replace(/^\/+|\/+$/g, "");
+  const dir = plain(c.url.searchParams.get("dir") ?? "");
   const q = c.url.searchParams;
   if (["where", "kind", "type", "sort"].some((k) => q.has(k)) && q.get("deleted") !== "1") return filteredLs(c, dir);
   // The workspace itself: the sections that have a Drive, as the documents'

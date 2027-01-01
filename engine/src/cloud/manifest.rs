@@ -363,6 +363,11 @@ impl Manifest {
         }
     }
 
+    /// The last revision this list holds of a file, live or gone.
+    pub fn rev_of(&self, id: &str) -> u64 {
+        self.files.get(id).map(|f| f.rev).or_else(|| self.tombstones.get(id).map(|t| t.rev)).unwrap_or(0)
+    }
+
     /// Write a row as it now is.
     pub fn set(&mut self, id: String, entry: Entry) {
         match entry {

@@ -1,6 +1,8 @@
 // A workspace's history, as the screens show it: a note's versions, one
-// version read back, the moments of a whole folder, and what was deleted
-// from it — read off this iPhone's version stores through the engine. Every
+// version read back with what putting it back would change, the moments of a
+// whole folder, and what was deleted from it. A note's versions are the
+// engine's one list: what the domain keeps of the note, with who wrote each,
+// and what this iPhone's and other devices' snapshots add to that. Every
 // restore is the engine's own write, which keeps what it replaces as one
 // more version first; so an undo is one more restore, and history never
 // branches. The engine then says `versions-applied`, and every screen of the
@@ -10,8 +12,7 @@
 // shared — and the workspace's root, which holds them, keeps none. A store is
 // called by where its section is: its folder, or, for a shared document's,
 // the document's path without its extension. What this iPhone's stores hold
-// starts when it joined; a note's versions also include those other devices
-// sent up.
+// starts when it joined.
 
 import Foundation
 import Observation
@@ -19,14 +20,16 @@ import Observation
 /// One version, opened from a note's history — or the last of a deleted
 /// document, opened from Recently deleted.
 public struct OpenVersion: Hashable, Sendable {
-    /// The store that holds it: what reading, comparing and restoring it name.
+    /// The store that holds it: what reading and restoring it name.
     public let store: String
     /// The document now, workspace-relative: where a restore writes.
     public let path: String
-    public let version: FileVersion
-    /// The version one step newer, which its changes are compared with; nil
-    /// for the newest, compared with the note as it is now.
-    public let newer: FileVersion?
+    public let version: VersionAt
+    /// What it is called, and whoever made it, as its row said.
+    public let label: String?
+    public let maker: Maker?
+    /// It can be called something: what another device mirrored can't.
+    public let nameable: Bool
     /// Set when this is what a deleted document last held.
     public let deleted: DeletedDocument?
 }
@@ -87,7 +90,10 @@ extension OpenVersion {
     public func following(_ moved: SharesMoved, in workspace: Workspace) -> OpenVersion? {
         let path = moved.now(self.path), store = workspace.store(self.store, after: moved)
         guard path != nil || store != nil else { return nil }
-        return OpenVersion(store: store ?? self.store, path: path ?? self.path, version: version, newer: newer, deleted: deleted)
+        return OpenVersion(
+            store: store ?? self.store, path: path ?? self.path, version: version, label: label, maker: maker, nameable: nameable,
+            deleted: deleted
+        )
     }
 }
 
@@ -97,6 +103,37 @@ private func words(_ error: Error) -> String {
 
 /* ---------- A note's versions ---------- */
 
+extension Workspace {
+    /// Every version of the document at `path`, newest first. `here`: only
+    /// what this device's own snapshots say, which waits for nobody.
+    func versions(of path: String, here: Bool = false) async throws -> FileHistory {
+        try await Engine.shared.call("versions_history", ["path": .string(files.absolute(path)), "here": .bool(here)])
+    }
+
+    /// What a version of `store` said.
+    func read(_ version: VersionAt, in store: String) async throws -> String {
+        try await Engine.shared.call("versions_read", ["root": .string(store), "version": version.json])
+    }
+
+    /// Call a version something, so it is never thinned out, or nothing
+    /// again. `current`: it is the document as it is now.
+    func name(_ version: VersionAt, _ name: String?, in store: String, current: Bool = false) async throws {
+        try await Engine.shared.run("versions_name", [
+            "root": .string(store), "version": version.json, "current": .bool(current), "name": .optional(name),
+        ])
+    }
+
+    /// Put a version back as the file at `path`, and answer the one it
+    /// replaced.
+    @discardableResult
+    func putBack(_ version: VersionAt, as path: String, in store: String) async throws -> VersionAt? {
+        let done: RestoreOutcome = try await Engine.shared.call("versions_restore_file", [
+            "root": .string(store), "path": .string(files.absolute(path)), "version": version.json,
+        ])
+        return done.replaced
+    }
+}
+
 @MainActor
 @Observable
 public final class NoteHistory {
@@ -104,7 +141,14 @@ public final class NoteHistory {
     /// The note, workspace-relative.
     public let path: String
     public private(set) var history: FileHistory?
+    /// The list is all there is, and not this device's part of it.
+    public private(set) var whole = false
     public private(set) var phase: LoadPhase = .idle
+    private var asked = 0
+
+    /// How long the whole list may take before this device's part of it
+    /// shows (`PATIENCE_MS`, src/HistoryRail.tsx).
+    private static let patience: Duration = .milliseconds(600)
 
     public init(workspace: Workspace, path: String) {
         self.workspace = workspace
@@ -113,132 +157,160 @@ public final class NoteHistory {
 
     public var versions: [FileVersion] { history?.versions ?? [] }
 
-    /// Read the versions. What was typed since the last one is kept first,
-    /// so the newest row is the note as it is now.
+    /// Nobody is named in the whole list: one device's own.
+    public var plain: Bool { versions.allSatisfy { $0.by == nil && $0.device == versions[0].device } }
+
+    /// Read the versions. An answer that is nearly always there at once is
+    /// never a list that jumps: this device's own show only where the
+    /// domain takes long.
     public func load() async {
+        asked += 1
+        let ask = asked
         if history == nil { phase = .loading }
-        try? await Engine.shared.run("versions_flush", ["ms": 2000])
+        let early = Task {
+            try await Task.sleep(for: Self.patience)
+            let here = try await workspace.versions(of: path, here: true)
+            guard ask == asked, history == nil, !Task.isCancelled else { return }
+            history = here
+            phase = .loaded
+        }
+        defer { early.cancel() }
         do {
-            history = try await Engine.shared.call("versions_history", ["path": .string(workspace.files.absolute(path))])
+            let read = try await workspace.versions(of: path)
+            guard ask == asked else { return }
+            history = read
+            whole = true
             phase = .loaded
         } catch {
+            guard ask == asked else { return }
             phase = .failed(words(error))
         }
     }
 
-    /// How far back this goes, and from where: "Every change since 3 Jun ·
-    /// 4 here · 2 in the cloud".
-    public func trust(_ dates: HistoryDates) -> String {
-        guard let oldest = versions.last else { return "No versions yet" }
-        let cloud = versions.filter { $0.source != "local" }.count
-        let since = "Every change since \(dates.since(oldest.ts))"
-        return cloud == 0 ? since : "\(since) · \(versions.count - cloud) here · \(cloud) in the cloud"
-    }
-
-    /// A version, to read: with the one a step newer, which its changes are
-    /// compared with.
+    /// A version, to read.
     public func open(_ version: FileVersion) -> OpenVersion? {
-        guard let history, let index = history.versions.firstIndex(of: version) else { return nil }
-        let newer = index > 0 ? history.versions[index - 1] : nil
-        return OpenVersion(store: history.root, path: path, version: version, newer: newer, deleted: nil)
+        history.map {
+            OpenVersion(
+                store: $0.root, path: path, version: version.at, label: version.label, maker: workspace.maker(version.by),
+                nameable: version.source != .cloud, deleted: nil
+            )
+        }
     }
 
-    /// Name the note's section as it is now. The name shows on that row here
-    /// and in the section's history, and a named version is never thinned out.
-    public func name(_ label: String) async throws {
+    /// Call a version something, or ("") nothing again.
+    public func name(_ version: FileVersion, _ label: String) async throws {
+        guard let store = history?.root else { return }
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, let store = history?.root else { return }
-        try await Engine.shared.run(
-            "versions_capture_now", ["root": .string(store), "reason": "manual", "label": .string(label)]
-        )
+        try await workspace.name(version.at, label.isEmpty ? nil : label, in: store, current: version.current)
         await load()
     }
 }
 
 /* ---------- One version, read back ---------- */
 
+/// What putting a version back would change.
+public struct Comparison: Equatable, Sendable {
+    public enum Found: Equatable, Sendable {
+        /// The document says the same now.
+        case same
+        /// Only what a note doesn't show differs, such as its comments.
+        case unseen
+        case marked
+        /// The two are too far apart to compare.
+        case tooMany
+    }
+
+    public let found: Found
+    /// The note's blocks, with what differs marked in them.
+    public let changes: VersionChanges?
+    /// The note as it is now, where what is above its blocks differs: its
+    /// tags, mostly.
+    public let head: String?
+
+    /// `then` held to `now`, both as they are in the file.
+    static func between(_ then: String, _ now: String) -> Comparison {
+        guard then != now else { return Comparison(found: .same, changes: nil, head: nil) }
+        let was = MarkdownDocument.parse(CriticMarkup.stripComments(then)), isNow = MarkdownDocument.parse(CriticMarkup.stripComments(now))
+        let block = { (note: MarkdownDocument) in note.frontmatter?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        let head = block(was) == block(isNow) ? nil : now
+        guard let changes = VersionChanges.between(was, isNow) else { return Comparison(found: .tooMany, changes: nil, head: head) }
+        let marked = !changes.isEmpty
+        return Comparison(found: marked || head != nil ? .marked : .unseen, changes: marked ? changes : nil, head: head)
+    }
+}
+
 @MainActor
 @Observable
 public final class VersionReader {
     public let workspace: Workspace
     public let opened: OpenVersion
+    /// What the version is called now.
+    public private(set) var label: String?
     /// What the version says.
     public private(set) var text: String?
-    /// A note's version, read into blocks.
+    /// A note's version, read into blocks, its comments left out: the
+    /// threads are the note's, not the version's.
     public private(set) var document: MarkdownDocument?
     public private(set) var phase: LoadPhase = .idle
-    /// What changed from this version to the next, once asked.
-    public private(set) var changes: [DiffLine]?
-    public private(set) var changesProblem: String?
+    /// What putting it back would change in the note as it is now; nil
+    /// until that is known, and for what has no note now to hold it to.
+    public private(set) var comparison: Comparison?
+    private var compared = 0
 
     public init(workspace: Workspace, opened: OpenVersion) {
         self.workspace = workspace
         self.opened = opened
+        label = opened.label
     }
 
     public var kind: FileKind { FileKind.of(opened.path) }
 
-    /// Read it: from this iPhone's store, or from the cloud when another
-    /// device kept it.
+    /// Read it, and hold it to the note as it is now.
     public func load() async {
         guard text == nil else { return }
         phase = .loading
         do {
-            let read: String = try await Engine.shared.call(
-                "versions_read", ["root": .string(opened.store), "hash": .string(opened.version.hash)]
-            )
+            let read = try await workspace.read(opened.version, in: opened.store)
             text = read
-            if kind == .markdown { document = MarkdownDocument.parse(read) }
+            if kind == .markdown { document = MarkdownDocument.parse(CriticMarkup.stripComments(read)) }
             phase = .loaded
+            await compare()
         } catch {
             phase = .failed(words(error))
         }
     }
 
-    /// Compare it with the version after it, or with the note now.
+    /// Hold it to the note as it is now: again when the note changes.
     public func compare() async {
-        guard changes == nil else { return }
-        changesProblem = nil
-        do {
-            let patch: String = try await Engine.shared.call("versions_diff", [
-                "root": .string(opened.store),
-                "path": .string(workspace.files.absolute(opened.path)),
-                "from": .string(opened.version.hash),
-                "to": .optional(opened.newer?.hash),
-            ])
-            changes = DiffLine.read(patch)
-        } catch {
-            changesProblem = words(error)
-        }
+        guard opened.deleted == nil, let text, let now = try? workspace.files.text(opened.path) else { return }
+        compared += 1
+        let asked = compared
+        // An html page is shown as it was: there is no note to mark.
+        let found: Comparison? = kind == .markdown
+            ? await Task.detached(priority: .userInitiated) { Comparison.between(text, now) }.value
+            : text == now ? Comparison(found: .same, changes: nil, head: nil) : nil
+        if asked == compared { comparison = found }
     }
 
-    /// Whether the comparison found anything at all.
-    public var changed: Bool {
-        changes?.contains { $0.kind == .added || $0.kind == .removed } ?? false
+    /// Put this version back as the note. Answers what to say of it, and
+    /// the version it replaced, which takes the restore back.
+    public func restore(_ dates: HistoryDates) async throws -> (words: String, replaced: VersionAt?) {
+        let before = await workspace.facts(of: opened.path)
+        let replaced = try await workspace.putBack(opened.version, as: opened.path, in: opened.store)
+        let did = HistoryWords.restored(opened.version.ts, by: opened.maker, dates)
+        return (replaced == nil ? did : "\(did) \(HistoryWords.stillThere(workspace.maker(before?.editedBy)))", replaced)
     }
 
-    /// Put this version back as the note. A version another device kept
-    /// goes back as the text read here: this iPhone's store has no copy.
-    public func restore() async throws -> RestoreOutcome {
-        let local = opened.version.source == "local"
-        return try await Engine.shared.call("versions_restore_file", [
-            "root": .string(opened.store),
-            "path": .string(workspace.files.absolute(opened.path)),
-            "ts": .int(opened.version.ts),
-            "hash": local ? .string(opened.version.hash) : .null,
-            "text": local ? .null : .optional(text),
-        ])
+    /// Take a restore back: put back the version it replaced.
+    public static func undo(_ replaced: VersionAt, of opened: OpenVersion, in workspace: Workspace) async throws {
+        try await workspace.putBack(replaced, as: opened.path, in: opened.store)
     }
 
-    /// Take a restore back: put back what the note said before it.
-    public static func undo(_ outcome: RestoreOutcome, of opened: OpenVersion, in workspace: Workspace) async throws {
-        guard let hash = outcome.preRestoreHash else { return }
-        try await Engine.shared.run("versions_restore_file", [
-            "root": .string(opened.store),
-            "path": .string(workspace.files.absolute(opened.path)),
-            "ts": outcome.preRestoreTs.map(JSONValue.int) ?? .null,
-            "hash": .string(hash),
-        ])
+    /// Call it something, or ("") nothing again.
+    public func name(_ label: String) async throws {
+        let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await workspace.name(opened.version, label.isEmpty ? nil : label, in: opened.store)
+        self.label = label.isEmpty ? nil : label
     }
 
     /// Write this version out beside the note as a note of its own, and
@@ -462,13 +534,9 @@ public final class RecentlyDeleted {
     /// Its last version, to read.
     public func open(_ document: DeletedDocument) -> OpenVersion {
         let file = document.primary
-        let version = FileVersion(
-            ts: file.lastSeenMs, hash: file.hash, size: file.size, by: "", reason: "", label: nil, pinned: false,
-            restoredFrom: nil, path: file.path, source: "local", current: false
-        )
         return OpenVersion(
-            store: document.store, path: workspace.path(file.path, in: document.store), version: version, newer: nil,
-            deleted: document
+            store: document.store, path: workspace.path(file.path, in: document.store), version: file.at, label: nil, maker: nil,
+            nameable: false, deleted: document
         )
     }
 }
@@ -489,10 +557,7 @@ extension DeletedDocument {
             + targets.filter { DocLinks.partSuffix(of: $0.path) == nil }
         for (file, path) in sidecarFirst {
             try await Engine.shared.run("versions_restore_file", [
-                "root": .string(store),
-                "path": .string(path),
-                "ts": .int(file.lastSeenMs),
-                "hash": .string(file.hash),
+                "root": .string(store), "path": .string(path), "version": file.at.json,
             ])
         }
         return targets.first.flatMap { workspace.relative($0.path) } ?? primary.path

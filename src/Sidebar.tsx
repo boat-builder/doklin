@@ -1497,8 +1497,8 @@ export default function Sidebar({
     if (forAgent && onCopyAgentPath) {
       items.push({ label: "Copy path", onClick: () => onCopyAgentPath(forAgent) });
     }
-    // Every document has a history, connected or not.
-    if (target.kind === "file" && target.openable !== false && onHistory) {
+    // A document's history, connected or not.
+    if (target.kind === "file" && target.openable !== false && onHistory && backend.history?.keeps(target.path)) {
       items.push({ label: "Version history…", onClick: () => onHistory(target.path) });
     }
     if (target.kind === "file" && target.openable !== false && onInfo) {

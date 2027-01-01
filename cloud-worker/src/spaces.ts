@@ -74,8 +74,12 @@ function scoped(bucket: R2Bucket, prefix: string): R2Bucket {
       bucket.put(prefix + key, value, options),
     delete: (keys: string | string[]) =>
       bucket.delete(typeof keys === "string" ? prefix + keys : keys.map((key) => prefix + key)),
-    list: async (options: R2ListOptions = {}) => {
-      const page = await bucket.list({ ...options, prefix: prefix + (options.prefix ?? "") });
+    list: async ({ startAfter, ...options }: R2ListOptions = {}) => {
+      const page = await bucket.list({
+        ...options,
+        prefix: prefix + (options.prefix ?? ""),
+        ...(startAfter === undefined ? {} : { startAfter: prefix + startAfter }),
+      });
       // Field by field: a listed object is not a plain one to spread.
       const objects = page.objects.map((o) => ({
         key: o.key.slice(prefix.length),
@@ -1003,7 +1007,7 @@ export async function eraseSpace(
         ...driveRowsGo(db, one),
         db.prepare("DELETE FROM leases WHERE space_id = ?").bind(one),
         db.prepare("UPDATE presence SET space_id = '', path = NULL WHERE space_id = ?").bind(one),
-        ...["files", "pages", "mounts", "search_text", "links", "tags", "search_at", "sections"].map((table) =>
+        ...["files", "note_versions", "pages", "mounts", "search_text", "links", "tags", "search_at", "sections"].map((table) =>
           db.prepare(`DELETE FROM ${table} WHERE space_id = ?`).bind(one),
         ),
         db.prepare("DELETE FROM notifications WHERE space_id = ?").bind(one),

@@ -283,6 +283,9 @@ public struct DriveShare: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let file: DriveFile?
     /// In a section's Recently deleted: when it was deleted.
     public let deletedAt: Int?
+    /// In Shared with me (`DrivePlaces.shared`): its path, as a section has
+    /// its own (`DrivePlace.path`).
+    public let path: String?
 }
 
 /// A Drive share in a section's Recently deleted (`DriveDeletedPage.shares`):
@@ -303,12 +306,15 @@ public struct DriveDeletedShare: Decodable, Equatable, Hashable, Sendable, Ident
 
 /// A section with a Drive, as the Drive lists its places: `kind` `library`
 /// (Library), `team` (a private library, with its `people`), `private`
-/// (this person's My files).
+/// (this person's My files). `path` is what *Copy path* starts with for what
+/// is in it, as an agent's `doklin drive` names it (`drive:Library`); absent
+/// from a worker from before the paths.
 public struct DrivePlace: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let space: String
     public let kind: String
     public let name: String
     public let people: [String]
+    public let path: String?
 
     public var id: String { space }
 }
@@ -356,6 +362,9 @@ public struct DriveHere: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let trail: [DriveCrumb]
+
+    /// The way down to it, itself the last: none at a section's top.
+    public var way: [DriveCrumb] { id.isEmpty ? [] : trail + [DriveCrumb(id: id, name: name)] }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -743,7 +752,7 @@ public struct DriveAt: Equatable, Hashable, Sendable {
 }
 
 /// A version on this device: where its cached copy is. Read-only: it is
-/// the engine's (`<version id>/<name>`, drive_cache.rs).
+/// the engine's (`<file id>-<n>/<name>`, drive_cache.rs).
 public struct DriveOpened: Decodable, Equatable, Sendable {
     public let path: String
     public let version: Int

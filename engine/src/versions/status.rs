@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
+use super::history::VersionAt;
 use super::store::SnapshotRow;
 use crate::cloud::status::list_of;
 
@@ -104,17 +105,13 @@ impl From<&SnapshotRow> for SnapshotMeta {
 
 /// What `versions_restore_file` answers. The state a restore leaves is a
 /// version like any other, and this is how the toast's *Undo* names it.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreOutcome {
-    /// The snapshot holding the document as it was a moment ago: the one
-    /// the pre-restore capture made, or the newest already there when
-    /// nothing had changed since.
-    pub pre_restore_ts: Option<u64>,
-    /// That document's content hash — what *Undo* restores.
-    pub pre_restore_hash: Option<String>,
-    /// The snapshot the restore itself made.
-    pub ts: Option<u64>,
+    /// The document as it was a moment ago: in the snapshot the pre-restore
+    /// capture made, or the newest already there when nothing had changed
+    /// since. None when there was no document: one that was deleted.
+    pub replaced: Option<VersionAt>,
 }
 
 /// Every store's status, keyed by root — shared by the versioners (each

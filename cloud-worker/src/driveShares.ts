@@ -49,9 +49,13 @@ import {
 import { BY_FILE } from "./driveMoves";
 import { rowsMoved, rowsMovedWith, textRow } from "./driveTags";
 import { extOf } from "./driveTypes";
-import { LIBRARY_FOLDER, MAX_PATH_DEPTH, MEMBER_ID_RE, MY_FILES_FOLDER } from "./layout";
+import type { Env } from "./env";
+import { DRIVE_PATH, LIBRARY_FOLDER, MAX_PATH_DEPTH, MEMBER_ID_RE, MY_FILES_FOLDER, SHARED_FOLDER } from "./layout";
+import { listDirectory } from "./members";
+import { driveShareNames, libraryNames } from "./shownNames";
 import { OPEN_CTE, peopleHere, readSpace, tellShared, toldIn, type Shared } from "./spaces";
 import type { AnySpace, DrivePlace, DrivePlaces, DriveShare, Space } from "./wire";
+import { dbOf } from "./workspace";
 import type { TagDef } from "../../src/tags";
 
 /** How deep a chain of shares is followed (spaces.ts). */
@@ -491,18 +495,22 @@ export async function sharedWith(db: D1Database, auth: Auth, caller: DriveCaller
 }
 
 /** The Drive's places for a person: Library, their My files (made or not
- *  yet), their private libraries by name, and their Shared with me. */
-export async function drivePlaces(db: D1Database, auth: Auth, tags: readonly TagDef[]): Promise<DrivePlaces> {
+ *  yet), their private libraries by name, and their Shared with me. Each
+ *  says its path as the person's agent names it (agentPlace.ts). */
+export async function drivePlaces(env: Env, auth: Auth, tags: readonly TagDef[]): Promise<DrivePlaces> {
+  const db = await dbOf(env);
   const me = auth.memberId;
   const caller: DriveCaller = { id: me, person: me, tags };
   const { results } = await db
     .prepare(
       `SELECT s.id, s.name, (SELECT group_concat(x.member_id) FROM space_members x WHERE x.space_id = s.id) AS members
          FROM space_members m JOIN spaces s ON s.id = m.space_id
-        WHERE m.member_id = ?1 AND s.kind = 'team' AND s.deleted_at IS NULL`,
+        WHERE m.member_id = ?1 AND s.kind = 'team' AND s.deleted_at IS NULL
+        ORDER BY s.created_at, s.id`,
     )
     .bind(me)
     .all<{ id: string; name: string; members: string | null }>();
+  const called = libraryNames(results);
   const teams = results
     .map(
       (t): DrivePlace => ({
@@ -510,15 +518,18 @@ export async function drivePlaces(db: D1Database, auth: Auth, tags: readonly Tag
         kind: "team",
         name: t.name,
         people: (t.members ?? "").split(",").filter((id) => MEMBER_ID_RE.test(id)).sort(),
+        path: `${DRIVE_PATH}${called.get(t.id) ?? t.name}`,
       }),
     )
     .sort((a, b) => a.name.localeCompare(b.name) || (a.space < b.space ? -1 : 1));
+  const shared = await sharedWith(db, auth, caller);
+  const shown = await driveShareNames(shared, async () => new Map((await listDirectory(env))?.map((p) => [p.id, p.name])));
   return {
     sections: [
-      { space: "", kind: "library", name: LIBRARY_FOLDER, people: [] },
-      { space: `p-${me.slice(2)}`, kind: "private", name: MY_FILES_FOLDER, people: [me] },
+      { space: "", kind: "library", name: LIBRARY_FOLDER, people: [], path: `${DRIVE_PATH}${LIBRARY_FOLDER}` },
+      { space: `p-${me.slice(2)}`, kind: "private", name: MY_FILES_FOLDER, people: [me], path: `${DRIVE_PATH}${MY_FILES_FOLDER}` },
       ...teams,
     ],
-    shared: await sharedWith(db, auth, caller),
+    shared: shared.map((s) => ({ ...s, path: `${DRIVE_PATH}${SHARED_FOLDER}/${shown.get(s.id) ?? s.name}` })),
   };
 }

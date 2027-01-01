@@ -951,6 +951,24 @@ public final class Workspace: Identifiable {
         (try? await Engine.shared.call("cloud_facts", ["root": .string(root)])) ?? [:]
     }
 
+    /// The same of the one document at `path`: who made it and edited it
+    /// last, and when (`cloud_facts_of`).
+    public func facts(of path: String) async -> DocFacts? {
+        let found: DocFacts?? = try? await Engine.shared.call(
+            "cloud_facts_of", ["root": .string(root), "path": .string(files.absolute(path))]
+        )
+        return found ?? nil
+    }
+
+    /// Whom an id names in a document's history: a person or an agent, and
+    /// whether it is the person here. Nil for nobody this workspace knows.
+    public func maker(_ id: String?) -> Maker? {
+        guard let id else { return nil }
+        let row = directory.first { $0.id == id }
+        if id == status?.meId { return Maker(name: row?.name ?? "", agent: false, me: true) }
+        return row.map { Maker(name: $0.name, agent: !$0.isPerson, me: false) }
+    }
+
     /// Mark notifications read: these, or (nil) every one. Answers how many
     /// are still unread; the status says the same from then on.
     @discardableResult

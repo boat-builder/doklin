@@ -101,12 +101,11 @@ import type {
   DeletedFile,
   ExportReport,
   FileHistory,
-  RestoreOutcome,
   RestoreReport,
   SnapshotDiff,
   SnapshotMeta,
   StoreInfo,
-  VersionReason,
+  VersionAt,
   VersionsAppliedEvent,
   VersionsProgressEvent,
   VersionsStatus,
@@ -303,12 +302,15 @@ export interface Documents {
    *  `drive`: the workspace's search asks, which lists Drive files too
    *  (`SearchResults.drive`). */
   search(root: string, query: string, caseSensitive: boolean, tags: TagFilter[], opts?: { drive?: boolean }): Promise<SearchResults>;
-  /** Each document's automatic tags in the workspace at `root` (`DocFacts`,
-   *  src/tags.ts), under the absolute path of every file it is made of: on a
-   *  Mac as its engine holds the lists (`cloud_facts`), with what is not
-   *  synced yet this device's person's; in a browser as its lists are. Empty
-   *  for a folder that doesn't sync. */
-  facts(root: string): Promise<Map<string, DocFacts>>;
+  /** The automatic tags of the document at `path` in the workspace at
+   *  `root` (`DocFacts`, src/tags.ts): on a Mac as its engine holds the list
+   *  (`cloud_facts_of`), in a browser as this page does, with what has not
+   *  reached the domain yet this person's, a moment ago. Null for a folder
+   *  that doesn't sync. */
+  facts(root: string, path: string): Promise<DocFacts | null>;
+  /** When the text read at `rev` was written, where the document is a file
+   *  of this device. */
+  writtenAt?(rev: Rev): number;
   /** Whether a search can be told to match case. */
   readonly searchByCase: boolean;
   /** Whether its search answers the Drive's files too (`SearchResults.drive`):
@@ -727,8 +729,35 @@ export interface Session {
   signOut(): Promise<void>;
 }
 
-/** Version history: the store beside each folder (src/versions.ts has the
- *  types and what they mean). */
+/** A document's history: every version of it, who made each, and putting
+ *  one back (src/versions.ts has the types). On a Mac the domain's versions
+ *  and the ones the store beside the folder holds, as one list; in a
+ *  browser the domain's. */
+export interface History {
+  /** Whether a document like the one at `path` has a history here: a
+   *  browser's is of notes, which the domain keeps. */
+  keeps(path: string): boolean;
+  /** Every version, newest first, with what was typed here last among
+   *  them. Waits for the domain, so long. */
+  list(path: string): Promise<FileHistory>;
+  /** The ones this device holds, at once: what there is to show while
+   *  `list` waits. Absent: it holds none. */
+  here?(path: string): Promise<FileHistory>;
+  /** One version's text. */
+  read(root: string, version: VersionAt): Promise<string>;
+  /** Call a version something, or nothing (null). One with a name is kept
+   *  for good. `current`: it is the document as it is now. */
+  name(root: string, version: VersionAt, current: boolean, name: string | null): Promise<void>;
+  /** Put an earlier version back at `path`, with its comments and its view
+   *  as they were then. It is a new version: the one it replaces stays in
+   *  the history, and is what this resolves to (null: there was none),
+   *  whose own restore is the Undo. */
+  restore(root: string, path: string, version: VersionAt): Promise<VersionAt | null>;
+}
+
+/** The version store beside each folder of this device (src/versions.ts has
+ *  the types and what they mean): the folder as it was, what was deleted
+ *  from it, and how far back it keeps. */
 export interface Versions {
   /** Every version store's status. */
   status(): Promise<VersionsStatus[]>;
@@ -738,31 +767,8 @@ export interface Versions {
   onProgress(cb: (e: VersionsProgressEvent) => void): Unsubscribe;
   /** A folder's retained snapshots, newest first. */
   snapshots(root: string): Promise<SnapshotMeta[]>;
-  /** Capture now, whatever the cadence says. A `manual` capture (the
-   *  default) is pinned and may carry a name; the answer is null when the
-   *  folder is already exactly what the newest snapshot holds. */
-  captureNow(root: string, opts?: { reason?: VersionReason; label?: string }): Promise<SnapshotMeta | null>;
-  /** Keep a version out of the ladder's reach, and optionally name it. */
-  setPinned(root: string, ts: number, pinned: boolean, label?: string): Promise<void>;
   /** The kill switch. Nothing already captured is touched. */
   setEnabled(enabled: boolean): Promise<void>;
-  /** Every version of one document, newest first: this device's snapshots
-   *  and the ones other devices mirrored, in one walk. */
-  history(path: string): Promise<FileHistory>;
-  /** One version's text, for the preview. */
-  read(root: string, hash: string): Promise<string>;
-  /** A unified diff between two versions. A null hash means the file as it
-   *  is, which is how the newest version is compared against now. */
-  diff(root: string, opts?: { path?: string; from?: string | null; to?: string | null }): Promise<string>;
-  /** Put an earlier version back. The content is named either by `hash` (a
-   *  version in this store) or by `text` (one only the cloud still holds).
-   *  One call, never a capture and a write from the UI: the cadence could
-   *  capture between them and the state being left would go unrecorded. */
-  restoreFile(
-    root: string,
-    path: string,
-    opts?: { ts?: number | null; hash?: string | null; text?: string | null },
-  ): Promise<RestoreOutcome>;
   /** What restoring one snapshot would do to the folder as it is now: the
    *  three lists the workspace timeline shows before anything happens. */
   snapshotDiff(root: string, ts: number): Promise<SnapshotDiff>;
@@ -1043,6 +1049,8 @@ export interface Windows {
   onAddTag(cb: () => void): Unsubscribe;
   /** The File menu's *New Private Library…* was. */
   onNewLibrary(cb: () => void): Unsubscribe;
+  /** The File menu's *Version History* was, by the menu or its ⌥⇧⌘H. */
+  onVersionHistory(cb: () => void): Unsubscribe;
   /** The Edit menu's *Copy as Markdown* was, by the menu or its ⇧⌘C. `cb`
    *  is run as the choice is heard, which is what lets it copy. */
   onCopyAsMarkdown(cb: () => void): Unsubscribe;
@@ -1152,6 +1160,7 @@ export interface Backend {
   readonly webhooks?: CloudWebhooks;
   readonly shares?: CloudShares;
   readonly session?: Session;
+  readonly history?: History;
   readonly versions?: Versions;
   readonly shows?: Shows;
   readonly bannerAsk?: BannerAsk;

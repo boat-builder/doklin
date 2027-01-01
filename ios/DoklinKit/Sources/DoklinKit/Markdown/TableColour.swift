@@ -61,6 +61,13 @@ public struct TableColours: Equatable, Sendable {
     /// A table that says nothing of colour.
     public static let none = TableColours(marks: [])
 
+    init(striped: Bool, columns: [TableColour?], rows: [TableColour?], cells: [[TableColour?]]) {
+        self.striped = striped
+        self.columns = columns
+        self.rows = rows
+        self.cells = cells
+    }
+
     /// A table's colours from the markers read in each of its cells:
     /// `marks[row][column]` in the order they were written. Where a row
     /// says two colours the first stands, and so for a cell and a column.

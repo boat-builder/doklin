@@ -8,9 +8,9 @@
 // there, which takes a read of every folder a share sits in. A call names a
 // note by its link, which has no such doubt; its path is for reading.
 
-import { shownNames, type Taken } from "./agentPlace";
-import { LIBRARY_FOLDER, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER } from "./layout";
+import { LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER } from "./layout";
 import { shownPath, type At } from "./mount";
+import { libraryNames, shownNames, type Taken } from "./shownNames";
 import { OPEN_CTE, SPACES_SQL, isDocSpace, toSpace, type SpaceRow } from "./spaces";
 import type { Space } from "./wire";
 import { isHtmlPath, stemOf } from "./workspace";
@@ -40,7 +40,7 @@ export class Sight {
     const open = (spaces.results as SpaceRow[]).map(toSpace).filter(isDocSpace).filter((s) => s.deletedAt === undefined);
     const seen = new Map<string, Seen>();
     const teams = open.filter((s) => s.kind === "team");
-    const called = shownNames(teams, { folders: new Set(RESERVED_TOPS), documents: new Set() }, () => "");
+    const called = libraryNames(teams);
     for (const s of open) {
       if (s.kind === "private") seen.set(s.id, { space: s, at: { mount: MY_FILES_FOLDER } });
       if (s.kind === "team") seen.set(s.id, { space: s, at: { mount: called.get(s.id) ?? s.name } });

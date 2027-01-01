@@ -1073,6 +1073,38 @@ const STEPS: readonly Step[] = [
     columns: [{ table: "connections", name: "hook_id", type: "TEXT NOT NULL DEFAULT ''" }],
     sql: [],
   },
+  {
+    // What a note said before, and who wrote it (noteVersions.ts): a row per
+    // version kept, by the revision its file had then. Its bytes, its
+    // sidecar's and its view's are the copies the bucket had of them, which
+    // the sweep leaves while a row names them. A section also says how long
+    // its people chose to keep versions, and how far round its copies the
+    // last sweep got, when it was cut short.
+    to: 30,
+    tables: ["note_versions"],
+    columns: [
+      { table: "sections", name: "versions_days", type: "INTEGER" },
+      { table: "sections", name: "swept_to", type: "TEXT" },
+    ],
+    sql: [
+      `CREATE TABLE IF NOT EXISTS note_versions (
+         space_id TEXT NOT NULL,           -- '' Library
+         fid      TEXT NOT NULL,
+         rev      INTEGER NOT NULL,        -- the file's revision while it said this
+         hash     TEXT NOT NULL,
+         size     INTEGER NOT NULL,
+         at       INTEGER NOT NULL,        -- when it was written
+         by_id    TEXT NOT NULL,           -- and by whom
+         meta     TEXT,                    -- its sidecar then, <fid>/<hash>; NULL when it had none
+         view     TEXT,                    -- and its custom view
+         name     TEXT,                    -- what somebody called this version
+         kept_at  INTEGER NOT NULL,        -- when something else was written over it
+         PRIMARY KEY (space_id, fid, rev)
+       ) WITHOUT ROWID`,
+      // Whether a note said this before, and whether a copy in the bucket is a version's.
+      `CREATE INDEX IF NOT EXISTS note_versions_hash ON note_versions(space_id, fid, hash)`,
+    ],
+  },
 ];
 
 /** What a fully migrated database reports. */

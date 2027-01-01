@@ -175,7 +175,8 @@ Its sign-in and the worker's routes: [cloud-people-agents.md](cloud-people-agent
   opens here. *Copy link* makes the link the engine makes
   (`engine/src/cloud/link.rs`, whose test holds `src/pageLink.ts` to it).
 - What a browser has not got is no group at all: `setup`, `sync`, `domain`,
-  `windows`, `untitled`, `localFiles`, `versions`, `updater`. What it
+  `windows`, `untitled`, `localFiles`, `versions` (the folder's snapshots),
+  `updater`. A document's history (`history`) it has, the domain's. What it
   has that a Mac has not is `session`: the sign-out, which sends what waits,
   ends the sign-in and starts the page again.
 - `access` in a browser is the routes a Mac's engine calls, asked from the
@@ -562,7 +563,9 @@ Writing (`saving.ts`, `merge.ts`, `tabs.ts`):
   last changed), never a line. The domain keeps them ([cloud.md](cloud.md));
   an edit not synced yet is this device's person at the disk's time.
   `Documents.facts` has them by path (the engine's `cloud_facts`, a
-  browser's own lists). A search filters, says and orders by them whether or
+  browser's own lists), and `Documents.facts(root, path)` one document's: who
+  edited it last is over it (`EditedChip`), the way into its history
+  ([versioning.md](versioning.md)). A search filters, says and orders by them whether or
   not the list has them; the list holding one (Settings' *Automatic*) only
   shows it as a chip nobody sets. *Info…* (the tab's and the tree's menu)
   always shows them. A day compared with a time is that whole day here

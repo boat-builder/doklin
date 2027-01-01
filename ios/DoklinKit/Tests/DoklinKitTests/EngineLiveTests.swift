@@ -926,26 +926,46 @@ final class EngineLiveTests: XCTestCase {
         XCTAssertFalse(device.versions.contains { $0.root == root }, "\(device.versions.map(\.root))")
         XCTAssertEqual(device.stores(of: workspace).first, workspace.libraryStore)
 
-        // A note's history keeps what was typed here once it is opened; an
-        // older version reads, compares and goes back, and the restore undoes.
+        // A note's history holds what it says now and, from the domain, who
+        // made each version; an older one reads, says what putting it back
+        // would change, can be named, and goes back; and the restore undoes.
         let history = NoteHistory(workspace: workspace, path: made)
         await history.load()
+        XCTAssertTrue(history.whole)
+        XCTAssertEqual(history.history?.partial, false, "the domain answers")
         let kept = history.versions.count
         XCTAssertGreaterThanOrEqual(kept, 1, "\(history.versions)")
         try await note.save("A second thought.\n", over: try workspace.files.text(made))
         await history.load()
         XCTAssertEqual(history.versions.count, kept + 1, "\(history.versions)")
-        XCTAssertTrue(history.versions[0].current)
+        XCTAssertEqual(history.versions.map(\.current), [true] + [Bool](repeating: false, count: kept))
+        XCTAssertEqual(history.versions[1].source, .domain, "\(history.versions)")
+        XCTAssertEqual(workspace.maker(history.versions[1].by)?.me, true)
+        try await history.name(history.versions[1], " With the box ")
+        XCTAssertEqual(history.versions[1].label, "With the box")
         let older = try XCTUnwrap(history.open(history.versions[1]))
         let reader = VersionReader(workspace: workspace, opened: older)
         await reader.load()
         XCTAssertEqual(reader.text, "Written on a device.\n\n- [x] a box to tick\n")
-        await reader.compare()
-        XCTAssertTrue(reader.changes?.contains { $0.kind == .added && $0.text == "A second thought." } ?? false, "\(String(describing: reader.changes))")
-        let outcome = try await reader.restore()
+        XCTAssertEqual(reader.comparison?.found, .marked)
+        XCTAssertEqual(
+            reader.comparison?.changes?.document.blocks.map(\.plainText),
+            ["Written on a device.", "- [x] a box to tick", "A second thought."]
+        )
+        XCTAssertEqual(reader.comparison?.changes?.marks.blocks.values.filter { $0 == .comesBack }.count, 2)
+        XCTAssertEqual(HistoryWords.name(reader.label, older.maker), "“With the box”, your version")
+        try await reader.name("")
+        XCTAssertNil(reader.label)
+        let (words, replaced) = try await reader.restore(HistoryDates())
+        XCTAssertTrue(words.hasPrefix("Restored your version from "), words)
+        XCTAssertTrue(words.hasSuffix(" The version you had is still in the history."), words)
         XCTAssertEqual(try workspace.files.text(made), reader.text)
-        try await VersionReader.undo(outcome, of: older, in: workspace)
+        await reader.compare()
+        XCTAssertEqual(reader.comparison?.found, .same)
+        try await VersionReader.undo(try XCTUnwrap(replaced), of: older, in: workspace)
         XCTAssertEqual(try workspace.files.text(made), "A second thought.\n")
+        await history.load()
+        XCTAssertNil(history.versions.first { $0.hash == older.version.hash }?.label)
 
         // Library's moments start where this device joined; restoring that
         // one would take away the note made since. A moment's paths are

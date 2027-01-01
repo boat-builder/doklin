@@ -270,14 +270,6 @@ fn parent_of(path: &str) -> Option<&str> {
     path.trim_end_matches('/').rsplit_once('/').map(|(parent, _)| parent)
 }
 
-/// A number a flag was given.
-fn count_flag(args: &Args, flag: &str, what: &str) -> Result<Option<u64>, Failure> {
-    match args.value(flag) {
-        None => Ok(None),
-        Some(raw) => raw.trim().parse::<u64>().ok().filter(|n| *n > 0).map(Some).ok_or_else(|| Failure::usage(format!("--{} takes {}, such as 4", flag, what))),
-    }
-}
-
 /// The `code` a refusal of the worker's carries.
 fn code_of(failure: &Failure) -> &str {
     failure.detail.as_ref().and_then(|d| d.get("code")).and_then(Value::as_str).unwrap_or("")
@@ -805,7 +797,7 @@ fn versions(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 fn get(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which file or folder — doklin drive get <file|folder>")?;
     args.at_most(1)?;
-    let version = count_flag(args, "version", "a version's number")?;
+    let version = args.count("version", "a version's number")?;
     let s = session(ctx)?;
     // `info` first: no byte is asked for that is here already, and a
     // folder is known by `info` refusing it.
@@ -1102,7 +1094,7 @@ fn put(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     }
     let (locals, to) = args.positionals.split_at(args.positionals.len() - 1);
     let to = to[0].as_str();
-    let asked = Asked { if_rev: count_flag(args, "if-rev", "the number of the version yours replaces")?, force: args.has("force") };
+    let asked = Asked { if_rev: args.count("if-rev", "the number of the version yours replaces")?, force: args.has("force") };
     if asked.if_rev.is_some() && asked.force {
         return Err(Failure::usage("say --if-rev or --force, not both: --if-rev replaces the version you name, --force whatever is there"));
     }
@@ -1657,8 +1649,8 @@ fn restore(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
 fn revert(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which file — doklin drive revert <file> --to <n> --if-rev <current>")?;
     args.at_most(1)?;
-    let to = count_flag(args, "to", "a version's number")?.ok_or_else(|| Failure::usage("say which version to make the newest again: --to <n>"))?;
-    let if_rev = count_flag(args, "if-rev", "the number of the version that is current")?;
+    let to = args.count("to", "a version's number")?.ok_or_else(|| Failure::usage("say which version to make the newest again: --to <n>"))?;
+    let if_rev = args.count("if-rev", "the number of the version that is current")?;
     let s = session(ctx)?;
     let Some(if_rev) = if_rev else {
         let file = s.client.send("GET", "drive/info", &[("path", path)], &[], None)?.json()?["file"].clone();
@@ -1733,7 +1725,7 @@ fn link(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     }
     let path = args.need(0, "which file — doklin drive link <file>")?;
     args.at_most(1)?;
-    let version = count_flag(args, "version", "a version's number")?;
+    let version = args.count("version", "a version's number")?;
     let download = args.has("download");
     if args.value("hours").is_some() && !download {
         return Err(Failure::usage("--hours goes with --download: a link for people in the workspace never runs out"));
@@ -1760,7 +1752,7 @@ fn link(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     if let Some(n) = version {
         body["version"] = json!(n);
     }
-    if let Some(h) = count_flag(args, "hours", "a number of hours")? {
+    if let Some(h) = args.count("hours", "a number of hours")? {
         body["hours"] = json!(h);
     }
     if ctx.dry_run {

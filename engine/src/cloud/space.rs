@@ -430,7 +430,7 @@ pub fn valid_item_name(name: &str) -> bool {
 }
 
 /// A name a file on this device can carry (`fileName`,
-/// cloud-worker/src/agentPlace.ts — change both).
+/// cloud-worker/src/shownNames.ts — change both).
 pub fn item_name(name: &str) -> String {
     let cleaned: String = name.chars().map(|c| if matches!(c, '/' | ':' | '\0' | '\\') { '-' } else { c }).collect();
     let trimmed = cleaned.trim().trim_matches('.');

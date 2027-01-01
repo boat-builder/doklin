@@ -34,8 +34,9 @@ Getting in
 Reading
   ls [folder] [--deep]         what a folder holds            [--where tag=value] [--sort tag]
   info <doc>                   a document's file, view, tags, comments, link and public addresses
-  read <doc>                   a document's text              [--view] [--clean] [-o file]
+  read <doc>                   a document's text              [--version n] [--view] [--clean] [-o file]
   view inspect|scaffold|validate <doc>    read-only design tools (doklin help views)
+  versions <doc>               what it said before: who wrote each version, and when
   search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
                                [--where tag=value] [--docs | --drive] [--kind k] [--type ext]
   links <doc>                  what it links to, and what links to it   [--from|--to]
@@ -47,6 +48,7 @@ Reading
 Changing
   write <doc>                  create or replace a document   [--view] [--if-rev n|--force] [--from file|--empty]
   edit <doc>                   change part of a document      --find "…" --replace "…" [--all] [--view]
+  revert <doc> --to <n>        make it say what an earlier version said   --if-rev <current>
   tag <doc> <tag>=<value>…     set a document's tags; <tag>= removes one
   mv <from> <to>               move or rename a document or a folder
   rm <doc>                     remove a document, or its view [--view]
@@ -75,6 +77,8 @@ The Drive: files that are not documents (images, video, PDFs, exports)
   drive comment <file>         start a thread on a file       -m "…"
   drive reply <file> <thread>  answer a thread                -m "…"
   drive resolve <file> <thread> mark a thread done            [--reopen]
+A path that starts with drive:, as people copy it in the app, is one of these, not a
+document: drive:Library/Brand/logo.svg. The drive commands take it as it is.
 
 This Mac
   open [path or link…]         open files, folders or links here in the Doklin app; no login
@@ -85,7 +89,7 @@ Everywhere
   --dry-run       say what a change would do, without doing it
 
 More
-  doklin help documents        what a document is: its name, its revisions, mentions
+  doklin help documents        what a document is: its name, its versions, mentions
   doklin help comments         how a comment attaches to text
   doklin help tags             tags: the list, a document's values, finding by them
   doklin help publishing       what public means
@@ -121,6 +125,13 @@ Replacing needs the revision you read. `read` shows a document's revision; hand 
 back with `write --if-rev <n>`. If somebody changed the document in between, the
 write is refused and nothing is lost — read it again. `edit` does this for you.
 --force replaces whatever is there.
+
+What a document said before is kept, whoever replaced it. `versions` lists it, each
+version by the revision the document was at then, with who wrote it; `read --version
+<n>` prints one, and `revert --to <n> --if-rev <current>` puts one back. A revert is a
+change like any other: what it replaced stays in the history, and reverting to that
+undoes it. Saves seconds apart are one version, and older ones thin out with time; one
+a person has named, in the app, stays.
 
 To mention somebody, write @ and their name as people here see it: @Maya Chen, in
 any case. They are told once, if they can open the document: when a write leaves
@@ -391,6 +402,9 @@ A name with a space goes in quotes, as a shell needs: doklin ls "My files/Plans"
 
 A path with no section is refused. For Projects/plan, say which one you mean:
 Library/Projects/plan or "My files/Projects/plan".
+
+A path that starts with drive: is not a document's. It is in the Drive, which has
+the same sections (doklin help drive).
 
 A personal agent puts new work under My files/ unless its person says where it
 goes:
@@ -699,6 +713,11 @@ A folder may end in a slash. As a destination, the slash decides:
   …/Brand/        into the folder Brand, under the name it has
   …/Brand/a.svg   exactly this path
 A command that takes a file also takes its link (doklin drive link).
+
+A path copied in the app starts with drive:, which tells it from a document's:
+drive:Library/Brand/logo.svg, and drive:Library/Brand/ for a folder. Every drive
+command takes it as it is, and the same path without drive:. The commands for
+documents don't; doklin search --in drive:Library/Brand looks in the Drive alone.
 
 Looking
   drive ls [folder]             what a folder holds; with no folder, your sections
@@ -1060,6 +1079,10 @@ Read before you write
                                your change on the new text.
   doklin edit <doc> --find "<old>" --replace "<new>"
                                for a small change. It handles the revision itself.
+  doklin versions <doc>        what it said before, and who wrote it. If your change
+                               was a mistake, doklin revert puts the one before it
+                               back. Undo your own work this way, never a person's
+                               unless they ask (doklin help documents).
 
 What matters here
   · Use Markdown by default. Create a View only when the person requests a
@@ -1092,7 +1115,9 @@ What matters here
     it with doklin tags add only when they agree (doklin help tags).
   · Files that are not documents (images, video, PDFs, exports) go in the Drive,
     with doklin drive put (doklin help drive). Replace one with --if-rev, the
-    version you got, and make a download address only when asked.
+    version you got, and make a download address only when asked. A path you
+    are given that starts with drive: is there, not among the documents: the
+    doklin drive commands take it as it is.
   · Publishing makes a document readable by anyone. Do it only when asked
     (doklin help publishing).
   · A diagram is a ```svg drawing you place by hand, in the theme's colours —
@@ -1146,7 +1171,7 @@ pub fn print(topic: Option<&str>) -> Result<(), Failure> {
         return Ok(());
     };
     let words = match topic {
-        "documents" | "document" | "versions" => DOCUMENTS,
+        "documents" | "document" => DOCUMENTS,
         "comments" => COMMENTS,
         "tags" => TAGS,
         "publishing" => PUBLISHING,
@@ -1188,10 +1213,13 @@ fn options_of(command: &str) -> &'static str {
     match command {
         "view" => "  inspect        show the note’s parts and available bindings\n  scaffold       print starter CSS inside <view> without writing\n  validate       check the installed View, or supply --from <file> or --stdin",
         "read" => {
-            "  --view         the note's custom view instead (doklin help views)\n  --html         its html version from before views, where it has one (doklin help html)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
+            "  --version <n>  what the note said at an earlier version (doklin versions lists them)\n  --view         the note's custom view instead (doklin help views)\n  --html         its html version from before views, where it has one (doklin help html)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --clean        leave out comment markers\n  -o <file>      write the content to a file instead of printing it"
         }
         "write" => {
             "  --view         the note's custom view instead (doklin help views)\n  --md           the note, where the name alone would not say so (doklin help documents)\n  --if-rev <n>   replace revision n — refused if the document has moved on\n  --force        replace whatever is there\n  --from <file>  take the new content from a file instead of what is piped in\n  --empty        an empty note: without it, a write with no text is refused\n  --dry-run      say what would happen"
+        }
+        "revert" => {
+            "  --to <n>       the version to put back\n  --if-rev <n>   the version that is there now — refused if the document has moved on\n  --dry-run      say what would happen"
         }
         "edit" => {
             "  --find \"…\"     the text to change, exactly as `read` shows it\n  --replace \"…\"  what to put there (may be empty)\n  --all          change every occurrence\n  --view         the note's custom view instead\n  --md           the note, where the name alone would not say so\n  --dry-run      say what would happen"

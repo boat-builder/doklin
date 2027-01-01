@@ -38,10 +38,12 @@ import {
 } from "./changes";
 import { Refusal, commit, contentHash, newFileId, storedAs, type Committed, type Tx } from "./commit";
 import { docExists, locate, nameOf, pathProblem, primaryOf, versionFlag, type Entry } from "./documents";
+import { historyFor } from "./history";
 import { json, readJsonObject } from "./http";
 import { MAX_FILE_BYTES, SHARE_ID_RE, contentTypeOf, validPath } from "./layout";
 import { indexBeforeMove, linksAfterMove, movedAgain, rewriteLinks, type Moved, type Relinker } from "./linkRewrite";
 import { moveNotes } from "./moves";
+import { NO_VERSION, putBack, readVersion, versionAt } from "./noteVersions";
 import { setMount } from "./mounts";
 import { isTagged, tellAfter } from "./notifications";
 import { askOf, limitOf, linkersOf, mirrorAfter, searchIn } from "./search";
@@ -179,6 +181,45 @@ export async function putDoc(c: WebCall): Promise<Response> {
     ...(comments ? { meta: storedAs(made, comments.fid, comments.file) } : {}),
     seq: made.seq,
   });
+}
+
+/* ---------- Putting a version back ---------- */
+
+export async function postRestore(c: WebCall): Promise<Response> {
+  const body = await readJsonObject(c.request);
+  if (!body) return json({ error: "invalid json body" }, 400);
+  const version = (body.version ?? {}) as { space?: unknown; rev?: unknown };
+  const { ifRev } = body;
+  if (typeof body.path !== "string" || typeof version.rev !== "number" || typeof ifRev !== "number") {
+    return json({ error: "a restore is {space, path, version: {space, rev}, ifRev}: which version, and the revision that was read" }, 400);
+  }
+  const path = body.path;
+  const where = await sectionOf(c, body.space);
+  if (where instanceof Refusal) return refuse(where);
+  const kept = await sectionOf(c, version.space);
+  if (kept instanceof Refusal) return refuse(kept);
+  const note = (await (await openWorkspace(where.env))?.index.at(path)) ?? null;
+  const history = note ? await historyFor(c.env, c.auth, where.space, note.fid) : new Refusal(404, `there is no document at "${path}"`);
+  if (history instanceof Refusal) return refuse(history);
+  const found = versionAt(history, version.rev, kept.space);
+  const then = found ? await readVersion(kept, history.file, found) : NO_VERSION;
+  if (then instanceof Refusal) return refuse(then);
+
+  const made = await change(c, where, async (tx) => {
+    const at = await locate(tx.index, path, "md");
+    if (at instanceof Refusal) return at;
+    const { doc } = at;
+    const { md } = doc;
+    if (!md) return new Refusal(404, `there is no document at "${path}"`);
+    const moved = await movedOn("md", { bytes: then.bytes, ifRev }, md);
+    if (moved) return moved;
+    return putBack(tx, { ...doc, md }, then);
+  });
+  if (made instanceof Refusal) return refuse(made);
+  await mirrorAfter({ env: where.env, ctx: c.ctx }, made);
+  const { md, meta, view } = made.value;
+  const stored = (e: Entry) => storedAs(made, e.fid, e.file);
+  return json({ md: stored(md), ...(meta ? { meta: stored(meta) } : {}), ...(view ? { view: stored(view) } : {}), seq: made.seq });
 }
 
 /* ---------- Removing ---------- */

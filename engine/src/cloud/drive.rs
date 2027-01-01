@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
-use super::drive_cache::{preview_key, safe_id, Cache, CacheUsage, DRIVE_CACHE_BYTES, PREVIEW_NAME};
+use super::drive_cache::{previews_of, Cache, CacheUsage, DRIVE_CACHE_BYTES, PREVIEW_NAME};
 use super::drive_uploads::{Queue, UploadJob};
 use super::pace::{DriveLimits, Pacer};
 use super::remote::{failure_of, retry_after_of, transport_err, HttpRemote, RemoteError};
@@ -634,16 +634,16 @@ pub struct Part {
     pub sent: Arc<dyn Fn(u64) + Send + Sync>,
 }
 
-/// How an answer with a file's bytes began.
+/// How an answer with a file's bytes began. What a client goes by is in a
+/// header of the worker's own: Cloudflare, between the two, may take
+/// `Content-Length` and `ETag` off an answer, and does off an HTML file's.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Head {
     /// The first byte the answer carries: 0, or where a resumed download
     /// goes on.
     pub start: u64,
-    /// The whole version's size.
+    /// The whole version's size, when the answer says it.
     pub total: Option<u64>,
-    /// `ETag`: the version's id.
-    pub version_id: Option<String>,
     /// `x-doklin-sha256`.
     pub sha256: Option<String>,
 }
@@ -818,12 +818,7 @@ impl DriveWire for HttpRemote {
             (206, None) => return Err(DriveError::Remote(RemoteError::Other("a range came back unnamed".into()))),
             _ => (0, header("content-length").and_then(|n| n.parse().ok())),
         };
-        let head = Head {
-            start,
-            total,
-            version_id: header("etag").map(|tag| tag.trim_start_matches("W/").trim_matches('"').to_string()),
-            sha256: header("x-doklin-sha256"),
-        };
+        let head = Head { start, total, sha256: header("x-doklin-sha256") };
         let failed = |m: String| DriveError::Remote(RemoteError::Other(m));
         sink.begin(&head).map_err(failed)?;
         loop {
@@ -1124,20 +1119,20 @@ impl<W: DriveWire> Drive<W> {
             let _ = std::fs::remove_file(&partial);
             format!("{} arrived damaged, so it was not saved. Try again.", name)
         };
-        let (Some(key), Some(said)) = (head.version_id.filter(|id| safe_id(id)), head.sha256) else {
+        let Some(said) = head.sha256 else {
             let _ = std::fs::remove_file(&partial);
             return Err(not_a_worker(&self.domain));
         };
         if !said.eq_ignore_ascii_case(&sha256) {
             return Err(damaged());
         }
-        lock(&self.cache).admit(&key, file, n, &name, &partial).map(opened)
+        lock(&self.cache).admit(file, n, &name, &partial).map(opened)
     }
 
     /// A version's larger thumbnail, on this device: where it is, or none
     /// when the version has none.
     pub(crate) async fn preview(&self, space: &str, file: &str, n: u64) -> Result<Option<String>, String> {
-        let held_as = format!("p-{}", file);
+        let held_as = previews_of(file);
         let found = |path: PathBuf| Ok(Some(path.to_string_lossy().to_string()));
         if let Some(path) = lock(&self.cache).held(&held_as, n, PREVIEW_NAME) {
             return found(path);
@@ -1154,7 +1149,7 @@ impl<W: DriveWire> Drive<W> {
             Err(DriveError::Remote(RemoteError::NotFound)) => return Ok(None),
             Err(other) => return Err(self.describe(other)),
         }
-        lock(&self.cache).admit(&preview_key(file, n), &held_as, n, PREVIEW_NAME, &partial).and_then(found)
+        lock(&self.cache).admit(&held_as, n, PREVIEW_NAME, &partial).and_then(found)
     }
 
     /// Bring a route's bytes into `partial`, going on from what an earlier

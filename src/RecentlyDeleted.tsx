@@ -22,8 +22,8 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { timeAgo, type CloudSpace, type CloudUnowned } from "./cloud";
-import { type DeletedFile } from "./versions";
-import { backend, type Versions } from "./backend";
+import type { DeletedFile, VersionAt } from "./versions";
+import { backend, type History } from "./backend";
 import { HTML_EXT_RE, MD_EXT_RE, partSuffixOf, stemOf } from "./metaFile";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -33,6 +33,9 @@ const dirname = (p: string) => {
   return i > 0 ? p.slice(0, i) : "";
 };
 const stripDocExt = (name: string) => name.replace(MD_EXT_RE, "").replace(HTML_EXT_RE, "");
+
+/** A deleted file's last content, as a version to read or to bring back. */
+export const lastSeen = (file: DeletedFile): VersionAt => ({ ts: file.lastSeenMs, hash: file.hash, path: file.path, kept: null });
 
 /** A deleted document, as one row: the file it opens as (its markdown, else
  *  its html) and every file of it, its sidecar and its view too. It comes
@@ -126,7 +129,7 @@ const KIND_WORDS: Record<CloudSpace["kind"], string> = {
 };
 
 export default function RecentlyDeleted({
-  store,
+  history,
   root,
   folders,
   shares = [],
@@ -138,10 +141,10 @@ export default function RecentlyDeleted({
   onTakeOver,
   onError,
 }: {
-  /** The version store: what this reads and restores from. Null where the
-   *  platform keeps none (a browser): then only what was shared and deleted
-   *  is listed, which the domain keeps. */
-  store: Versions | null;
+  /** What brings a file back. Null where the platform keeps no store of
+   *  what was deleted (a browser): then only what was shared and deleted is
+   *  listed, which the domain keeps. */
+  history: History | null;
   /** The folder this list is of: Library's, or a section's. */
   root: string;
   /** What `versions_deleted` answered, for `root` and for each shared
@@ -207,13 +210,13 @@ export default function RecentlyDeleted({
   // disk always finds the records it uses.
   const restore = useCallback(
     async (doc: DeletedDocument, root: string) => {
-      if (busy || !store) return;
+      if (busy || !history) return;
       setBusy(`${root}/${doc.primary.path}`);
       try {
         const targets = await restoreTargets(root, doc);
         const order = [...targets].sort(([a], [b]) => Number(!partSuffixOf(a.path)) - Number(!partSuffixOf(b.path)));
         for (const [file, target] of order) {
-          await store.restoreFile(root, target, { ts: file.lastSeenMs, hash: file.hash });
+          await history.restore(root, target, lastSeen(file));
         }
         onRestored(targets[0][1]);
       } catch (e) {
@@ -222,7 +225,7 @@ export default function RecentlyDeleted({
         setBusy(null);
       }
     },
-    [busy, onRestored, onError, store],
+    [busy, onRestored, onError, history],
   );
   // Where a row's file was, as this list's folder names it.
   const where = (folder: string, path: string) => {
@@ -242,7 +245,7 @@ export default function RecentlyDeleted({
       <div className="sidebar-body ws-deleted-body">
         {documents.length === 0 && shares.length === 0 && unowned.length === 0 && (
           <div className="sidebar-message" data-testid="deleted-empty">
-            {store ? "Nothing has been deleted from this folder." : "Nothing shared from here has been deleted."}
+            {history ? "Nothing has been deleted from this folder." : "Nothing shared from here has been deleted."}
           </div>
         )}
         {(documents.length > 0 || shares.length > 0 || unowned.length > 0) && (

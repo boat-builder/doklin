@@ -35,6 +35,15 @@ impl Args {
         self.values.get(name).and_then(|v| v.last()).map(String::as_str)
     }
 
+    /// A flag's value as a number, a version's or a revision's: `what` names
+    /// it for the refusal when it is none.
+    pub fn count(&self, name: &str, what: &str) -> Result<Option<u64>, Failure> {
+        match self.value(name) {
+            None => Ok(None),
+            Some(raw) => raw.trim().parse::<u64>().ok().filter(|n| *n > 0).map(Some).ok_or_else(|| Failure::usage(format!("--{} takes {}, such as 4", name, what))),
+        }
+    }
+
     /// Every value a repeatable flag was given: `--where a --where b`.
     pub fn values(&self, name: &str) -> &[String] {
         self.values.get(name).map(Vec::as_slice).unwrap_or(&[])

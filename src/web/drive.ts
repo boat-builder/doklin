@@ -7,11 +7,14 @@
 // What a tab cannot do as a Mac does:
 //   - Its uploads are this tab's: they stop when it closes, and a new one
 //     starts them over (the domain drops what it held after two days).
-//   - It keeps no copy of a version. An `<img>` and a `<video>` load a
+//   - It keeps no copy of a version itself: the browser does, by the
+//     address the version came from. An `<img>` and a `<video>` load a
 //     `view` link's address, which needs no sign-in (a browser's cookie
-//     counts only on a request this page's own script made, http.ts); a PDF
-//     is read by ranges of the version's bytes; a download is the view
-//     link's, `?dl=1`.
+//     counts only on a request this page's own script made, http.ts), and
+//     the link is used again while it lasts, by every tab and after a
+//     reload, so a file opened again is not downloaded again; a PDF is read
+//     by ranges of the version's bytes; a download is the view link's,
+//     `?dl=1`, which the browser does not keep.
 //   - It hashes what it sends as it sends it, with a SHA-256 of its own
 //     (`crypto.subtle.digest` takes a whole buffer, and a file may be 10 GB).
 
@@ -50,7 +53,7 @@ import { isoDay, todayHere } from "../docDates";
 import { driveLinkUrl } from "../driveLink";
 import type { DriveLimits } from "../../cloud-worker/src/wire";
 import { GONE } from "../driveWords";
-import { Refused, ask, askJson, refused, send, sendBytes } from "./http";
+import { Refused, ask, askJson, refused, send, sendBytes, store, stored } from "./http";
 import { shareId } from "./workspace";
 
 /** How many parts of one upload go at once (`DRIVE_PARALLEL`, the
@@ -455,24 +458,49 @@ class Uploads {
 
 /* ---------- Bytes ---------- */
 
-/** The view links this tab made, by version: each used while it lasts. */
-const viewLinks = new Map<string, { url: string; until: number }>();
+/** Where this browser keeps the view links it holds, by version. */
+const VIEW_LINKS_KEY = "doklin:web:view-links";
+type HeldLink = { url: string; until: number };
+/** The view links being made now, so a version shown in two places has one. */
+const making = new Map<string, Promise<string>>();
 /** The larger thumbnails this tab read, by version: a version never changes. */
 const previews = new Map<string, Promise<string | null>>();
 
 const versionKey = (a: DriveAt): string => `${a.space}/${a.file}/${a.version}`;
 
-async function viewLink(a: DriveAt): Promise<string> {
-  const key = versionKey(a);
-  const held = viewLinks.get(key);
-  if (held && held.until > Date.now()) return held.url;
+/** The view links this browser holds that are still used. */
+function heldLinks(): Record<string, HeldLink> {
+  try {
+    const all = JSON.parse(stored(VIEW_LINKS_KEY) ?? "{}") as Record<string, HeldLink>;
+    return Object.fromEntries(Object.entries(all).filter(([, held]) => held.until > Date.now()));
+  } catch {
+    return {};
+  }
+}
+
+async function makeViewLink(a: DriveAt): Promise<string> {
   const { link } = await json<{ link: DriveLink }>("POST", `${d(a.space)}/files/${at(a.file)}/links`, {
     kind: "view",
     version: a.version,
   });
   if (!link.url) throw new Error("The domain answered something a Doklin worker does not send.");
-  viewLinks.set(key, { url: link.url, until: Date.now() + VIEW_LINK_USED_MS });
+  const held: HeldLink = { url: link.url, until: Date.now() + VIEW_LINK_USED_MS };
+  store(VIEW_LINKS_KEY, JSON.stringify({ ...heldLinks(), [versionKey(a)]: held }));
   return link.url;
+}
+
+/** The address a version is shown from: the same one while it lasts, which
+ *  is what the browser keeps the version's bytes by. */
+function viewLink(a: DriveAt): Promise<string> {
+  const key = versionKey(a);
+  const held = heldLinks()[key];
+  if (held) return Promise.resolve(held.url);
+  let made = making.get(key);
+  if (!made) {
+    made = makeViewLink(a).finally(() => making.delete(key));
+    making.set(key, made);
+  }
+  return made;
 }
 
 /** Whether something dragged in is a folder, which the Drive does not take. */

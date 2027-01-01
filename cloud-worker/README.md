@@ -66,6 +66,11 @@ POST /api/files  {seen, files: [{id, base: {rev, gone}|null, …row, hand?}], fo
 GET    /api/blobs/<fid>/<hash>  bytes, content-type as uploaded; private, immutable (Browser version)
 PUT    /api/blobs/<fid>/<hash>  create-only → {stored, existed, hash, size}; 413 > 25 MB; the
                                 same bytes again are stored again (the sweep's day starts over)
+GET  /api/history?space=&file=  {space, file, versions: [{space, rev, hash, size, at, by, now?, meta?,
+     view?, name?, from?: {rev, at, by}}]}: a note's versions, newest first, what it says now at
+     their head, in every section the caller can open (`history.ts`, docs/versioning.md); 404 no
+     note of a section the caller can open
+PUT  /api/history/name  {space, file, rev, name: string|null} → {named: true}; 404 no_version
 GET  /api/versions/index  index + x-versions-etag; 404 none
 PUT  /api/versions/index  x-base-etag (428), "*" creates; 412 {etag}; 400; 413 > 1 MB
 GET|PUT|DELETE /api/versions/snapshots/<id>  PUT create-only ({existed: true} on re-PUT); 413 > 4 MB
@@ -200,10 +205,12 @@ account has five.
 ## The daily sweep (`src/sweep.ts`)
 
 The timer's run once a day deletes every `blobs/<fid>/<hash>` — in the
-shared workspace and under each `spaces/<id>/` — that no row of its section's file list names
-and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
+shared workspace and under each `spaces/<id>/` — that no row of its section's file list and no
+version of a note (`note_versions`) names, and that was stored more than a day ago (`SWEEP_MIN_AGE_MS` ⇄ `UPLOADED_TTL_MS`,
 `engine/src/cloud/unit.rs`, which must stay inside it). Listing first, the rows after (D1, no
-bucket call). A section with no row in `sections` is left alone. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation).
+bucket call); the same batch lets go of the versions past the section's `versions_days`, and of
+those whose note no list has. A section with no row in `sections` is left alone, and one cut short
+goes on from `swept_to`. At most `SWEEP_CALLS` (28) bucket calls a run, and `DRIVE_SWEEP_CALLS` (16) more for the Drive (`docs/drive.md`, *The sweep, erasing and the wipe*; Free: 50 an invocation).
 At most `D1_QUERIES_PER_INVOCATION` (50, `src/limits.ts`; Free refuses every D1 query an
 invocation makes past it) D1 queries the whole run, a statement alone or a batch one each: the
 run's database is `metered` (`src/schema.ts`), so every round trip is counted, a new isolate's
@@ -622,7 +629,10 @@ beside it; an answer that left sections out carries `next`, and the same
 request with `after=<next>` goes on. Something shared is called what a Mac
 calls it (`free_name`, `engine/src/cloud/space.rs`, **change both**), the
 names given out in creation order; of two private libraries of one name the
-second goes by a number (`Founders 2`).
+second goes by a number (`Founders 2`). A path that starts with `drive:` is the
+Drive's ([docs/drive.md](../docs/drive.md), *Paths*): `search` takes one as its
+`dir`, and every other document route refuses it → `400`, naming the
+`doklin drive` command that takes it.
 
 ```
 POST   login  no bearer; {code, host?} → 201 {token, agent: {id, name, kind}, scopes, workspace: {id,
@@ -652,6 +662,10 @@ GET doc?path=&v=md|html[&clean=1][&info=1]  bytes + x-doklin-kind: document, -pa
     {workspace, space, file}}, byName, the facts as tree's, named; view: {…version, fits,
     problems}, both read now. Markdown with link
     records: each such link where its document is now, as this agent's person can open it
+GET versions?path=  {path, versions: [{rev, now?, at, by, byName?, agent?, size, name?, from?}]}: a
+    note's versions, newest first; 400 for a document with no markdown
+GET versions?path=&rev=n[&clean=1]  that version as a read of the note answers it (`GET doc`): -rev
+    is n, and -now the revision the note is at; 404 no_version
 GET view?path=  a note's custom view, by the note's name: bytes + x-doklin-kind: view, -path (the
     note's), -file, -rev; 404 no_view; 400 for a document with no markdown (no_md). A route of its
     own, so a worker from before views is a 404 (too old), never a write over the note
@@ -690,6 +704,10 @@ PUT    doc?path=&v=[&force=1][&dry=1]  bytes; if-rev: <n> | * (create only) → 
        notes: sentences on what the text does in Doklin that its markdown doesn't say
        (cloud-people-agents.md, *Notes on a write*); view: {fits, problems} for a note with a
        custom view, its fit to the text written (`fitOf`)
+POST   versions {path, to, dryRun?}  if-rev: <n>; the version `to` put back, with its records and its
+       view → {kind, path, rev, size, to, was, unchanged?, notes?, view?}: the revision it made, and
+       the one before, a version from then on; notes: the comments its text has no words for; 409
+       {rev}; 404 no_version
 PUT    view?path=[&force=1][&dry=1]  a note's custom view, beside it → {kind: view, path, file,
        rev, size, created, unchanged?, fits, problems}; 400 {code: view} with the reader's
        sentence when Doklin cannot read it; one that does not fit is stored. Revisions as doc's
@@ -780,7 +798,8 @@ authenticates (400 days from the app's last start).
   /api/web/session` asks the same of its caller: `403`.
 - `dkw_…` as a bearer → `401`. Any other token as the cookie → `401`.
 - Answered on `/api/web/*` and on `ALSO` (`web.ts`): `GET meta`, `GET|POST
-  poll`, `GET files`, `GET blobs/…`, the last two under `spaces/<id>/`,
+  poll`, `GET files`, `GET blobs/…`, the last two under `spaces/<id>/`, `GET
+  history`, `PUT history/name`,
   `PUT spaces/private`, `GET notifications`, `POST notifications/read`, `GET
   pages`, `DELETE pages/<slug>`, `DELETE auth/session`, every route under `auth/members`, `auth/invites`,
   `auth/devices` and `auth/agents` (*People*, *Agents*), each by role as for
@@ -817,6 +836,9 @@ PUT    doc?space=&path=  {md?: {text, ifRev}, meta?: {text, ifRev}, mentions?: [
        whom the save newly mentions, told of the document's file once it has landed
        (*Notifications*); not a list of strings → 400. hand: true when the save changes what the
        note says, and not only a comment's marker in it (*Webhooks*)
+POST   restore  {space, path, version: {space, rev}, ifRev} → {md, meta?, view?, seq}: a version of a
+       note put back over the revision read, with its records and its view; 404 no_version; 409 as
+       a save's
 DELETE doc?space=&path=[&v=md|html]  the document, or one version of two (last_version → 409); as the
        document API's, unpublished? the addresses of the pages that went with it
 DELETE view?space=&path=  a note's custom view (`<stem>.view`, docs/views.md): its file goes, the note
@@ -1121,7 +1143,7 @@ and on the last page, when whole or changed since: `pages` `{"k7m2p9qx": {"file"
   the sign-in's read*). The worker's tests count the waits (`waits`,
   `test/fake-d1.mjs`).
 
-## D1 (`src/schema.ts`, schema 26)
+## D1 (`src/schema.ts`, `SCHEMA_VERSION`)
 
 ```sql
 meta         (key PK, schema_version)          survives wipe
@@ -1158,13 +1180,19 @@ spaces        (id s-…|p-…, kind private|team|folder|document, name, created_
                library); deleted_at set on a deleted share and all inside it; by parent
 space_members ((member_id, space_id) PK, added_by, added_at)   who a space is shared with; a My
                files holds its one person
-sections      (space_id PK, seq, horizon, files, gone, name, tags, pages_seq, mounts_seq, tags_seq)
-               a section's list: its number, how far gone rows aged out, its counts (the caps),
-               its name, Library's tags (JSON), the numbers its parts last changed at
+sections      (space_id PK, seq, horizon, files, gone, name, tags, pages_seq, mounts_seq, tags_seq,
+               versions_days, swept_to)   a section's list: its number, how far gone rows aged out,
+               its counts (the caps), its name, Library's tags (JSON), the numbers its parts last
+               changed at; how long its people keep versions (NULL forever), and the copy a sweep
+               cut short got to
 files         ((space_id, fid) PK, path, path_key, rev, hash, size, mtime, by_id, seq, gone,
                gone_at, to_space, made_at, made_by)   a row per file and gone one; unique
                (space_id, path_key) where not gone; by (space_id, seq); by fid; gone ones by
                (space_id, gone_at) and (space_id, path_key)
+note_versions ((space_id, fid, rev) PK, hash, size, at, by_id, meta, view, name, kept_at)   what a
+               note said at `rev`, who wrote it and when; meta and view its sidecar's and its view's
+               copies then, <fid>/<hash>; kept_at = when something else was written over it; by
+               (space_id, fid, hash)
 pages         (slug PK, space_id, fid, title, desc, root, by_id, at)   every public address; by
                (space_id, fid)
 mounts        ((space_id, id) PK, dir, rev, by_id, was)   where a share sits in its section

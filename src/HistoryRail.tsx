@@ -1,288 +1,328 @@
-// A document's version history, as a right rail.
-// Google Docs' shape, for Google Docs' reason: the list is
-// the retention ladder made visible — every version for today and
-// yesterday, one row per day further back — and the document itself never
-// leaves the screen. Selecting a row previews it in place; VersionPreview
-// is the other half.
+// A document's version history, as a right rail: who changed it and when,
+// by day, with the document never leaving the screen. Choosing a version
+// shows it where the document is (VersionPreview.tsx), and putting it back
+// is there. The rail itself changes nothing but a version's name, which
+// keeps that version for good.
 //
-// The rail reads and never writes, with one exception: *Name this version*,
-// which pins a moment so the ladder can never thin it away.
+// On a Mac the versions this device holds show when the domain takes long
+// to answer, and are marked as what they are until it has: an answer that
+// is nearly always there at once is never a list that jumps.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Avatar from "./Avatar";
+import type { History } from "./backend";
 import {
-  versionReasonWord,
-  type FileHistory,
-  type FileVersion,
-} from "./versions";
-import type { Versions } from "./backend";
+  HISTORY_EMPTY,
+  HISTORY_PARTIAL,
+  HISTORY_PROMISE,
+  HISTORY_TITLE,
+  goesBack,
+  groupByDay,
+  isRecent,
+  restoredFrom,
+  rowName,
+  timeLabel,
+  versionsCount,
+  type Maker,
+} from "./historyWords";
+import type { FileHistory, FileVersion, VersionAt } from "./versions";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const startOfDay = (ms: number) => {
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
+/** How long the whole list may take before this device's part of it shows. */
+const PATIENCE_MS = 600;
+/** How long a document must be left alone before its list is read again. */
+const SETTLED_MS = 2000;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** "Today" / "Yesterday" / "Tue 2 Sep" / "2 Sep 2025" — the heading a group
- *  of versions sits under. */
-export function dayLabel(ms: number, now = Date.now()): string {
-  const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY_MS);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  const d = new Date(ms);
-  const sameYear = d.getFullYear() === new Date(now).getFullYear();
-  return d.toLocaleDateString(undefined, {
-    weekday: sameYear ? "short" : undefined,
-    day: "numeric",
-    month: "short",
-    year: sameYear ? undefined : "numeric",
-  });
-}
-
-export const timeLabel = (ms: number) =>
-  new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-
-/** The date a trust line names: "Every change since 3 Jun". */
-export const sinceLabel = (ms: number) =>
-  new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-
-/** Newest first, grouped into days. Today and yesterday are open: that is
- *  where a reader is looking for "the one from just before lunch". The
- *  workspace timeline groups its snapshots the same way, so this takes
- *  anything with a `ts`. */
-export function groupByDay<T extends { ts: number }>(versions: T[], now = Date.now()) {
-  const groups: { day: number; label: string; versions: T[] }[] = [];
-  for (const version of versions) {
-    const day = startOfDay(version.ts);
-    const last = groups[groups.length - 1];
-    if (last && last.day === day) last.versions.push(version);
-    else groups.push({ day, label: dayLabel(version.ts, now), versions: [version] });
-  }
-  return groups;
-}
-
-export const isRecent = (day: number, now = Date.now()) => startOfDay(now) - day <= DAY_MS;
+/** What tells two versions of a list apart. */
+export const versionKey = (v: VersionAt): string => `${v.ts}-${v.hash}-${v.kept?.rev ?? ""}`;
 
 function PinIcon() {
   return (
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M14 3l7 7-3 1-3.5 3.5L14 21l-4.5-4.5L4 21l4.5-5.5L4 11l6.5-.5L14 7l-1-4z" />
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M8 3h8M9 3v6l-3 5h12l-3-5V3M12 14v7" />
     </svg>
   );
 }
 
+/** A version's name being typed, in its row. */
+function NameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+  const [text, setText] = useState(name);
+  const done = useRef(false);
+  const finish = (said: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(said);
+  };
+  return (
+    <input
+      className="history-name-input"
+      aria-label="Name this version"
+      placeholder="Name this version"
+      data-testid="name-version-input"
+      autoFocus
+      value={text}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => finish(text)}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault();
+        finish(e.key === "Enter" ? text : null);
+      }}
+    />
+  );
+}
+
+function VersionRow({
+  version,
+  maker,
+  plain,
+  selected,
+  onSelect,
+  onName,
+}: {
+  version: FileVersion;
+  maker: Maker | null;
+  /** Nobody is named in this whole list, which is one device's own. */
+  plain: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  /** Call it something (null: nothing); absent where that can't be done. */
+  onName?: (name: string | null) => void;
+}) {
+  const [naming, setNaming] = useState(false);
+  const who = rowName(version, maker);
+  const again = restoredFrom(version);
+  const title = version.label ?? (plain ? timeLabel(version.ts) : who);
+  return (
+    <li className={`history-version ${selected ? "is-active" : ""}`} data-testid="history-version" data-ts={version.ts} data-source={version.source}>
+      <button className="history-version-pick" aria-current={selected} onClick={onSelect}>
+        {!plain && <Avatar name={maker?.name ?? version.device ?? ""} size={22} agent={maker?.agent ?? false} />}
+        <span className="history-version-words">
+          <span className="history-version-line">
+            {version.label !== null && (
+              <span className="history-version-pin" title="Named, so it is always kept">
+                <PinIcon />
+              </span>
+            )}
+            <span className={version.label === null ? "history-version-name" : "history-version-name is-label"} data-testid="history-version-name">
+              {title}
+            </span>
+            {version.current && <span className="history-tag is-now">Now</span>}
+            {maker?.agent && version.label === null && <span className="history-tag">Agent</span>}
+          </span>
+          {version.label !== null && !plain && <span className="history-version-who">{who}</span>}
+          {(version.label !== null || !plain) && <span className="history-version-meta">{timeLabel(version.ts)}</span>}
+          {again && (
+            <span className="history-version-meta" data-testid="history-restored-from">
+              {again}
+            </span>
+          )}
+        </span>
+      </button>
+      {onName &&
+        (naming ? (
+          <NameField
+            name={version.label ?? ""}
+            onDone={(name) => {
+              setNaming(false);
+              if (name !== null && name.trim() !== (version.label ?? "")) onName(name.trim() || null);
+            }}
+          />
+        ) : (
+          <button
+            className="history-version-rename"
+            data-testid="name-version"
+            title={version.label === null ? "Name this version, so it is always kept" : "Rename this version"}
+            aria-label={version.label === null ? "Name this version" : "Rename this version"}
+            onClick={() => setNaming(true)}
+          >
+            <PinIcon />
+          </button>
+        ))}
+    </li>
+  );
+}
+
 export default function HistoryRail({
-  store,
+  history: store,
   docPath,
   selected,
+  whoIs,
   onSelect,
   onClose,
   reloadToken,
+  stamp,
   onError,
 }: {
-  /** The version store: what this reads and restores from. */
-  store: Versions;
-  /** The document whose versions these are — absolute. */
+  history: History;
+  /** The document whose versions these are: absolute. */
   docPath: string;
-  /** The version being previewed, by timestamp; null while the live
-   *  document is showing. */
-  selected: number | null;
-  /** A row was clicked. The store's root rides along (every other version
-   *  command is keyed by it), and so does the version one step newer, which
-   *  is what *Show changes* compares against. */
-  onSelect: (version: FileVersion, root: string, newer: FileVersion | null) => void;
+  /** The version being read, by `versionKey`; null while the document shows. */
+  selected: string | null;
+  /** Whom an id names; null for nobody the workspace knows. */
+  whoIs: (id: string | null) => Maker | null;
+  /** A version was chosen, of the list kept at `root`; null for the document
+   *  as it is now. */
+  onSelect: (version: FileVersion | null, root: string) => void;
   onClose: () => void;
-  /** Bumped by the app after a restore, so the rail shows the new rows. */
+  /** Another number reads the list again: a version was put back. */
   reloadToken: number;
-  onError?: (message: string) => void;
+  /** When the document was last edited: the list is read again once that has
+   *  settled. */
+  stamp: number | null;
+  onError: (message: string) => void;
 }) {
-  const [history, setHistory] = useState<FileHistory | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [shown, setShown] = useState<{ path: string; history: FileHistory; whole: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  const [naming, setNaming] = useState("");
-  const [saving, setSaving] = useState(false);
-  const nameRef = useRef<HTMLInputElement | null>(null);
+  const [opened, setOpened] = useState<Set<number>>(new Set());
+  const asked = useRef(0);
 
   const load = useCallback(async () => {
+    const ask = (asked.current += 1);
+    const late = () => asked.current !== ask;
+    const timer = window.setTimeout(() => {
+      void store.here?.(docPath).then(
+        (history) => {
+          // What is shown already is the whole list as it was a moment ago.
+          if (!late()) setShown((was) => (was?.path === docPath ? was : { path: docPath, history, whole: false }));
+        },
+        () => {},
+      );
+    }, PATIENCE_MS);
     try {
-      const next = await store.history(docPath);
-      setHistory(next);
+      const history = await store.list(docPath);
+      if (late()) return;
+      asked.current += 1;
+      setShown({ path: docPath, history, whole: true });
       setError(null);
     } catch (e) {
-      setHistory(null);
+      if (late()) return;
+      asked.current += 1;
       setError(errText(e));
     } finally {
-      setLoading(false);
+      window.clearTimeout(timer);
     }
   }, [docPath, store]);
 
   useEffect(() => {
-    setLoading(true);
     void load();
+    return () => void (asked.current += 1);
   }, [load, reloadToken]);
+  const read = useRef(stamp);
+  useEffect(() => {
+    if (read.current === stamp) return;
+    const timer = window.setTimeout(() => {
+      read.current = stamp;
+      void load();
+    }, SETTLED_MS);
+    return () => window.clearTimeout(timer);
+  }, [stamp, load]);
 
-  const versions = useMemo(() => history?.versions ?? [], [history]);
+  const here = shown?.path === docPath ? shown : null;
+  const versions = useMemo(() => here?.history.versions ?? [], [here]);
   const groups = useMemo(() => groupByDay(versions), [versions]);
-  const counts = useMemo(
-    () => ({
-      here: versions.filter((v) => v.source === "local").length,
-      cloud: versions.filter((v) => v.source !== "local").length,
-    }),
-    [versions],
-  );
-  const oldest = versions.length ? versions[versions.length - 1].ts : null;
-  // The row above each one, by timestamp — the other side of its diff.
-  const newerOf = useMemo(
-    () => new Map(versions.map((v, i) => [v.ts, i > 0 ? versions[i - 1] : null])),
-    [versions],
-  );
+  const plain = versions.every((v) => v.by === null && v.device === versions[0].device);
 
-  const nameThisVersion = useCallback(async () => {
-    const label = naming.trim();
-    if (!label || !history?.root || saving) return;
-    setSaving(true);
-    try {
-      await store.captureNow(history.root, { reason: "manual", label });
-      setNaming("");
+  const name = useCallback(
+    async (version: FileVersion, root: string, said: string | null) => {
+      try {
+        await store.name(root, version, version.current, said);
+      } catch (e) {
+        onError(errText(e));
+      }
       await load();
-    } catch (e) {
-      onError?.(errText(e));
-    } finally {
-      setSaving(false);
-    }
-  }, [naming, history, saving, load, onError, store]);
+    },
+    [store, load, onError],
+  );
 
   return (
-    <aside className="history-rail" aria-label="Version history" data-testid="history-rail">
+    <aside className="history-rail" aria-label={HISTORY_TITLE} data-testid="history-rail">
       <div className="history-rail-head">
-        <div className="history-rail-title">Version history</div>
+        <div className="history-rail-title">{HISTORY_TITLE}</div>
         <button className="history-rail-close" onClick={onClose} aria-label="Close version history">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
             <line x1="5" y1="5" x2="19" y2="19" />
             <line x1="19" y1="5" x2="5" y2="19" />
           </svg>
         </button>
       </div>
-
-      {/* The trust line: the promise is a sentence the user can
-          read, not a feature they have to find. */}
-      <div className="history-rail-trust" data-testid="history-trust">
-        {oldest != null ? `Every change since ${sinceLabel(oldest)}` : "No versions yet"}
-        {counts.cloud > 0 && (
-          <span className="history-rail-where">
-            {" · "}
-            {counts.here} here · {counts.cloud} in the cloud
-          </span>
-        )}
-      </div>
-
-      <div className="history-rail-name">
-        <input
-          ref={nameRef}
-          className="history-rail-name-input"
-          placeholder="Name this version"
-          aria-label="Name this version"
-          data-testid="name-version-input"
-          value={naming}
-          disabled={!history?.root || saving}
-          onChange={(e) => setNaming(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              void nameThisVersion();
-            }
-            if (e.key === "Escape") {
-              e.preventDefault();
-              setNaming("");
-              nameRef.current?.blur();
-            }
-          }}
-        />
-      </div>
+      <p className="history-rail-promise" data-testid="history-promise">
+        {HISTORY_PROMISE}
+      </p>
 
       <div className="history-rail-list">
-        {loading && <div className="history-rail-hint">Reading this folder's history…</div>}
         {error && (
-          <div className="history-rail-hint history-rail-error" data-testid="history-error">
+          <div className="history-rail-hint is-error" data-testid="history-error">
             {error}
           </div>
         )}
-        {!loading && !error && versions.length === 0 && (
+        {!here && !error && <div className="history-rail-hint">Reading its versions…</div>}
+        {here && versions.length === 0 && !error && (
           <div className="history-rail-hint" data-testid="history-empty">
-            No versions of this document yet. One is kept a couple of minutes after you stop typing.
+            {HISTORY_EMPTY}
           </div>
         )}
-        {groups.map((group) => {
-          const open = isRecent(group.day) || expanded.has(group.day);
-          return (
-            <div className="history-day" key={group.day}>
-              <button
-                className={`history-day-head ${open ? "is-open" : ""}`}
-                data-testid="history-day"
-                aria-expanded={open}
-                onClick={() =>
-                  setExpanded((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(group.day)) next.delete(group.day);
-                    else next.add(group.day);
-                    return next;
-                  })
-                }
-              >
-                <span className="history-day-label">{group.label}</span>
-                <span className="history-day-count">{group.versions.length}</span>
-              </button>
-              {open && (
-                <ul className="history-versions">
-                  {group.versions.map((version) => (
-                    <li key={`${version.ts}-${version.hash}`}>
-                      <button
-                        className={`history-version ${selected === version.ts ? "is-active" : ""} ${
-                          version.current ? "is-current" : ""
-                        }`}
-                        data-testid="history-version"
-                        data-ts={version.ts}
-                        data-source={version.source}
-                        aria-current={selected === version.ts}
-                        onClick={() =>
-                          history && onSelect(version, history.root, newerOf.get(version.ts) ?? null)
-                        }
-                      >
-                        <span className="history-version-line">
-                          <span className="history-version-time">{timeLabel(version.ts)}</span>
-                          {version.pinned && (
-                            <span className="history-version-pin" title="Named — never thinned">
-                              <PinIcon />
-                            </span>
-                          )}
-                          {version.current && <span className="history-version-now">current</span>}
-                        </span>
-                        {version.label && (
-                          <span className="history-version-label" data-testid="history-version-label">
-                            {version.label}
-                          </span>
-                        )}
-                        <span className="history-version-meta">
-                          {[version.by, versionReasonWord(version)].filter(Boolean).join(" · ")}
-                        </span>
-                        {version.restoredFrom != null && (
-                          <span className="history-version-meta" data-testid="history-restored-from">
-                            restored from {dayLabel(version.restoredFrom)} {timeLabel(version.restoredFrom)}
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          );
-        })}
+        {here &&
+          groups.map((group) => {
+            const recent = isRecent(group.day);
+            const open = recent || opened.has(group.day);
+            return (
+              <div className="history-day" key={group.day}>
+                {recent ? (
+                  <div className="history-day-head">{group.label}</div>
+                ) : (
+                  <button
+                    className="history-day-head"
+                    data-testid="history-day"
+                    aria-expanded={open}
+                    onClick={() =>
+                      setOpened((was) => {
+                        const next = new Set(was);
+                        if (!next.delete(group.day)) next.add(group.day);
+                        return next;
+                      })
+                    }
+                  >
+                    {group.label}
+                    <span className="history-day-count">{versionsCount(group.versions.length)}</span>
+                  </button>
+                )}
+                {open && (
+                  <ul className="history-versions">
+                    {group.versions.map((version) => {
+                      const key = versionKey(version);
+                      const { root } = here.history;
+                      return (
+                        <VersionRow
+                          key={key}
+                          version={version}
+                          maker={whoIs(version.by)}
+                          plain={plain}
+                          selected={selected === key}
+                          onSelect={() => onSelect(version.current ? null : version, root)}
+                          onName={version.source === "cloud" ? undefined : (said) => void name(version, root, said)}
+                        />
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        {here && !here.whole && !error && <div className="history-rail-hint">Looking for versions made elsewhere…</div>}
+        {here?.history.partial && (
+          <div className="history-rail-hint" data-testid="history-partial">
+            {HISTORY_PARTIAL}
+          </div>
+        )}
       </div>
+      {versions.length > 0 && (
+        <div className="history-rail-foot" data-testid="history-foot">
+          {goesBack(versions[versions.length - 1].ts)}
+        </div>
+      )}
     </aside>
   );
 }

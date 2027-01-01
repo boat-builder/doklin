@@ -159,19 +159,28 @@ struct RecentRow: View {
 /// Who changed something, as a small badge: an agent's mark, or a person's
 /// initials.
 struct WhoBadge: View {
-    let item: RecentItem
-    let size: CGFloat
+    private let maker: Maker
+    private let size: CGFloat
+
+    init(_ maker: Maker, size: CGFloat) {
+        self.maker = maker
+        self.size = size
+    }
+
+    init(item: RecentItem, size: CGFloat) {
+        self.init(Maker(name: item.who, agent: item.byAgent, me: item.byMe), size: size)
+    }
 
     var body: some View {
         Group {
-            if item.byAgent {
+            if maker.agent {
                 Image(systemName: "terminal")
                     .font(.system(size: size * 0.55, weight: .semibold))
                     .foregroundStyle(Theme.accent)
                     .frame(width: size, height: size)
                     .background(Theme.accentWash, in: RoundedRectangle(cornerRadius: size * 0.28))
             } else {
-                Text(item.byMe ? "Y" : WhoWords.initials(item.who))
+                Text(maker.me ? "Y" : WhoWords.initials(maker.name))
                     .font(.system(size: size * 0.42, weight: .semibold))
                     .foregroundStyle(Theme.text2)
                     .frame(width: size, height: size)
@@ -183,12 +192,32 @@ struct WhoBadge: View {
 }
 
 struct NewBadge: View {
+    var body: some View { WordBadge("New", ink: Theme.accent, wash: Theme.accentWash) }
+}
+
+/// Beside an agent's name.
+struct AgentBadge: View {
+    var body: some View { WordBadge("Agent", ink: Theme.text2, wash: Theme.hover) }
+}
+
+/// One word, small, on a wash of its colour.
+struct WordBadge: View {
+    private let word: String
+    private let ink: Color
+    private let wash: Color
+
+    init(_ word: String, ink: Color, wash: Color) {
+        self.word = word
+        self.ink = ink
+        self.wash = wash
+    }
+
     var body: some View {
-        Text("New")
+        Text(word)
             .font(.caption2.weight(.bold))
-            .foregroundStyle(Theme.accent)
+            .foregroundStyle(ink)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(Theme.accentWash, in: Capsule())
+            .background(wash, in: Capsule())
     }
 }

@@ -57,7 +57,9 @@
 //   PUT    /api/blobs/<fid>/<hash>   store bytes (immutable — a re-PUT of the same hash is a no-op).
 //                                    Nobody deletes one: the daily sweep collects what no
 //                                    row names (sweep.ts)
-//   GET    /api/versions/index       the version store's index + x-versions-etag; 404 when none
+//   GET    /api/history…             a note's versions, whoever wrote each, and naming one
+//                                    (history.ts)
+//   GET    /api/versions/index       the devices' version store's index + x-versions-etag; 404 when none
 //   PUT    /api/versions/index       x-base-etag required ("*" creates); 412 + etag on a lost race
 //   GET    /api/versions/snapshots/<id>   the gzip'd workspace state
 //   PUT    /api/versions/snapshots/<id>   create-only ({existed:true} on a re-PUT)
@@ -247,6 +249,7 @@ import {
   validName,
   validPath,
 } from "./layout";
+import { handleHistory } from "./history";
 import { handleNotifications } from "./notifications";
 import { handlePush, pushAfter, readPush, setPush } from "./push";
 import {
@@ -619,7 +622,7 @@ async function signedIn(
     // Where the Drive is: its sections and Shared with me (driveShares.ts).
     if (parts.length === 3 && parts[2] === "places") {
       if (method !== "GET") return methodNotAllowed();
-      return json(await drivePlaces(await dbOf(env), auth, await readTagList(env)));
+      return json(await drivePlaces(env, auth, await readTagList(env)));
     }
     // Drive files by their text, their tags, their kind and type (driveTags.ts).
     if (parts.length === 3 && parts[2] === "search") {
@@ -638,6 +641,8 @@ async function signedIn(
   }
 
   if (section === "notifications") return handleNotifications(request, env, url, ctx, parts, auth);
+
+  if (section === "history") return handleHistory(request, env, url, parts, auth);
 
   if (section === "push" && parts.length === 2) return handlePush(request, env, auth);
 

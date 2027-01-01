@@ -1,13 +1,15 @@
 // The daily sweep (one run a day of the cron trigger, everyFive.ts): every stored copy of a file —
 // blobs/<fileId>/<hash>, in the shared workspace and in every space — that
-// its section's file list (files.ts) does not point at, and that has been
-// stored for more than a day, is deleted.
+// its section's file list (files.ts) does not point at, nor a version of a
+// note (noteVersions.ts), and that has been stored for more than a day, is
+// deleted.
 //
-// The file list is the one word on what is live, so this one rule covers
-// every way a copy is left behind: a file deleted, a version replaced, an
-// upload whose change never landed, a push cut short and never resumed. The
-// worker is the one place that sees every list and the whole bucket, so it
-// is the one that collects; no device deletes a copy.
+// Those two are the one word on what is wanted, so this one rule covers
+// every way a copy is left behind: a file deleted, a text replaced that was
+// no version, a version thinned out, an upload whose change never landed, a
+// push cut short and never resumed. The worker is the one place that sees
+// every list and the whole bucket, so it is the one that collects; no device
+// deletes a copy.
 //
 // The day is the grace a copy needs between its upload and the change that
 // names it: a push uploads first and sends its change after, and a lost race
@@ -28,7 +30,9 @@
 // run goes on from there. Each day starts further
 // round the sections (SWEEP_STRIDE of them), so one that a run did not reach
 // is reached on a later one: every shared document is a section, and a
-// bucket soon holds more than a run goes through. The version store
+// bucket soon holds more than a run goes through. A section too long to list
+// in what a run has left says how far it got (`sections.swept_to`), and the
+// next run that reaches it goes on from there. The devices' version store
 // (versions/) is not this: it has its own grace and its own collector
 // (engine/src/cloud/versions.rs).
 //
@@ -126,12 +130,17 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const run: Env = env.DB ? { ...env, DB: metered(env.DB, queries) } : env;
   const report: SweepReport = { sections: 0, swept: 0, deleted: 0, unreadable: 0, erased: 0, drive: { purged: 0, uploads: 0, thumbs: 0, leftovers: 0 }, arrived: 0 };
   const over = await withDb(run, async (db) => {
-    const [, shares, unfilled] = await db.batch<Over>([
+    const [, shares, unfilled, cut] = await db.batch([
       db.prepare("DELETE FROM notifications WHERE at < ?").bind(now - NOTIFICATIONS_KEPT_MS),
       db.prepare(SHARES_OVER_SQL).bind(now - DELETED_KEPT_MS),
       db.prepare(UNFILLED_SQL).bind(now - SWEEP_MIN_AGE_MS),
+      db.prepare("SELECT space_id, swept_to FROM sections WHERE swept_to IS NOT NULL"),
     ]);
-    return { shares: shares.results, unfilled: unfilled.results };
+    return {
+      shares: shares.results as Over[],
+      unfilled: unfilled.results as Over[],
+      sweptTo: new Map((cut.results as { space_id: string; swept_to: string }[]).map((r) => [r.space_id, r.swept_to])),
+    };
   });
   const erasing = queries.part(ERASE_QUERIES);
   await sweepShares(run, over?.shares ?? [], budget, leaving(erasing, ERASE_ONE), report);
@@ -165,7 +174,7 @@ export async function sweep(env: Env, now: number): Promise<SweepReport> {
   const start = (Math.floor(now / DAY_MS) * SWEEP_STRIDE) % sections.length;
   for (let i = 0; i < sections.length; i++) {
     const id = sections[(start + i) % sections.length];
-    const outcome = await sweepSection(id === "" ? run : spaceStore(run, id), id, now, budget, report);
+    const outcome = await sweepSection(id === "" ? run : spaceStore(run, id), id, now, budget, report, over?.sweptTo.get(id));
     if (outcome === "unreadable") report.unreadable += 1;
     if (outcome === "swept") report.swept += 1;
     if (outcome === "cut" || budget.remaining === 0 || queries.remaining === 0) break;
@@ -211,15 +220,17 @@ async function eraseUnfilled(env: Env, unfilled: readonly Over[], budget: Budget
 }
 
 /**
- * One section (`env` scoped to it, `id` its id): list its copies, then read
- * its file list, then delete what the list does not name and is past the
- * grace. The list is read after the listing, so a change that lands
- * meanwhile and names a copy keeps it. One call is held back while listing
- * — one delete — so a long listing still collects what it found.
+ * One section (`env` scoped to it, `id` its id): list its copies — after the
+ * key `from`, where a run before this was cut short — then ask which of them
+ * nothing names, and delete those past the grace. Asked after the listing,
+ * so a change that lands meanwhile and names a copy keeps it. One call is
+ * held back while listing — one delete — so a long listing still collects
+ * what it found.
  */
-async function sweepSection(env: Env, id: string, now: number, budget: Budget, report: SweepReport): Promise<Outcome> {
+async function sweepSection(env: Env, id: string, now: number, budget: Budget, report: SweepReport, from?: string): Promise<Outcome> {
   const old: string[] = [];
   let cursor: string | undefined;
+  let listed = from;
   let cut = false;
   do {
     if (budget.remaining <= 1) {
@@ -227,39 +238,83 @@ async function sweepSection(env: Env, id: string, now: number, budget: Budget, r
       break;
     }
     budget.take();
-    const page = await env.DATA.list({ prefix: BLOBS_PREFIX, cursor });
+    const page = await env.DATA.list({ prefix: BLOBS_PREFIX, ...(cursor ? { cursor } : from ? { startAfter: from } : {}) });
     for (const obj of page.objects) {
-      if (now - obj.uploaded.getTime() > SWEEP_MIN_AGE_MS) old.push(obj.key);
+      if (now - obj.uploaded.getTime() > SWEEP_MIN_AGE_MS) old.push(obj.key.slice(BLOBS_PREFIX.length));
+      listed = obj.key;
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  if (old.length === 0) return cut ? "cut" : "swept";
+  const done = cut ? "cut" : "swept";
+  if (old.length === 0 && !cut && !from) return done;
 
-  const named = await namedCopies(env, id);
-  if (named === null) return "unreadable";
-
-  const gone = old.filter((key) => !named.has(key));
+  const gone = await unnamedCopies(env, id, old, now, cut ? (listed ?? null) : null);
+  if (gone === null) return "unreadable";
   for (let i = 0; i < gone.length; i += DELETE_BATCH) {
-    if (!budget.take()) return "cut";
+    if (!budget.take()) {
+      // The next run goes on from the last one it deleted.
+      await goOnAfter(env, id, `${BLOBS_PREFIX}${gone[i - 1]}`);
+      return "cut";
+    }
     const batch = gone.slice(i, i + DELETE_BATCH);
-    await env.DATA.delete(batch);
+    await env.DATA.delete(batch.map((copy) => `${BLOBS_PREFIX}${copy}`));
     report.deleted += batch.length;
   }
-  return cut ? "cut" : "swept";
+  return done;
 }
 
+const SWEPT_TO_SQL = "UPDATE sections SET swept_to = ?2 WHERE space_id = ?1 RETURNING space_id";
+
+/** Where the next run goes on with a section: after the key `to`. */
+const goOnAfter = (env: Env, id: string, to: string) => withDb(env, (db) => db.prepare(SWEPT_TO_SQL).bind(id, to).run());
+
+/** Every file a section has a version of, one look at the key each: what
+ *  walking its versions would cost a hundred of. */
+const VERSIONED = `WITH RECURSIVE versioned(fid) AS (
+    SELECT MIN(fid) FROM note_versions WHERE space_id = ?1
+    UNION ALL
+    SELECT (SELECT MIN(fid) FROM note_versions WHERE space_id = ?1 AND fid > versioned.fid) FROM versioned WHERE versioned.fid IS NOT NULL)`;
+
 /**
- * The copies a section's file list points at — `blobs/<fileId>/<hash>` for
- * every file it holds. A section with no list yet, or a database that cannot
- * say, is null, and the section is left alone rather than swept on a guess.
+ * Those of `copies` — each `<fileId>/<hash>` — that nothing in the section
+ * names: no file of its list, and no version of a note. The versions that
+ * are over go first: those of a file no list holds any more, in any section,
+ * and those written over longer ago than the section's people chose to keep
+ * one. `upTo` is where the next run goes on from, null for the start. A
+ * section with no list yet, or a database that cannot say, is null, and the
+ * section is left alone rather than swept on a guess.
  */
-async function namedCopies(env: Env, id: string): Promise<Set<string> | null> {
+async function unnamedCopies(env: Env, id: string, copies: readonly string[], now: number, upTo: string | null): Promise<string[] | null> {
   return withDb(env, async (db) => {
-    const [head, live] = await db.batch<{ fid: string; hash: string }>([
-      db.prepare("SELECT 1 FROM sections WHERE space_id = ?1").bind(id),
-      db.prepare("SELECT fid, hash FROM files WHERE space_id = ?1 AND gone = 0").bind(id),
+    const fid = "substr(c.value, 1, instr(c.value, '/') - 1)";
+    const hash = "substr(c.value, instr(c.value, '/') + 1)";
+    const [head, , , unnamed] = await db.batch<{ copy: string }>([
+      db.prepare(SWEPT_TO_SQL).bind(id, upTo),
+      db
+        .prepare(
+          `DELETE FROM note_versions WHERE space_id = ?1 AND fid IN (
+             ${VERSIONED} SELECT fid FROM versioned
+              WHERE fid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM files AS f INDEXED BY files_fid WHERE f.fid = versioned.fid))`,
+        )
+        .bind(id),
+      db
+        .prepare(
+          `DELETE FROM note_versions WHERE space_id = ?1 AND name IS NULL
+              AND kept_at < ?2 - (SELECT versions_days FROM sections WHERE space_id = ?1) * ${DAY_MS}`,
+        )
+        .bind(id, now),
+      db
+        .prepare(
+          `SELECT c.value AS copy FROM json_each(?2) AS c
+            WHERE NOT EXISTS (SELECT 1 FROM files AS f WHERE f.space_id = ?1 AND f.fid = ${fid} AND f.gone = 0 AND f.hash = ${hash})
+              AND NOT EXISTS (SELECT 1 FROM note_versions AS v INDEXED BY note_versions_hash
+                               WHERE v.space_id = ?1 AND v.fid = ${fid} AND v.hash = ${hash})
+              AND c.value NOT IN (SELECT meta FROM note_versions WHERE space_id = ?1 AND meta IS NOT NULL
+                                  UNION SELECT view FROM note_versions WHERE space_id = ?1 AND view IS NOT NULL)
+            ORDER BY c.key`,
+        )
+        .bind(id, JSON.stringify(copies)),
     ]);
-    if (head.results.length === 0) return null;
-    return new Set(live.results.map((r) => `${BLOBS_PREFIX}${r.fid}/${r.hash}`));
+    return head.results.length === 0 ? null : unnamed.results.map((r) => r.copy);
   });
 }

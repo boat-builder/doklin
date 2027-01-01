@@ -53,13 +53,8 @@ import ShareDialog, { type ShareTarget } from "./ShareDialog";
 import LibraryDialog, { type LibraryTarget } from "./LibraryDialog";
 import { LeaseBanner } from "./LeaseBanner";
 import { LinkedFrom } from "./LinkedFrom";
-import type {
-  DeletedFile,
-  FileVersion,
-  RestoreOutcome,
-  RestoreReport,
-  VersionsStatus,
-} from "./versions";
+import type { DeletedFile, FileVersion, RestoreReport, VersionAt, VersionsStatus } from "./versions";
+import { restoredWords, type Maker } from "./historyWords";
 import CloudSetup, { type CloudSetupMode } from "./CloudSetup";
 import { AGENT_INSTRUCTIONS } from "./cloudPrompts";
 import Toasts, { type Toast, type ToastAction, type ToastTone } from "./Toasts";
@@ -71,11 +66,12 @@ import { driveStore, type NewFileTag } from "./driveStore";
 import LiveChip from "./LiveChip";
 import SyncStatus from "./SyncStatus";
 import { Facepile } from "./Avatar";
-import HistoryRail from "./HistoryRail";
-import VersionPreview, { momentLabel } from "./VersionPreview";
+import EditedChip from "./EditedChip";
+import HistoryRail, { versionKey } from "./HistoryRail";
+import VersionPreview, { type ShownVersion } from "./VersionPreview";
 import WorkspaceHistory from "./WorkspaceHistory";
 import VersionsSettings from "./VersionsSettings";
-import RecentlyDeleted, { deletedDocuments, type DeletedIn } from "./RecentlyDeleted";
+import RecentlyDeleted, { deletedDocuments, lastSeen, type DeletedIn } from "./RecentlyDeleted";
 import { dragWindowFromGap } from "./windowDrag";
 import { keys, type AppShortcut } from "./keys";
 import Editor, { type EditorHandle } from "./Editor";
@@ -1453,6 +1449,19 @@ export default function App() {
   useEffect(() => {
     peopleRef.current = workspacePeople ?? [];
   }, [workspacePeople]);
+  // Whom an id of this workspace names: a person or an agent, and whether
+  // it is the person here.
+  const meId = cloudForRoot?.meId ?? null;
+  const whoIs = useCallback(
+    (id: string | null): Maker | null => {
+      if (id === null) return null;
+      const person = workspacePeople?.find((p) => p.id === id);
+      if (id === meId) return { name: person?.name ?? "", agent: false, me: true };
+      const found = person ?? workspaceBots.find((p) => p.id === id);
+      return found ? { name: found.name, agent: !person, me: false } : null;
+    },
+    [meId, workspacePeople, workspaceBots],
+  );
 
   // The workspaces this Mac belongs to — every connected one has an engine,
   // so the statuses are the list. What the sidebar's switcher shows.
@@ -1495,7 +1504,7 @@ export default function App() {
   // to stand in, and that one is `detached`: it shows over whatever pane is
   // focused, because there is nowhere else for it to be.
   const [versionPreview, setVersionPreview] = useState<
-    { version: FileVersion; newer: FileVersion | null; root: string; docPath: string; detached?: boolean } | null
+    { version: ShownVersion; by: string | null; root: string; docPath: string; detached?: boolean } | null
   >(null);
   const [historyToken, setHistoryToken] = useState(0);
   // The workspace timeline (a modal) and the deleted files (a sidebar
@@ -1525,7 +1534,7 @@ export default function App() {
   const [versionStatuses, setVersionStatuses] = useState<VersionsStatus[]>([]);
   const [versionsSettingsOpen, setVersionsSettingsOpen] = useState(false);
   const historyForRef = useRef<string | null>(null);
-  // What ⌘⌥H opens history for: the active tab's file. An untitled note has
+  // What ⌥⇧⌘H opens history for: the active tab's file. An untitled note has
   // no history.
   const historyTargetRef = useRef<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -3694,8 +3703,7 @@ export default function App() {
     async (path: string) => {
       if (!workspaceRoot) return;
       try {
-        const facts = (await backend.documents.facts(workspaceRoot)).get(path) ?? null;
-        setInfoFor({ path, facts });
+        setInfoFor({ path, facts: await backend.documents.facts(workspaceRoot, path) });
       } catch (e) {
         pushToast("error", e instanceof Error ? e.message : String(e));
       }
@@ -3706,11 +3714,12 @@ export default function App() {
 
   /* ---------- Version history ---------- */
 
-  // The rail, for a file reached from the sidebar, a tab or ⌘⌥H. It always
-  // opens on the list: a rail is somewhere to look, not a jump to a version.
+  // The rail, for a file reached from the line over the document that says
+  // who edited it last, the sidebar, a tab or ⌥⇧⌘H. It always opens on the
+  // list: a rail is somewhere to look, not a jump to a version.
   const openHistory = useCallback(
     async (path: string) => {
-      if (!backend.versions) return;
+      if (!backend.history?.keeps(path)) return;
       setVersionPreview(null);
       // A version shows in the document area, so the document has to be the
       // one standing in it: opening history for a file in the tree opens the
@@ -3727,7 +3736,7 @@ export default function App() {
     setVersionPreview(null);
   }, []);
 
-  // ⌘⌥H, the third way in: a toggle for the file that is open.
+  // A toggle for the file that is open.
   const toggleHistory = useCallback(() => {
     if (historyForRef.current) {
       closeHistory();
@@ -3737,66 +3746,59 @@ export default function App() {
     if (target) void openHistory(target);
   }, [closeHistory, openHistory]);
 
-  // Selecting a version shows it where the document is. The live editor's
-  // pending autosave lands FIRST: what has been typed since the last
-  // capture has to be on disk before a restore can promise to bring it back.
+  // Choosing a version shows it where the document is; choosing the one
+  // that is the document now puts it away. What was typed is saved FIRST: a
+  // version is held to the document as it is, and a restore promises to
+  // bring that back.
   const previewVersion = useCallback(
-    (version: FileVersion, root: string, newer: FileVersion | null) => {
-      void flushPendingAutosave();
+    async (version: FileVersion | null, root: string) => {
+      if (!version) return setVersionPreview(null);
+      await flushPendingAutosave();
       const docPath = historyForRef.current;
       if (!docPath) return;
       // A sheet comes back where it was once the version is put away.
       if (frontSheetRef.current) captureActiveScroll();
-      setVersionPreview({ version, newer, root, docPath });
+      setVersionPreview({ version, by: version.by, root, docPath });
     },
     [flushPendingAutosave, captureActiveScroll],
   );
 
-  // Undoing a restore is another restore — of the state the first one left.
-  // The timeline is the undo; ⌘Z is not
-  // promised for it.
+  // Undoing a restore is another restore, of the version the first one
+  // replaced. The history is the undo; ⌘Z is not promised for it.
   const undoRestore = useCallback(
-    async (docPath: string, root: string, outcome: RestoreOutcome) => {
-      if (outcome.preRestoreHash == null) return;
+    async (docPath: string, root: string, replaced: VersionAt) => {
       try {
-        await backend.versions?.restoreFile(root, docPath, {
-          ts: outcome.preRestoreTs,
-          hash: outcome.preRestoreHash,
-        });
+        await flushPendingAutosave();
+        await backend.history?.restore(root, docPath, replaced);
         setHistoryToken((t) => t + 1);
       } catch (e) {
         pushToast("error", `Couldn't undo that restore: ${errText(e)}`);
       }
     },
-    [pushToast],
+    [flushPendingAutosave, pushToast],
   );
 
-  // One Rust command does all three steps — capture what is here, write the
-  // old bytes, capture what that made — because the cadence must not get
-  // between them.
+  // One call does all of it: it keeps what is there, writes the version's
+  // text with its comments and its view, and keeps what that made. Nothing
+  // is asked first, because nothing is lost: what it replaced is in the
+  // history, and one press away in the notice.
   const restoreVersion = useCallback(
-    async (docPath: string, root: string, version: FileVersion, text: string | null) => {
-      const versions = backend.versions;
-      if (!versions) return;
+    async (docPath: string, root: string, version: VersionAt, by: string | null) => {
+      const history = backend.history;
+      if (!history) return;
       try {
-        const outcome = await versions.restoreFile(root, docPath, {
-          ts: version.ts,
-          // Only a version this Mac's own store holds can be named by its
-          // hash; a mirrored one and a file list's revision arrive as text.
-          hash: version.source === "local" ? version.hash : null,
-          text,
-        });
+        await flushPendingAutosave();
+        const facts = workspaceRoot ? await backend.documents.facts(workspaceRoot, docPath).catch(() => null) : null;
+        const replaced = await history.restore(root, docPath, version);
         setVersionPreview(null);
         setHistoryToken((t) => t + 1);
-        pushToast("done", `Restored the version from ${momentLabel(version.ts)}.`, {
-          label: "Undo",
-          run: () => void undoRestore(docPath, root, outcome),
-        });
+        const words = restoredWords(version, whoIs(by), replaced ? whoIs(facts?.editedBy ?? null) : undefined);
+        pushToast("done", words, ...(replaced ? [{ label: "Undo", run: () => void undoRestore(docPath, root, replaced) }] : []));
       } catch (e) {
         pushToast("error", `Couldn't restore that version: ${errText(e)}`);
       }
     },
-    [pushToast, undoRestore],
+    [flushPendingAutosave, pushToast, undoRestore, whoIs, workspaceRoot],
   );
 
   /* ---------- The workspace, as it was ------ */
@@ -3919,20 +3921,8 @@ export default function App() {
         root,
         docPath: `${root}/${file.path}`,
         detached: true,
-        newer: null,
-        version: {
-          ts: file.lastSeenMs,
-          hash: file.hash,
-          size: file.size,
-          by: "",
-          reason: "",
-          label: null,
-          pinned: false,
-          restoredFrom: null,
-          path: file.path,
-          source: "local",
-          current: false,
-        },
+        by: null,
+        version: { ...lastSeen(file), label: null },
       });
     },
     [flushPendingAutosave],
@@ -6749,9 +6739,9 @@ export default function App() {
       } else if (k === "\\") {
         e.preventDefault();
         runShortcut("sidebar");
-      } else if (e.code === "KeyH" && e.altKey) {
-        // ⌘⌥H: the version rail for the open document. e.code, not e.key:
-        // on macOS ⌥ remaps e.key (⌥H → "˙").
+      } else if (e.code === "KeyH" && e.altKey && e.shiftKey) {
+        // ⌥⇧⌘H: the version rail for the open document (⌥⌘H hides every
+        // other app on a Mac). e.code, not e.key: on macOS ⌥ remaps e.key.
         e.preventDefault();
         runShortcut("history");
       } else if (e.code === "Equal" || e.code === "NumpadAdd") {
@@ -6903,7 +6893,8 @@ export default function App() {
   const onPickFile = backend.localFiles ? openFilePicker : undefined;
   const onPickFolder = backend.localFiles ? openFolderPicker : undefined;
   const ownWindows = backend.localFiles != null && backend.windows != null;
-  const onHistory = versionStore ? (path: string) => void openHistory(path) : undefined;
+  const history = backend.history;
+  const onHistory = history ? (path: string) => void openHistory(path) : undefined;
   // A file tab's menu after its Close items: what the file's row in the
   // sidebar offers that fits a tab, offered as the sidebar offers it — a
   // link and a path for a document in a section of the connected
@@ -6942,7 +6933,7 @@ export default function App() {
     if (backend.localFiles && !tab.missing) {
       more.push({ label: "Reveal in Finder", onClick: () => void revealInFinder(tab.path) });
     }
-    if (doc && onHistory) more.push({ label: "Version history…", onClick: () => onHistory(tab.path) });
+    if (doc && history?.keeps(tab.path) && onHistory) more.push({ label: "Version history…", onClick: () => onHistory(tab.path) });
     if (doc && !tab.missing && onInfo) more.push({ label: "Info…", onClick: () => onInfo(tab.path) });
     return [copy, more];
   };
@@ -7202,7 +7193,7 @@ export default function App() {
     historyTargetRef.current = activeDocPath;
     const open = historyTargetRef.current;
     if (historyFor && open && open !== historyFor) {
-      setHistoryFor(open);
+      setHistoryFor(backend.history?.keeps(open) ? open : null);
       setVersionPreview(null);
       setHistoryToken((t) => t + 1);
     }
@@ -7333,15 +7324,13 @@ export default function App() {
   // the workspace has them: its first folder is then that section's, which
   // for a private library is called what the library is (`folderWithin`).
   const inSection = useCallback((rel: string) => sections !== null && placeOf(sections, rel).kind !== "nowhere", [sections]);
-  const meId = cloudForRoot?.meId ?? null;
   // Whom a document's facts name: a person's name or an agent's, "you".
   const nameOfMember = useCallback(
     (id: string | null): string | null => {
-      if (id === null) return null;
-      if (id === meId) return "you";
-      return [...(workspacePeople ?? NO_PEOPLE), ...workspaceBots].find((p) => p.id === id)?.name ?? null;
+      const who = whoIs(id);
+      return who && (who.me ? "you" : who.name);
     },
-    [meId, workspacePeople, workspaceBots],
+    [whoIs],
   );
   // The shares and the private libraries this person can open, as a
   // sentence about a document in one names it (`Sections.named`,
@@ -7521,29 +7510,40 @@ export default function App() {
      note, through the save path when it is open. */
   const tagsSaid = JSON.stringify(cloudForRoot?.tags ?? []);
   const tagList = useMemo((): TagDef[] => JSON.parse(tagsSaid), [tagsSaid]);
-  // Each document's automatic tags, for the tags row of the notes shown:
-  // read only while the list shows one, again as the workspace changes and
-  // once a save lands.
+  // The automatic tags of the documents shown, for their tags rows and the
+  // line that says who edited the open one last: read again as the
+  // workspace changes, and once a save lands.
   const showsAuto = useMemo(() => tagList.some(isAutoTag), [tagList]);
-  const [docFacts, setDocFacts] = useState<{ root: string; facts: Map<string, DocFacts> } | null>(null);
+  const [docFacts, setDocFacts] = useState<ReadonlyMap<string, DocFacts | null>>(new Map());
+  const besidePath = split?.doc?.kind === "file" ? split.doc.path : null;
   useEffect(() => {
-    if (!showsAuto || !workspaceRoot || !syncsHere || dirty) return;
+    if (!workspaceRoot || !syncsHere || dirty) return;
     let live = true;
-    const root = workspaceRoot;
-    backend.documents
-      .facts(root)
-      .then((facts) => {
-        if (live) setDocFacts({ root, facts });
-      })
-      .catch((e) => console.error("reading the documents' facts failed", e));
+    for (const path of new Set([activeFilePath, besidePath])) {
+      if (path === null) continue;
+      backend.documents.facts(workspaceRoot, path).then(
+        (facts) => {
+          if (live) setDocFacts((was) => new Map(was).set(path, facts));
+        },
+        (e) => console.error("reading a document's facts failed", e),
+      );
+    }
     return () => {
       live = false;
     };
-  }, [showsAuto, workspaceRoot, syncsHere, treeRefreshToken, activeFilePath, dirty]);
+  }, [workspaceRoot, syncsHere, treeRefreshToken, activeFilePath, besidePath, dirty]);
   const rowFacts = (path: string) =>
-    showsAuto && docFacts && docFacts.root === workspaceRoot
-      ? { facts: docFacts.facts.get(path) ?? null, nameOf: nameOfMember }
-      : undefined;
+    showsAuto && docFacts.has(path) ? { facts: docFacts.get(path) ?? null, nameOf: nameOfMember } : undefined;
+  // Who edited the open document last, and when. What is being typed is an
+  // edit of this moment; a file in no workspace was edited when it was
+  // written, by nobody in particular. Undefined until that is read.
+  const activeFacts = activeFilePath === null ? undefined : docFacts.get(activeFilePath);
+  const lastEdit = ((): { at: number | null; by: Maker | null } | undefined => {
+    if (dirty) return { at: Date.now(), by: whoIs(meId) };
+    if (syncsHere && activeFacts === undefined) return undefined;
+    if (activeFacts) return { at: activeFacts.edited, by: whoIs(activeFacts.editedBy) };
+    return { at: snapshotRef.current ? (backend.documents.writtenAt?.(snapshotRef.current) ?? null) : null, by: null };
+  })();
   const tagListRef = useRef<TagDef[]>(tagList);
   tagListRef.current = tagList;
   const tagRoot = cloudForRoot?.root ?? null;
@@ -7758,6 +7758,7 @@ export default function App() {
   // Bumped by the Edit menu's *Add Tag…*: the open note's tag menu opens.
   const [addTagToken, setAddTagToken] = useState(0);
   useEffect(() => backend.windows?.onAddTag(() => setAddTagToken((t) => t + 1)), []);
+  useEffect(() => backend.windows?.onVersionHistory(toggleHistory), [toggleHistory]);
   // The Edit menu's *Copy as Markdown*. Run as the menu says it, not after a
   // render: the copy is allowed only while the menu's choice is being heard.
   useEffect(
@@ -8078,17 +8079,19 @@ export default function App() {
           // moved: what became of such pages, and a prompt for their agent
           // (the html that is left: docs/custom-views-plan.md).
           <div className="version-banner html-leaving" data-testid="html-leaving" role="note">
-            <span className="version-banner-text">{viewWords.HTML_LEAVING}</span>
-            <span className="version-banner-actions">
-              <button
-                className="version-banner-btn"
-                data-testid="html-leaving-copy"
-                title={viewWords.COPY_MOVE_PROMPT}
-                onClick={() => copyViewPrompt(viewWords.viewPrompt("move", tabLabel(paneTab!), paneAgentPath))}
-              >
-                {viewWords.COPY_MOVE_SHORT}
-              </button>
-            </span>
+            <div className="version-banner-row">
+              <span className="version-banner-text">{viewWords.HTML_LEAVING}</span>
+              <span className="version-banner-actions">
+                <button
+                  className="version-banner-btn"
+                  data-testid="html-leaving-copy"
+                  title={viewWords.COPY_MOVE_PROMPT}
+                  onClick={() => copyViewPrompt(viewWords.viewPrompt("move", tabLabel(paneTab!), paneAgentPath))}
+                >
+                  {viewWords.COPY_MOVE_SHORT}
+                </button>
+              </span>
+            </div>
           </div>
         )}
       </>
@@ -8289,17 +8292,19 @@ export default function App() {
               view={paneDrawn}
             />
           )}
-          {previewHere && versionPreview && versionStore && (
+          {previewHere && versionPreview && history && (
             <VersionPreview
-              store={versionStore}
+              history={history}
               docPath={versionPreview.docPath}
               root={versionPreview.root}
               version={versionPreview.version}
-              newer={versionPreview.newer}
+              maker={whoIs(versionPreview.by)}
+              deleted={versionPreview.detached === true}
+              nowToken={`${historyToken}-${lastEdit?.at}`}
               bannerSlot={side === "left" ? leftBannerSlot : rightBannerSlot}
               onBack={() => setVersionPreview(null)}
-              onRestore={(version, text) =>
-                void restoreVersion(versionPreview.docPath, versionPreview.root, version, text)
+              onRestore={() =>
+                void restoreVersion(versionPreview.docPath, versionPreview.root, versionPreview.version, versionPreview.by)
               }
               onOpenFile={(path) => void openTab(path)}
               onError={(message) => pushToast("error", message)}
@@ -8515,6 +8520,10 @@ export default function App() {
                 title={`In this note: ${hereNow.join(", ")}`}
                 testid="note-facepile"
               />
+              {/* Who edited it last and when, which opens its history. */}
+              {activeTab.kind === "file" && !frontSheet && lastEdit && history?.keeps(activeTab.path) && (
+                <EditedChip at={lastEdit.at} by={lastEdit.by} open={historyFor !== null} onToggle={toggleHistory} />
+              )}
               {/* Who can open it, and sharing it: a document in My files or
                   in something shared. */}
               {sharing && cloudForRoot && activeRel !== null && activeTab.kind === "file" && (
@@ -8600,7 +8609,7 @@ export default function App() {
       )}
       {showSidebar && libraryDir && sidebarMode === "deleted" && (versionStore || sharing) && (
         <RecentlyDeleted
-          store={versionStore ?? null}
+          history={(versionStore && history) ?? null}
           // The first list's (Library's, when connected), or one
           // section's: each folder with a history has its own list.
           root={deletedFor ?? libraryDir}
@@ -8910,15 +8919,17 @@ export default function App() {
           />
         )}
         {renderPane("right")}
-        {historyFor && versionStore && (
+        {historyFor && history && (
           // A right rail beside the document, never over it.
           <HistoryRail
-            store={versionStore}
+            history={history}
             docPath={historyFor}
-            selected={versionPreview?.version.ts ?? null}
-            onSelect={previewVersion}
+            selected={versionPreview && !versionPreview.detached ? versionKey(versionPreview.version) : null}
+            whoIs={whoIs}
+            onSelect={(version, root) => void previewVersion(version, root)}
             onClose={closeHistory}
             reloadToken={historyToken}
+            stamp={lastEdit?.at ?? null}
             onError={(message) => pushToast("error", message)}
           />
         )}

@@ -39,14 +39,16 @@ const CUT_OFF_PAUSES_MS = [1000, 2000, 4000];
 const randomHex = (bytes: number): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 
-const stored = (key: string): string | null => {
+/** What this browser keeps for the domain, shared by its tabs, until the
+ *  sign-in ends (`Clear-Site-Data`, cloud-worker/src/auth.ts). */
+export const stored = (key: string): string | null => {
   try {
     return localStorage.getItem(key);
   } catch {
     return null;
   }
 };
-const store = (key: string, value: string): void => {
+export const store = (key: string, value: string): void => {
   try {
     localStorage.setItem(key, value);
   } catch {
