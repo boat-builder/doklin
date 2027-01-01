@@ -71,6 +71,7 @@ await page.addInitScript(() => {
     versions: { mirrored: 4, cloud: 212, lastMirrorMs: Date.now(), horizonDays: null },
     me: "Ada",
     meId: "m-owner",
+    tags: [{ name: "Status", values: ["draft", "live"] }],
     public: [],
     presence: [],
     leases: [],
@@ -473,6 +474,44 @@ step(
     said.endsWith("Helper’s version is still in the history."),
   said,
 );
+
+/* 18c — what is marked is the smallest thing that changed: a word, a list's
+   item, a table's cell, a whole block, and the tags over the note. */
+await page.evaluate(() => {
+  const was = "---\nStatus: draft\n---\n\nWe open with twelve teams.\n\n- Invites\n- Pricing\n- Rota\n\n> A quote\n\n| Step | Owner |\n| --- | --- |\n| Invites | Ada |\n| Press | Scout |\n\nThe end.\n";
+  const now = "---\nStatus: live\n---\n\nWe open with forty teams.\n\n- Invites\n- Status page\n- Rota\n\n| Step | Owner |\n| --- | --- |\n| Invites | Maya |\n| Press | Scout |\n\nThe end.\n\nAnd more.\n";
+  window.__fs.set("/docs/other.md", now);
+  window.__versions.blobs["7".repeat(64)] = now;
+  window.__versions.blobs["8".repeat(64)] = was;
+  window.__versions.histories["/docs/other.md"].versions = [
+    window.__keptVersion(Date.now() - 1000, "7".repeat(64), "m-owner", 9, { current: true }),
+    window.__keptVersion(Date.now() - 2000, "8".repeat(64), "m-owner", 8),
+  ];
+  window.__emit("versions-applied", { root: "/docs", paths: ["/docs/other.md"] });
+});
+await page.locator(".history-rail-close").click();
+await tid("edited-chip").click();
+await poll(async () => (await tid("history-version").count()) === 2);
+await tid("history-version").nth(1).locator(".history-version-pick").click();
+await poll(async () => (await page.locator(".version-preview td.dk-back, .version-preview .dk-back").count()) >= 4);
+const marksOf = (fate) =>
+  page.locator(`.version-preview .ProseMirror .${fate}`).evaluateAll((els) =>
+    els.filter((el) => !el.parentElement.closest(".dk-back, .dk-gone")).map((el) => el.textContent.trim()),
+  );
+const back = await marksOf("dk-back");
+const gone = await marksOf("dk-gone");
+const tagsThen = await page.locator(".version-preview .version-head.is-back").innerText();
+const tagsNow = await tid("version-head-now").innerText();
+step(
+  "what is marked is the word, the item, the cell, the block and the tags that changed, and no more",
+  JSON.stringify(back) === JSON.stringify(["twelve", "Pricing", "A quote", "Ada"]) &&
+    JSON.stringify(gone) === JSON.stringify(["forty", "Status page", "Maya", "And more."]) &&
+    /Status\s+draft/.test(tagsThen) &&
+    /Status\s+live/.test(tagsNow),
+  `${back.join(" | ")} / ${gone.join(" | ")} / ${tagsThen} → ${tagsNow}`,
+);
+await page.screenshot({ path: SHOTS + "versions-04c-marks.png" });
+await tid("back-to-now").click();
 await page.evaluate(() => {
   window.__setStatuses([]);
   window.__versions.wait = 0;
@@ -632,7 +671,7 @@ await tid("back-to-now").click();
 await poll(async () => (await tid("version-preview").count()) === 0);
 await tid("deleted-restore").click();
 await poll(async () => (await page.evaluate(() => window.__versions.calls.some((c) => c.cmd === "versions_restore_file" && c.args.path.includes("gone")))));
-const back = await page.evaluate(() =>
+const putBack = await page.evaluate(() =>
   window.__versions.calls.filter((c) => c.cmd === "versions_restore_file").at(-1),
 );
 // And again, now that the path is taken: the restore lands beside it.
@@ -645,7 +684,7 @@ await tid("deleted-restore").click();
 await poll(async () =>
   (await page.evaluate(
     () => window.__versions.calls.filter((c) => c.cmd === "versions_restore_file").at(-1)?.args.path,
-  )) !== back.args.path,
+  )) !== putBack.args.path,
 );
 const restores = await page.evaluate(() =>
   window.__versions.calls.filter((c) => c.cmd === "versions_restore_file").map((c) => c.args.path),
@@ -653,8 +692,8 @@ const restores = await page.evaluate(() =>
 const collided = restores.at(-1);
 step(
   "Restore puts a deleted note back where it was with its sidecar, written first, and both beside it when the path is taken",
-  back.args.path === "/docs/Projects/gone.md" &&
-    back.args.version.hash === "9".repeat(64) &&
+  putBack.args.path === "/docs/Projects/gone.md" &&
+    putBack.args.version.hash === "9".repeat(64) &&
     JSON.stringify(restores.slice(-4)) ===
       JSON.stringify([
         "/docs/Projects/gone.meta.jsonl",
@@ -662,7 +701,7 @@ step(
         "/docs/Projects/gone (restored).meta.jsonl",
         "/docs/Projects/gone (restored).md",
       ]),
-  `${back.args.path} → ${collided}; ${restores.join(", ")}`,
+  `${putBack.args.path} → ${collided}; ${restores.join(", ")}`,
 );
 
 /* ---------- Phase 5: the settings, the space, the copy you keep ---------- */
