@@ -15,7 +15,7 @@ import { chromium, webkit } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 
 const BASE = process.env.BASE || "http://localhost:8787";
-const SHOTS = new URL("./shots-public-views/", import.meta.url).pathname;
+const SHOTS = process.env.SHOTS || new URL("./shots-public-views/", import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
 
 const results = [];
@@ -193,6 +193,31 @@ async function drive(name, from) {
   say("with scripts off every tab and section is shown, one after another", whole.every((w) => w === true) && !live, JSON.stringify(whole));
   await off.screenshot({ path: `${SHOTS}${name}-04-scripts-off.png`, fullPage: true });
   await off.close();
+
+  for (const width of [1440, 390]) {
+    await p.setViewportSize({ width, height: 480 });
+    await p.goto(BASE + "/directory");
+    await p.evaluate(() => document.fonts.ready);
+    const info = await p.evaluate(() => {
+      const cards = document.querySelectorAll(".grid > .card");
+      return {
+        two: cards.length === 2 && cards[0].offsetTop === cards[1].offsetTop,
+        badges: document.querySelectorAll("#highlights .badge").length,
+        heading: document.querySelector("small.badge")?.textContent,
+        last: document.querySelector("#schedule tbody tr:last-child td:last-child")?.textContent,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        refused: window.__refused,
+      };
+    });
+    say("cards, badges, table, scope at " + width, info.two === (width === 1440) && info.badges === 2 &&
+      info.heading === "Product directory" && info.last === "Hilltop" && !info.overflow && !info.refused.length, JSON.stringify(info));
+    await p.screenshot({ path: SHOTS + name + "-rich-" + width + ".png", fullPage: true });
+    await p.locator('#menu a[href="#schedule"]').click();
+    await p.waitForTimeout(400);
+    say("sticky navigation jumps to the table at " + width, await p.evaluate(() =>
+      location.hash === "#schedule" && document.querySelector("#schedule").getBoundingClientRect().top < innerHeight &&
+      document.querySelector("#menu").getBoundingClientRect().bottom > 0));
+  }
 
   // A view Doklin cannot read, and no view: a plain page.
   const plain = [];

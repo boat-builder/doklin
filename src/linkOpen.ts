@@ -83,6 +83,12 @@ function scrollToAnchor(view: EditorView, fragment: string): boolean {
   } catch {
     // a malformed escape sequence — match the raw text instead
   }
+  const part = Array.from(view.dom.querySelectorAll<HTMLElement>("[data-dk-anchor]"))
+    .find(el => el.dataset.dkAnchor === want && el.getClientRects().length > 0);
+  if (part) {
+    glideTo(part, "start");
+    return true;
+  }
   const headings = view.dom.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6");
   for (const h of headings) {
     if (h.id === want || slug(h.textContent ?? "") === slug(want)) {
@@ -172,9 +178,28 @@ export function linkOpenPlugin(getOpener: () => LinkOpener | undefined) {
           if (event.button !== 0) return;
           follow(view, anchor.getAttribute("href") ?? "", asksNewTab(event));
         };
+        // A projected inline editor owns its DOM events. Forward only its
+        // links to the same host policy, including disallowed URL schemes.
+        const projected = (event: MouseEvent) => {
+          const a = linkAt(view, event.target);
+          if (!a?.closest("[data-dk-layout]")) return;
+          if (event.type === "mousedown") {
+            downX = event.clientX;
+            downY = event.clientY;
+          } else {
+            event.preventDefault();
+            if (isFollow(event)) follow(view, a.getAttribute("href") ?? "", asksNewTab(event));
+          }
+        };
+        view.dom.addEventListener("mousedown", projected, true);
+        view.dom.addEventListener("click", projected, true);
         host?.addEventListener("click", onChromeClick);
         return {
-          destroy: () => host?.removeEventListener("click", onChromeClick),
+          destroy() {
+            host?.removeEventListener("click", onChromeClick);
+            view.dom.removeEventListener("mousedown", projected, true);
+            view.dom.removeEventListener("click", projected, true);
+          },
         };
       },
     });

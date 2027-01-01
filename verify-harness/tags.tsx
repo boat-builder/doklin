@@ -25,6 +25,8 @@ import {
   type TreeNode,
 } from "../src/backend";
 import type { DirectoryPerson } from "../src/cloud";
+import RICH from "./rich.view?raw";
+import SAMPLE from "./rich.md?raw";
 import { parseEntityMeta } from "../src/metaFile";
 import { TAGS_MAX, matchesTags, tagProblem, withTag, withoutTag, type DocFacts, type TagDef } from "../src/tags";
 
@@ -60,13 +62,23 @@ put(`${LIB}/Ideas.md`, `- A weekly digest of what changed\n- Pin a note to the t
 put(`${LIB}/Old.md`, `---\nstatus: Blocked\n---\nWaiting on the vendor.\n`);
 put(`${LIB}/Roadmap.md`, `---\nstatus: doing\n---\n## Now\n\nTags on notes.\n`);
 put(`${LIB}/Garden.md`, `## Seeds\n\nTomatoes and basil.\n\n## Harvest\n\nIn August.\n`);
-views.set(`${LIB}/Garden.md`, `<view v="1">\n<style>.note h2 { color: var(--accent); }</style>\n<toggle for="section.level-2"/>\n</view>\n`);
+views.set(`${LIB}/Garden.md`, `<view>\n<style>.note h2 { color: var(--accent); }</style>\n<toggle for="section.level-2"/>\n</view>\n`);
 put(`${LIB}/Projects/Beta.md`, `---\r\nStatus: Doing\r\n---\r\nTen teams in the beta.\r\n`);
 put(`${LIB}/Projects/Notes.md`, `---\nStatus: Todo\n---\nNothing yet.\n`);
 put(
   `${LIB}/Projects/Pricing.html`,
   `<!doctype html><html><body style="font-family: sans-serif; padding: 32px"><h1>Pricing</h1><p>An html document: no tags.</p></body></html>`,
 );
+
+// Opt-in synthetic disk for drive-rich.mjs. Reload reopens the bytes
+// actually passed to Backend.save, including the standard meta file.
+const richPath = new URLSearchParams(location.search).has("rich") ? LIB + "/Launch plan.md" : null;
+if (richPath) {
+  const saved = sessionStorage.getItem("test-rich-note");
+  if (saved) files.set(richPath, JSON.parse(saved));
+  else put(richPath, SAMPLE);
+  views.set(richPath, RICH);
+}
 
 const lower = (p: string) => p.toLowerCase();
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -144,6 +156,7 @@ const documents: Documents = {
       if (!f) files.set(path, (f = { text: "", rev: 1, meta: null }));
       f.meta = parts.meta;
     }
+    if (richPath === path) sessionStorage.setItem("test-rich-note", JSON.stringify(f));
     return { rev: parts.text === undefined ? null : revOf(f!) };
   },
   exists: async (path) => taken(path),

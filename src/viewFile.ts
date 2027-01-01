@@ -6,7 +6,8 @@
 // none of the note's words. Anything the reader does not know is refused
 // with a sentence, so a view is drawn as written or not at all.
 
-import { partsIn, readSelectors, scopedText, type Complex } from "./viewSelector";
+import { parseTemplate, TemplateError, type Template } from "./viewTemplate";
+import { PART_NAME, STRUCTURE_CLASS, partsIn, readSelectors, scopedText, type Complex } from "./viewSelector";
 
 /** The most a view file may hold, in bytes. */
 export const VIEW_MAX_BYTES = 256 * 1024;
@@ -16,12 +17,12 @@ export type ViewRule =
   | ({ kind: "tabs" } & Picks)
   | ({ kind: "toggle"; start: "open" | "closed" } & Picks)
   | ({ kind: "values" } & Picks)
-  | ({ kind: "expect"; maxWords: number | null; maxItems: number | null } & Picks)
-  | ({ kind: "island"; place: "above" | "below" | "instead"; style: string; markup: string; script: string } & Picks);
+  | ({ kind: "expect"; maxWords: number | null; maxItems: number | null } & Picks);
 
 export type View = {
   /** The stylesheet as written: put on a page only through `viewCss`. */
   style: string;
+  templates: Map<string, Template>;
   rules: ViewRule[];
   /** The part names its stylesheet and rules use. */
   parts: string[];
@@ -34,13 +35,13 @@ function refuse(why: string): never {
   throw new Refused(why);
 }
 
-const ELEMENTS = "<style>, <tabs>, <toggle>, <values>, <expect> and <island>";
+const ELEMENTS = "<style>, <tabs>, <toggle>, <values>, <expect> and <template>";
 const ATTRS: Record<string, { required: string[]; optional: string[] }> = {
   tabs: { required: ["for"], optional: [] },
   toggle: { required: ["for"], optional: ["start"] },
   values: { required: ["for"], optional: [] },
   expect: { required: ["for"], optional: ["max-words", "max-items"] },
-  island: { required: ["for"], optional: ["place"] },
+  template: { required: ["for"], optional: [] },
 };
 
 /** A view file as Doklin reads it, or the sentence that says why it cannot. */
@@ -48,7 +49,7 @@ export function readView(text: string): ViewRead {
   try {
     return { ok: true, view: read(text) };
   } catch (e) {
-    if (e instanceof Refused) return { ok: false, problem: e.message };
+    if (e instanceof Refused || e instanceof TemplateError) return { ok: false, problem: e.message };
     throw e;
   }
 }
@@ -66,8 +67,9 @@ function read(text: string): View {
     }
   };
   skip();
-  const open = /^<view\s+v="1"\s*>/.exec(text.slice(i));
-  if (!open) refuse(/^<view\b/.test(text.slice(i)) ? 'This view is not in a version Doklin reads: it opens with <view v="1">.' : 'A view file opens with <view v="1"> and ends with </view>.');
+  const open = /^<view\s*>/.exec(text.slice(i));
+  if (!open) refuse("A view file opens with <view> and ends with </view>. Replace older versions using doklin view scaffold.");
+  const templates = new Map<string, Template>();
   i += open[0].length;
 
   let style: string | null = null;
@@ -87,15 +89,19 @@ function read(text: string): View {
       style = inner.body;
       i = inner.end;
       checkStyle(style);
-    } else if (tag === "script") {
-      refuse("A script may only stand inside an <island>.");
-    } else if (tag === "island") {
-      const head = elementHead(text, i, tag);
-      if (head.closed) refuse('An <island> holds its script: write <island for="…">, then </island>.');
-      const inner = rawElement(text, i, "island");
+    } else if (tag === "template") {
+      const inner = rawElement(text, i, tag);
+      checkAttrs(tag, inner.attrs);
+      const template = parseTemplate(inner.body);
+      for (const name of inner.attrs.get("for")!.trim().split(/\s+/)) {
+        if (!PART_NAME.test(name) || STRUCTURE_CLASS.test(name)) refuse('Use a part name like for="products" in a template.');
+        if (templates.has(name)) refuse('Two templates target "' + name + '".');
+        templates.set(name, template);
+      }
       i = inner.end;
-      rules.push(island(head.attrs, inner.body));
-    } else if (tag in ATTRS) {
+    } else if (tag === "script" || tag === "island") {
+      refuse("Views cannot run scripts. Use a template with Markdown bindings.");
+    } else if (Object.prototype.hasOwnProperty.call(ATTRS, tag)) {
       const head = elementHead(text, i, tag);
       if (!head.closed) refuse(`<${tag}> stands alone: write <${tag} for="…"/>.`);
       i = head.end;
@@ -107,8 +113,10 @@ function read(text: string): View {
 
   const css = style ?? "";
   const parts = new Set(stylesheetParts(css));
+  for (const t of new Set(templates.values())) for (const c of t.classes) parts.delete(c);
+  for (const name of templates.keys()) parts.add(name);
   for (const r of rules) for (const p of partsIn(r.selectors)) parts.add(p);
-  return { style: css, rules, parts: [...parts] };
+  return { style: css, templates, rules, parts: [...parts] };
 }
 
 /** `<tag a="…" b="…">` or `<tag …/>` at `at`: its attributes, and where it ends. */
@@ -149,7 +157,7 @@ function quoted(text: string, at: number): string {
 function rawElement(text: string, at: number, tag: string): { attrs: Map<string, string>; body: string; end: number } {
   const head = elementHead(text, at, tag);
   if (head.closed) refuse(`<${tag}> holds something: write <${tag}>…</${tag}>.`);
-  if (tag !== "island" && head.attrs.size) refuse(`<${tag}> takes no attributes.`);
+  if (tag !== "template" && head.attrs.size) refuse(`<${tag}> takes no attributes.`);
   const close = text.indexOf(`</${tag}>`, head.end);
   if (close < 0) refuse(`<${tag}> is not closed with </${tag}>.`);
   return { attrs: head.attrs, body: text.slice(head.end, close), end: close + tag.length + 3 };
@@ -196,31 +204,6 @@ function rule(tag: string, attrs: Map<string, string>): ViewRule {
       return { kind: "expect", maxWords, maxItems, ...p };
     }
   }
-}
-
-/** An island: its script, at most one stylesheet of its own, and markup.
- *  What they hold runs only in the island's sealed frame. */
-function island(attrs: Map<string, string>, body: string): ViewRule {
-  checkAttrs("island", attrs);
-  const place = attrs.get("place") ?? "above";
-  if (place !== "above" && place !== "below" && place !== "instead") refuse(`place="${place}" on <island> is "above", "below" or "instead".`);
-  const take = (tag: string): string[] => {
-    const found: string[] = [];
-    body = body.replace(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"), (_all, inner: string) => {
-      found.push(inner);
-      return "";
-    });
-    return found;
-  };
-  const styles = take("style");
-  const scripts = take("script");
-  if (/<\/?(script|style|island)\b/i.test(body)) refuse("An <island>'s <script> and <style> take no attributes: write <script>…</script> with the code inside, and no island within an island.");
-  if (styles.length > 1) refuse("An <island> has at most one <style>.");
-  if (scripts.length !== 1) refuse("An <island> holds one <script>: what draws it.");
-  // The island's page takes these out of its markup too (public/island.html).
-  const loads = /<(iframe|frame|frameset|object|embed|portal|fencedframe|link|meta|base)\b/i.exec(body);
-  if (loads) refuse(`An <island>'s markup holds no <${loads[1].toLowerCase()}>: an island is a frame that loads nothing, and draws with its script.`);
-  return { kind: "island", place: place as "above" | "below" | "instead", style: styles[0] ?? "", markup: body.trim(), script: scripts[0], ...picks("island", attrs) };
 }
 
 /* ---------- The stylesheet ----------

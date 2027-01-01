@@ -19,7 +19,7 @@ import { chromium, webkit } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 
 const BASE = process.env.BASE || "http://localhost:8787";
-const SHOTS = new URL("./shots-public/", import.meta.url).pathname;
+const SHOTS = process.env.SHOTS || new URL("./shots-public/", import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
 
 const results = [];
@@ -50,7 +50,11 @@ const browser = await chromium.launch(
 );
 
 async function pageIn(options = {}, from = browser) {
-  const context = await from.newContext({ viewport: { width: 1200, height: 860 }, ...options });
+  // WebKit snaps fixed table columns to device pixels. Use a Retina
+  // viewport for Apple clients so one device pixel fits the 0.5 CSS px
+  // comparison below. Chromium still covers a 1x display.
+  const deviceScaleFactor = from.browserType() === webkit ? 2 : 1;
+  const context = await from.newContext({ viewport: { width: 1200, height: 860 }, deviceScaleFactor, ...options });
   // What a page's policy refused, where a step can read it. The driver's own
   // script, so no policy applies to it.
   await context.addInitScript(() => {

@@ -1,7 +1,6 @@
 // The names a custom view colours and types itself with (docs/views.md, *The
 // stylesheet*), defined for every theme in src/styles/tokens.css. A view's
-// stylesheet takes them from the note's page; an island, which is a page of
-// its own, is handed their values (src/viewIslands.ts). `doklin help views`
+// stylesheet takes them from the note's page. `doklin help views`
 // lists exactly these (cli/src/help.rs, whose test reads this list): change
 // both. Every view written relies on them, so a name is never renamed or
 // removed, only added.

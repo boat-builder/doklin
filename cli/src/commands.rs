@@ -807,6 +807,40 @@ fn read_meta(reply: &Reply) -> Value {
     meta
 }
 
+pub fn view(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
+    let action = args.need(0, "doklin view inspect|scaffold|validate <doc>")?;
+    let path = args.need(1, "which note — doklin view inspect|scaffold|validate <doc>")?;
+    args.at_most(2)?;
+    if !matches!(action, "inspect" | "scaffold" | "validate") {
+        return Err(Failure::usage("use doklin view inspect, scaffold or validate"));
+    }
+    let file = args.value("from").is_some();
+    let stdin = args.has("stdin");
+    if (file || stdin) && (action != "validate" || file && stdin) {
+        return Err(Failure::usage("use --from <file> or --stdin only with doklin view validate"));
+    }
+    let mut query = vec![("path", path), ("action", action)];
+    let proposed = if file || stdin {
+        query.push(("proposed", "1"));
+        Some(incoming(args)?)
+    } else {
+        None
+    };
+    let s = session(ctx)?;
+    let result = s.client.send("POST", "view", &query, &[], proposed.as_deref().map(Body::Bytes))?.json()?;
+    if action == "validate" && result["fits"] != true {
+        let mut failure = Failure::other(strings(&result["problems"]).join("\n"));
+        failure.detail = Some(result);
+        return Err(failure);
+    }
+    ctx.answer(&result, || match action {
+        "scaffold" => text(&result, "view").to_string(),
+        "validate" => "The view fits the note.".to_string(),
+        _ => serde_json::to_string_pretty(&result).unwrap_or_default(),
+    });
+    Ok(())
+}
+
 pub fn read(args: &Args, ctx: &Ctx) -> Result<(), Failure> {
     let path = args.need(0, "which document — doklin read <doc>")?;
     args.at_most(1)?;

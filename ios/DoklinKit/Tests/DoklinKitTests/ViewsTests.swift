@@ -92,7 +92,7 @@ final class ViewsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let device = Workspaces(remembered: UserDefaults(suiteName: "doklin-test-\(UUID().uuidString)")!)
         let workspace = device.workspace(root.path)
-        let view = "<view v=\"1\">\n<style>.note { gap: 8px; }</style>\n</view>\n"
+        let view = "<view>\n<style>.note { gap: 8px; }</style>\n</view>\n"
         try FileManager.default.createDirectory(at: workspace.files.url("Plans"), withIntermediateDirectories: true)
         try workspace.files.write("Plans/Launch.md", Data("# Launch\n".utf8))
         try workspace.files.write("Plans/Launch.view", Data(view.utf8))

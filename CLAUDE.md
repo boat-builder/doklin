@@ -63,7 +63,7 @@ Read a doc only when the change is in its area.
 | People, spaces, leases, notifications, agents, webhooks, document API, a browser's sign-in and routes, `cli/` | `docs/cloud-people-agents.md` |
 | Worker routes, bucket, D1, the file list | `cloud-worker/README.md` |
 | `engine/src/versions/`, history | `docs/versioning.md` |
-| Custom views: the `.view` file and how it travels with its note, the structure a view sees, its selectors and stylesheet, the fit check, what drawing a view sets, islands (`src/viewFile.ts`, `viewSelector.ts`, `viewFit.ts`, `viewValues.ts`, `viewTokens.ts`, `viewIslands.ts`, `public/island.html`) | `docs/views.md` |
+| Custom views: the `.view` file and how it travels with its note, the structure a view sees, its selectors and stylesheet, the fit check, what drawing a view sets, bound templates (`src/viewFile.ts`, `viewSelector.ts`, `viewFit.ts`, `viewValues.ts`, `viewTokens.ts`, `viewTemplate.ts`, `viewFields.ts`) | `docs/views.md` |
 | `ios/`, `scripts/ios-colors.mjs` | `docs/ios.md` |
 | `.github/workflows/`, updater | `docs/release.md` |
 | Building live sync (deferred, not built): the Durable Object doorbell | `docs/live-sync-plan.md` |
@@ -72,7 +72,7 @@ Read a doc only when the change is in its area.
 | Building links phase 2 (not built): `[[`, the iPhone's link preview | `docs/links-phase2-plan.md` |
 | Building backup hardening (not built): limits on removing cloud history, scheduled export | `docs/backup-hardening-plan.md` |
 | Building the MCP server for chat apps, and agents signing in through it (not approved, not built) | `docs/mcp-plan.md` |
-| Building custom views (not built past the format, sync, `--view`, the editor's sections, drawing and islands on every app, public pages, and html kept readable and never written while people move off it): removing HTML documents | `docs/custom-views-plan.md` |
+| Historical plan for the former Views format (see `docs/views.md` for current behavior) | `docs/custom-views-plan.md` |
 
 Docs hold rules, shared formats and traps — nothing else. Update one when a
 change alters those; never add history, "as built" notes or test walkthroughs.
