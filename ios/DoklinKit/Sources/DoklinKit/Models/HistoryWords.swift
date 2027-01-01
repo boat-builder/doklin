@@ -110,6 +110,13 @@ public struct HistoryDates {
         return (near(ms) ? dayFormat : yearFormat).string(from: date(ms))
     }
 
+    /// A day in a sentence or at the end of a row: `Thu 31 Dec`, and
+    /// `31 Dec 2026` in another year.
+    public func dated(_ ms: Int) -> String {
+        let thisYear = calendar.isDate(date(ms), equalTo: now, toGranularity: .year)
+        return (thisYear ? dayFormat : yearFormat).string(from: date(ms))
+    }
+
     /// `14:32`, or `2:32 PM`: the hour and minute, as this person reads them.
     public func time(_ ms: Int) -> String {
         timeFormat.string(from: date(ms))
