@@ -114,6 +114,7 @@ import {
   SPACE_ID_RE,
   blobKey,
   contentTypeOf,
+  inDrive,
   validItemName,
 } from "./layout";
 import type { PublicEntry } from "./manifest";
@@ -504,7 +505,7 @@ export async function getFind(c: Call): Promise<Response> {
  *  person. */
 export async function getSearch(c: Call): Promise<Response> {
   const { env, url, places } = c;
-  const dir = (url.searchParams.get("dir") ?? "").replace(/^\/+|\/+$/g, "");
+  const typed = (url.searchParams.get("dir") ?? "").replace(/^\/+|\/+$/g, "");
   const asked = filtersOf(url.searchParams, "where");
   if (asked instanceof Refusal) return refuse(asked);
   const list = asked.length > 0 || url.searchParams.has("sort") ? await readTagList(env) : [];
@@ -514,9 +515,12 @@ export async function getSearch(c: Call): Promise<Response> {
     if (listed instanceof Refusal) return refuse(listed);
     where = await readyFilters(env, c.auth, url.searchParams, listed, list);
   }
-  // Documents, Drive files or both: a kind or a type is the Drive's alone.
+  // Documents, Drive files or both: a kind or a type is the Drive's alone,
+  // and so is a folder said to be there (`drive:`).
   const q = url.searchParams;
-  const only = q.get("kind") || q.get("type") ? "drive" : q.get("only") === "docs" || q.get("only") === "drive" ? q.get("only") : null;
+  const inside = inDrive(typed);
+  const only = q.get("kind") || q.get("type") || (inside !== null && q.get("only") !== "docs") ? "drive" : q.get("only") === "docs" || q.get("only") === "drive" ? q.get("only") : null;
+  const dir = only === "drive" ? (inside ?? typed) : typed;
   const first = cursorOf(url) === 0;
   const driveAsk = only !== "docs" && first ? driveAskOf(q, where, list) : null;
   if (driveAsk instanceof Refusal) return refuse(driveAsk);

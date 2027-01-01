@@ -912,19 +912,30 @@ body.is-drive-moving {
   overflow-wrap: anywhere;
 }
 
-.drive-sha {
+/* A fact that is copied with a click: the SHA-256, and the path beside Where. */
+.drive-copy {
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: none;
-  color: inherit;
-  font-family: var(--font-mono);
+  color: var(--text-2);
+  font: inherit;
   font-size: var(--fs-sm);
   cursor: copy;
 }
 
-.drive-sha:hover {
+.drive-copy.is-mono {
+  color: inherit;
+  font-family: var(--font-mono);
+}
+
+.drive-copy:hover {
   color: var(--link);
+}
+
+.drive-facts dd > .drive-copy:not(:first-child) {
+  display: block;
+  margin-top: 2px;
 }
 
 /* ---------- Uploads ---------- */

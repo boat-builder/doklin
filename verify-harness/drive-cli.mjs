@@ -2453,6 +2453,40 @@ await check("drive get: into the folder it runs in; the same file again download
   };
 });
 
+await check("drive: a path as the app copies it, after drive:, is taken by every drive command and by a search; a command for documents says which drive command takes it; the help says what it is", async () => {
+  const dir = here("copied");
+  const run = (args) => doklin(editorBox, args);
+  const saved = (name) => readFileSync(join(dir, name));
+  const ls = await run(["drive", "ls", "drive:Library/Brand/"]);
+  const info = await run(["drive", "info", "drive:Library/Brand/logo.svg"]);
+  const got = await run(["drive", "get", "drive:Library/Brand/logo.svg", "-o", `${dir}/`]);
+  const folder = await run(["drive", "get", "drive:Library/Campaigns/out/", "-o", `${dir}/`]);
+  writeFileSync(join(dir, "note.txt"), "copied\n");
+  const put = await run(["drive", "put", join(dir, "note.txt"), "drive:Library/Copied/"]);
+  const moved = await run(["drive", "mv", "drive:Library/Copied/note.txt", "drive:Library/Copied/said.txt"]);
+  const found = await run(["search", "said", "--in", "drive:Library/Copied/"]);
+  const gone = await run(["drive", "rm", "drive:Library/Copied/", "-r"]);
+  const read = await run(["read", "drive:Library/Brand/logo.svg"]);
+  const list = await run(["ls", "drive:Library/Brand/"]);
+  const write = await doklin(editorBox, ["write", "drive:Library/Brand/notes"], { input: "# No\n" });
+  const help = async (topic) => (await doklin(nobody, ["help", ...topic])).out.replace(/\s+/g, " ");
+  const pages = await Promise.all([[], ["agent"], ["drive"], ["sections"]].map(help));
+  return {
+    "ls of a folder": ls.code === 0 && ls.json.dir === "Library/Brand" && ls.json.files.some((f) => f.path === "Library/Brand/logo.svg"),
+    "info of a file": info.code === 0 && info.json.file.path === "Library/Brand/logo.svg",
+    "get of a file": got.code === 0 && saved("logo.svg").toString() === LOGO_3,
+    "get of a folder, as itself": folder.code === 0 && saved("out/cover.png").equals(PIXEL_PNG),
+    "put into a folder made on the way": put.code === 0 && put.json.put[0].path === "Library/Copied/note.txt",
+    "mv": moved.code === 0 && moved.json.to === "Library/Copied/said.txt",
+    "search --in looks in the Drive alone": found.code === 0 && same(found.json.drive.map((f) => f.path), ["Library/Copied/said.txt"]) && same(found.json.results, []),
+    "rm -r": gone.code === 0 && (await run(["drive", "ls", "Library/Copied"])).code === 3,
+    "read: bad usage, naming the commands that take it": refused(read, 2, /^drive:Library\/Brand\/logo\.svg is in the Drive, not among the documents\. The doklin drive commands take it: doklin drive get drive:Library\/Brand\/logo\.svg downloads it, and doklin drive info drive:Library\/Brand\/logo\.svg says what it is \(doklin help drive\)\.$/),
+    "ls: the same for a folder": refused(list, 2, /The doklin drive commands take it: doklin drive ls drive:Library\/Brand lists it \(doklin help drive\)\.$/),
+    "write: the same, nothing written": refused(write, 2, /is in the Drive, not among the documents\./),
+    "help, help agent, help drive and help sections each say it": pages.every((page) => /starts with drive:/.test(page)),
+  };
+});
+
 await check("drive get: bytes that arrive damaged are not kept — exit 1, the contract's sentence, nothing left behind", async () => {
   const dir = here("damaged");
   alter = { match: (req) => req.url.startsWith("/api/agent/drive/get?"), run: (bytes) => Buffer.concat([bytes.subarray(0, bytes.length - 2), Buffer.from("!\n")]) };

@@ -14409,6 +14409,8 @@ await test("drive: a folder or a file of a Drive is shared as a space of kind dr
   const places = (await call("/api/drive/places", { token: ELI.token })).json;
   assert.deepEqual(places.sections.map((s) => [s.kind, s.name]), [["library", "Library"], ["private", "My files"], ["team", "Studio"]]);
   assert.deepEqual(places.shared.map((s) => [s.id, s.kind, s.name, s.by]), [[KIT.id, "folder", "Partner kit", DANA.member.id]]);
+  // Each says what *Copy path* starts with, as his agent's doklin names it.
+  assert.deepEqual([...places.sections, ...places.shared].map((s) => s.path), ["drive:Library", "drive:My files", "drive:Studio", "drive:Shared with me/Partner kit"]);
   assert.deepEqual((await call("/api/drive/places", { token: DANA.token })).json.shared, [], "its owner opens it through her My files");
   const eli = driveIn(ELI.token, KIT.id);
   const inKit = (await eli("/list?folder=")).json;
@@ -14541,6 +14543,72 @@ await test("drive: an agent reaches a Drive share where it sits or in Shared wit
   const back = await eli("/restore", { method: "POST", body: { id: logos } });
   assert.deepEqual([back.status, back.json.path], [200, "Shared with me/Partner kit/Logos"]);
   assert.equal(db.value("SELECT COUNT(*) FROM drive_mounts WHERE parent = ?", hers), 2);
+});
+
+await test("drive: a path copied in an app (drive:…) is what an agent's doklin calls it, two things of one name too; every Drive command takes it, a search of it is the Drive's, and the documents say which command does", async () => {
+  // Two private libraries of one name, and two shares of one name from two people.
+  const twins = [];
+  for (const [who, device] of [[DANA, "d-dana"], [PAT, "d-pat"]]) {
+    const made = await library(who.token, { name: "Twin", members: [ELI.member.id] }, device);
+    assert.equal(made.status, 201, made.text);
+    twins.push(made.json.space);
+  }
+  const mine = driveIn(ELI.token, `p-${ELI.member.id.slice(2)}`);
+  const others = [];
+  for (const who of [DANA, PAT]) {
+    const theirs = driveIn(who.token, `p-${who.member.id.slice(2)}`);
+    const folder = await mkdir(theirs, "", "Same name");
+    await putFile(theirs, folder.id, "whose.txt", who.member.name);
+    const made = await call("/api/spaces", { method: "POST", token: who.token, body: { id: shareId(), kind: "drive", parent: `p-${who.member.id.slice(2)}`, item: { folder: folder.id }, members: [ELI.member.id] } });
+    assert.equal(made.status, 201, made.text);
+    others.push([made.json.space, who.member.name]);
+  }
+  const places = (await call("/api/drive/places", { token: ELI.token })).json;
+  const eli = agentDriveAs(ELI_BOT);
+  for (const [i, twin] of twins.entries()) {
+    const place = places.sections.find((s) => s.space === twin.id);
+    await putFile(driveIn(ELI.token, twin.id), "", "which.txt", `twin ${i}`);
+    const got = await eli(`/get?path=${encodeURIComponent(`${place.path}/which.txt`)}`);
+    assert.ok(sameBytes(got.bytes, bytesOf(`twin ${i}`)), place.path);
+  }
+  assert.deepEqual(places.sections.filter((s) => s.name === "Twin").map((s) => s.path).sort(), ["drive:Twin", "drive:Twin 2"]);
+  const paths = [];
+  for (const [space, whose] of others) {
+    const { path } = places.shared.find((s) => s.id === space.id);
+    paths.push(path);
+    assert.ok(sameBytes((await eli(`/get?path=${encodeURIComponent(`${path}/whose.txt`)}`)).bytes, bytesOf(whose)), path);
+  }
+  assert.equal(new Set(paths).size, 2, paths.join(" and "));
+
+  // A folder and a file, looked at, made, moved and removed by the path as it was copied.
+  const made = await eli("/folder", { method: "POST", body: { path: "drive:My files/Copied/Deep" } });
+  assert.deepEqual([made.status, made.json.folder.path], [201, "My files/Copied/Deep"]);
+  const put = await drivePut(eli, { path: "drive:My files/Copied/notes.html" }, bytesOf("<p>Hi</p>"));
+  assert.deepEqual([put.status, put.json.file.path], [201, "My files/Copied/notes.html"]);
+  const ls = (await eli(`/ls?dir=${encodeURIComponent("Drive:/My files/Copied/")}`)).json;
+  assert.deepEqual([ls.dir, ls.folders.map((f) => f.path), ls.files.map((f) => f.path)], ["My files/Copied", ["My files/Copied/Deep"], ["My files/Copied/notes.html"]]);
+  assert.ok((await eli(`/ls?dir=${encodeURIComponent("drive:")}`)).json.sections.some((s) => s.path === "Library"));
+  const moved = await eli("/move", { method: "POST", body: { from: "drive:My files/Copied/notes.html", to: "drive:My files/Copied/Deep/" } });
+  assert.deepEqual([moved.status, moved.json.to], [200, "My files/Copied/Deep/notes.html"]);
+
+  // Where the documents are asked: a search is the Drive's, and everything else says what takes it.
+  const api = (path, init = {}) => call(path, { token: ELI_BOT.token, device: null, ...init });
+  const found = (await api(`/api/agent/search?q=notes&dir=${encodeURIComponent("drive:My files/Copied")}`)).json;
+  assert.deepEqual([found.dir, found.results, found.drive.map((f) => f.path)], ["My files/Copied", [], ["My files/Copied/Deep/notes.html"]]);
+  const takes = (path, say) => `${path} is in the Drive, not among the documents. The doklin drive commands take it: ${say} (doklin help drive).`;
+  const file = "drive:My files/Copied/Deep/notes.html";
+  const read = await api(`/api/agent/doc?path=${encodeURIComponent(file)}`);
+  assert.deepEqual([read.status, read.json.error], [400, takes(file, `doklin drive get "${file}" downloads it, and doklin drive info "${file}" says what it is`)]);
+  const tree = await api(`/api/agent/tree?dir=${encodeURIComponent("drive:Library/Brand/")}`);
+  assert.deepEqual([tree.status, tree.json.error], [400, takes("drive:Library/Brand", "doklin drive ls drive:Library/Brand lists it")]);
+  const onlyDocs = await api(`/api/agent/search?q=notes&only=docs&dir=${encodeURIComponent("drive:My files/Copied")}`);
+  assert.equal(onlyDocs.status, 400);
+  const write = await api(`/api/agent/doc?path=${encodeURIComponent(file)}&force=1`, { method: "PUT", body: "# No\n" });
+  assert.deepEqual([write.status, /is in the Drive, not among the documents/.test(write.json.error)], [400, true]);
+
+  assert.equal((await mine(`/folders/${db.value("SELECT id FROM drive_folders WHERE name = 'Copied'")}`, { method: "DELETE" })).status, 200);
+  for (const [space] of others) await call(`/api/spaces/${space.id}`, { method: "DELETE", token: space.owner === DANA.member.id ? DANA.token : PAT.token });
+  for (const [i, twin] of twins.entries()) await call(`/api/spaces/${twin.id}`, { method: "DELETE", token: [DANA, PAT][i].token });
 });
 
 await test("drive: a Drive share is deleted, kept and restored as a document's share is — under a “Keep both” name when its own is taken by then — and one that holds no file is erased at once", async () => {

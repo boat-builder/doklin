@@ -1,8 +1,8 @@
 // The Drive, driven through the real screens against the harness worker
 // (`node verify-harness/drive-ios.mjs --app`): the Drive tab's places, an
 // empty Library, its filters (a chip's sheet, a pick the domain answers,
-// Clear), a folder made from + and found again as the domain lists it, and
-// opened.
+// Clear), a folder made from + and found again as the domain lists it, its
+// path copied, and opened.
 
 import XCTest
 
@@ -39,6 +39,12 @@ final class DriveUITests: UITestCase {
         alert.buttons["Create"].tap()
         let folder = expect(marked("drive-tile-Untitled folder"), "the new folder, as the domain lists it", timeout: 60)
         record("a folder, made")
+
+        // Its long press copies its path, as an agent's `doklin drive` takes it.
+        folder.press(forDuration: 1.2)
+        expect(app.buttons["Copy path"], "Copy path in the folder's menu").tap()
+        expect(text(containing: "Path copied: drive:Library/Untitled folder/"), "the path, copied")
+        record("a folder's path, copied")
 
         folder.tap()
         expect(marked("drive-empty"), "the new folder, empty")

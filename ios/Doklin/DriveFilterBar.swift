@@ -442,13 +442,17 @@ struct DriveFoundFiles: View {
         }
     }
 
-    /// A found file's long press: open it, or go to where it is.
+    /// A found file's long press: open it, copy its link or its path, or go
+    /// to where it is.
     @ViewBuilder private func menu(_ one: DriveFound) -> some View {
         Button {
             open(one)
         } label: {
             Label(DriveWords.open, systemImage: "eye")
         }
+        DriveCopyItems(
+            workspace: workspace, file: one.file, path: desk.path(of: one.file, trail: one.trail, in: workspace.drive)
+        )
         Button {
             show(one)
         } label: {

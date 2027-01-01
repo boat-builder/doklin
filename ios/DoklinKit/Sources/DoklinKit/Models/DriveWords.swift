@@ -519,6 +519,12 @@ public enum DriveWords {
 
     public static let copyLink = "Copy link"
     public static let noteLinkCopied = "Link copied. Paste it into a note."
+    /// What an agent's `doklin drive` takes: "drive:Library/Brand/logo.svg".
+    public static let copyPath = "Copy path"
+    /// The path whole, as it was copied.
+    public static func notePathCopied(_ path: String) -> String { "Path copied: \(path)" }
+    /// Beside the path itself, in Details.
+    public static let path = "Path"
     /// A version's own link, in Details: "Copy a link to version 4".
     public static func copyVersionLink(_ version: Int) -> String { "Copy a link to version \(version)" }
     public static let usedIn = "Used in"

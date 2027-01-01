@@ -359,7 +359,8 @@ POST   D/links/words  {file, from, to, after?} → {rewritten, left, next?, skip
        round of a rename's links
 GET    /api/drive/open/<secret>/<name>  no bearer: a link's bytes, also HEAD (Links for other
        tools)
-GET    /api/drive/places  {sections, shared}: the Drive's places (Sharing a folder or a file)
+GET    /api/drive/places  {sections, shared}: the Drive's places, each with its path (Sharing
+       a folder or a file; Paths)
 GET    /api/drive/search?…  {files: [found], more, where}: Drive files by text, tags, kind and type
       
 POST   /api/drive/tags/rename  {name, to?, value?, toValue?} → 204: a tag or a value renamed on
@@ -395,7 +396,8 @@ section's own name is its Drive's top. An agent reaches what its person
 reaches; a workspace agent Library and the private libraries it is on, and
 no My files. `Shared with me/<name>/…` reaches a
 Drive share, named as a Mac names something shared (`shownNames`); a
-document's share is not there. A path in no section is told its choices as a document's is. Missing scope →
+document's share is not there. Every path may start with `drive:` (*Paths*);
+no answer does. A path in no section is told its choices as a document's is. Missing scope →
 `403 {error, need, scopes}`. `dry=1` / `dryRun: true` on every change.
 
 ```
@@ -463,13 +465,39 @@ POST comments {path, body, thread?} · POST comments/resolve {path, thread, reso
   move's answer with `dryRun: true`; both refuse what the change would.
 - The CLI: *The CLI*, below.
 
+## Paths
+
+*Copy path*, on a file and a folder in every app, copies what an agent's
+`doklin drive` takes, after `drive:`: `drive:Library/Brand/logo.svg`, and
+`drive:Library/Brand/` for a folder, its last `/` saying so.
+
+- **`drive:` tells it from a document's path.** The documents and the Drive
+  have the same sections, and often a folder of one name in each. No section
+  can be called that: a name holds no `:`.
+- **The worker alone says what a place is called** (`path` of each section
+  and of each share in Shared with me, `GET /api/drive/places`), by the names
+  `agentPlace.ts` resolves (`shownNames.ts`): of two libraries or two shares
+  of one name, one has a number or its owner's name. An app adds the folders
+  down to the thing and its own name, and nothing else (`drivePath`,
+  `src/driveStore.ts` ⇄ `DrivePath`, `ios/DoklinKit`, **change both**). A
+  share that sits in a folder is under that folder; a shared file's path is
+  its share's. With no `path` (a worker before 76), or a share the app has
+  not seen where it sits, *Copy path* is not offered.
+- **Every agent's Drive route takes it with `drive:` and without**, in any
+  case (`inDrive`, `layout.ts`), and a search in a `drive:` folder is the
+  Drive's alone. Any other document route refuses it with the Drive command
+  to use (`400`, `IN_DRIVE`, `agentPlace.ts`). Answers, and what `doklin`
+  prints, carry no `drive:`.
+
 ## The CLI (`cli/src/drive.rs`)
 
 `doklin help drive` is fixed: `cli/src/help.rs` gains it as the topic
 `drive`, word for word as below (the approved design). `doklin help` gains a
-Drive block listing the commands, and `doklin help agent` three lines: the
+Drive block listing the commands, and `doklin help agent` four things: the
 Drive is where files that are not documents go, replace with `--if-rev`, make
-a download address only when asked. `doklin help`'s `search` line is
+a download address only when asked, and a path that starts with `drive:` is
+there. `doklin help` and `doklin help sections` say the last too (*Paths*).
+`doklin help`'s `search` line is
 
 ```
   search <text>                documents and Drive files by name or text   [--in folder] [--limit n]
@@ -603,6 +631,11 @@ A folder may end in a slash. As a destination, the slash decides:
   …/Brand/        into the folder Brand, under the name it has
   …/Brand/a.svg   exactly this path
 A command that takes a file also takes its link (doklin drive link).
+
+A path copied in the app starts with drive:, which tells it from a document's:
+drive:Library/Brand/logo.svg, and drive:Library/Brand/ for a folder. Every drive
+command takes it as it is, and the same path without drive:. The commands for
+documents don't; doklin search --in drive:Library/Brand looks in the Drive alone.
 
 Looking
   drive ls [folder]             what a folder holds; with no folder, your sections
@@ -935,6 +968,7 @@ time as the app says times:
 | A restore | Note: "logo.svg restored to Library/Brand." When a folder's other things stay deleted: "Restored palette.pdf. The rest of Old drafts stays in Recently deleted." |
 | Make current | The new-version note: "logo.svg updated to version 6", with **Show versions** |
 | Copy link | Note: "Link copied. Paste it into a note." |
+| Copy path | Note: "Path copied: drive:Library/Brand/logo.svg" |
 | A new share | Note: "Shared pricing.pdf with Arjun." |
 | Too large (`too_large`) | Title "intro.mov is too large", the answer's sentence, **OK** |
 | Full (`full`) | Title "The Drive is full", the answer's sentence, **Show Recently deleted**, **OK** |
@@ -1091,7 +1125,8 @@ shared on its own: everyone has it.
   section: `409 {code: "shared"}` "Brand holds something shared. Stop sharing
   it or move it out first." (`drive_guard`, in the change's batch).
 - **The Drive's places**: `GET /api/drive/places` → `{sections: [{space,
-  kind, name, people}], shared: [share]}`, read when the Drive is shown.
+  kind, name, people, path}], shared: [share + path]}`, read when the Drive
+  is shown. `path`: *Paths*.
   `sections` are Library (`kind` `library`, `space` `""`), the caller's My
   files (`private`, its id whether or not it is made yet) and their private
   libraries (`team`, with `people`). `shared` is what others shared with the
@@ -1251,8 +1286,13 @@ client holds one icon per `kind` and one viewer per `view`.
   kind and size; **Open**, **Copy link**, **Share…** (*Sharing a folder or a
   file*), delete; **Versions**, newest first, the first tagged "Current",
   every other with **Make current** and a download; **Used in**, or "No
-  document links to this file."; Where, Access and the SHA-256. On the
-  iPhone a tap opens the viewer, and the same is the viewer's Details sheet.
+  document links to this file."; Where, with **Copy path** (*Paths*), Access
+  and the SHA-256. On the iPhone a tap opens the viewer, and the same is the
+  viewer's Details sheet, where the path itself is what a tap copies.
+- **A right-click, or a long press**, on a file offers **Copy link** and
+  **Copy path**, on a folder **Copy path**, and so does one on a file a filter
+  found; on the Mac and in a browser a right-click beside the files copies the
+  path of the folder shown.
 - **Dropping files** on the window uploads into the folder shown: the pane
   is outlined with "Drop to upload to Brand". Dropping one file on a file's
   tile, its row or its Versions list is a new version of that file: the

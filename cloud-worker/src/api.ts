@@ -622,7 +622,7 @@ async function signedIn(
     // Where the Drive is: its sections and Shared with me (driveShares.ts).
     if (parts.length === 3 && parts[2] === "places") {
       if (method !== "GET") return methodNotAllowed();
-      return json(await drivePlaces(await dbOf(env), auth, await readTagList(env)));
+      return json(await drivePlaces(env, auth, await readTagList(env)));
     }
     // Drive files by their text, their tags, their kind and type (driveTags.ts).
     if (parts.length === 3 && parts[2] === "search") {

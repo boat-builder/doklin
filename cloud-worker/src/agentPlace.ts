@@ -39,24 +39,26 @@
 // agent is asked as itself, the same way: taken off a library, it stops
 // seeing it by its next command.
 //
-// A share is called what a Mac calls it (`candidates`,
-// engine/src/cloud/space.rs — change both): its name; its name and its
-// owner's when that name is taken where it sits; then a number. A private
-// library is nobody's, so the second of one name gets the number. A Mac
-// gives the names out in the order shares reach it and the worker in the
-// order they were made, so of two with one name a Mac may have the other one
-// first — `doklin ls "Shared with me"` says what each is called here, and
-// `doklin ls` what each private library is.
+// A share is called what a Mac calls it, and a private library by its name
+// (shownNames.ts). A Mac gives the names out in the order shares reach it and
+// the worker in the order they were made, so of two with one name a Mac may
+// have the other one first — `doklin ls "Shared with me"` says what each is
+// called here, and `doklin ls` what each private library is.
+//
+// The Drive has folders of its own in the same sections (agentDrive.ts). A
+// path that says it is there (`drive:Library/…`, layout.ts) is no document's,
+// and is refused with the command that takes it.
 
 import type { Auth } from "./auth";
 import { Refusal } from "./commit";
 import type { Env } from "./env";
 import { byName, pathProblem } from "./documents";
-import { LIBRARY_FOLDER, MAX_ITEM_NAME_LEN, MY_FILES_FOLDER, RESERVED_TOPS, SHARED_FOLDER } from "./layout";
+import { LIBRARY_FOLDER, MY_FILES_FOLDER, SHARED_FOLDER, inDrive } from "./layout";
 import type { FileList } from "./files";
 import { listDirectory } from "./members";
 import { splitName } from "./mount";
 import { withDb } from "./schema";
+import { driveShareNames, fileName, libraryNames, shownNames, type Taken } from "./shownNames";
 import { ensurePrivate, listOpenSpaces, sharedEnv, spaceEnv, type Where } from "./spaces";
 import { sharedWith } from "./driveShares";
 import { readTagList } from "./tagList";
@@ -106,20 +108,6 @@ export const reaches = (s: Section, dir: string): boolean =>
     ? same(s.share.dir, dir) || under(s.share.dir, dir)
     : same(s.mount, dir) || under(s.mount, dir);
 
-/** A name a file on a Mac can carry (`item_name`, engine/src/cloud/space.rs —
- *  change both). */
-function fileName(name: string): string {
-  const cleaned = name
-    .replace(/[/:\0\\]/g, "-")
-    .trim()
-    .replace(/^\.+|\.+$/g, "");
-  return cleaned === "" ? "Untitled" : [...cleaned].slice(0, MAX_ITEM_NAME_LEN).join("");
-}
-
-/** What is already called something in one folder: its folders, and its
- *  documents by their names without an extension. Lower-cased. */
-export type Taken = { folders: Set<string>; documents: Set<string> };
-
 /** What a section's own files take in the folder `dir` of it ("" its top),
  *  of the names that start the way one of `names` does — the only names a
  *  share called one of them is ever held against (`shownNames`). A
@@ -141,31 +129,6 @@ export async function takenIn(list: FileList, dir: string, names: readonly strin
   return taken;
 }
 
-/**
- * The name each share goes by in one folder, given in the order they were
- * made: a folder among the folders there, a document among the documents.
- */
-export function shownNames(
-  shares: readonly Pick<Space, "id" | "kind" | "name" | "owner">[],
-  taken: Taken,
-  ownerName: (id: string) => string,
-): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const s of shares) {
-    const among = s.kind === "document" ? taken.documents : taken.folders;
-    const base = fileName(s.name);
-    const owner = ownerName(s.owner);
-    const tries = [base, ...(owner ? [`${base} (${fileName(owner)})`] : [])];
-    let name = tries.find((t) => !among.has(t.toLowerCase()));
-    for (let n = 2; name === undefined; n += 1) {
-      if (!among.has(`${base} ${n}`.toLowerCase())) name = `${base} ${n}`;
-    }
-    among.add(name.toLowerCase());
-    names.set(s.id, name);
-  }
-  return names;
-}
-
 const noDatabase = (): Refusal => new Refusal(503, "this domain's database is not answering — try again in a moment");
 
 /** The folders a path can start with, as a sentence's list of choices:
@@ -185,6 +148,16 @@ const choices = (inside: string, teams: readonly string[], shared: string | null
 /** What a workspace agent is told of a path under My files or Shared with me. */
 const NOT_HERE = (mine: boolean): string =>
   `${mine ? `A workspace agent has no ${MY_FILES_FOLDER}` : "Nothing is shared with a workspace agent"}: it works in ${LIBRARY_FOLDER} and the private libraries it was added to — \`doklin ls\` lists them.`;
+
+/** What a command of the documents is told of a path that says it is the
+ *  Drive's (*Copy path* there): which of the Drive's commands take it. */
+const IN_DRIVE = (path: string, folder: boolean): string => {
+  const word = path.includes(" ") ? `"${path}"` : path;
+  const say = folder
+    ? `doklin drive ls ${word} lists it`
+    : `doklin drive get ${word} downloads it, and doklin drive info ${word} says what it is`;
+  return `${path} is in the Drive, not among the documents. The doklin drive commands take it: ${say} (doklin help drive).`;
+};
 
 /** What the folders of an older Doklin are called now. */
 const RENAMED: Record<string, string> = {
@@ -239,10 +212,11 @@ export class Places {
     return this.rows;
   }
 
-  private ownerName = async (id: string): Promise<string> => {
-    this.names ??= listDirectory(this.shared.env).then((all) => new Map((all ?? []).map((p) => [p.id, p.name])));
-    return (await this.names).get(id) ?? "";
-  };
+  /** Everyone's name, by id, read once a request. */
+  private people = (): Promise<Map<string, string>> =>
+    (this.names ??= listDirectory(this.shared.env).then((all) => new Map((all ?? []).map((p) => [p.id, p.name]))));
+
+  private ownerName = async (id: string): Promise<string> => (await this.people()).get(id) ?? "";
 
   /** The private libraries the agent is in, each at the folder it goes by: its
    *  name, and a number after it for the second of one name. Read from the
@@ -252,7 +226,7 @@ export class Places {
       const rows = await this.spaces();
       if (rows === null) return null;
       const teams = rows.filter((r) => r.kind === "team");
-      const names = shownNames(teams, { folders: new Set(RESERVED_TOPS), documents: new Set() }, () => "");
+      const names = libraryNames(teams);
       return teams.map(
         (t): Section => ({
           space: t.id,
@@ -377,6 +351,7 @@ export class Places {
   async at(path: string, folder = false): Promise<Section | "workspace" | "shared" | Refusal> {
     const trimmed = path.replace(/^\/+|\/+$/g, "");
     if (trimmed === "") return "workspace";
+    if (inDrive(trimmed) !== null) return new Refusal(400, IN_DRIVE(trimmed, folder || path.endsWith("/")));
     const problem = pathProblem(trimmed);
     if (problem) return new Refusal(400, problem);
     const segs = trimmed.split("/");
@@ -447,15 +422,7 @@ export class Places {
       // A shared file's row carries its tags, shown by the list.
       const tags = await readTagList(this.shared.env);
       const shares = await sharedWith(db, this.caller, { id: this.caller.agent?.id ?? this.caller.memberId, person: null, tags });
-      const asShares = shares.map((s) => ({ id: s.id, kind: "folder" as const, name: s.name, owner: s.owner }));
-      const empty = (): Taken => ({ folders: new Set(), documents: new Set() });
-      let names = shownNames(asShares, empty(), () => "");
-      // The owners' names are read only where one is needed: a name taken twice.
-      if (!shares.every((s) => same(names.get(s.id) ?? "", fileName(s.name)))) {
-        const owners = new Map<string, string>();
-        for (const s of shares) if (!owners.has(s.owner)) owners.set(s.owner, await this.ownerName(s.owner));
-        names = shownNames(asShares, empty(), (id) => owners.get(id) ?? "");
-      }
+      const names = await driveShareNames(shares, this.people);
       return shares.map((share) => ({ share, shown: names.get(share.id) ?? share.name }));
     })();
     return this.driveTops;

@@ -9,11 +9,11 @@
 
 import { createContext, useSyncExternalStore } from "react";
 import { backend } from "./backend";
-import type { DriveFile, DriveFolder, DriveLimits, DrivePlace, DrivePlaces, DriveShare, DriveUse } from "./drive";
+import type { DriveCrumb, DriveFile, DriveFolder, DriveLimits, DriveListing, DrivePlace, DrivePlaces, DriveShare, DriveUse } from "./drive";
 import type { Person } from "./docPeople";
 import type { DriveTarget } from "./driveLink";
 import { driveLinks } from "./driveLinks";
-import { NOTE_LINK_COPIED, SHARED_WITH_ME } from "./driveWords";
+import { NOTE_LINK_COPIED, notePathCopied, SHARED_WITH_ME } from "./driveWords";
 import type { TagDef } from "./tags";
 
 /** Where the Drive view is: a folder of a section (a Drive share is a
@@ -25,8 +25,9 @@ export type DriveSpot =
   | { at: "deleted"; inside?: { space: string; folder: DriveFolder } };
 
 /** Where a Drive share sits, as far as this window saw: the section and
- *  folder its owner keeps it in, or Shared with me. */
-export type ShareSeat = { space: string; folder: string } | "shared";
+ *  folder its owner keeps it in, with the way down to that folder (itself
+ *  the last, none at the top), or Shared with me. */
+export type ShareSeat = { space: string; folder: string; way: DriveCrumb[] } | "shared";
 
 export type DriveHeld = {
   root: string | null;
@@ -241,8 +242,8 @@ export const driveStore = {
   },
 
   /** The shares a folder's listing named: they sit in that folder. */
-  sawShares(shares: DriveShare[], seat: ShareSeat): void {
-    if (shares.length > 0) set(withShares(held.shares, held.seats, shares, seat));
+  sawShares(space: string, { shares, folder }: Pick<DriveListing, "shares" | "folder">): void {
+    if (shares.length > 0) set(withShares(held.shares, held.seats, shares, { space, folder: folder.id, way: wayInto(folder) }));
   },
 
   go(spot: DriveSpot, select: string | null = null): void {
@@ -331,6 +332,15 @@ export const driveStore = {
       driveStore.fail(e);
     }
   },
+
+  /** *Copy path*: the path (`drivePath`) on the clipboard, and the note that
+   *  says it. Nothing is waited for, so the write starts inside the click. */
+  copyPath(path: string): void {
+    navigator.clipboard.writeText(path).then(
+      () => driveStore.note(notePathCopied(path)),
+      (e) => driveStore.fail(e),
+    );
+  },
 };
 
 export function useDriveStore(): DriveHeld {
@@ -389,6 +399,18 @@ export function folderTrail(held: DriveHeld, space: string, folder: string): Dri
   return trail;
 }
 
+/** The way down to a folder as its listing says it, the folder itself the
+ *  last: none at a space's top. */
+export const wayInto = ({ id, name, trail }: DriveListing["folder"]): DriveCrumb[] => (id === "" ? [] : [...trail, { id, name }]);
+
+/** The way down to the folder a share sits in: by the folders held, which
+ *  are read again after a change, else as its listing said when the share
+ *  was seen (the folders inside a share are not held). */
+function seatWay(held: DriveHeld, seat: Exclude<ShareSeat, "shared">): DriveCrumb[] {
+  const trail = folderTrail(held, seat.space, seat.folder);
+  return trail.length > 0 ? trail : seat.way;
+}
+
 /** One step of the way to a spot, as the header's trail shows it. */
 export type TrailStep = { name: string; spot: DriveSpot };
 
@@ -405,7 +427,7 @@ export function trailTo(held: DriveHeld, space: string, within: { id: string; na
     const share = held.shares[space];
     if (seat === "shared" || !seat) steps.push({ name: sharedName, spot: { at: "shared" } });
     else {
-      steps.push(...trailTo(held, seat.space, folderTrail(held, seat.space, seat.folder), sharedName));
+      steps.push(...trailTo(held, seat.space, seatWay(held, seat), sharedName));
     }
     steps.push({ name: share?.name ?? "", spot: { at: "folder", space, folder: "" } });
   }
@@ -455,3 +477,37 @@ export function placeOf(held: DriveHeld, file: Pick<DriveFile, "space" | "folder
     .map((step) => step.name)
     .join(" / ");
 }
+
+/** The path of a space's top as an agent's `doklin drive` names it. A
+ *  section and what is in Shared with me say their own (`path`, GET places:
+ *  the worker names them, as two can have one name); a share that sits in a
+ *  folder is under it. */
+function topPath(held: DriveHeld, space: string): string | null {
+  const section = sectionOf(held, space);
+  if (section) return section.path ?? null;
+  const seat = held.seats[space];
+  const share = held.shares[space];
+  if (!seat || !share) return null;
+  if (seat === "shared") return held.places?.shared.find((s) => s.id === space)?.path ?? null;
+  const above = topPath(held, seat.space);
+  return above === null ? null : [above, ...seatWay(held, seat).map((f) => f.name), share.name].join("/");
+}
+
+/** What *Copy path* puts on the clipboard for something in the Drive:
+ *  `drive:Library/Brand/logo.svg`, and `drive:Library/Brand/` for a folder
+ *  (docs/drive.md, *Paths*). `way` is the names from the space's top down
+ *  to it, its own the last; none for a section or a share itself, whose
+ *  space it is. Null when the window cannot say: a share it has not seen,
+ *  or a worker from before the paths. The iPhone's is `DrivePath`
+ *  (ios/DoklinKit) — change both. */
+export function drivePath(held: DriveHeld, space: string, way: readonly string[], isFolder: boolean): string | null {
+  const top = topPath(held, space);
+  return top === null ? null : `${[top, ...way].join("/")}${isFolder ? "/" : ""}`;
+}
+
+/** A file's: `trail` is the way down to its folder. A shared file is its
+ *  share, whose path is the file's own. */
+export const driveFilePath = (held: DriveHeld, file: Pick<DriveFile, "space" | "name">, trail: readonly DriveCrumb[]): string | null =>
+  held.shares[file.space]?.kind === "file"
+    ? drivePath(held, file.space, [], false)
+    : drivePath(held, file.space, [...trail.map((f) => f.name), file.name], false);

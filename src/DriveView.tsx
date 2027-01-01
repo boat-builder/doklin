@@ -68,6 +68,8 @@ import {
 import { intoAttr } from "./DriveSidebar";
 import {
   DriveHostContext,
+  driveFilePath,
+  drivePath,
   driveStore,
   folderTrail,
   othersIn,
@@ -76,6 +78,7 @@ import {
   spaceName,
   trailTo,
   useDriveStore,
+  wayInto,
   type DriveHeld,
   type DriveHost,
   type DriveSpot,
@@ -88,6 +91,7 @@ import {
   CANCEL,
   CLEAR_FILTERS,
   COPY_LINK,
+  COPY_PATH,
   CREATE,
   DELETE,
   DETAILS_LABEL,
@@ -345,7 +349,7 @@ export default function Drive({
     try {
       const page = await drive.list(root, spot.space, spot.folder);
       if (turn !== reading.current) return;
-      driveStore.sawShares(page.shares, { space: spot.space, folder: spot.folder });
+      driveStore.sawShares(spot.space, page);
       setListing({ ...page, key: at });
       setListError(null);
     } catch (e) {
@@ -436,9 +440,12 @@ export default function Drive({
         type: "file",
         name: file.name,
         file,
-        place: trailTo(held, file.space, file.trail, SHARED_WITH_ME)
-          .map((step) => step.name)
-          .join(" / "),
+        found: {
+          trail: file.trail,
+          place: trailTo(held, file.space, file.trail, SHARED_WITH_ME)
+            .map((step) => step.name)
+            .join(" / "),
+        },
       }));
     }
     if (spot.at !== "folder" || !shown) return [];
@@ -514,12 +521,7 @@ export default function Drive({
       const top = { name: RECENTLY_DELETED, spot: { at: "deleted" } as DriveSpot };
       return spot.inside ? [top, { name: spot.inside.folder.name, spot }] : [top];
     }
-    const within =
-      spot.folder === ""
-        ? []
-        : shown
-          ? [...shown.folder.trail, { id: shown.folder.id, name: shown.folder.name }]
-          : folderTrail(held, spot.space, spot.folder).map(({ id, name }) => ({ id, name }));
+    const within = shown ? wayInto(shown.folder) : folderTrail(held, spot.space, spot.folder).map(({ id, name }) => ({ id, name }));
     return trailTo(held, spot.space, within, SHARED_WITH_ME);
   }, [held, spot, shown]);
 
@@ -1098,6 +1100,16 @@ export default function Drive({
     return [{ label: MOVE_TO, more: others.map((s) => ({ label: s.name, onClick: () => moveTo(which, { space: s.space, folder: "" }) })) }];
   };
 
+  /** What *Copy path* copies for a thing shown, null when nothing can say it. */
+  const pathOf = (item: DriveItem): string | null => {
+    if (item.type === "share") return drivePath(held, item.share.id, [], true);
+    const here = shown ? wayInto(shown.folder) : [];
+    return item.type === "folder"
+      ? drivePath(held, item.space, [...here.map((f) => f.name), item.name], true)
+      : driveFilePath(held, item.file, item.found?.trail ?? here);
+  };
+  const copyPathItem = (path: string | null) => (path === null ? [] : [{ label: COPY_PATH, onClick: () => driveStore.copyPath(path) }]);
+
   const menuFor = (item: DriveItem, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1120,12 +1132,9 @@ export default function Drive({
         one
           ? [
               { label: OPEN, onClick: () => open(item) },
-              ...(item.type === "file"
-                ? [
-                    { label: COPY_LINK, onClick: () => void driveStore.copyLink(item.file) },
-                    { label: DOWNLOAD, onClick: () => void download(item.file) },
-                  ]
-                : []),
+              ...(item.type === "file" ? [{ label: COPY_LINK, onClick: () => void driveStore.copyLink(item.file) }] : []),
+              ...copyPathItem(pathOf(item)),
+              ...(item.type === "file" ? [{ label: DOWNLOAD, onClick: () => void download(item.file) }] : []),
             ]
           : [],
         [
@@ -1157,7 +1166,10 @@ export default function Drive({
           ...(hereShare?.kind === "file" ? [] : [{ label: NEW_FOLDER, onClick: () => setNaming({ kind: "new" }) }]),
           { label: `${UPLOAD}…`, onClick: () => void pick() },
         ],
-        [{ label: REFRESH, onClick: () => void refresh() }],
+        [
+          ...(shown ? copyPathItem(drivePath(held, spot.space, wayInto(shown.folder).map((f) => f.name), true)) : []),
+          { label: REFRESH, onClick: () => void refresh() },
+        ],
       ],
     });
   };

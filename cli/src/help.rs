@@ -76,6 +76,8 @@ The Drive: files that are not documents (images, video, PDFs, exports)
   drive comment <file>         start a thread on a file       -m "…"
   drive reply <file> <thread>  answer a thread                -m "…"
   drive resolve <file> <thread> mark a thread done            [--reopen]
+A path that starts with drive:, as people copy it in the app, is one of these, not a
+document: drive:Library/Brand/logo.svg. The drive commands take it as it is.
 
 This Mac
   open [path or link…]         open files, folders or links here in the Doklin app; no login
@@ -399,6 +401,9 @@ A name with a space goes in quotes, as a shell needs: doklin ls "My files/Plans"
 A path with no section is refused. For Projects/plan, say which one you mean:
 Library/Projects/plan or "My files/Projects/plan".
 
+A path that starts with drive: is not a document's. It is in the Drive, which has
+the same sections (doklin help drive).
+
 A personal agent puts new work under My files/ unless its person says where it
 goes:
 
@@ -706,6 +711,11 @@ A folder may end in a slash. As a destination, the slash decides:
   …/Brand/        into the folder Brand, under the name it has
   …/Brand/a.svg   exactly this path
 A command that takes a file also takes its link (doklin drive link).
+
+A path copied in the app starts with drive:, which tells it from a document's:
+drive:Library/Brand/logo.svg, and drive:Library/Brand/ for a folder. Every drive
+command takes it as it is, and the same path without drive:. The commands for
+documents don't; doklin search --in drive:Library/Brand looks in the Drive alone.
 
 Looking
   drive ls [folder]             what a folder holds; with no folder, your sections
@@ -1113,7 +1123,9 @@ What matters here
     it with doklin tags add only when they agree (doklin help tags).
   · Files that are not documents (images, video, PDFs, exports) go in the Drive,
     with doklin drive put (doklin help drive). Replace one with --if-rev, the
-    version you got, and make a download address only when asked.
+    version you got, and make a download address only when asked. A path you
+    are given that starts with drive: is there, not among the documents: the
+    doklin drive commands take it as it is.
   · Publishing makes a document readable by anyone. Do it only when asked
     (doklin help publishing).
   · A diagram is a ```svg drawing you place by hand, in the theme's colours —

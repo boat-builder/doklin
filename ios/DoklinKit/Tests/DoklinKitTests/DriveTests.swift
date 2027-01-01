@@ -58,6 +58,58 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(listing.next, .string("abc"))
     }
 
+    /// *Copy path*: what the worker calls each place, then the folders down
+    /// to the thing and its name (`drivePath`, src/driveStore.ts).
+    func testWhatCopyPathCopies() throws {
+        func share(_ id: String, _ kind: String, _ name: String, _ more: String = "") -> String {
+            """
+            {"id":"\(id)","kind":"\(kind)","name":"\(name)","by":"m1","owner":"m1","people":["m2"]\(more)}
+            """
+        }
+        func file(in space: String, _ name: String) throws -> DriveFile {
+            let json = fileJSON.replacingOccurrences(of: "\"space\":\"\"", with: "\"space\":\"\(space)\"")
+                .replacingOccurrences(of: "logo.svg", with: name)
+            return try JSONDecoder().decode(DriveFile.self, from: Data(json.utf8))
+        }
+        func seen(_ json: String) throws -> DriveShare { try JSONDecoder().decode(DriveShare.self, from: Data(json.utf8)) }
+        let answer = """
+            {"sections":[{"space":"","kind":"library","name":"Library","people":[],"path":"drive:Library"},
+                         {"space":"p-1","kind":"private","name":"My files","people":["m1"],"path":"drive:My files"},
+                         {"space":"t-1","kind":"team","name":"Founders","people":["m1"],"path":"drive:Founders 2"}],
+             "shared":[\(share("s-kit", "folder", "Kit", ",\"path\":\"drive:Shared with me/Kit (Maya)\"")),
+                       \(share("s-one", "file", "one.pdf", ",\"path\":\"drive:Shared with me/one.pdf\""))]}
+            """
+        let places = try JSONDecoder().decode(DrivePlaces.self, from: Data(answer.utf8))
+        let work = DriveCrumb(id: "d1", name: "Work")
+        let shares = try [
+            "s-kit": places.shared[0], "s-one": places.shared[1],
+            "s-mine": seen(share("s-mine", "folder", "Posters")), "s-pdf": seen(share("s-pdf", "file", "price.pdf")),
+        ]
+        let seats: [String: DriveSeat] = [
+            "s-kit": .shared, "s-one": .shared, "s-mine": .folder(space: "p-1", folder: "d1", way: [work]),
+            "s-pdf": .folder(space: "s-mine", folder: "", way: []),
+        ]
+        let paths = DrivePath(places: places, shares: shares, seats: seats)
+        XCTAssertEqual(try paths.of(file(in: "", "logo.svg"), trail: [DriveCrumb(id: "d2", name: "Brand")]), "drive:Library/Brand/logo.svg")
+        XCTAssertEqual(paths.of(space: "", way: ["Brand"], isFolder: true), "drive:Library/Brand/")
+        XCTAssertEqual(try paths.of(file(in: "t-1", "a.png"), trail: []), "drive:Founders 2/a.png", "the worker's name for it")
+        XCTAssertEqual(try paths.of(file(in: "s-kit", "a.png"), trail: [work]), "drive:Shared with me/Kit (Maya)/Work/a.png")
+        XCTAssertEqual(try paths.of(file(in: "s-one", "one.pdf"), trail: []), "drive:Shared with me/one.pdf", "a shared file is its share")
+        XCTAssertEqual(paths.of(space: "s-mine", way: [], isFolder: true), "drive:My files/Work/Posters/")
+        XCTAssertEqual(try paths.of(file(in: "s-pdf", "price.pdf"), trail: []), "drive:My files/Work/Posters/price.pdf")
+        XCTAssertNil(try paths.of(file(in: "s-other", "a.png"), trail: []), "a share this app has not seen")
+
+        // A worker from before the paths: nothing is offered.
+        let before = answer.replacingOccurrences(of: #","path":"[^"]*""#, with: "", options: .regularExpression)
+        let old = try DrivePath(places: JSONDecoder().decode(DrivePlaces.self, from: Data(before.utf8)), shares: shares, seats: seats)
+        for space in ["", "p-1", "s-kit", "s-mine"] { XCTAssertNil(old.of(space: space, way: [], isFolder: true), space) }
+
+        // The way down to a folder is its trail and itself; a section's top has none.
+        func here(_ json: String) throws -> [String] { try JSONDecoder().decode(DriveHere.self, from: Data(json.utf8)).way.map(\.name) }
+        XCTAssertEqual(try here(#"{"id":"","name":"Library","trail":[]}"#), [])
+        XCTAssertEqual(try here(#"{"id":"d3","name":"Logos","trail":[{"id":"d2","name":"Brand"}]}"#), ["Brand", "Logos"])
+    }
+
     func testAnUploadJobReads() throws {
         let job = """
             {"id":"u-1","space":"","folder":"","name":"a.png","path":"/x/a.png","size":200,"mtime":1,"keepBoth":false,
