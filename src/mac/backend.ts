@@ -39,6 +39,7 @@ import {
   type FileClipboard,
   type FileClipboardPayload,
   type FileMatches,
+  type History,
   type Versions,
   type LeftBehind,
   type LocalFiles,
@@ -96,7 +97,7 @@ import {
   viewFileOf,
 } from "../metaFile";
 import type { DocFacts } from "../tags";
-import type { DeletedFile, FileHistory, SnapshotMeta, StoreInfo, VersionsStatus } from "../versions";
+import type { DeletedFile, FileHistory, SnapshotMeta, StoreInfo, VersionAt, VersionsStatus } from "../versions";
 
 /** Hear one of the Rust side's events until the answer is called. */
 function on<T>(event: string, cb: (payload: T) => void): Unsubscribe {
@@ -440,9 +441,8 @@ const documents: Documents = {
     more: 0,
   }),
   searchByCase: true,
-  // The engine says them by workspace-relative path.
-  facts: async (root) =>
-    new Map(Object.entries(await invoke<Record<string, DocFacts>>("cloud_facts", { root })).map(([rel, f]) => [`${root}/${rel}`, f])),
+  facts: (root, path) => invoke<DocFacts | null>("cloud_facts_of", { root, path }),
+  writtenAt: (rev) => (rev as unknown as FileSnapshot).mtime_ms,
 };
 
 /* ---------- The file clipboard (`FileClipboard` in lib.rs) ---------- */
@@ -605,6 +605,20 @@ const shares: CloudShares = {
 
 /* ---------- Version history (src-tauri/src/versions.rs) ---------- */
 
+/** A version as the engine takes one back (`VersionAt`): the rest of its row
+ *  stays here. */
+const versionAt = ({ ts, hash, path, kept }: VersionAt): VersionAt => ({ ts, hash, path, kept });
+
+const history: History = {
+  keeps: () => true,
+  list: (path) => invoke<FileHistory>("versions_history", { path, here: false }),
+  here: (path) => invoke<FileHistory>("versions_history", { path, here: true }),
+  read: (root, version) => invoke("versions_read", { root, version: versionAt(version) }),
+  name: (root, version, current, name) => invoke("versions_name", { root, version: versionAt(version), current, name }),
+  restore: async (root, path, version) =>
+    (await invoke<{ replaced: VersionAt | null }>("versions_restore_file", { root, path, version: versionAt(version) })).replaced,
+};
+
 const versionsStatuses = statusLists<VersionsStatus>();
 
 const versions: Versions = {
@@ -613,24 +627,7 @@ const versions: Versions = {
   onApplied: (cb) => on("versions-applied", cb),
   onProgress: (cb) => on("versions-progress", cb),
   snapshots: async (root) => listOf<SnapshotMeta>(await invoke<unknown>("versions_snapshots", { root })),
-  captureNow: (root, opts = {}) =>
-    invoke("versions_capture_now", { root, reason: opts.reason ?? null, label: opts.label ?? null }),
-  setPinned: (root, ts, pinned, label) =>
-    invoke("versions_set_pinned", { root, ts, pinned, label: label ?? null }),
   setEnabled: (enabled) => invoke("versions_set_enabled", { enabled }),
-  history: async (path) =>
-    (await invoke<FileHistory | null>("versions_history", { path })) ?? { root: "", currentHash: null, versions: [] },
-  read: (root, hash) => invoke("versions_read", { root, hash }),
-  diff: (root, opts = {}) =>
-    invoke("versions_diff", { root, path: opts.path ?? null, from: opts.from ?? null, to: opts.to ?? null }),
-  restoreFile: (root, path, opts = {}) =>
-    invoke("versions_restore_file", {
-      root,
-      path,
-      ts: opts.ts ?? null,
-      hash: opts.hash ?? null,
-      text: opts.text ?? null,
-    }),
   snapshotDiff: (root, ts) => invoke("versions_snapshot_diff", { root, ts }),
   deleted: async (root) => listOf<DeletedFile>(await invoke<unknown>("versions_deleted", { root })),
   restoreSnapshot: (root, ts, paths) => invoke("versions_restore_snapshot", { root, ts, paths: paths ?? null }),
@@ -650,6 +647,13 @@ const shows: Shows = {
 };
 
 /* ---------- Windows ---------- */
+
+/** A menu item chosen with this window in front: every window hears it, and
+ *  which one was (`tell_front` in lib.rs). */
+const chosenHere = (event: string, cb: () => void) =>
+  on<string>(event, (label) => {
+    if (label === getCurrentWindow().label) cb();
+  });
 
 const windows: Windows = {
   init: () => invoke<WindowInit>("take_window_init"),
@@ -680,18 +684,10 @@ const windows: Windows = {
         void invoke("quit_flush_ack");
       }
     }),
-  onAddTag: (cb) =>
-    on<string>("menu-add-tag", (label) => {
-      if (label === getCurrentWindow().label) cb();
-    }),
-  onCopyAsMarkdown: (cb) =>
-    on<string>("menu-copy-markdown", (label) => {
-      if (label === getCurrentWindow().label) cb();
-    }),
-  onNewLibrary: (cb) =>
-    on<string>("menu-new-library", (label) => {
-      if (label === getCurrentWindow().label) cb();
-    }),
+  onAddTag: (cb) => chosenHere("menu-add-tag", cb),
+  onCopyAsMarkdown: (cb) => chosenHere("menu-copy-markdown", cb),
+  onNewLibrary: (cb) => chosenHere("menu-new-library", cb),
+  onVersionHistory: (cb) => chosenHere("menu-version-history", cb),
   startDragging: () => void getCurrentWindow().startDragging(),
   toggleMaximize: () => void getCurrentWindow().toggleMaximize(),
 };
@@ -1116,6 +1112,7 @@ export const macBackend: Backend = {
   integrations,
   webhooks,
   shares,
+  history,
   versions,
   shows,
   windows,

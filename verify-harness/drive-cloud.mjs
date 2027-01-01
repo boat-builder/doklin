@@ -1070,45 +1070,21 @@ step(
 await page.keyboard.press("Escape");
 await poll(async () => (await dialog("Cloud").count()) === 0);
 
-/* 18 — history: the one thing only a connected workspace puts on the rail —
-   a version another Mac mirrored, read like a local one and restored as the
-   new current state. That is
-   the whole of it: the file list carries no history to fall back on, and
-   nothing here asks it for a revision. drive-versions.mjs walks the rail
+/* 18 — history in a connected workspace: the versions the domain keeps, with
+   who made each, and one another Mac mirrored, both read where the document
+   is and put back by what names them. drive-versions.mjs walks the rail
    itself; this is the part a folder on its own never has. */
 await page.evaluate(() => {
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
+  const at = (days, hour) => midnight.getTime() - days * 86400000 + hour * 3600000;
   window.__versions.histories["/docs/Library/other.md"] = {
     root: "/docs/Library",
-    currentHash: "a".repeat(64),
+    partial: false,
     versions: [
-      {
-        ts: midnight.getTime() + 9 * 3600000,
-        hash: "a".repeat(64),
-        size: 30,
-        by: "Test Mac",
-        reason: "closing",
-        label: null,
-        pinned: false,
-        restoredFrom: null,
-        path: "other.md",
-        source: "local",
-        current: true,
-      },
-      {
-        ts: midnight.getTime() - 86400000 + 16 * 3600000,
-        hash: "f".repeat(64),
-        size: 25,
-        by: "Sherin's iMac",
-        reason: "interval",
-        label: null,
-        pinned: false,
-        restoredFrom: null,
-        path: "other.md",
-        source: "cloud",
-        current: false,
-      },
+      window.__keptVersion(at(0, 9), "a".repeat(64), "m-owner", 2, { current: true }),
+      window.__keptVersion(at(1, 17), "b".repeat(64), "m-bob", 1),
+      window.__version(at(1, 16), "f".repeat(64), { device: "Sherin's iMac", source: "cloud" }),
     ],
   };
   window.__versions.blobs["f".repeat(64)] = "# Other\n\nwritten on the iMac\n";
@@ -1116,39 +1092,30 @@ await page.evaluate(() => {
 await page.locator('[data-tree-path="/docs/Library/other.md"]').click({ button: "right" });
 await poll(async () => (await page.locator(".sidebar-menu-item", { hasText: "Version history" }).count()) === 1);
 await page.locator(".sidebar-menu-item", { hasText: "Version history" }).click();
-await poll(async () => (await tid("history-rail").count()) === 1);
-await poll(async () => (await page.locator('[data-source="cloud"]').count()) === 1);
-const whereHistoryLives = await tid("history-trust").textContent();
+await poll(async () => (await tid("history-version").count()) === 3);
+const historyRows = (await tid("history-version").allInnerTexts()).map((t) => t.replace(/\n/g, " "));
 
-// It says which Mac and why, reads through the version store like any other
-// version, compares — and restores by TEXT, because the local store never
-// saw those bytes.
 const mirrored = page.locator('[data-source="cloud"]');
-const mirroredRow = await mirrored.textContent();
-await mirrored.click();
+await mirrored.locator(".history-version-pick").click();
 await poll(async () => (await tid("version-preview").innerText()).includes("written on the iMac"));
 const mirroredRead = await lastVersionCall("versions_read");
-const mirroredComparable = (await tid("show-changes").count()) === 1;
+await poll(async () => tid("restore-version").isEnabled());
 await tid("restore-version").click();
 await poll(
   async () => (await page.evaluate(() => window.__fs.get("/docs/Library/other.md"))) === "# Other\n\nwritten on the iMac\n",
 );
 const cloudRestore = await lastVersionCall("versions_restore_file");
 step(
-  "history: another Mac's version rides the same rail, read where it lives and restored by its text",
-  // The merge itself happens in Rust (versions_history walks both stores
-  // there), so what the frontend can be held to is the rows and how each reads.
-  whereHistoryLives.includes("1 here · 1 in the cloud") &&
-    mirroredRow.includes("Sherin's iMac") &&
-    mirroredRead.args.hash === "f".repeat(64) &&
-    mirroredComparable &&
-    cloudRestore.args.hash === null &&
-    cloudRestore.args.text === "# Other\n\nwritten on the iMac\n" &&
-    // The file list is out of the history business entirely.
-    (await page.evaluate(() =>
-      window.__cloud.calls.every((c) => c.cmd !== "cloud_history" && c.cmd !== "cloud_revision"),
-    )),
-  `${whereHistoryLives} / ${mirroredRow}`,
+  "history: the domain's versions say who made each, and another Mac's rides the same rail, read and restored by what names it",
+  // The list is made in Rust (versions_history brings them together), so
+  // what the frontend can be held to is the rows and how each reads.
+  / You Now /.test(historyRows[0]) &&
+    / Bob /.test(historyRows[1]) &&
+    / On Sherin's iMac /.test(historyRows[2]) &&
+    mirroredRead.args.root === "/docs/Library" &&
+    mirroredRead.args.version.hash === "f".repeat(64) &&
+    JSON.stringify(cloudRestore.args.version) === JSON.stringify(mirroredRead.args.version),
+  historyRows.join(" | "),
 );
 await page.screenshot({ path: SHOTS + "cloud-05-history.png" });
 await page.locator(".history-rail-close").click();

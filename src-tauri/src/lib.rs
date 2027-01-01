@@ -172,6 +172,10 @@ const ADD_TAG_MENU_ID: &str = "doklin-add-tag";
 /// what is selected in its note as markdown source (src/clipboard.ts).
 #[cfg(target_os = "macos")]
 const COPY_MARKDOWN_MENU_ID: &str = "doklin-copy-markdown";
+/// The File menu's *Version History* (macOS-only): the focused window shows
+/// its open document's versions, or puts them away (src/HistoryRail.tsx).
+#[cfg(target_os = "macos")]
+const VERSION_HISTORY_MENU_ID: &str = "doklin-version-history";
 /// The File menu's *New Private Library…* (macOS-only): the focused window
 /// opens the dialog that makes one in its workspace (src/LibraryDialog.tsx).
 #[cfg(target_os = "macos")]
@@ -1572,6 +1576,17 @@ fn focus_next_window(window: tauri::Window, app: AppHandle, backward: bool) {
     });
 }
 
+/// macOS-only: a menu item that is the front window's to answer. Every
+/// window hears `event`; the one it names acts (`chosenHere`,
+/// src/mac/backend.ts).
+#[cfg(target_os = "macos")]
+fn tell_front(app: &AppHandle, event: &str) {
+    let front = app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false));
+    if let Some(win) = front {
+        let _ = app.emit(event, win.label().to_string());
+    }
+}
+
 /// macOS-only: the default app menu, but with the predefined Quit item swapped
 /// for a custom one (same title, same ⌘Q accelerator). The predefined item
 /// invokes `NSApp terminate:` directly, which tears the process down without
@@ -1635,7 +1650,9 @@ fn build_app_menu<R: tauri::Runtime>(handle: &AppHandle<R>) -> tauri::Result<Men
     }
 
     // File → New Private Library…, first: the window hears the menu event
-    // (`onNewLibrary`) and says why when its workspace cannot have one.
+    // (`onNewLibrary`) and says why when its workspace cannot have one. Then
+    // Version History. Its key is the menu's, as Copy as Markdown's is below,
+    // and has a ⇧ because ⌥⌘H is the app menu's Hide Others.
     for kind in menu.items()? {
         let Some(submenu) = kind.as_submenu() else { continue };
         if submenu.text().ok().as_deref() != Some("File") {
@@ -1646,6 +1663,17 @@ fn build_app_menu<R: tauri::Runtime>(handle: &AppHandle<R>) -> tauri::Result<Men
             0,
         )?;
         submenu.insert(&PredefinedMenuItem::separator(handle)?, 1)?;
+        submenu.insert(
+            &MenuItem::with_id(
+                handle,
+                VERSION_HISTORY_MENU_ID,
+                "Version History",
+                true,
+                Some("CmdOrCtrl+Alt+Shift+H"),
+            )?,
+            2,
+        )?;
+        submenu.insert(&PredefinedMenuItem::separator(handle)?, 3)?;
         break;
     }
 
@@ -1958,32 +1986,13 @@ pub fn run() {
                     let _ = win.close();
                 }
             } else if event.id() == ADD_TAG_MENU_ID {
-                // Every window hears it; the one it names acts.
-                if let Some(win) = app
-                    .webview_windows()
-                    .into_values()
-                    .find(|w| w.is_focused().unwrap_or(false))
-                {
-                    let _ = app.emit("menu-add-tag", win.label().to_string());
-                }
+                tell_front(app, "menu-add-tag");
             } else if event.id() == NEW_LIBRARY_MENU_ID {
-                // As Add Tag…: the window in front opens the dialog.
-                if let Some(win) = app
-                    .webview_windows()
-                    .into_values()
-                    .find(|w| w.is_focused().unwrap_or(false))
-                {
-                    let _ = app.emit("menu-new-library", win.label().to_string());
-                }
+                tell_front(app, "menu-new-library");
+            } else if event.id() == VERSION_HISTORY_MENU_ID {
+                tell_front(app, "menu-version-history");
             } else if event.id() == COPY_MARKDOWN_MENU_ID {
-                // As Add Tag…: the window in front copies.
-                if let Some(win) = app
-                    .webview_windows()
-                    .into_values()
-                    .find(|w| w.is_focused().unwrap_or(false))
-                {
-                    let _ = app.emit("menu-copy-markdown", win.label().to_string());
-                }
+                tell_front(app, "menu-copy-markdown");
             }
         });
     }

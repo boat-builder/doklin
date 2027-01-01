@@ -14,27 +14,29 @@ export function LeaseBanner({ lease, onTakeOver }: { lease: LeaseHolder; onTakeO
   useEffect(() => setTaking(false), [lease.deviceId, lease.path]);
   return (
     <div className="version-banner lease-banner" data-testid="lease-banner" role="status">
-      <span className="version-banner-text" data-testid="lease-banner-text">
-        {leaseLine(lease)}
-      </span>
-      <span className="version-banner-actions">
-        <button
-          className="version-banner-btn"
-          data-testid="lease-take-over"
-          disabled={taking}
-          title={
-            lease.own
-              ? "Edit here instead — the other device goes view-only"
-              : `Edit here instead — ${lease.name}'s copy goes view-only`
-          }
-          onClick={() => {
-            setTaking(true);
-            onTakeOver();
-          }}
-        >
-          {taking ? "Taking over…" : "Take over"}
-        </button>
-      </span>
+      <div className="version-banner-row">
+        <span className="version-banner-text" data-testid="lease-banner-text">
+          {leaseLine(lease)}
+        </span>
+        <span className="version-banner-actions">
+          <button
+            className="version-banner-btn"
+            data-testid="lease-take-over"
+            disabled={taking}
+            title={
+              lease.own
+                ? "Edit here instead — the other device goes view-only"
+                : `Edit here instead — ${lease.name}'s copy goes view-only`
+            }
+            onClick={() => {
+              setTaking(true);
+              onTakeOver();
+            }}
+          >
+            {taking ? "Taking over…" : "Take over"}
+          </button>
+        </span>
+      </div>
     </div>
   );
 }

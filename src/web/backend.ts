@@ -2,8 +2,8 @@
 // the workspace this page holds (workspace.ts). No Tauri, and no group for
 // what a browser has none of: a copy of the workspace to sync, set up or
 // disconnect, the domain's upkeep (but the worker's update, worker.ts),
-// windows of its own, files on this computer, untitled notes, version
-// history, an updater. What it has that a Mac has not is a sign-in to end
+// windows of its own, files on this computer, untitled notes, a store of
+// versions, an updater. What it has that a Mac has not is a sign-in to end
 // (`session`).
 //
 // Here a document is stored copies named by a file list: the note, the html
@@ -57,6 +57,7 @@ import { bannerAsk, showBanners } from "./banners";
 import { followLink, linkTo, ownLink, takeLink } from "./address";
 import { boardsOf } from "./boards";
 import { driveOf } from "./drive";
+import { historyOf } from "./history";
 import { browserHistory } from "./steps";
 import { mintAgentLogin, mintDeviceCode, mintInvite } from "./codes";
 import { Refused, ask, askJson, deviceId } from "./http";
@@ -241,7 +242,11 @@ function documentsOf(ws: Workspace, saving: Saving): Documents {
     // The worker searches a lower-cased mirror.
     searchByCase: false,
     searchesDrive: true,
-    facts: async () => ws.facts(),
+    async facts(_root, path) {
+      const facts = ws.facts(path);
+      const typed = saving.typedAt(path);
+      return typed === null ? facts : { ...(facts ?? { created: typed, createdBy: ws.me }), edited: typed, editedBy: ws.me };
+    },
   };
 }
 
@@ -686,6 +691,7 @@ export function webBackend(ws: Workspace, saving: Saving): Backend {
       read: () => askJson<UsageAnswer>("GET", "/api/usage"),
     },
     shares: sharesOf(ws, saving),
+    history: historyOf(ws, saving),
     session,
     shows,
     bannerAsk: bannerAsk(),

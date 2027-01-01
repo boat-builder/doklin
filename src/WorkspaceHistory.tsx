@@ -12,9 +12,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDismiss } from "./dismiss";
-import { groupByDay, isRecent, timeLabel } from "./HistoryRail";
+import { groupByDay, isRecent, timeLabel } from "./historyWords";
 import {
-  versionReasonWord,
+  snapshotReasonWord,
   type RestoreReport,
   type SnapshotDiff,
   type SnapshotMeta,
@@ -269,7 +269,7 @@ export default function WorkspaceHistory({
                               </span>
                             )}
                             <span className="history-version-meta">
-                              {versionReasonWord({ reason: row.reason, source: "local" })}
+                              {snapshotReasonWord(row.reason)}
                             </span>
                           </button>
                         </li>

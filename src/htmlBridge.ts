@@ -1307,7 +1307,7 @@ const BRIDGE_SCRIPT = String.raw`
     if (e.code === "Backquote" && e.metaKey) return e.shiftKey ? "previous-window" : "next-window";
     if (e.code === "Backslash" && e.shiftKey) return "split";
     if (k === "\\") return "sidebar";
-    if (e.code === "KeyH" && e.altKey) return "history";
+    if (e.code === "KeyH" && e.altKey && e.shiftKey) return "history";
     if (e.code === "Equal" || e.code === "NumpadAdd") return "zoom-in";
     if (e.code === "Minus" || e.code === "NumpadSubtract") return "zoom-out";
     if (e.code === "Digit0" || e.code === "Numpad0") return "zoom-reset";

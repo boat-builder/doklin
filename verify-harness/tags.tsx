@@ -17,6 +17,7 @@ import {
   SaveConflict,
   type Backend,
   type Cloud,
+  type CloudAppliedEvent,
   type CloudStatus,
   type DocumentChange,
   type Documents,
@@ -222,7 +223,7 @@ const documents: Documents = {
     return { files: out, more: 0 };
   },
   searchByCase: true,
-  facts: async () => new Map(facts),
+  facts: async (_root, path) => facts.get(path) ?? null,
 };
 
 let clip: FileClipboardPayload | null = null;
@@ -285,6 +286,9 @@ const tell = () => {
 };
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const tagCalls: unknown[] = [];
+// What a sync wrote here, told as it is done.
+const appliedListeners = new Set<(e: CloudAppliedEvent) => void>();
+
 const cloud = new Proxy({} as Cloud, {
   get: (_, name: string) => {
     if (name === "status") return async () => statusNow();
@@ -292,6 +296,12 @@ const cloud = new Proxy({} as Cloud, {
       return (cb: (statuses: CloudStatus[]) => void) => {
         statusListeners.add(cb);
         return () => statusListeners.delete(cb);
+      };
+    }
+    if (name === "onApplied") {
+      return (cb: (e: CloudAppliedEvent) => void) => {
+        appliedListeners.add(cb);
+        return () => appliedListeners.delete(cb);
       };
     }
     if (name.startsWith("on")) return () => () => {};
@@ -372,9 +382,11 @@ window.__tags = {
   tags: () => tags,
   // Each change of the list, in order.
   tagCalls: () => tagCalls,
-  // A document's automatic tags, as its workspace's lists say them.
+  // A document's automatic tags, as its workspace's lists say them, from the
+  // sync that brought them.
   facts(path: string, said: DocFacts) {
     facts.set(path, said);
+    for (const cb of appliedListeners) cb({ root: ROOT, paths: [path] });
   },
   // The folder is no longer a connected workspace's.
   disconnect() {

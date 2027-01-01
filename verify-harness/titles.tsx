@@ -209,7 +209,7 @@ const documents: Documents = {
     return { files: out, more: 0 };
   },
   searchByCase: true,
-  facts: async () => new Map(),
+  facts: async () => null,
 };
 
 let clip: FileClipboardPayload | null = null;
