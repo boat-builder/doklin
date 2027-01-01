@@ -1,5 +1,6 @@
 import DoklinKit
 import SwiftUI
+import UIKit
 
 /// Where something moves to: a folder ("" the top) of a section, and what
 /// that section is called.
@@ -186,14 +187,61 @@ struct DriveShareTarget: Identifiable {
     }
 }
 
-/// A row's menu: Open, then Rename, Share… where it is offered, Move to
-/// and Delete, for whoever may change things here.
+/// *Copy link* and *Copy path* of something in the Drive, in a menu, as a
+/// document's are (`CopyItems`). A file has both; a folder has a path alone.
+/// The link is what a note is given to link to the file; the path is what an
+/// agent's `doklin drive` takes (`DrivePath`).
+struct DriveCopyItems: View {
+    let workspace: Workspace
+    /// The file whose link is copied, or nil for a folder.
+    let file: DriveFile?
+    let path: String?
+
+    @Environment(Toaster.self) private var toaster
+
+    var body: some View {
+        if let file {
+            Button {
+                copyLink(file)
+            } label: {
+                Label(DriveWords.copyLink, systemImage: "link")
+            }
+            .accessibilityIdentifier("drive-copy-link")
+        }
+        if let path {
+            Button {
+                UIPasteboard.general.string = path
+                toaster.show(DriveWords.notePathCopied(path))
+            } label: {
+                Label(DriveWords.copyPath, systemImage: "doc.on.clipboard")
+            }
+            .accessibilityIdentifier("drive-copy-path")
+        }
+    }
+
+    private func copyLink(_ file: DriveFile) {
+        let (client, toaster) = (workspace.drive.client, toaster)
+        Task {
+            do {
+                UIPasteboard.general.string = try await client.copyLink(file.current, pinned: false)
+                toaster.show(DriveWords.noteLinkCopied)
+            } catch {
+                toaster.show(DriveModel.words(error), tone: .error)
+            }
+        }
+    }
+}
+
+/// A row's menu: Open, Copy link and Copy path, then Rename, Share… where it
+/// is offered, Move to and Delete, for whoever may change things here.
 struct DriveItemMenu: View {
     let item: DriveItem
     let workspace: Workspace
     let acting: DriveActing
     /// What *Share…* opens on, or nil where nothing is shared on its own.
     let share: DriveShareTarget?
+    /// What *Copy path* copies, or nil where nothing can say it.
+    let path: String?
     let open: () -> Void
     /// Delete it, where this person may.
     var delete: (() -> Void)?
@@ -202,6 +250,7 @@ struct DriveItemMenu: View {
         Button(action: open) {
             Label(DriveWords.open, systemImage: item.asFile == nil ? "folder" : "eye")
         }
+        DriveCopyItems(workspace: workspace, file: item.asFile, path: path)
         if workspace.may("work") {
             Button {
                 acting.rename(item)

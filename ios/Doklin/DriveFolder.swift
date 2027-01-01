@@ -242,7 +242,7 @@ struct DriveFolderScreen: View {
 
     private func read() async {
         await model.read()
-        desk.saw(model.shares, at: .folder(space: space, folder: folder))
+        if let here = model.here { desk.saw(model.shares, at: .folder(space: space, folder: folder, way: here.way)) }
     }
 
     private func refresh() async {
@@ -697,6 +697,7 @@ struct DriveFolderScreen: View {
         DriveItemMenu(
             item: item, workspace: workspace, acting: acting,
             share: DriveShareTarget.of(item, here: here, workspace: workspace, desk: desk),
+            path: desk.path(of: item, way: model.here?.way ?? [], in: workspace.drive),
             open: { open(item, among: items) },
             delete: {
                 Task {

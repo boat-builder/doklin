@@ -92,13 +92,6 @@ struct DriveUsedAsk: Identifiable {
 @MainActor
 @Observable
 final class DriveDesk {
-    /// Where a Drive share sits, as far as this app saw: the folder its
-    /// owner keeps it in, or Shared with me.
-    enum Seat: Equatable {
-        case shared
-        case folder(space: String, folder: String)
-    }
-
     struct DeletedCount: Equatable {
         let count: Int
         /// A section's first page was not all of it.
@@ -117,7 +110,7 @@ final class DriveDesk {
 
     /// The Drive shares seen, by id, and where each sits.
     private(set) var shares: [String: DriveShare] = [:]
-    private(set) var seats: [String: Seat] = [:]
+    private(set) var seats: [String: DriveSeat] = [:]
     /// How many things are in Recently deleted, over every section. Nil
     /// until read.
     private(set) var deleted: DeletedCount?
@@ -151,7 +144,7 @@ final class DriveDesk {
     /* ---------- Shares and who can open what ---------- */
 
     /// The shares a listing or the places named: they sit at `seat`.
-    func saw(_ more: [DriveShare], at seat: Seat) {
+    func saw(_ more: [DriveShare], at seat: DriveSeat) {
         for share in more {
             if shares[share.id] != share { shares[share.id] = share }
             if seats[share.id] != seat { seats[share.id] = seat }
@@ -173,10 +166,31 @@ final class DriveDesk {
         guard let share = shares[space] else { return [] }
         // Whoever has the place it sits in can open it too.
         var above: [String] = []
-        if case .folder(let seat, _)? = seats[space] { above = drive.place(seat)?.people ?? [] }
+        if case .folder(let seat, _, _)? = seats[space] { above = drive.place(seat)?.people ?? [] }
         var ids: [String] = []
         for id in [share.owner] + above + share.people where !id.isEmpty && id != names.me && !ids.contains(id) { ids.append(id) }
         return ids.map(names.plain)
+    }
+
+    /* ---------- Copy path ---------- */
+
+    /// What *Copy path* copies for a file, `trail` the way down to its
+    /// folder (`DrivePath`).
+    func path(of file: DriveFile, trail: [DriveCrumb], in drive: DriveModel) -> String? {
+        paths(drive).of(file, trail: trail)
+    }
+
+    /// What it copies for a row of the folder `way` leads to.
+    func path(of item: DriveItem, way: [DriveCrumb], in drive: DriveModel) -> String? {
+        switch item {
+        case .folder(let folder, let space): paths(drive).of(space: space, way: way.map(\.name) + [folder.name], isFolder: true)
+        case .share(let share): paths(drive).of(space: share.id, way: [], isFolder: true)
+        case .file(let file, _): path(of: file, trail: way, in: drive)
+        }
+    }
+
+    private func paths(_ drive: DriveModel) -> DrivePath {
+        DrivePath(places: drive.places, shares: shares, seats: seats)
     }
 
     /* ---------- Recently deleted's count ---------- */

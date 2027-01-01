@@ -14,7 +14,7 @@
 
 import { todayHere } from "./docDates";
 import { shownPerson } from "./docPeople";
-import type { DriveFile, DriveFolder, DriveShare, DriveUploadJob } from "./drive";
+import type { DriveCrumb, DriveFile, DriveFolder, DriveShare, DriveUploadJob } from "./drive";
 import { unseen } from "./drive";
 import { DriveIcon, DriveThumb } from "./DriveIcons";
 import type { DriveNames } from "./drivePeople";
@@ -48,11 +48,12 @@ function tagWords(file: DriveFile, list: TagDef[], names: DriveNames): { line: s
 }
 
 /** One thing a folder shows: a folder, a shared folder sitting in it, or a
- *  file (a shared file with its share). */
+ *  file (a shared file with its share). `found`: where a filter's file is,
+ *  which is not the folder shown: the way down to it, and in words. */
 export type DriveItem =
   | { key: string; type: "folder"; name: string; space: string; folder: DriveFolder }
   | { key: string; type: "share"; name: string; share: DriveShare }
-  | { key: string; type: "file"; name: string; file: DriveFile; share?: DriveShare; place?: string };
+  | { key: string; type: "file"; name: string; file: DriveFile; share?: DriveShare; found?: { trail: DriveCrumb[]; place: string } };
 
 export const itemId = (key: string): string => `drive-item-${key}`;
 
@@ -158,8 +159,8 @@ export default function DriveFolderView(props: DriveFolderViewProps) {
                 <span className="drive-nm">{file.name}</span>
                 {mark(item)}
               </div>
-              <div className="drive-muted drive-sm drive-tile-meta" title={item.place}>
-                {job ? uploadingMeta(fractionOf(job)) : (item.place ?? fileMeta(file.version, file.size))}
+              <div className="drive-muted drive-sm drive-tile-meta" title={item.found?.place}>
+                {job ? uploadingMeta(fractionOf(job)) : (item.found?.place ?? fileMeta(file.version, file.size))}
               </div>
             </div>
           );
@@ -203,7 +204,7 @@ export default function DriveFolderView(props: DriveFolderViewProps) {
           const file = item.type === "file" ? item.file : null;
           const job = file ? uploading[file.id] : undefined;
           const share = item.type === "share" ? item.share : item.type === "file" ? item.share : undefined;
-          const place = item.type === "file" ? item.place : undefined;
+          const place = item.type === "file" ? item.found?.place : undefined;
           const words = <span className="drive-nm">{file && dropFile === file.id ? dropToVersion(file.version + 1) : item.name}</span>;
           const name = (
             <span className="drive-lrow-name">

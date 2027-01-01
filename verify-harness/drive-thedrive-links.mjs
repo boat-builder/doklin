@@ -2,6 +2,7 @@
 // (drive-thedrive-view.html mounts src/DriveView.tsx over a Drive held in
 // memory, and behind it a note in src/Editor.tsx that links to Drive files):
 // Copy link in the panel, the menu, the viewer's bar and its Versions menu;
+// Copy path of a file, a folder, a share and what a filter found;
 // Used in and a document opened from it; the questions before a delete and
 // a replace of a file documents use; a rename's rounds; and in the note the
 // chips, their cards, a click into the viewer, a link to a deleted file and
@@ -62,6 +63,20 @@ const rest = async (page, name) => {
 const written = (name, url) => `[${name}](${url.replaceAll("&", "\\&")})`;
 const LINK = /^https:\/\/doklin\.cc\/open#d=boat\.example\.com&w=ws-boat01&f=d-[0-9a-f]{12}$/;
 
+/* A worker from before the places said their paths: no path is offered. */
+{
+  const { page, context } = await open("?uploads=0&paths=0");
+  await page.dblclick(item("Brand"));
+  await page.click(item("logo.svg"), { button: "right" });
+  await page.getByRole("menuitem", { name: "Copy link" }).waitFor();
+  const inMenu = await page.getByRole("menuitem", { name: "Copy path" }).count();
+  await page.keyboard.press("Escape");
+  await page.click(item("logo.svg"));
+  await page.waitForSelector('[data-testid="drive-used-none"]');
+  step("no Copy path before the worker is updated", inMenu === 0 && (await page.locator('[data-testid="drive-details-copy-path"]').count()) === 0);
+  await context.close();
+}
+
 for (const theme of ["light", "dark"]) {
   const tag = (n) => `${n}-${theme}`;
 
@@ -99,6 +114,64 @@ for (const theme of ["light", "dark"]) {
     await page.getByRole("menuitem", { name: "Copy link" }).click();
     await page.waitForFunction(() => window.__drive.copied.length === 3);
     step(`${theme}: Copy link in the menu`, (await page.evaluate(() => navigator.clipboard.readText())).endsWith(await page.evaluate(() => window.__drive.ids.palette)));
+
+    /* Copy path: what doklin drive takes, a folder's ending in "/". */
+    const copyPath = async (open) => {
+      await open();
+      await page.getByRole("menuitem", { name: "Copy path" }).click();
+      const copied = (await hasNote(page, "Path copied: ")) && (await page.evaluate(() => navigator.clipboard.readText()));
+      await hasNote(page, `Path copied: ${copied}`);
+      return copied;
+    };
+    const pathIs = async (what, path, open) => {
+      const copied = await copyPath(open);
+      step(`${theme}: Copy path of ${what}`, copied === path, copied);
+    };
+    const menuOf = (name) => () => page.click(item(name), { button: "right" });
+    const menuOfHere = async () => {
+      const box = await page.locator('[data-testid="drive-body"]').boundingBox();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height - 8, { button: "right" });
+    };
+    await pathIs("a file", "drive:Library/Brand/palette.webp", menuOf("palette.webp"));
+    await page.click(item("palette.webp"), { button: "right" });
+    await shot(page, tag("copy-path-menu"));
+    await page.keyboard.press("Escape");
+    await pathIs("a folder", "drive:Library/Brand/2026/", menuOf("2026"));
+    await pathIs("the folder shown", "drive:Library/Brand/", menuOfHere);
+    await page.click(item("logo.svg"));
+    await page.click('[data-testid="drive-details-copy-path"]');
+    await hasNote(page, "Path copied: drive:Library/Brand/logo.svg");
+    step(`${theme}: Copy path in Details`, (await page.evaluate(() => navigator.clipboard.readText())) === "drive:Library/Brand/logo.svg");
+    await page.locator('[data-testid="drive-details-copy-path"]').scrollIntoViewIfNeeded();
+    await shot(page, tag("copy-path-details"));
+    // A private library goes by what the worker calls it, and a share by where it sits.
+    await page.click('[data-testid="drive-side-section-t-growth00"] button');
+    await page.waitForSelector(item("q3-numbers.xlsx"));
+    await pathIs("a file of a library whose name is taken twice", "drive:Growth team 2/q3-numbers.xlsx", menuOf("q3-numbers.xlsx"));
+    await page.click('[data-testid="drive-side-section-p-sherin00"] button');
+    await page.waitForSelector(item("pricing.pdf"));
+    await pathIs("a shared file, by its owner", "drive:My files/pricing.pdf", menuOf("pricing.pdf"));
+    await pathIs("a shared folder, by its owner", "drive:My files/Partner kit/", menuOf("Partner kit"));
+    await page.dblclick(item("Partner kit"));
+    await page.dblclick(item("Print"));
+    await page.dblclick(item("Posters"));
+    await pathIs("a file of a share inside a share's folder", "drive:My files/Partner kit/Print/Posters/spring.pdf", menuOf("spring.pdf"));
+    step(`${theme}: the way to it names every folder`, (await text(page, ".drive-trail")).replace(/\s+/g, " ") === "My files Partner kit Print Posters");
+    await page.click('[data-testid="drive-side-shared"] button');
+    await page.waitForSelector(item("Board pack"));
+    await pathIs("a file shared with them", "drive:Shared with me/q3-report.pdf", menuOf("q3-report.pdf"));
+    await page.dblclick(item("Board pack"));
+    await page.waitForSelector(item("agenda.pdf"));
+    await pathIs("a file in a folder shared with them", "drive:Shared with me/Board pack/agenda.pdf", menuOf("agenda.pdf"));
+    await page.click('[data-testid="drive-side-section-library"] button');
+    await page.waitForSelector(item("Brand"));
+    await page.fill('[data-testid="drive-filter-box"]', "palette");
+    await page.waitForSelector(item("palette.webp"));
+    await pathIs("a file a filter found", "drive:Library/Brand/palette.webp", menuOf("palette.webp"));
+    await page.fill('[data-testid="drive-filter-box"]', "");
+    await page.waitForSelector(item("Brand"));
+    await page.dblclick(item("Brand"));
+    await page.waitForSelector(item("brand-guidelines.pdf"));
 
     /* Before a delete of a file documents use. */
     await page.click(item("brand-guidelines.pdf"));

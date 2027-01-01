@@ -622,7 +622,10 @@ beside it; an answer that left sections out carries `next`, and the same
 request with `after=<next>` goes on. Something shared is called what a Mac
 calls it (`free_name`, `engine/src/cloud/space.rs`, **change both**), the
 names given out in creation order; of two private libraries of one name the
-second goes by a number (`Founders 2`).
+second goes by a number (`Founders 2`). A path that starts with `drive:` is the
+Drive's ([docs/drive.md](../docs/drive.md), *Paths*): `search` takes one as its
+`dir`, and every other document route refuses it → `400`, naming the
+`doklin drive` command that takes it.
 
 ```
 POST   login  no bearer; {code, host?} → 201 {token, agent: {id, name, kind}, scopes, workspace: {id,

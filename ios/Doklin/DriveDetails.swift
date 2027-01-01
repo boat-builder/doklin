@@ -80,6 +80,8 @@ struct DriveDetails: View {
     @State private var personPick: PersonPick?
     /// The viewer's toasts: what a tag's rename says as it goes.
     @Environment(Toaster.self) private var toaster
+    /// The shares seen and where each sits: part of the file's path.
+    @Environment(DriveDesk.self) private var desk: DriveDesk?
 
     private struct DeleteAsk {
         let count: Int
@@ -154,6 +156,28 @@ struct DriveDetails: View {
                     .foregroundStyle(Theme.text1)
                     .accessibilityAddTraits(.isHeader)
                 usedIn
+
+                if let path {
+                    HStack {
+                        Text(DriveWords.path)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.text3)
+                        Spacer(minLength: 12)
+                        Button {
+                            UIPasteboard.general.string = path
+                            said(DriveWords.notePathCopied(path), .done)
+                        } label: {
+                            Text(path)
+                                .font(.footnote.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(minHeight: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(DriveWords.copyPath)
+                        .accessibilityIdentifier("drive-details-path")
+                    }
+                }
 
                 HStack {
                     Text(DriveWords.sha256)
@@ -630,6 +654,12 @@ struct DriveDetails: View {
         return steps.isEmpty ? nil : steps.joined(separator: " / ")
     }
 
+    /// What *Copy path* copies, once the way down to it is read.
+    private var path: String? {
+        guard let trail else { return nil }
+        return desk?.path(of: file, trail: trail, in: workspace.drive)
+    }
+
     /// Whoever may work here describes and tags a file.
     private var mayChange: Bool { workspace.may("work") && file.deletedAt == nil }
 
@@ -650,6 +680,8 @@ struct DriveDetails: View {
         if let info = try? await client.file(space: file.space, id: file.id) {
             trail = info.trail
             uses = info.usedIn
+            // Opened from a note before the Drive was: the places say where it is.
+            if workspace.drive.places == nil { await workspace.drive.load() }
             usesMore = info.usedInMore == true
             // The documents are named as they are on this iPhone.
             if !info.usedIn.isEmpty, workspace.knownDocuments == nil { await workspace.loadDocuments() }
