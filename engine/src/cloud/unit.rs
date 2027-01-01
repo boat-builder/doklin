@@ -887,8 +887,32 @@ impl<R: Remote> Unit<R> {
     /// time, with no hash until it syncs. Comment files and boards are not
     /// documents, and what is not on this device is not listed.
     pub(crate) fn recent(&self, me: &str) -> Vec<RecentFile> {
+        self.recent_on(&self.scan().unwrap_or_default(), me)
+    }
+
+    /// `recent` of the one document at `rel`: its markdown's and its html's.
+    /// Asked each time a note on screen is saved, so it looks at those files
+    /// and not at the folder.
+    pub(crate) fn recent_of(&self, rel: &str, me: &str) -> Vec<RecentFile> {
+        let listed = self.state.manifest.files.values().map(|file| file.path.as_str());
+        let page = super::space::split_name(rel).0.len();
+        let disk = listed
+            .chain([rel])
+            .map(str::to_string)
+            .chain([format!("{}.html", &rel[..page])])
+            .filter(|path| crate::links::same_document(path, rel))
+            .filter_map(|path| {
+                let abs = self.abs(&path);
+                let (size, mtime_ms) = stat_pair(&abs);
+                (mtime_ms > 0).then_some((path, ScanEntry { abs, size, mtime_ms }))
+            })
+            .collect();
+        self.recent_on(&disk, me)
+    }
+
+    /// The documents of `disk`, as `recent` says each.
+    fn recent_on(&self, disk: &BTreeMap<String, ScanEntry>, me: &str) -> Vec<RecentFile> {
         let section = (!self.is_library()).then(|| self.id.clone());
-        let disk = self.scan().unwrap_or_default();
         let mut listed: HashSet<&str> = HashSet::new();
         let mut out = Vec::new();
         for (fid, file) in &self.state.manifest.files {
@@ -928,7 +952,7 @@ impl<R: Remote> Unit<R> {
                 }
             });
         }
-        for (rel, here) in &disk {
+        for (rel, here) in disk {
             if listed.contains(rel.as_str()) || !crate::is_document(rel) {
                 continue;
             }

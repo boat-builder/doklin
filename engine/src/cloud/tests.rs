@@ -11546,6 +11546,19 @@ async fn what_changed_lately_is_every_document_newest_first_with_who_changed_it(
     let html = a.engine.recent(50).files.into_iter().find(|f| f.path == "Library/Plans/plan.html").unwrap();
     assert_eq!((note.edited, note.edited_by.as_deref()), (Some(html.mtime), Some(ADA)), "changed when its last was");
     assert!(!facts.contains_key("Library/old.meta.jsonl"), "comments are no document");
+
+    // Asked of one document, the same — with what was typed a moment ago.
+    assert_eq!(a.engine.facts_at("Library/Plans/plan.md").as_ref(), Some(note));
+    assert_eq!(a.engine.facts_at("Library/Plans/plan.html").as_ref(), Some(note));
+    assert_eq!(a.engine.facts_at("Library/old.md").as_ref(), Some(&facts["Library/old.md"]));
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    a.write("Plans/plan.md", "# Plan\n\nTyped just now.\n");
+    let now = a.engine.facts_at("Library/Plans/plan.md").unwrap();
+    assert_eq!((now.created, now.edited_by.as_deref()), (note.created, Some(ADA)));
+    assert!(now.edited > note.edited, "at its time on disk");
+    a.write("unsent.md", "# Unsent\n");
+    assert_eq!(a.engine.facts_at("Library/unsent.md").unwrap().created_by.as_deref(), Some(ADA), "one no list carries yet");
+    assert!(a.engine.facts_at("Library/nothing.md").is_none());
 }
 
 /// `cloud_documents`: every document on this device, in every section, by

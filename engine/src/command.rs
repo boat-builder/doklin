@@ -164,6 +164,7 @@ pub async fn call(core: &Arc<Core>, name: &str, args: Value) -> Result<Value, St
         "cloud_recent" => json(cloud::cloud_recent(core, a.get("root")?, a.get("limit")?).await?),
         "cloud_documents" => json(cloud::cloud_documents(core, a.get("root")?).await?),
         "cloud_facts" => json(cloud::cloud_facts(core, a.get("root")?).await?),
+        "cloud_facts_of" => json(cloud::cloud_facts_of(core, a.get("root")?, a.get("path")?).await?),
         "cloud_linkers" => json(cloud::cloud_linkers(core, a.get("root")?, a.get("path")?).await?),
         "cloud_links_moved" => json(cloud::cloud_links_moved(core, a.get("root")?, a.get("moves")?).await?),
         "cloud_directory" => json(cloud::cloud_directory(core, a.get("root")?, a.get("fresh")?).await?),

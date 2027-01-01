@@ -293,6 +293,13 @@ pub enum EngineCmd {
     Facts {
         reply: oneshot::Sender<Result<BTreeMap<String, DocFacts>, String>>,
     },
+    /// `cloud_facts_of`: those of the one document at `rel`
+    /// (workspace-relative). None for a path in no section, or with no
+    /// document at it.
+    FactsOf {
+        rel: String,
+        reply: oneshot::Sender<Result<Option<DocFacts>, String>>,
+    },
     /// `cloud_linkers`: what says which notes link to the document at `rel`
     /// (workspace-relative) reads. None for a path in no section.
     Linkers {
@@ -1098,6 +1105,13 @@ impl<R: Remote> Engine<R> {
     pub(crate) fn facts(&self) -> BTreeMap<String, DocFacts> {
         let me = self.me.as_deref().unwrap_or("");
         facts_by_file(self.units.values().flat_map(|unit| unit.recent(me)))
+    }
+
+    /// `cloud_facts_of`: the same, of the one document at `ws_rel`.
+    pub(crate) fn facts_at(&self, ws_rel: &str) -> Option<DocFacts> {
+        let (section, rel) = self.place(ws_rel)?;
+        let me = self.me.as_deref().unwrap_or("");
+        facts_by_file(self.units.get(&section)?.recent_of(&rel, me)).into_values().next()
     }
 
     /// `cloud_linkers`: where every section is on this device, and the
@@ -4370,6 +4384,9 @@ impl<R: Remote> Engine<R> {
                     }
                     Some(EngineCmd::Facts { reply }) => {
                         let _ = reply.send(Ok(self.facts()));
+                    }
+                    Some(EngineCmd::FactsOf { rel, reply }) => {
+                        let _ = reply.send(Ok(self.facts_at(&rel)));
                     }
                     Some(EngineCmd::Linkers { rel, reply }) => {
                         let _ = reply.send(Ok(self.linkers_ask(&rel)));

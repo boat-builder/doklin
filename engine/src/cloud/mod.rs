@@ -1848,6 +1848,16 @@ pub async fn cloud_facts(core: &Arc<Core>, root: String) -> Result<BTreeMap<Stri
     ask(tx, |reply| EngineCmd::Facts { reply }).await
 }
 
+/// `cloud_facts` of the one document at `path` (absolute) in the folder open
+/// at `root`: what a note's tags row, its Info and the line that says who
+/// edited it last read. None for a folder that doesn't sync, and for a path
+/// with no document at it.
+pub async fn cloud_facts_of(core: &Arc<Core>, root: String, path: String) -> Result<Option<tags::DocFacts>, String> {
+    let Ok(tx) = engine_of(core, &root) else { return Ok(None) };
+    let Some(rel) = rel_path(Path::new(&root), Path::new(&path)) else { return Ok(None) };
+    ask(tx, |reply| EngineCmd::FactsOf { rel, reply }).await
+}
+
 /// Every document of the workspace at `root` on this device, in every
 /// section, with its file id where a list carries one: what links to
 /// documents are resolved against. Read off the synced state and the
