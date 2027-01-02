@@ -1,7 +1,7 @@
 {
   "name": "doklin",
   "private": true,
-  "version": "0.1.224",
+  "version": "0.1.225",
   "type": "module",
   "engines": {
     "pnpm": ">=10"
