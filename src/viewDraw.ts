@@ -27,7 +27,7 @@ import { $prose } from "@milkdown/kit/utils";
 import { getThread } from "./criticMark";
 import { criticActiveKey } from "./criticPlugin";
 import { getSearchState, searchKey } from "./searchPlugin";
-import { FIGURE_CLASS, editorSelector } from "./viewEditorCss";
+import { FIGURE_CLASS, editorFieldLayout, editorSelector } from "./viewEditorCss";
 import { viewCss, type View } from "./viewFile";
 import { projectParts, refreshFields } from "./viewFields";
 import { TemplateError } from "./viewTemplate";
@@ -377,7 +377,7 @@ export const viewDrawPlugin = (onMoved: () => void) => $prose(() => {
         const view = st?.view && isFolded(editor.state) ? st.view : null;
         if (view === drawnView) return;
         drawnView = view;
-        style.textContent = view ? viewCss(view, { selector: `#${id}`, animations: `${id}-`, write: editorSelector }) : "";
+        style.textContent = view ? viewCss(view, { selector: `#${id}`, animations: `${id}-`, write: editorSelector, fieldLayout: editorFieldLayout }) : "";
         // The editor's frame (Crepe's `.milkdown`) says so too: what it
         // draws beside the note (the block handle) is not shown.
         editor.dom.parentElement?.classList.toggle("dk-drawn", view !== null);

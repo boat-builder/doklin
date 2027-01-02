@@ -264,7 +264,12 @@ function written(c: Complex, scope: string | null): string {
           : by === "+"
             ? `:is(${forms.box}, ${forms.box} + ${WIDGETS}, ${forms.box} + ${WIDGETS} + ${WIDGETS}) + `
             : `${forms.box} ~ `;
-    forms = step(left, c.compounds[k], by !== " ", wantsBox(k));
+    const next = c.compounds[k];
+    // A projected paragraph's inline marks are inside its own editable
+    // surface. In the page they are direct children of the template.
+    const inline = next.tag && ["a", "strong", "em", "code", "del", "img", "br"].includes(next.tag);
+    const throughField = by === ">" && inline ? `:is(${forms.element}, ${forms.element} > :where([data-dk-field])) > ` : left;
+    forms = step(throughField, next, by !== " ", wantsBox(k));
   }
   const last = c.compounds[n - 1];
   return last.element ? `${forms.element}::${last.element}` : forms.element;
@@ -274,4 +279,13 @@ function written(c: Complex, scope: string | null): string {
  *  the editor's element (`scope`, its id). */
 export function editorSelector(c: Complex, scope: string): string {
   return written(c, scope);
+}
+
+/** Keep an editable surface intact while giving its inline children the
+ *  layout the template gives them on a page. Keep the field's own box for
+ *  caret placement and selection. */
+export function editorFieldLayout(selector: string, display: string): string {
+  const field = `:is(${selector}) > :where([data-dk-field])`;
+  if (!/^(inline-)?flex$/i.test(display)) return `${field} { display: inline; }\n`;
+  return `${field} { display: flex; flex: 1 1 auto; gap: inherit; align-items: inherit; justify-content: inherit; flex-flow: inherit; min-width: 0; }\n`;
 }

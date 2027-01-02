@@ -61,7 +61,17 @@ const doc =
 // ?values=name: a values rule over the block of that name, too.
 const values = params.get("values");
 const withValues = values ? LAUNCH.replace("</view>", `<values for=".${values}"/>\n</view>`) : LAUNCH;
-const VIEW = params.get("draw") === "rich" ? RICH : params.get("draw") !== "launch" ? EMPTY : withValues;
+const FLEX = `<view>
+<template for="menu"><nav>{{content}}</nav></template>
+<style>
+nav { display: flex; align-items: center; gap: 12px; }
+nav > strong { margin-right: auto; }
+nav > a { color: teal; }
+@media (max-width: 600px) { nav { display: block; } }
+</style>
+</view>`;
+const draw = params.get("draw");
+const VIEW = draw === "flex" ? FLEX : draw === "rich" ? RICH : draw === "launch" ? withValues : EMPTY;
 window.__in = doc;
 window.__md = doc;
 window.__ready = false;
