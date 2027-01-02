@@ -12,7 +12,7 @@
 // with, and a worker that is behind becomes an "update the worker" state
 // rather than an error. The counter starts at 1: nothing older speaks this
 // API, so no version below 1 can ever show up.
-export const WORKER_VERSION = 76;
+export const WORKER_VERSION = 77;
 
 // The oldest worker the apps of this release sync with: an app that finds
 // its domain's worker older (GET /api/meta, the engine's probe) waits in
@@ -34,7 +34,7 @@ export const MINIMUM_WORKER = 66;
 // each declaration on one line in exactly this shape: release.yml rewrites
 // them with /^export const MINIMUM_(APP|IOS) = "([^"]+)";$/m and reads them.
 export const MINIMUM_APP = "0.1.225";
-export const MINIMUM_IOS = "0.1.0+26";
+export const MINIMUM_IOS = "0.1.0+30";
 
 // The first worker whose MINIMUM_IOS is an iPhone build that shows a private
 // library. An app offers *New Private Library…* only on a domain whose worker is at
