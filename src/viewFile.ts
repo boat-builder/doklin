@@ -409,6 +409,8 @@ export type ViewScope = {
    *  page drawn as the structure is, the editor's own for its DOM
    *  (`editorSelector`, src/viewEditorCss.ts). */
   write?: (c: Complex, scope: string) => string;
+  /** Additional layout for a host's editable fields, within the same media rule. */
+  fieldLayout?: (selector: string, display: string) => string;
 };
 
 /** The view's stylesheet as a page puts it on: every rule inside the note,
@@ -433,7 +435,12 @@ export function viewCss(view: View, scope: ViewScope): string {
     for (const s of list) {
       if (s.kind === "rule") {
         const head = inKeyframes ? s.prelude : checkSelectors(s.prelude).map((c) => (scope.write ?? scopedText)(c, scope.selector)).join(", ");
-        out += `${indent}${head} { ${block(declarations(s.block, s.prelude))} }\n`;
+        const decls = declarations(s.block, s.prelude);
+        out += `${indent}${head} { ${block(decls)} }\n`;
+        if (!inKeyframes && scope.fieldLayout) {
+          const display = [...decls].reverse().find((d) => d.name === "display");
+          if (display) out += scope.fieldLayout(head, display.value);
+        }
       } else if (s.name === "keyframes") out += `${indent}@keyframes ${scope.animations}${s.prelude} {\n${write(statements(s.block ?? ""), indent + "  ", true)}${indent}}\n`;
       else out += `${indent}@${s.name} ${s.prelude} {\n${write(statements(s.block ?? ""), indent + "  ")}${indent}}\n`;
     }

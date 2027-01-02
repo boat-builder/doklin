@@ -512,6 +512,38 @@ if (part("draw")) {
     "header > :last-child", "*",
   ]);
 
+  // The inline editor between the nav and its links must preserve the
+  // template's layout without swallowing direct-child selectors.
+  const menu = "<!-- part: menu -->\n**Home** [Details](#details)\n\n<!-- part: details -->\n## Details\n\nExample";
+  await load("?draw=flex", menu);
+  const nav = page.locator(".dk-viewed nav");
+  const layout = () => nav.evaluate((el) => {
+    const field = el.querySelector("[data-dk-field]");
+    const link = el.querySelector("a");
+    return {
+      display: getComputedStyle(field).display,
+      gap: getComputedStyle(field).gap,
+      color: getComputedStyle(link).color,
+      offset: el.getBoundingClientRect().right - link.getBoundingClientRect().right,
+    };
+  });
+  const wide = await layout();
+  check("a projected nav keeps flex spacing and direct-child link styles",
+    wide.display === "flex" && wide.gap === "12px" && wide.color === "rgb(0, 128, 128)" && Math.abs(wide.offset) < 2,
+    JSON.stringify(wide));
+  await nav.locator("strong").click();
+  await page.keyboard.press(MOD + "+ArrowLeft");
+  await page.keyboard.type("New ");
+  await page.waitForTimeout(250);
+  check("the flex field writes through to Markdown", (await md()).includes("New Home"));
+  await page.keyboard.press(MOD + "+z");
+  await page.waitForTimeout(250);
+  check("undo restores the original menu", !(await md()).includes("New ") && (await md()).includes("Home"));
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  check("the projected field returns to inline when nav is a block", (await layout()).display === "inline");
+  await page.setViewportSize(viewport);
+
   /* The Launch plan drawn. */
   await load("?draw=launch&view=0");
   await flush();
